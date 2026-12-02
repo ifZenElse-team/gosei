@@ -305,6 +305,20 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 - Add every new service error to `mapErr`. An error that is not mapped
   becomes a 500 with its text hidden from the client — correct for
   unexpected failures, wrong for expected ones.
+<%- if not .PreErrorCodes %>
+- Invalid input that no tag can express (a format with a business meaning,
+  "at least one of", a rule across fields) is
+  `web.Invalid(web.FieldError("body.slug", message, value), …)`: 422
+  `invalid_argument` with `errors[]`, the same answer as a failed tag.
+  Never give invalid input a code of your own; a code of your own is for
+  refusing a valid request (`web.Conflict("no_changes", …)`).
+- Declare the codes an operation answers with where it is registered:
+  `web.ErrorCodes(http.StatusNotFound, core.CodeNotFound)` after the
+  function that sets its ID. Keep each code as a constant next to
+  `mapErr`. Invalid input and internal errors are declared by the
+  framework; a code that is returned but not declared is missing from the
+  types of every client.
+<%- end %>
 - Lists take `web.PageQuery` and return `web.Page[T]`.
 <% if ne .DB "none" %>
 **Data**

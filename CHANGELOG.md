@@ -15,6 +15,20 @@ minor version may change the API.
   `validation failed` and `errors[]` with each location, message and value,
   from an operation and from a plain route. `web.CodeInvalidArgument` is
   its code.
+- `web.ErrorCodes(status, codes…)`: an operation declares, where it is
+  registered, the problems it answers with at a status. The OpenAPI
+  document gets a response per status whose `Problem` has `errorCode`
+  restricted to the declared codes, which `openapi-typescript` turns into a
+  union. Every operation also documents what the framework answers: 422
+  `invalid_argument` (with parameters or a body) and 500 `internal_error`;
+  `default` stays. It panics on a status that is not 4xx/5xx, on a code
+  that is not lower snake_case and on 422 with a code other than
+  `invalid_argument`.
+- Generated modules keep their error code as a constant
+  (`core.CodeNotFound`) and declare it on the get operation; the
+  `schema.d.ts` of a new project has the responses 404, 422 and 500. The
+  `AGENTS.md` of a project says how to report invalid input and declare
+  codes; `gosei add` brings the one of a v0.5.0 project up to date.
 
 ### Fixed
 

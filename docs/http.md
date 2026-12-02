@@ -228,6 +228,60 @@ of things — the order is already paid, the update changes nothing — has a
 code of its own and a status other than 422, usually 409:
 `web.Conflict("no_changes", "the update changes nothing")`.
 
+### Declaring the codes of an operation
+
+`web.ErrorCodes(status, codes…)` declares, where the operation is
+registered, the problems it answers with at a status — once per status:
+
+```go
+huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "orders-get", "Get one by ID"
+}, web.ErrorCodes(http.StatusNotFound, "order_not_found"))
+
+huma.Post(api, "/{id}/pay", m.handler.Pay, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "orders-pay", "Pay"
+},
+	web.ErrorCodes(http.StatusNotFound, "order_not_found"),
+	web.ErrorCodes(http.StatusConflict, "order_already_paid", "order_cancelled"),
+)
+```
+
+The OpenAPI document then has a response per declared status whose body is
+a `Problem` with `errorCode` restricted to the declared codes:
+
+```yaml
+"409":
+  description: Conflict
+  content:
+    application/problem+json:
+      schema:
+        allOf:
+          - $ref: "#/components/schemas/Problem"
+          - type: object
+            required: [errorCode]
+            properties:
+              errorCode:
+                type: string
+                enum: [order_already_paid, order_cancelled]
+```
+
+A client generated from the document gets a union of the codes per status
+(`"order_already_paid" | "order_cancelled"`), so it can branch on every one
+of them. What the framework itself answers is in the document of every
+operation without being declared: 422 `invalid_argument` when the
+operation has parameters or a body, and 500 `internal_error`. The
+response `default` stays — a `Problem` with any code — for what no
+operation declares: a refusal of a middleware, a body over the limit.
+
+Declare every code `mapErr` can produce for the operation. A generated
+module keeps its codes as constants in `internal/core/handler.go`
+(`core.CodeNotFound`), used by `mapErr` and by the declarations in
+`module.go`, so that the two cannot disagree. Without codes,
+`web.ErrorCodes(http.StatusForbidden)` declares the code derived from the
+status (`forbidden`). `web.ErrorCodes` panics, when the operation is
+registered, on a status that is not 4xx or 5xx, on a code that is not
+lower snake_case, and on 422 with a code other than `invalid_argument`.
+
 ## Pagination
 
 ```go

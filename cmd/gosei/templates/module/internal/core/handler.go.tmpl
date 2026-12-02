@@ -50,13 +50,21 @@ func (h *Handler) Create(ctx context.Context, in *CreateInput) (*ItemOutput, err
 	return &ItemOutput{Body: toResponse(item)}, nil
 }
 
+// The error codes of the module. Clients branch on them, and module.go
+// declares them in the OpenAPI document (web.ErrorCodes): never rename one.
+// Give every code mapErr answers with a constant here.
+const (
+	// CodeNotFound answers a request for a <%.EntityWords%> that does not exist.
+	CodeNotFound = "<%.EntitySnake%>_not_found"
+)
+
 // mapErr turns the errors of the service into API errors. Anything not
 // listed here is reported as an internal error and its text stays in the
 // logs.
 func mapErr(err error) error {
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return web.NotFound("<%.EntitySnake%>_not_found", "no such <%.EntityWords%>")
+		return web.NotFound(CodeNotFound, "no such <%.EntityWords%>")
 	default:
 		return err
 	}

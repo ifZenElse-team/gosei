@@ -188,6 +188,7 @@ func (s *Server) Init(app *gosei.App) error {
 
 	s.api = newHumaAPI(s.app, s.humaConfig())
 	documentProblem(s.api.OpenAPI())
+	s.api.OpenAPI().OnAddOperation = append(s.api.OpenAPI().OnAddOperation, documentErrors)
 	for _, m := range app.Modules() {
 		p, ok := m.(RouteProvider)
 		if !ok {

@@ -163,6 +163,35 @@ func TestDocumentsOfFlatModulesAreKept(t *testing.T) {
 	}
 }
 
+// AGENTS.md as v0.5.0 wrote it, without web.Invalid and web.ErrorCodes, is
+// recognised as generated and brought up to date.
+func TestDocumentsWithoutErrorCodesAreUpdated(t *testing.T) {
+	root, r := plainProject(t)
+	state, err := inspectProject(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := state.data()
+	before.PreErrorCodes = true
+	content, err := renderFile("templates/project", "AGENTS.md", before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(content), "web.ErrorCodes") {
+		t.Fatal("the rendering of v0.5.0 must not describe web.ErrorCodes")
+	}
+	write(t, filepath.Join(root, "AGENTS.md"), string(content))
+	e, out := r.env(root)
+	if err := run(context.Background(), []string{"add", "frontend", "react", "--no-install"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
+		t.Errorf("the documents must be recognised:\n%s", out)
+	}
+	has(t, root, "AGENTS.md", "frontend/", "`web.Invalid(web.FieldError(\"body.slug\", message, value), …)`",
+		"`web.ErrorCodes(http.StatusNotFound, core.CodeNotFound)`")
+}
+
 // README.md and AGENTS.md written before events were described are still
 // recognised as generated, and are regenerated without them.
 func TestDocumentsWithoutEventsAreKept(t *testing.T) {
