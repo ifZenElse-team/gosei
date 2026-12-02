@@ -143,10 +143,14 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 			t.Errorf("%s must not exist without a frontend", file)
 		}
 	}
-	for _, file := range []string{"main.go", ".gitignore", "README.md", "AGENTS.md"} {
-		if content := read(t, filepath.Join(dir, "api", file)); strings.Contains(strings.ToLower(content), "frontend") && file != "AGENTS.md" {
+	for _, file := range []string{"main.go", ".gitignore", "config.go"} {
+		if content := read(t, filepath.Join(dir, "api", file)); strings.Contains(strings.ToLower(content), "frontend") {
 			t.Errorf("%s mentions a frontend:\n%s", file, content)
 		}
+	}
+	// The documents say only that one can be added.
+	if readme := read(t, filepath.Join(dir, "api", "README.md")); !strings.Contains(readme, "gosei add                 # add a database or a frontend") || strings.Contains(readme, "localhost:5173") {
+		t.Errorf("README.md:\n%s", readme)
 	}
 
 	if err := run(ctx, []string{"new", "bad", "--frontend", "angular", "--no-tidy"}, e); err == nil || !strings.Contains(err.Error(), "want none, react, vue or svelte") {

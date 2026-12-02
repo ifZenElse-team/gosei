@@ -97,10 +97,28 @@ func TestFrontendThatIsNotBuiltIsNotServed(t *testing.T) {
 	// index.html is not.
 	c := webtest.New(t, []gosei.Module{&notes{}}, web.WithFrontend(fstest.MapFS{".gitkeep": file("")}))
 
-	res := c.With("Accept", "text/html").Get("/")
-	res.RequireStatus(http.StatusNotFound)
-	if res.Problem().Code != "not_found" {
-		t.Errorf("got %s", res.Body)
+	// A person opening it in a browser is told where the frontend is…
+	for _, path := range []string{"/", "/orders/42"} {
+		res := c.With("Accept", "text/html,*/*;q=0.8").Get(path).RequireStatus(http.StatusNotFound)
+		if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {
+			t.Errorf("%s: Content-Type = %q", path, res.Header.Get("Content-Type"))
+		}
+		for _, want := range []string{"The frontend is not built yet", "gosei dev", "gosei build", "http://localhost:5173"} {
+			if !strings.Contains(string(res.Body), want) {
+				t.Errorf("%s: the page lacks %q", path, want)
+			}
+		}
+	}
+	// …while programs, and requests for files, get the usual error.
+	for name, res := range map[string]*webtest.Response{
+		"a program":       c.Get("/"),
+		"a missing asset": c.With("Accept", "text/html").Get("/favicon.ico"),
+		"another method":  c.With("Accept", "text/html").Post("/", nil),
+	} {
+		if res.Status == http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), web.ProblemContentType) {
+			t.Errorf("%s: status %d, %q", name, res.Status, res.Header.Get("Content-Type"))
+		}
 	}
 	c.Get("/v1/notes/7").RequireStatus(http.StatusOK)
+	c.Get(web.PathReady).RequireStatus(http.StatusOK)
 }

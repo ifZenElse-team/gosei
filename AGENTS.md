@@ -177,9 +177,30 @@ third-party dependencies. If so, create a directory with its own `go.mod`
 changes, and tests for the flag path, the wizard path and the end-to-end
 build. Describe it in `docs/cli.md`.
 
+**A change to what `gosei add` wires in**: the edits of a project's Go
+files live in `cmd/gosei/edit.go`. Each one looks for one specific place and
+returns an error when it is not there; the caller then prints the lines to
+add by hand. Keep it that way — never guess, never rewrite a file, and
+change several files together or not at all. A file the generator wrote
+(`README.md`, `AGENTS.md`) is regenerated only while it is byte-for-byte
+what the templates produce, so a change to those templates must keep
+`TestAdd…` green.
+
 **A new command of the application binary**: implement
 `gosei.CommandProvider` in the module that owns it; add a pass-through in
 `cmd/gosei/main.go` if it deserves a `gosei <command>` shortcut.
+
+**The registry of projects** (`cmd/gosei/registry.go`) is what the CLI
+remembers between runs. It is a cache of what the projects themselves say:
+a command must never fail because it is missing or unreadable, and tests
+must never write to the real one — `TestMain` points `GOSEI_HOME` at a
+temporary directory, and a test that looks at the registry gives its `env`
+a `home` of its own.
+
+**Anything that deletes** — `gosei remove`, `gosei db reset`, the cleanup
+of a leftover database — states what it is about to delete, asks, requires
+`--yes` without a terminal, and has a test showing that a "no" changes
+nothing and that somebody else's files at the same path survive.
 
 ## Pitfalls
 

@@ -1,0 +1,368 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/charmbracelet/huh"
+	"github.com/spf13/cobra"
+)
+
+// composeLabel is the label Docker Compose puts on everything that belongs
+// to a project: containers, volumes, networks.
+const composeLabel = "com.docker.compose.project"
+
+// newComposeProject makes the Compose project name of a new project: the
+// application name and a short random suffix. Compose would otherwise name
+// the project after the directory, and a new project in a directory with a
+// name used before would silently get the database volume of the old one.
+func newComposeProject(app string) string {
+	suffix := make([]byte, 3)
+	if _, err := rand.Read(suffix); err != nil {
+		panic(err) // the system has no randomness; nothing sensible to do
+	}
+	name := defaultComposeProject(app)
+	if name == "" {
+		name = "app"
+	}
+	return name + "-" + hex.EncodeToString(suffix)
+}
+
+// hasDatabaseInDocker reports whether Docker still holds the volume or a
+// container of a Compose project.
+func hasDatabaseInDocker(ctx context.Context, e env, project string) bool {
+	if project == "" || !e.has("docker") {
+		return false
+	}
+	for _, args := range [][]string{
+		{"volume", "ls", "--quiet", "--filter", "label=" + composeLabel + "=" + project},
+		{"ps", "--all", "--quiet", "--filter", "label=" + composeLabel + "=" + project},
+	} {
+		var out bytes.Buffer
+		if err := e.exec(ctx, command{dir: e.dir, name: "docker", args: args, stdout: &out}); err != nil {
+			return false // Docker is not running: nothing can be said, nothing is claimed
+		}
+		if strings.TrimSpace(out.String()) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// removeDatabaseInDocker deletes the containers, the volume and the network
+// of a Compose project. It needs only the name: the directory may be gone.
+func removeDatabaseInDocker(ctx context.Context, e env, project string) error {
+	var out bytes.Buffer
+	err := e.exec(ctx, command{
+		dir: e.dir, name: "docker",
+		args:   []string{"compose", "--project-name", project, "down", "--volumes", "--remove-orphans"},
+		stdout: &out, stderr: &out,
+	})
+	if err != nil {
+		return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(out.String()))
+	}
+	return nil
+}
+
+// leftoverDatabases finds development databases that an earlier project
+// named app left in Docker: of projects the registry remembers whose
+// directory is gone (or is the very directory being created), and of a
+// project made before projects had their own Compose names, which Compose
+// named after the directory.
+func leftoverDatabases(ctx context.Context, e env, r *registry, app, target string) []string {
+	if !e.has("docker") {
+		return nil
+	}
+	candidates := map[string]bool{}
+	live := map[string]bool{}
+	for _, p := range r.Projects {
+		if p.Compose == "" {
+			continue
+		}
+		if p.Path != target && exists(p.Path) {
+			live[p.Compose] = true // somebody's project, alive elsewhere
+			continue
+		}
+		if p.Name == app {
+			candidates[p.Compose] = true
+		}
+	}
+	candidates[defaultComposeProject(app)] = true
+
+	var found []string
+	for name := range candidates {
+		if !live[name] && hasDatabaseInDocker(ctx, e, name) {
+			found = append(found, name)
+		}
+	}
+	return found
+}
+
+// offerLeftovers deals with the databases an earlier project of the same
+// name left behind: asks whether to delete them when there is somebody to
+// ask, and otherwise says that they exist and how to remove them. The new
+// project has a Compose name of its own, so it never uses them either way.
+func offerLeftovers(ctx context.Context, e env, u *ui, r *registry, app, target string, ask bool) {
+	left := leftoverDatabases(ctx, e, r, app, target)
+	if len(left) == 0 {
+		return
+	}
+	remove := false
+	if ask {
+		remove = true
+		err := askConfirm(e, &remove,
+			"Delete the database left by an earlier project named "+app+"?",
+			"Docker still holds it ("+strings.Join(left, ", ")+"). The new project gets a database of its own either way.",
+			"Delete", "Keep")
+		if err != nil {
+			remove = false
+		}
+	}
+	if !remove {
+		u.skipped("Earlier database", "an earlier project named "+app+" left one in Docker, and it may still hold the port; delete it with: docker compose -p "+left[0]+" down --volumes")
+		return
+	}
+	for _, name := range left {
+		err := u.step("Deleting the database of the earlier project", "Deleted the database of the earlier project · "+name, func() (string, error) {
+			return "", removeDatabaseInDocker(ctx, e, name)
+		})
+		if err != nil {
+			u.note(err.Error())
+		}
+	}
+}
+
+func askConfirm(e env, value *bool, title, description, yes, no string) error {
+	return ask(e, huh.NewConfirm().Title(title).Description(description).Affirmative(yes).Negative(no).Value(value))
+}
+
+// --- gosei list -------------------------------------------------------------
+
+func newListCommand(e env) *cobra.Command {
+	return &cobra.Command{
+		Use:     "list",
+		Aliases: []string{"ls"},
+		Short:   "List the projects created on this machine",
+		Long: `List the projects created on this machine: where each one is and what it
+has. A project whose directory is gone but whose development database is
+still in Docker is shown as such; "gosei remove" cleans it up.
+
+Projects made by earlier versions appear after "gosei dev" or "gosei add"
+has run in them once.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return listProjects(cmd.Context(), e, newUI(e))
+		},
+	}
+}
+
+func listProjects(ctx context.Context, e env, u *ui) error {
+	r, err := loadRegistry(e)
+	if err != nil {
+		return err
+	}
+	u.intro("projects")
+
+	// A project that is gone without a trace is forgotten.
+	var rows [][3]string
+	changed := false
+	for _, p := range append([]projectRecord(nil), r.Projects...) {
+		here := exists(p.Path)
+		left := !here && hasDatabaseInDocker(ctx, e, p.Compose)
+		if !here && !left {
+			r.drop(p.Path)
+			changed = true
+			continue
+		}
+		what := []string{}
+		if p.DB != "" {
+			what = append(what, databaseShort(p.DB))
+		}
+		if p.Frontend != "" {
+			what = append(what, frontendLabel(p.Frontend))
+		}
+		if len(what) == 0 {
+			what = append(what, "API only")
+		}
+		detail := strings.Join(what, ", ")
+		if left {
+			detail = "the directory is gone, its database is still in Docker — gosei remove " + p.Name
+		}
+		rows = append(rows, [3]string{p.Name, shortPath(p.Path), detail})
+	}
+	if changed {
+		_ = r.save()
+	}
+	if len(rows) == 0 {
+		u.note("No projects yet. Create one with \"gosei new\".")
+		return nil
+	}
+	u.places(rows)
+	fmt.Fprintln(u.out)
+	return nil
+}
+
+// shortPath writes a path the way people do: relative to the home directory.
+func shortPath(path string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if rel, err := filepath.Rel(home, path); err == nil && !strings.HasPrefix(rel, "..") {
+			return filepath.Join("~", rel)
+		}
+	}
+	return path
+}
+
+// --- gosei remove -----------------------------------------------------------
+
+func newRemoveCommand(e env) *cobra.Command {
+	var yes, keepFiles bool
+	cmd := &cobra.Command{
+		Use:     "remove <name|path>",
+		Aliases: []string{"rm"},
+		Short:   "Delete a project and its development database",
+		Long: `Delete a project created on this machine: its development database in
+Docker — containers, volume, network — and its directory.
+
+The command says exactly what it is about to delete and asks. Without a
+terminal it requires --yes. With --keep-files only the database is deleted.
+
+It deletes a directory only if it still is the project that was recorded:
+a Go module with a main.go. Anything else is left alone.`,
+		Example: `  gosei remove shop
+  gosei remove shop --keep-files     # only the database
+  gosei remove ./old/shop --yes`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return removeProject(cmd.Context(), e, newUI(e), args[0], yes, keepFiles)
+		},
+	}
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask for confirmation")
+	cmd.Flags().BoolVar(&keepFiles, "keep-files", false, "delete only the development database, keep the directory")
+	return cmd
+}
+
+func removeProject(ctx context.Context, e env, u *ui, nameOrPath string, yes, keepFiles bool) error {
+	r, err := loadRegistry(e)
+	if err != nil {
+		return err
+	}
+	found := r.find(resolve(e, nameOrPath))
+	if len(found) == 0 {
+		found = r.find(nameOrPath)
+	}
+	switch len(found) {
+	case 0:
+		return fmt.Errorf("no project %q is recorded; \"gosei list\" shows the ones that are", nameOrPath)
+	case 1:
+	default:
+		paths := make([]string, len(found))
+		for i, p := range found {
+			paths[i] = shortPath(p.Path)
+		}
+		return fmt.Errorf("several projects are named %q; name one by its path: %s", nameOrPath, strings.Join(paths, ", "))
+	}
+	p := found[0]
+
+	here := exists(p.Path)
+	database := hasDatabaseInDocker(ctx, e, p.Compose)
+	deleteFiles := here && !keepFiles
+	if deleteFiles {
+		if err := looksLikeProject(p); err != nil {
+			return err
+		}
+	}
+
+	u.intro("remove " + p.Name)
+	if deleteFiles {
+		u.fact("Directory", shortPath(p.Path)+"  — deleted with everything in it")
+	} else if here {
+		u.fact("Directory", shortPath(p.Path)+"  — kept")
+	} else {
+		u.fact("Directory", shortPath(p.Path)+"  — already gone")
+	}
+	switch {
+	case database:
+		u.fact("Database", "in Docker ("+p.Compose+")  — deleted with all its data")
+	case p.Compose != "" && !e.has("docker"):
+		u.fact("Database", "cannot be checked: docker is not installed")
+	default:
+		u.fact("Database", "")
+	}
+	fmt.Fprintln(u.out)
+
+	if !deleteFiles && !database {
+		// Nothing to delete: only the record is dropped, when there is
+		// nothing left for it to point at.
+		if !here {
+			r.drop(p.Path)
+			_ = r.save()
+			u.done("Forgot the project: nothing of it is left")
+			return nil
+		}
+		u.note("There is nothing to delete.")
+		return nil
+	}
+
+	if !yes {
+		if !e.interactive {
+			return errors.New("\"gosei remove\" deletes data for good; pass --yes to confirm")
+		}
+		confirmed := false
+		if err := askConfirm(e, &confirmed, "Delete "+p.Name+"?", "This cannot be undone.", "Delete", "Cancel"); err != nil {
+			return err
+		}
+		if !confirmed {
+			return errCancelled
+		}
+	}
+
+	if database {
+		err := u.step("Deleting the database", "Deleted the database", func() (string, error) {
+			return "", removeDatabaseInDocker(ctx, e, p.Compose)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if deleteFiles {
+		err := u.step("Deleting the directory", "Deleted "+shortPath(p.Path), func() (string, error) {
+			return "", os.RemoveAll(p.Path)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if !exists(p.Path) {
+		r.drop(p.Path)
+		_ = r.save()
+	}
+	fmt.Fprintln(u.out)
+	return nil
+}
+
+// looksLikeProject guards the deletion of a directory: the record says a
+// project is there, but records go stale. The directory is deleted only if
+// it still is a Go module with a main.go, and is not somewhere a mistake
+// would be a disaster.
+func looksLikeProject(p projectRecord) error {
+	home, _ := os.UserHomeDir()
+	clean := filepath.Clean(p.Path)
+	if clean == filepath.Dir(clean) || clean == filepath.Clean(home) || !filepath.IsAbs(clean) {
+		return fmt.Errorf("refusing to delete %s", p.Path)
+	}
+	module, err := projectModulePath(p.Path)
+	if err != nil || !exists(filepath.Join(p.Path, "main.go")) {
+		return fmt.Errorf("%s does not look like the project that was recorded (no go.mod with main.go); delete it by hand if you mean it, or pass --keep-files to delete only the database", shortPath(p.Path))
+	}
+	if filepath.Base(module) != p.Name {
+		return fmt.Errorf("%s holds the module %s, not the project %q that was recorded; delete it by hand if you mean it", shortPath(p.Path), module, p.Name)
+	}
+	return nil
+}

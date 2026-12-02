@@ -221,6 +221,11 @@ func TestNewProjectBuildsAndPassesItsTests(t *testing.T) {
 	}
 	goCmd("vet", "./...")
 	goCmd("test", "./...")
+	// Fiber v2 is deprecated, and nothing here uses it: it must not come
+	// along as an indirect dependency either.
+	if gomod := read(t, filepath.Join(dir, "shop", "go.mod")); strings.Contains(gomod, "gofiber/fiber/v2") {
+		t.Errorf("the project depends on the deprecated fiber/v2:\n%s", gomod)
+	}
 	if unformatted := strings.TrimSpace(goCmd("fmt", "./...")); unformatted != "" {
 		t.Errorf("generated files are not gofmt-ed: %s", unformatted)
 	}
@@ -628,7 +633,7 @@ func TestNewWithADatabase(t *testing.T) {
 			t.Errorf("%s must not exist in a project without a database", file)
 		}
 	}
-	for _, file := range []string{"main.go", "config.go", ".env", "README.md", "internal/hello/module.go"} {
+	for _, file := range []string{"main.go", "config.go", ".env", "internal/hello/module.go"} {
 		content := read(t, filepath.Join(dir, "plain", file))
 		if strings.Contains(strings.ToLower(content), "database") || strings.Contains(content, "gosei/data") {
 			t.Errorf("%s mentions a database:\n%s", file, content)

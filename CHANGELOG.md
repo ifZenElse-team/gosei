@@ -7,6 +7,35 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Added
+
+- `gosei add`: a frontend or a database for a project created without one.
+  Without arguments it looks at the project and offers what it lacks;
+  `gosei add frontend react|vue|svelte` and `gosei add db pgx|gorm` add one
+  thing directly. Existing code is extended, never rewritten.
+
+- `gosei dev` says where everything is once it is up — the frontend, the
+  API and its documentation, the database — and what to do next, before the
+  log takes over. The address of the frontend is read from its dev server.
+- A browser opening the API address of a project whose frontend is not
+  built yet gets a page saying so and where the frontend is, instead of a
+  bare 404.
+
+- `gosei list`: the projects created on this machine. `gosei remove`: delete
+  a project and its development database, after a confirmation.
+
+### Fixed
+
+- A new project could inherit the development database of a deleted project
+  with the same name: Docker Compose named both after the directory. Every
+  project now has a Compose project name of its own, and `gosei new` offers
+  to delete a database an earlier project of the same name left behind.
+- Generated projects no longer depend on the deprecated `fiber/v2`: the
+  Fiber v3 adapter of Huma lives in `gosei/web`, so the package that bundles
+  the adapters of both versions is not imported.
+- The start page of a generated frontend says where the items of the demo
+  are stored according to the module it calls, not to the project.
+
 ## [v0.2.0] — 2026-12-02
 
 ### Added

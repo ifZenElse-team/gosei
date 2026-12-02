@@ -48,16 +48,21 @@ const (
 
 // templateData is what the templates can refer to.
 type templateData struct {
-	App      string // application name: shop
-	Module   string // Go module path: example.com/shop
-	Port     int    // HTTP port for local development
-	DB       string // storage: none, pgx or gorm
-	DBPort   int    // PostgreSQL port for local development
-	DBName   string // database, user and password for local development
-	Frontend string // frontend framework: none, react, vue or svelte
+	App    string // application name: shop
+	Module string // Go module path: example.com/shop
+	Port   int    // HTTP port for local development
+	DB     string // storage: none, pgx or gorm
+	DBPort int    // PostgreSQL port for local development
+	DBName string // database, user and password for local development
+	// ComposeName is the Compose project of the development database.
+	ComposeName string
+	Frontend    string // frontend framework: none, react, vue or svelte
 	// FrontendName is the framework the way people write it: React.
 	FrontendName string
 	FirstModule  string // the example module of a new project, or ""
+	// DemoInMemory tells the start page of the frontend that the module it
+	// calls keeps its data in memory rather than in the database.
+	DemoInMemory bool
 	Name         string // module (package) name: orders
 	Entity       string // main type of the module: Order
 	EntityLower  string // order
@@ -321,6 +326,34 @@ func singular(name string) string {
 // stands for the module name. Files that only make sense with a database
 // are left out of a project without one.
 func render(dir, target string, data templateData) error {
+	return renderEach(dir, data, func(rel string, content []byte) error {
+		out := filepath.Join(target, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(out, content, 0o644)
+	})
+}
+
+// renderFile renders one file of an embedded template directory, named as
+// it is written (".env.example", "AGENTS.md"), and returns its content.
+func renderFile(dir, name string, data templateData) ([]byte, error) {
+	var found []byte
+	err := renderEach(dir, data, func(rel string, content []byte) error {
+		if rel == name {
+			found = content
+		}
+		return nil
+	})
+	if err == nil && found == nil {
+		err = fmt.Errorf("template %s has no file %s", dir, name)
+	}
+	return found, err
+}
+
+// renderEach renders every template of the embedded directory and hands
+// each result to emit, with the path the file is written at.
+func renderEach(dir string, data templateData, emit func(rel string, content []byte) error) error {
 	return fs.WalkDir(templates, dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -361,10 +394,6 @@ func render(dir, target string, data templateData) error {
 				return fmt.Errorf("%s: %w", p, err)
 			}
 		}
-		out := filepath.Join(target, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(out, content, 0o644)
+		return emit(rel, content)
 	})
 }

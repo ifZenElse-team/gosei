@@ -2,6 +2,9 @@
 //
 //	gosei new [dir]            create a project, asking what to set up
 //	gosei gen module <name>    add a module to the project
+//	gosei add [frontend|db]    add a frontend or a database to the project
+//	gosei list                 the projects created on this machine
+//	gosei remove <name>        delete a project and its development database
 //	gosei dev                  run the project and restart it on changes
 //	gosei build                build the frontend and the binary
 //	gosei db up | down | …     manage the database of the project
@@ -56,6 +59,10 @@ type env struct {
 	stderr      io.Writer
 	interactive bool
 	accessible  bool
+
+	// home is where the CLI keeps what it remembers between runs; empty
+	// means the configuration directory of the user.
+	home string
 
 	// run and lookPath stand between the commands and the outside tools
 	// (docker, npm); nil means the real ones.
@@ -127,6 +134,9 @@ func newRoot(e env) *cobra.Command {
 	root.AddCommand(
 		newNewCommand(e),
 		newGenCommand(e),
+		newAddCommand(e),
+		newListCommand(e),
+		newRemoveCommand(e),
 		newDevCommand(e),
 		newBuildCommand(e),
 		newDBCommand(e),

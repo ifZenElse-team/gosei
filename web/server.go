@@ -45,7 +45,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/danielgtaylor/huma/v2/adapters/humafiber"
 	"github.com/gofiber/fiber/v3"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -170,7 +169,7 @@ func (s *Server) Init(app *gosei.App) error {
 		s.app.Use(mw)
 	}
 
-	s.api = humafiber.New(s.app, s.humaConfig())
+	s.api = newHumaAPI(s.app, s.humaConfig())
 	for _, m := range app.Modules() {
 		p, ok := m.(RouteProvider)
 		if !ok {
@@ -191,6 +190,7 @@ func (s *Server) Init(app *gosei.App) error {
 		s.app.Use(s.frontendHandler(s.frontend))
 	} else if s.frontend != nil {
 		s.log.Info("web.frontend.not_built", "hint", "the frontend has no index.html and is not served")
+		s.app.Use(frontendNotBuilt)
 	}
 	return nil
 }

@@ -1,5 +1,11 @@
 # Dependencies for local development and tests. The application itself runs
 # on the host: `gosei dev`.
+
+# The name Docker gives to the containers and the volume of this project.
+# It is unique to the project, so that another project — even one with the
+# same name in a directory with the same name — never gets this database.
+name: <%.ComposeName%>
+
 services:
   postgres:
     image: postgres:18

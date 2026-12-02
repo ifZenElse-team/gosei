@@ -39,9 +39,39 @@ either by URL or by host, user and name; the URL wins.
 ## In development
 
 A project created with a database has a `compose.yaml` that runs PostgreSQL
-with the settings of `.env`. `gosei dev` starts it when the database does
+with the settings of `.env`. Its Compose project has a name of its own
+(`name: shop-3f9a2c`), so the database belongs to this project alone;
+`gosei remove` deletes it together with the project. `gosei dev` starts it when the database does
 not answer and leaves it running; `gosei db up | down | reset | psql |
 status` do the same by hand. See [CLI](cli.md#gosei-db).
+
+## Adding a database to a project
+
+A project created without a database gets one with `gosei add db pgx` (or
+`gorm`) — see [CLI](cli.md#gosei-add). The command wires the database into
+`main.go` and `config.go` and writes the settings; it does not rewrite the
+modules the project already has.
+
+### Moving a module to the database
+
+A module generated without a database keeps its data in an in-memory
+`repository.go`. Its service depends only on the `Repository` interface, so
+moving it is a change of that one file, plus a migration:
+
+1. Generate a reference: `gosei gen module scratch` creates a module with a
+   database-backed repository and a migration.
+2. Copy `internal/scratch/repository.go` over the repository of your module
+   and `internal/scratch/migrations/` next to it; rename the table and the
+   types to yours, and make the columns of the migration match your entity.
+3. In `module.go`: embed the migrations and add the `Migrations()` method,
+   as `internal/scratch/module.go` does, and make `New` take the database —
+   `New(db *data.DB)`, or `New(orm *gormdb.DB)` with GORM — and pass it to
+   the repository.
+4. In `main.go`: `orders.New(db)` (or `orm`).
+5. In the tests: give the module a database, as `internal/scratch/handler_test.go` does.
+6. Remove `internal/scratch` and its line in `main.go`.
+
+The handlers, the DTOs and the service do not change.
 
 ## Lifecycle
 

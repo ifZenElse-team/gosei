@@ -7,6 +7,7 @@ both the API and the pages.
 
 ```sh
 gosei new shop --frontend react     # or vue, svelte; or pick it in the wizard
+gosei add frontend react            # in a project created without one
 ```
 
 ## Layout
@@ -106,7 +107,9 @@ How `web.WithFrontend` serves it:
 Before the frontend is built `dist/` holds only a placeholder; the server
 then serves the API alone and logs `web.frontend.not_built` once at
 startup. That is the normal state in development, where the pages come from
-the dev server.
+the dev server. A browser opening the API address in that state gets a short
+page saying so and pointing at the dev server and at `gosei build`;
+programs get the usual 404.
 
 Building by hand is the same two steps: `npm run build` in `frontend/`, then
 `go build`. In a Dockerfile, build the frontend in a Node stage, copy
@@ -122,7 +125,11 @@ npm run build      # type-check and build
 
 ## Adding a frontend to an existing project
 
-`gosei new` is the only command that generates one. To add it by hand:
-create a project with the same options in a scratch directory and copy
-`frontend/`, `internal/frontend/`, the `web.WithFrontend` option in
-`main.go` and the frontend lines of `.gitignore`.
+```sh
+gosei add frontend react     # or vue, svelte; without the name it asks
+```
+
+writes `frontend/` and `internal/frontend/`, adds the `web.WithFrontend`
+option to `main.go`, extends `.gitignore` and installs the dependencies. The
+start page is wired to a module of the project that still has the generated
+list-and-create API. See [CLI](cli.md#gosei-add).

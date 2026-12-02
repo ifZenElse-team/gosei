@@ -65,6 +65,69 @@ func (u *ui) answered(label, value string) {
 	fmt.Fprintf(u.out, "  %s %s %s\n", u.ok.Render(markDone), u.muted.Render(pad(label)), value)
 }
 
+// fact states something about what is there already.
+func (u *ui) fact(label, value string) {
+	if value == "" {
+		value = u.muted.Render("none")
+	}
+	fmt.Fprintf(u.out, "  %s %s %s\n", u.muted.Render("·"), u.muted.Render(pad(label)), value)
+}
+
+// done reports something that was done, without the ceremony of a step.
+func (u *ui) done(what string) {
+	fmt.Fprintf(u.out, "  %s %s\n", u.ok.Render(markDone), what)
+}
+
+// manual tells the user what to do by hand, with the lines to add.
+func (u *ui) manual(why string, lines ...string) {
+	fmt.Fprintf(u.out, "  %s %s\n\n", u.fail.Render("!"), why)
+	for _, line := range lines {
+		fmt.Fprintf(u.out, "      %s\n", line)
+	}
+	fmt.Fprintln(u.out)
+}
+
+// places lists where things are: a name, an address and an optional hint.
+func (u *ui) places(rows [][3]string) {
+	width := 0
+	for _, row := range rows {
+		width = max(width, len([]rune(row[1])))
+	}
+	fmt.Fprintln(u.out)
+	for _, row := range rows {
+		line := "  " + u.strong.Render(pad(row[0])) + " " + u.accent.Render(row[1])
+		if row[2] != "" {
+			line += strings.Repeat(" ", width-len([]rune(row[1]))) + u.muted.Render("   "+row[2])
+		}
+		fmt.Fprintln(u.out, line)
+	}
+}
+
+// commands lists commands with what they do, under a heading. A command
+// and its comment are separated by "  # ".
+func (u *ui) commands(heading string, commands []string) {
+	fmt.Fprintf(u.out, "\n  %s\n", u.muted.Render(heading))
+	width := 0
+	for _, c := range commands {
+		command, _, _ := strings.Cut(c, "  # ")
+		width = max(width, len([]rune(command)))
+	}
+	for _, c := range commands {
+		command, comment, _ := strings.Cut(c, "  # ")
+		line := "    " + u.accent.Render(command)
+		if comment != "" {
+			line += strings.Repeat(" ", width-len([]rune(command))) + u.muted.Render("   "+comment)
+		}
+		fmt.Fprintln(u.out, line)
+	}
+	fmt.Fprintln(u.out)
+}
+
+// rule draws a labelled line: what follows belongs to something else.
+func (u *ui) rule(label string) {
+	fmt.Fprintf(u.out, "\n  %s\n\n", u.muted.Render("── "+label+" "+strings.Repeat("─", 60-len([]rune(label)))))
+}
+
 // note prints a line of secondary importance.
 func (u *ui) note(text string) {
 	fmt.Fprintf(u.out, "  %s\n", u.muted.Render(text))
@@ -132,24 +195,9 @@ func (u *ui) spin(text string) (stop func()) {
 func (u *ui) outro(headline string, commands []string, facts [][2]string) {
 	fmt.Fprintf(u.out, "\n  %s %s\n", u.ok.Render(markDone), u.strong.Render(headline))
 	if len(commands) > 0 {
-		fmt.Fprintf(u.out, "\n  %s\n", u.muted.Render("Next steps"))
-		// The comments line up in a column of their own.
-		width := 0
-		for _, c := range commands {
-			command, _, _ := strings.Cut(c, "  # ")
-			width = max(width, len([]rune(command)))
-		}
-		for _, c := range commands {
-			command, comment, _ := strings.Cut(c, "  # ")
-			line := "    " + u.accent.Render(command)
-			if comment != "" {
-				line += strings.Repeat(" ", width-len([]rune(command))) + u.muted.Render("   "+comment)
-			}
-			fmt.Fprintln(u.out, line)
-		}
+		u.commands("Next steps", commands)
 	}
 	if len(facts) > 0 {
-		fmt.Fprintln(u.out)
 		for _, f := range facts {
 			fmt.Fprintf(u.out, "  %s %s\n", u.muted.Render(pad(f[0])), f[1])
 		}

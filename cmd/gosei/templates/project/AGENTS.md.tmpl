@@ -50,6 +50,9 @@ go vet ./... && gofmt -l . # must be clean before a commit
 gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
 gosei gen module <name>   # add a module
+<%- if or (eq .DB "none") (eq .Frontend "none") %>
+gosei add                 # add what the project was created without:<% if eq .DB "none" %> a database<% end %><% if and (eq .DB "none") (eq .Frontend "none") %>,<% end %><% if eq .Frontend "none" %> a frontend<% end %>
+<%- end %>
 <%- if ne .DB "none" %>
 gosei migrate status      # migrations of every module and their state
 gosei db up               # start the development database (gosei dev does it too)
