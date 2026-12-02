@@ -404,46 +404,89 @@ func wizardEnv(dir string, answers ...string) (env, *bytes.Buffer) {
 func TestWizardCollectsTheAnswers(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "taken", "file.txt"), "x")
+	defaults := func() newOptions {
+		return newOptions{FirstModule: "hello", Port: 8080, DB: dbNone, DBPort: 5432, Git: true}
+	}
 
 	// An invalid answer is asked again; an empty one keeps the suggestion.
 	e, out := wizardEnv(dir,
 		"taken", "shop", // directory: the first one is not empty
-		"example.com/acme/shop", // module path
-		"7", "2",                // database: there is no seventh option; the second is pgx
+		"example.com/acme/shop",
+		"7", "2", // database: there is no seventh option; the second is pgx
+		"0", "5544", // its port, asked because a database was chosen
 		"Orders", "orders", // first module: the first one is not a package name
-		"99999", "9300", // port: the first one is out of range
+		"99999", "9300", // HTTP port: the first one is out of range
 		"n", // git
-		"",  // create: the default is yes
+		"",  // create: the default
 	)
-	o := newOptions{FirstModule: "hello", Port: 8080, DB: dbNone, Git: true}
-	if err := wizard(&o, e); err != nil {
+	o := defaults()
+	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	want := newOptions{Dir: "shop", Module: "example.com/acme/shop", FirstModule: "orders", Port: 9300, DB: dbPgx, Git: false}
+	want := newOptions{Dir: "shop", Module: "example.com/acme/shop", FirstModule: "orders", Port: 9300, DB: dbPgx, DBPort: 5544, Git: false}
 	if o != want {
 		t.Errorf("got  %+v\nwant %+v", o, want)
 	}
-	for _, question := range []string{"Project directory", "Go module path", "Database", "PostgreSQL with GORM", "First module", "HTTP port", "git repository", "Create the project?"} {
-		if !strings.Contains(out.String(), question) {
-			t.Errorf("the wizard did not ask %q:\n%s", question, out)
+	for _, shown := range []string{
+		"gosei", "new project",
+		// the questions, counted; a database adds one
+		"Project directory  (1/6)", "Go module path", "Database  (3/6)", "PostgreSQL with GORM",
+		"PostgreSQL port", "(4/7)", "First module", "(5/7)", "HTTP port", "git repository", "Create the project?",
+		// every answer stays on screen as a line
+		"✔ Directory      shop", "✔ Module path    example.com/acme/shop", "✔ Database       PostgreSQL · pgx",
+		"✔ Database port  5544", "✔ First module   orders", "✔ HTTP port      9300", "✔ Git            no",
+		// invalid answers are explained
+		"not empty", "between 1 and 65535",
+	} {
+		if !strings.Contains(out.String(), shown) {
+			t.Errorf("the wizard did not show %q:\n%s", shown, out)
 		}
 	}
-	if !strings.Contains(out.String(), "not empty") || !strings.Contains(out.String(), "between 1 and 65535") {
-		t.Errorf("invalid answers must be explained:\n%s", out)
-	}
 
-	// Empty answers keep what the flags suggested.
-	e, _ = wizardEnv(dir, "", "", "", "", "", "", "")
-	o = newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, Git: true}
-	if err := wizard(&o, e); err != nil {
+	// Empty answers keep what the flags suggested, and the plain prompts
+	// say what that is.
+	e, out = wizardEnv(dir, "", "", "", "", "", "", "", "")
+	o = newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, DBPort: 6000, Git: true}
+	kept := o
+	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatal(err)
 	}
-	if o != (newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, Git: true}) {
+	if o != kept {
 		t.Errorf("suggestions were not kept: %+v", o)
 	}
+	for _, hint := range []string{"Project directory [api]", "Go module path [example.com/api]", "PostgreSQL port [6000]", "First module [users]", "HTTP port [7000]"} {
+		if !strings.Contains(out.String(), hint) {
+			t.Errorf("the prompt must show the suggestion %q:\n%s", hint, out)
+		}
+	}
 
-	// Declining the last question creates nothing.
-	e, _ = wizardEnv(dir, "shop", "", "", "", "", "", "n")
+	// Without a database its port is not asked, and the module path is
+	// suggested from the directory.
+	e, out = wizardEnv(dir, "blog", "", "1", "", "", "", "")
+	o = defaults()
+	if err := wizard(&o, e, newUI(e)); err != nil {
+		t.Fatal(err)
+	}
+	if o.Module != "blog" || o.DB != dbNone || strings.Contains(out.String(), "PostgreSQL port") || !strings.Contains(out.String(), "Go module path [blog]") {
+		t.Errorf("got %+v\n%s", o, out)
+	}
+
+	// "Change the answers" goes through the questions again, keeping what
+	// was answered.
+	e, out = wizardEnv(dir,
+		"first", "", "1", "", "", "", "2", // …and the second option: change
+		"second", "", "", "", "", "", "", // only the directory is retyped
+	)
+	o = defaults()
+	if err := wizard(&o, e, newUI(e)); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if o.Dir != "second" || o.Module != "first" || strings.Count(out.String(), "Project directory") != 2 {
+		t.Errorf("got %+v\n%s", o, out)
+	}
+
+	// Cancelling at the last question creates nothing.
+	e, _ = wizardEnv(dir, "shop", "", "", "", "", "", "3")
 	if err := run(context.Background(), []string{"new", "--no-tidy"}, e); err == nil || err.Error() != "cancelled" {
 		t.Errorf("got %v", err)
 	}
@@ -456,7 +499,7 @@ func TestNewFromWizardAndFromFlags(t *testing.T) {
 	dir := t.TempDir()
 
 	// Through the wizard, without an example module.
-	e, out := wizardEnv(dir, "blank", "example.com/blank", "", "-", "", "8123", "n", "y")
+	e, out := wizardEnv(dir, "blank", "example.com/blank", "", "-", "", "8123", "n", "")
 	// "-" is not a module name: the wizard asks again, the empty line that
 	// follows then keeps the suggestion, which the flag set to none.
 	if err := run(context.Background(), []string{"new", "--no-tidy", "--first-module", ""}, e); err != nil {
@@ -683,5 +726,70 @@ func TestFrameworkPins(t *testing.T) {
 		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
 			t.Errorf("frameworkPins(%q, %q) = %v, want %v", tc.version, tc.db, got, tc.want)
 		}
+	}
+}
+
+func TestNewReportsItsStepsInPlainText(t *testing.T) {
+	dir := t.TempDir()
+	e, out := testEnv(dir)
+	if err := run(context.Background(), []string{"new", "shop", "--db", "pgx", "--port", "9000", "--no-tidy", "--git=false"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"gosei", "new project",
+		"✔ Wrote the project · ", " files",
+		"– Dependencies · --no-tidy",
+		"✔ shop is ready",
+		"Next steps",
+		"cd shop",
+		"docker compose up -d   PostgreSQL for local development",
+		"gosei dev              run, and restart on changes",
+		"API docs       http://127.0.0.1:9000/docs",
+		"For AI agents  AGENTS.md",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+	// Nobody is watching a terminal: no colours, no cursor control, no spinner.
+	if strings.Contains(out.String(), "\x1b") || strings.Contains(out.String(), "\r") {
+		t.Errorf("the output of a non-interactive run must be plain text:\n%q", out.String())
+	}
+
+	// In the current directory there is nowhere to cd to.
+	here := filepath.Join(dir, "here")
+	if err := os.Mkdir(here, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, out = testEnv(here)
+	if err := run(context.Background(), []string{"init", ".", "--no-tidy", "--git=false"}, e); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "cd .") || !strings.Contains(out.String(), "✔ here is ready") {
+		t.Errorf("got:\n%s", out)
+	}
+}
+
+func TestNewShowsToolOutputOnlyOnFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the go command; skipped with -short")
+	}
+	dir := t.TempDir()
+	e, out := testEnv(dir)
+	// A checkout that does not exist makes "go mod tidy" fail.
+	err := run(context.Background(), []string{"new", "shop", "--local", filepath.Join(dir, "no-such-checkout"), "--git=false"}, e)
+	if err == nil {
+		t.Fatalf("want an error\n%s", out)
+	}
+	for _, want := range []string{"go mod", "the project is written", `run "go mod tidy" in shop`, "no-such-checkout"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error lacks %q:\n%v", want, err)
+		}
+	}
+	if !strings.Contains(out.String(), "✔ Wrote the project") || !strings.Contains(out.String(), "✖ Resolving dependencies") || strings.Contains(out.String(), "is ready") {
+		t.Errorf("the steps must show where it failed:\n%s", out)
+	}
+	if strings.Contains(out.String(), "no-such-checkout") {
+		t.Errorf("tool output belongs to the error, not to the progress:\n%s", out)
 	}
 }

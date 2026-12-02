@@ -20,19 +20,58 @@ The CLI creates and runs projects. Applications never import it.
 
 ## gosei new
 
-In a terminal the command asks, one step per screen:
+In a terminal the command is a conversation. It asks one question at a
+time; an answered question collapses into a line that stays on screen, so
+what has been chosen is always in view:
+
+```
+  gosei v0.2.0 · new project
+
+  ✔ Directory      shop
+  ✔ Module path    github.com/acme/shop
+  ✔ Database       PostgreSQL · pgx
+  ┃ PostgreSQL port  (4/7)
+  ┃ The local port of the database started by compose.yaml (DATABASE__PORT in .env).
+  ┃ Pick another one if 5432 is taken on this machine.
+  ┃ > 5432
+```
+
+The questions:
 
 1. the project directory — must not exist yet, or be empty;
-2. the Go module path — empty means the directory name;
+2. the Go module path — suggested from the directory;
 3. the database — none, PostgreSQL with pgx, or PostgreSQL with GORM;
-4. the first module — a working example; empty means none;
-5. the HTTP port for local development;
-6. whether to initialize a git repository;
-7. a final confirmation.
+4. the PostgreSQL port for local development — only with a database;
+5. the first module — a working example; empty means none;
+6. the HTTP port for local development;
+7. whether to initialize a git repository.
+
+Then, with every answer on screen: **Create**, **Change the answers** (go
+through the questions again, each answer kept as the suggestion) or
+**Cancel**. Nothing is written before that. `Ctrl+C` cancels at any point.
+
+While the project is created each step is reported — writing the files,
+resolving dependencies, initializing git. The output of the tools behind
+them is shown only if one fails. The closing block lists the commands to
+run next.
+
+```
+  ✔ Wrote the project · 18 files
+  ✔ Resolved dependencies · 3.4s
+  ✔ Initialized a git repository
+
+  ✔ shop is ready
+
+  Next steps
+    cd shop
+    docker compose up -d   PostgreSQL for local development
+    gosei dev              run, and restart on changes
+```
 
 Flags set the suggested answers. With `--yes`, or when the input is not a
-terminal (CI, a script), nothing is asked and the flags are used as they
-are.
+terminal (CI, a script), nothing is asked: the flags are used as they are
+and the same steps are reported as plain text, without colours or
+animation. `NO_COLOR` turns the colours off in a terminal too.
 
 | Flag | Default | Meaning |
 |------|---------|---------|
@@ -54,7 +93,7 @@ gosei init . --module github.com/acme/shop --first-module orders --yes
 ```
 
 With `ACCESSIBLE=1` or `TERM=dumb` the questions are plain line-by-line
-prompts instead of full-screen forms.
+prompts; each shows in brackets the suggestion an empty answer keeps.
 
 What is created:
 

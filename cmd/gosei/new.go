@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -54,12 +55,15 @@ nothing is asked: the flags and their defaults are used as they are.`,
 			if len(args) == 1 {
 				o.Dir = args[0]
 			}
+			u := newUI(e)
 			if e.interactive && !o.Yes {
-				if err := wizard(&o, e); err != nil {
+				if err := wizard(&o, e, u); err != nil {
 					return err
 				}
+			} else {
+				u.intro("new project")
 			}
-			return createProject(cmd.Context(), e, o)
+			return createProject(cmd.Context(), e, o, u)
 		},
 	}
 	f := cmd.Flags()
@@ -75,13 +79,73 @@ nothing is asked: the flags and their defaults are used as they are.`,
 	return cmd
 }
 
-// wizard reviews the options with the user, one step per screen.
-func wizard(o *newOptions, e env) error {
-	port := strconv.Itoa(o.Port)
-	create := true
+var errCancelled = errors.New("cancelled")
 
+// Choices of the last step of the wizard.
+const (
+	choiceCreate = "create"
+	choiceChange = "change"
+	choiceCancel = "cancel"
+)
+
+// wizard reviews the options with the user, one question at a time. Each
+// answer stays on screen as a line; at the end the choices are summed up
+// and the user creates the project, goes through the questions again, or
+// cancels.
+func wizard(o *newOptions, e env, u *ui) error {
+	u.intro("new project")
+
+	for {
+		if err := askOptions(o, e, u); err != nil {
+			return err
+		}
+		// The answers above are the summary; all that is left is to decide.
+		fmt.Fprintln(u.out)
+		choice := choiceCreate
+		err := ask(e, huh.NewSelect[string]().
+			Title("Create the project?").
+			Filtering(false).
+			Options(
+				huh.NewOption("Create", choiceCreate),
+				huh.NewOption("Change the answers", choiceChange),
+				huh.NewOption("Cancel", choiceCancel),
+			).
+			Value(&choice))
+		if err != nil {
+			return err
+		}
+		switch choice {
+		case choiceCreate:
+			return nil
+		case choiceCancel:
+			return errCancelled
+		}
+		// Go round again, with the answers given so far as the suggestions.
+		u.note("Once more — press Enter to keep an answer.")
+		fmt.Fprintln(u.out)
+	}
+}
+
+// askOptions asks every question once.
+func askOptions(o *newOptions, e env, u *ui) error {
+	// The number of questions depends on the answers: a database brings its
+	// port along.
+	step := 0
+	title := func(text, suggestion string) string {
+		step++
+		total := 6
+		if o.DB != dbNone {
+			total = 7
+		}
+		// The plain prompts show nothing but the title, so the suggestion
+		// an empty answer keeps has to be part of it.
+		if e.accessible && suggestion != "" {
+			text += " [" + suggestion + "]"
+		}
+		return fmt.Sprintf("%s  (%d/%d)", text, step, total)
+	}
 	// In the plain-prompt mode an empty line means "keep the suggestion",
-	// but the form validates the line as typed. So an empty answer passes
+	// but the answer is validated as typed. So an empty answer passes
 	// whenever there is a suggestion to keep.
 	suggested := func(value *string, validate func(string) error) func(string) error {
 		return func(input string) error {
@@ -92,83 +156,165 @@ func wizard(o *newOptions, e env) error {
 		}
 	}
 
-	form := huh.NewForm(
-		huh.NewGroup(
-			huh.NewInput().
-				Title("Project directory").
-				Description("Where to create the project. It must not exist yet, or be empty.").
-				Value(&o.Dir).
-				Validate(suggested(&o.Dir, func(dir string) error { return validateDir(e, dir) })),
-		),
-		huh.NewGroup(
-			huh.NewInput().
-				Title("Go module path").
-				Description("The import path of the project, e.g. github.com/acme/shop.\nLeave empty to use the directory name.").
-				Value(&o.Module).
-				Validate(validateModulePath),
-		),
-		huh.NewGroup(
-			huh.NewSelect[string]().
-				Title("Database").
-				Description("How the modules store their data. PostgreSQL comes with migrations,\ntransactions and a compose.yaml for local development.").
-				Options(
-					huh.NewOption("None — keep data in memory for now", dbNone),
-					huh.NewOption("PostgreSQL with pgx — plain SQL, ready for sqlc", dbPgx),
-					huh.NewOption("PostgreSQL with GORM", dbGorm),
-				).
-				Value(&o.DB),
-		),
-		huh.NewGroup(
-			huh.NewInput().
-				Title("First module").
-				Description("A working example of a module: routes, handlers, a service and tests\nin internal/<name>. Leave empty to start without one.").
-				Value(&o.FirstModule).
-				Validate(func(name string) error {
-					if name == "" {
-						return nil
-					}
-					return validateModuleName(name)
-				}),
-		),
-		huh.NewGroup(
-			huh.NewInput().
-				Title("HTTP port").
-				Description("The port the API listens on in local development (WEB__PORT in .env).").
-				Value(&port).
-				Validate(suggested(&port, validatePort)),
-		),
-		huh.NewGroup(
-			huh.NewConfirm().
-				Title("Initialize a git repository?").
-				Value(&o.Git),
-		),
-		huh.NewGroup(
-			huh.NewConfirm().
-				Title("Create the project?").
-				Affirmative("Create").
-				Negative("Cancel").
-				Value(&create),
-		),
-	).
-		WithInput(e.stdin).
-		WithOutput(e.stdout).
-		WithAccessible(e.accessible)
-
-	if err := form.Run(); err != nil {
-		if errors.Is(err, huh.ErrUserAborted) {
-			return errors.New("cancelled")
-		}
+	// 1. Where.
+	err := ask(e, huh.NewInput().
+		Title(title("Project directory", o.Dir)).
+		Description("Where to create the project. It must not exist yet, or be empty.").
+		Placeholder("shop").
+		Value(&o.Dir).
+		Validate(suggested(&o.Dir, func(dir string) error { return validateDir(e, dir) })))
+	if err != nil {
 		return err
 	}
-	if !create {
-		return errors.New("cancelled")
+	o.Dir = strings.TrimSpace(o.Dir)
+	u.answered("Directory", o.Dir)
+
+	// 2. The module path, suggested from the directory.
+	if strings.TrimSpace(o.Module) == "" {
+		o.Module = filepath.Base(resolve(e, o.Dir))
+		if abs, err := filepath.Abs(resolve(e, o.Dir)); err == nil {
+			o.Module = filepath.Base(abs)
+		}
+	}
+	err = ask(e, huh.NewInput().
+		Title(title("Go module path", o.Module)).
+		Description("The import path of the project, e.g. github.com/acme/shop.").
+		Value(&o.Module).
+		Validate(suggested(&o.Module, func(p string) error {
+			if strings.TrimSpace(p) == "" {
+				return errors.New("enter a module path")
+			}
+			return validateModulePath(p)
+		})))
+	if err != nil {
+		return err
+	}
+	o.Module = strings.TrimSpace(o.Module)
+	u.answered("Module path", o.Module)
+
+	// 3. Storage.
+	err = ask(e, huh.NewSelect[string]().
+		Title(title("Database", "")).
+		Description("How the modules store their data. PostgreSQL comes with migrations,\ntransactions and a compose.yaml for local development.").
+		Filtering(false).
+		Options(
+			huh.NewOption(databaseLabel(dbNone), dbNone),
+			huh.NewOption(databaseLabel(dbPgx), dbPgx),
+			huh.NewOption(databaseLabel(dbGorm), dbGorm),
+		).
+		Value(&o.DB))
+	if err != nil {
+		return err
+	}
+	u.answered("Database", databaseShort(o.DB))
+
+	// 4. Its port — only when there is a database.
+	if o.DB != dbNone {
+		port := strconv.Itoa(o.DBPort)
+		err = ask(e, huh.NewInput().
+			Title(title("PostgreSQL port", port)).
+			Description("The local port of the database started by compose.yaml (DATABASE__PORT in .env).\nPick another one if 5432 is taken on this machine.").
+			Value(&port).
+			Validate(suggested(&port, validatePort)))
+		if err != nil {
+			return err
+		}
+		o.DBPort, _ = strconv.Atoi(strings.TrimSpace(port))
+		u.answered("Database port", strconv.Itoa(o.DBPort))
+	}
+
+	// 5. An example to start from.
+	err = ask(e, huh.NewInput().
+		Title(title("First module", o.FirstModule)).
+		Description("A working example of a module — routes, handlers, a service, tests —\nin internal/<name>. Leave empty to start without one.").
+		Value(&o.FirstModule).
+		Validate(func(name string) error {
+			if strings.TrimSpace(name) == "" {
+				return nil
+			}
+			return validateModuleName(strings.TrimSpace(name))
+		}))
+	if err != nil {
+		return err
+	}
+	o.FirstModule = strings.TrimSpace(o.FirstModule)
+	u.answered("First module", o.FirstModule)
+
+	// 6. The HTTP port.
+	port := strconv.Itoa(o.Port)
+	err = ask(e, huh.NewInput().
+		Title(title("HTTP port", port)).
+		Description("The port the API listens on in local development (WEB__PORT in .env).").
+		Value(&port).
+		Validate(suggested(&port, validatePort)))
+	if err != nil {
+		return err
 	}
 	o.Port, _ = strconv.Atoi(strings.TrimSpace(port))
+	u.answered("HTTP port", strconv.Itoa(o.Port))
+
+	// 7. Git.
+	err = ask(e, huh.NewConfirm().
+		Title(title("Initialize a git repository?", "")).
+		Value(&o.Git))
+	if err != nil {
+		return err
+	}
+	u.answered("Git", yesNo(o.Git))
 	return nil
 }
 
-// createProject writes the project described by o.
-func createProject(ctx context.Context, e env, o newOptions) error {
+// ask shows one question and waits for the answer. The question disappears
+// when answered; the caller prints the answer in its place.
+func ask(e env, field huh.Field) error {
+	// Three options do not need a filter, and its key hint is noise.
+	keys := huh.NewDefaultKeyMap()
+	keys.Select.Filter.SetEnabled(false)
+
+	err := huh.NewForm(huh.NewGroup(field)).
+		WithInput(e.stdin).
+		WithOutput(e.stdout).
+		WithAccessible(e.accessible).
+		WithTheme(theme()).
+		WithKeyMap(keys).
+		Run()
+	if errors.Is(err, huh.ErrUserAborted) {
+		return errCancelled
+	}
+	return err
+}
+
+func databaseLabel(db string) string {
+	switch db {
+	case dbPgx:
+		return "PostgreSQL with pgx — plain SQL, ready for sqlc"
+	case dbGorm:
+		return "PostgreSQL with GORM"
+	}
+	return "None — keep data in memory for now"
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+// databaseShort is the choice of storage in a few words, for the line an
+// answer collapses into.
+func databaseShort(db string) string {
+	switch db {
+	case dbPgx:
+		return "PostgreSQL · pgx"
+	case dbGorm:
+		return "PostgreSQL · GORM"
+	}
+	return ""
+}
+
+// createProject writes the project described by o, reporting each step.
+func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	o.Dir = strings.TrimSpace(o.Dir)
 	o.Module = strings.TrimSpace(o.Module)
 	o.FirstModule = strings.TrimSpace(o.FirstModule)
@@ -207,43 +353,114 @@ func createProject(ctx context.Context, e env, o newOptions) error {
 	if o.Module == "" {
 		o.Module = app
 	}
+
+	// The tools that run below are noisy; their output is kept and shown
+	// only if one of them fails.
+	var toolOutput bytes.Buffer
+	project := e
+	project.dir = target
+	project.stdout, project.stderr = &toolOutput, &toolOutput
+	failed := func(err error) error {
+		if out := strings.TrimSpace(toolOutput.String()); out != "" {
+			return fmt.Errorf("%w\n\n%s", err, out)
+		}
+		return err
+	}
+
+	err = u.step("Writing the project", "Wrote the project", func() (string, error) {
+		return writeProject(project, target, app, o)
+	})
+	if err != nil {
+		return failed(err)
+	}
+
+	if o.NoTidy {
+		u.skipped("Dependencies", "--no-tidy; run \"go mod tidy\" in the project")
+	} else {
+		err = u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
+			return "", resolveDependencies(ctx, project, o)
+		})
+		if err != nil {
+			return failed(fmt.Errorf("%w\nthe project is written; fix the problem and run \"go mod tidy\" in %s", err, o.Dir))
+		}
+	}
+
+	if o.Git {
+		if reason := gitSkipReason(ctx, project); reason != "" {
+			u.skipped("Git repository", reason)
+		} else if err := u.step("Initializing a git repository", "Initialized a git repository", func() (string, error) {
+			return "", gitInit(ctx, project)
+		}); err != nil {
+			// A convenience that failed is not a reason to fail the command.
+			u.note("\"git init\" failed: " + err.Error())
+		}
+	}
+
+	var commands []string
+	if o.Dir != "." {
+		commands = append(commands, "cd "+o.Dir)
+	}
+	if o.DB != dbNone {
+		commands = append(commands, "docker compose up -d  # PostgreSQL for local development")
+	}
+	commands = append(commands, "gosei dev  # run, and restart on changes")
+
+	u.outro(app+" is ready", commands, [][2]string{
+		{"API", fmt.Sprintf("http://127.0.0.1:%d", o.Port)},
+		{"API docs", fmt.Sprintf("http://127.0.0.1:%d/docs", o.Port)},
+		{"Add a module", "gosei gen module <name>"},
+		{"For AI agents", "AGENTS.md"},
+	})
+	return nil
+}
+
+// writeProject renders the files of the project and returns how many there
+// are.
+func writeProject(project env, target, app string, o newOptions) (string, error) {
 	data := templateData{
 		App: app, Module: o.Module, Port: o.Port,
 		DB: o.DB, DBPort: o.DBPort, DBName: databaseName(app),
 	}
-
 	if err := render("templates/project", target, data); err != nil {
-		return err
+		return "", err
 	}
 	// The module file is written by hand: "go mod tidy" completes it.
 	gomod := "module " + o.Module + "\n\ngo 1.27\n"
 	if err := os.WriteFile(filepath.Join(target, "go.mod"), []byte(gomod), 0o644); err != nil {
-		return err
+		return "", err
 	}
 	// A working .env, so that the project runs right away.
 	example, err := os.ReadFile(filepath.Join(target, ".env.example"))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(target, ".env"), example, 0o600); err != nil {
-		return err
+		return "", err
 	}
-
 	// Agents of different vendors look for their own file name; all of them
 	// get the same instructions. Where symlinks are unavailable the project
 	// simply has AGENTS.md alone.
 	for _, alias := range []string{"CLAUDE.md", "GEMINI.md"} {
 		_ = os.Symlink("AGENTS.md", filepath.Join(target, alias))
 	}
-
-	project := e
-	project.dir = target
 	if o.FirstModule != "" {
 		if err := generateModule(project, o.FirstModule, "", o.DB); err != nil {
-			return err
+			return "", err
 		}
 	}
 
+	files := 0
+	_ = filepath.WalkDir(target, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files++
+		}
+		return nil
+	})
+	return fmt.Sprintf("%d files", files), nil
+}
+
+// resolveDependencies fills in go.mod and go.sum of the project.
+func resolveDependencies(ctx context.Context, project env, o newOptions) error {
 	if o.Local != "" {
 		local, err := filepath.Abs(o.Local)
 		if err != nil {
@@ -259,32 +476,14 @@ func createProject(ctx context.Context, e env, o newOptions) error {
 		); err != nil {
 			return err
 		}
-	}
-	if !o.NoTidy {
+	} else if pins := frameworkPins(version(), o.DB); len(pins) > 0 {
 		// A released CLI creates projects on the framework version it was
 		// built for, instead of whatever the module proxy calls latest.
-		if pins := frameworkPins(version(), o.DB); o.Local == "" && len(pins) > 0 {
-			if err := goTool(ctx, project, append([]string{"get"}, pins...)...); err != nil {
-				return fmt.Errorf("%w\nthe project is created; fix the problem and run \"go mod tidy\" in %s", err, o.Dir)
-			}
-		}
-		if err := goTool(ctx, project, "mod", "tidy"); err != nil {
-			return fmt.Errorf("%w\nthe project is created; fix the problem and run \"go mod tidy\" in %s", err, o.Dir)
+		if err := goTool(ctx, project, append([]string{"get"}, pins...)...); err != nil {
+			return err
 		}
 	}
-	if o.Git {
-		gitInit(ctx, project)
-	}
-
-	fmt.Fprintf(e.stdout, "\nCreated %s.\n\n", app)
-	if o.Dir != "." {
-		fmt.Fprintf(e.stdout, "  cd %s\n", o.Dir)
-	}
-	if o.DB != dbNone {
-		fmt.Fprintln(e.stdout, "  docker compose up -d   # PostgreSQL for local development")
-	}
-	fmt.Fprintf(e.stdout, "  gosei dev\n\nThen open http://127.0.0.1:%d/docs\n", o.Port)
-	return nil
+	return goTool(ctx, project, "mod", "tidy")
 }
 
 // databaseName makes a PostgreSQL-friendly name for the local database, its
@@ -330,26 +529,26 @@ func frameworkPins(cliVersion, db string) []string {
 	return pins
 }
 
-// gitInit creates a repository for the project. It is a convenience: when
-// git is missing, or the project already lives inside a repository, the
-// step is skipped with a note rather than failing the command.
-func gitInit(ctx context.Context, project env) {
+// gitSkipReason tells why "git init" should not be run for the project, or
+// "" when it should: creating a repository is a convenience, skipped when
+// git is missing or the project already lives inside a repository.
+func gitSkipReason(ctx context.Context, project env) string {
 	if _, err := exec.LookPath("git"); err != nil {
-		fmt.Fprintln(project.stderr, "note: git is not installed; skipped \"git init\"")
-		return
+		return "git is not installed"
 	}
 	inside := exec.CommandContext(ctx, "git", "rev-parse", "--is-inside-work-tree")
 	inside.Dir = project.dir
 	if out, err := inside.Output(); err == nil && strings.TrimSpace(string(out)) == "true" {
-		fmt.Fprintln(project.stderr, "note: the directory is inside a git repository; skipped \"git init\"")
-		return
+		return "the directory is already inside a repository"
 	}
+	return ""
+}
+
+func gitInit(ctx context.Context, project env) error {
 	init := exec.CommandContext(ctx, "git", "init", "--quiet")
 	init.Dir = project.dir
-	init.Stderr = project.stderr
-	if err := init.Run(); err != nil {
-		fmt.Fprintf(project.stderr, "note: \"git init\" failed: %v\n", err)
-	}
+	init.Stdout, init.Stderr = project.stderr, project.stderr
+	return init.Run()
 }
 
 // resolve makes a path given by the user relative to the working directory
