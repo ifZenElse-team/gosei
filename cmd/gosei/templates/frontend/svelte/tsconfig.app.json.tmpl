@@ -6,6 +6,13 @@
     "module": "esnext",
     "types": ["svelte", "vite/client"],
     "allowArbitraryExtensions": true,
+<%- if .FSD %>
+
+    /* @/ is src/: imports from another layer, @/shared/api */
+    "paths": {
+      "@/*": ["./src/*"]
+    },
+<%- end %>
     "noEmit": true,
     /**
      * Typecheck JS in `.svelte` and `.js` files by default.

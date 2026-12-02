@@ -17,12 +17,16 @@ import (
 // requests and responses from the OpenAPI document the application prints,
 // instead of keeping a hand-written copy that drifts from the backend.
 const (
-	// apiDir holds the client of the API in a frontend, relative to frontend/.
-	apiDir = "src/api"
-	// apiTypesFile is the file generated from the OpenAPI document.
-	apiTypesFile = apiDir + "/schema.d.ts"
-	// apiClientFile is the client the calls of the modules are made with.
-	apiClientFile = apiDir + "/client.ts"
+	// apiDirFlat holds the client of the API in a frontend of the flat
+	// layout, relative to frontend/.
+	apiDirFlat = "src/api"
+	// apiDirFSD holds it in a frontend laid out by Feature-Sliced Design:
+	// the api segment of the shared layer.
+	apiDirFSD = "src/shared/api"
+	// apiTypesName is the file generated from the OpenAPI document.
+	apiTypesName = "schema.d.ts"
+	// apiClientName is the client the calls of the modules are made with.
+	apiClientName = "client.ts"
 	// openapiTypescript turns the document into TypeScript. Its version is
 	// pinned exactly in the package.json templates: the schema.d.ts a new
 	// project starts with is its output, byte for byte.
@@ -37,18 +41,61 @@ const (
 `
 )
 
-// apiTypesPath is where the generated types are, relative to the project.
-var apiTypesPath = frontendDir + "/" + apiTypesFile
+// apiDir is the directory of the API client of a frontend of the layout,
+// relative to frontend/.
+func apiDir(fsd bool) string {
+	if fsd {
+		return apiDirFSD
+	}
+	return apiDirFlat
+}
+
+// apiTypesPath is where the generated types of a frontend of the layout
+// are, relative to the project.
+func apiTypesPath(fsd bool) string {
+	return frontendDir + "/" + apiDir(fsd) + "/" + apiTypesName
+}
+
+// frontendFSD tells the layout of the frontend of the project at dir by
+// where its API client is: src/shared/api/client.ts in the Feature-Sliced
+// Design layout, src/api/client.ts in the flat one. The project is the only
+// record of its layout; nothing else stores it.
+func frontendFSD(dir string) (bool, error) {
+	at := func(api string) bool {
+		return exists(filepath.Join(dir, frontendDir, filepath.FromSlash(api), apiClientName))
+	}
+	flat, fsd := at(apiDirFlat), at(apiDirFSD)
+	switch {
+	case flat && fsd:
+		return false, fmt.Errorf("%[1]s/ has both %[2]s/%[4]s and %[3]s/%[4]s, so it is not clear where the API types belong; remove the one the frontend does not use", frontendDir, apiDirFlat, apiDirFSD, apiClientName)
+	case !flat && !fsd:
+		return false, fmt.Errorf("%[1]s/ has no API client — neither %[2]s/%[4]s (the flat layout) nor %[3]s/%[4]s (Feature-Sliced Design) — and the API types are written next to it; restore the client, or generate the types yourself with %[5]s", frontendDir, apiDirFlat, apiDirFSD, apiClientName, openapiTypescript)
+	}
+	return fsd, nil
+}
+
+// projectFSD reports whether the frontend of the project at dir is laid out
+// by Feature-Sliced Design; false when it is not, or when that cannot be
+// told.
+func projectFSD(dir string) bool {
+	fsd, err := frontendFSD(dir)
+	return err == nil && fsd
+}
 
 func newGenAPICommand(e env) *cobra.Command {
 	check := false
 	cmd := &cobra.Command{
 		Use:   "api",
 		Short: "Generate the TypeScript types of the API for the frontend",
-		Long: `Generate frontend/src/api/schema.d.ts — the TypeScript types of every
-request and response of the API — from the OpenAPI document the application
-prints ("go run . openapi"), with openapi-typescript from the frontend's own
+		Long: `Generate schema.d.ts — the TypeScript types of every request and response
+of the API — from the OpenAPI document the application prints
+("go run . openapi"), with openapi-typescript from the frontend's own
 dependencies. The file is written only when its content changes.
+
+It is written next to the API client of the frontend:
+frontend/src/api/schema.d.ts in the flat layout,
+frontend/src/shared/api/schema.d.ts in a frontend laid out by Feature-Sliced
+Design. The layout is read from the project: where client.ts is.
 
 With --check nothing is written: the command fails when the file is not what
 the backend produces now. Run it in CI.`,
@@ -59,7 +106,7 @@ the backend produces now. Run it in CI.`,
 			return genAPI(cmd.Context(), e, newUI(e), check)
 		},
 	}
-	cmd.Flags().BoolVar(&check, "check", false, "write nothing; fail when "+apiTypesPath+" is out of date")
+	cmd.Flags().BoolVar(&check, "check", false, "write nothing; fail when schema.d.ts is out of date")
 	return cmd
 }
 
@@ -67,11 +114,12 @@ func genAPI(ctx context.Context, e env, u *ui, check bool) error {
 	if _, err := projectModulePath(e.dir); err != nil {
 		return err
 	}
-	if err := apiToolsReady(e); err != nil {
+	types, err := apiToolsReady(e)
+	if err != nil {
 		return err
 	}
 	var fresh []byte
-	err := u.step("Generating the API types", "Generated the API types", func() (string, error) {
+	err = u.step("Generating the API types", "Generated the API types", func() (string, error) {
 		var err error
 		fresh, err = generateAPITypes(ctx, e, goRunOpenAPI(e.dir))
 		return "", err
@@ -79,42 +127,47 @@ func genAPI(ctx context.Context, e env, u *ui, check bool) error {
 	if err != nil {
 		return err
 	}
-	current, err := os.ReadFile(filepath.Join(e.dir, apiTypesPath))
+	current, err := os.ReadFile(filepath.Join(e.dir, types))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	switch {
 	case bytes.Equal(current, fresh):
-		u.done(apiTypesPath + " is up to date")
+		u.done(types + " is up to date")
 	case check:
-		return fmt.Errorf("%s is out of date: the API has changed since it was generated; run \"gosei gen api\" and commit the result", apiTypesPath)
+		return fmt.Errorf("%s is out of date: the API has changed since it was generated; run \"gosei gen api\" and commit the result", types)
 	default:
-		if err := writeFile(filepath.Join(e.dir, apiTypesPath), fresh); err != nil {
+		if err := writeFile(filepath.Join(e.dir, types), fresh); err != nil {
 			return err
 		}
-		u.done("Wrote " + apiTypesPath)
+		u.done("Wrote " + types)
 	}
 	return nil
 }
 
 // apiToolsReady says why the API types of the project at e.dir cannot be
-// generated, or returns nil when they can.
-func apiToolsReady(e env) error {
+// generated, or returns where they go, relative to the project, when they
+// can.
+func apiToolsReady(e env) (string, error) {
 	if !hasFrontend(e.dir) {
-		return fmt.Errorf("the project has no JavaScript frontend in %s/, so there are no API types to generate (gosei add frontend react|vue|svelte|astro adds one)", frontendDir)
+		return "", fmt.Errorf("the project has no JavaScript frontend in %s/, so there are no API types to generate (gosei add frontend react|vue|svelte|astro adds one)", frontendDir)
 	}
 	dir := filepath.Join(e.dir, frontendDir)
 	manager := packageManager(dir)
 	if !e.has(manager) {
-		return fmt.Errorf("%s is not installed; install Node.js: %s runs %s in %s/", manager, manager, openapiTypescript, frontendDir)
+		return "", fmt.Errorf("%s is not installed; install Node.js: %s runs %s in %s/", manager, manager, openapiTypescript, frontendDir)
 	}
 	if !exists(filepath.Join(dir, "node_modules")) {
-		return fmt.Errorf("the dependencies of the frontend are not installed: run \"%s install\" in %s/", manager, frontendDir)
+		return "", fmt.Errorf("the dependencies of the frontend are not installed: run \"%s install\" in %s/", manager, frontendDir)
 	}
 	if !exists(filepath.Join(dir, "node_modules", openapiTypescript, "package.json")) {
-		return fmt.Errorf("%s is not installed in %s/: add it to the devDependencies of %s/package.json and run \"%s install\" (see \"Talking to the backend\" in the frontend guide)", openapiTypescript, frontendDir, frontendDir, manager)
+		return "", fmt.Errorf("%s is not installed in %s/: add it to the devDependencies of %s/package.json and run \"%s install\" (see \"Talking to the backend\" in the frontend guide)", openapiTypescript, frontendDir, frontendDir, manager)
 	}
-	return nil
+	fsd, err := frontendFSD(e.dir)
+	if err != nil {
+		return "", err
+	}
+	return apiTypesPath(fsd), nil
 }
 
 // usesAPITypes reports whether the frontend of the project at dir generates
@@ -180,33 +233,36 @@ func localBinary(manager, binary string) []string {
 }
 
 // refreshAPITypes regenerates schema.d.ts of the project at e.dir from the
-// document that document prints, writing it only when it changed. It reports
-// whether it did.
-func refreshAPITypes(ctx context.Context, e env, document command) (bool, error) {
-	if err := apiToolsReady(e); err != nil {
-		return false, err
+// document that document prints, writing it only when it changed. It
+// returns where the file is, relative to the project, and whether it was
+// written.
+func refreshAPITypes(ctx context.Context, e env, document command) (string, bool, error) {
+	types, err := apiToolsReady(e)
+	if err != nil {
+		return "", false, err
 	}
 	fresh, err := generateAPITypes(ctx, e, document)
 	if err != nil {
-		return false, err
+		return types, false, err
 	}
-	file := filepath.Join(e.dir, apiTypesPath)
+	file := filepath.Join(e.dir, types)
 	if current, err := os.ReadFile(file); err == nil && bytes.Equal(current, fresh) {
-		return false, nil
+		return types, false, nil
 	}
-	return true, writeFile(file, fresh)
+	return types, true, writeFile(file, fresh)
 }
 
 // apiTypesStep regenerates schema.d.ts as a step of a command that changed
 // the project, and reports how it went. A failure does not fail the command:
 // it returns false, and the caller says what that means.
 func apiTypesStep(ctx context.Context, e env, u *ui) bool {
-	if err := apiToolsReady(e); err != nil {
+	types, err := apiToolsReady(e)
+	if err != nil {
 		u.skipped("API types", err.Error())
 		return false
 	}
-	err := u.step("Generating the API types", "Generated the API types · "+apiTypesPath, func() (string, error) {
-		_, err := refreshAPITypes(ctx, e, goRunOpenAPI(e.dir))
+	err = u.step("Generating the API types", "Generated the API types · "+types, func() (string, error) {
+		_, _, err := refreshAPITypes(ctx, e, goRunOpenAPI(e.dir))
 		return "", err
 	})
 	if err != nil {
@@ -231,36 +287,70 @@ func (d *devAPITypes) refresh(ctx context.Context, binary string) {
 	if !usesAPITypes(d.e.dir) {
 		return
 	}
-	changed, err := refreshAPITypes(ctx, d.e, binaryOpenAPI(d.e.dir, binary))
+	types, changed, err := refreshAPITypes(ctx, d.e, binaryOpenAPI(d.e.dir, binary))
 	switch {
 	case err != nil:
 		if ctx.Err() != nil || err.Error() == d.failed {
 			return
 		}
 		d.failed = err.Error()
-		fmt.Fprintf(d.e.stderr, "gosei: %s was not regenerated: %v\n", apiTypesPath, err)
+		if types == "" {
+			types = "the API types"
+		}
+		fmt.Fprintf(d.e.stderr, "gosei: %s was not regenerated: %v\n", types, err)
 	case changed:
 		d.failed = ""
-		fmt.Fprintf(d.e.stderr, "gosei: the API changed; regenerated %s\n", apiTypesPath)
+		fmt.Fprintf(d.e.stderr, "gosei: the API changed; regenerated %s\n", types)
 	default:
 		d.failed = ""
 	}
 }
 
-// reservedAPIFiles are the names in src/api/ a module's calls cannot take.
+// reservedAPIFiles are the names in src/api/ of the flat layout a module's
+// calls cannot take. In the Feature-Sliced Design layout the calls are a
+// slice of their own, away from the client.
 var reservedAPIFiles = map[string]bool{"client": true, "schema": true}
 
-// writeModuleAPI writes frontend/src/api/<name>.ts: the calls of a module
-// generated by "gosei gen module", typed by schema.d.ts.
-func writeModuleAPI(dir string, data templateData) error {
+// writeModuleAPI writes the calls of a module, typed by schema.d.ts, into
+// the frontend of the project at dir, and returns where, relative to the
+// project. In the flat layout they are src/api/<name>.ts. In the
+// Feature-Sliced Design layout they are the entity slice of the module:
+// entities/<entity>/api/<name>.ts and the index.ts that is its public API.
+func writeModuleAPI(dir string, data templateData) (string, error) {
+	if data.FSD {
+		return writeEntityAPI(dir, data)
+	}
 	if reservedAPIFiles[data.Name] {
-		return fmt.Errorf("a module named %q would take the place of %s/%s/%s.ts", data.Name, frontendDir, apiDir, data.Name)
+		return "", fmt.Errorf("a module named %q would take the place of %s/%s/%s.ts", data.Name, frontendDir, apiDirFlat, data.Name)
 	}
-	target := filepath.Join(dir, frontendDir, filepath.FromSlash(apiDir))
-	if exists(filepath.Join(target, data.Name+".ts")) {
-		return fmt.Errorf("%s/%s/%s.ts already exists", frontendDir, apiDir, data.Name)
+	file := frontendDir + "/" + apiDirFlat + "/" + data.Name + ".ts"
+	if exists(filepath.Join(dir, filepath.FromSlash(file))) {
+		return "", fmt.Errorf("%s already exists", file)
 	}
-	return render("templates/frontend/module", target, data)
+	return file, render("templates/frontend/module", filepath.Join(dir, frontendDir, filepath.FromSlash(apiDirFlat)), data)
+}
+
+// writeEntityAPI writes the entity slice of a module in a frontend laid out
+// by Feature-Sliced Design: its calls in the api segment and the public API
+// of the slice. The UI of the entity is written by whoever shows it.
+func writeEntityAPI(dir string, data templateData) (string, error) {
+	slice := "src/entities/" + data.EntitySlice()
+	if exists(filepath.Join(dir, frontendDir, filepath.FromSlash(slice))) {
+		return "", fmt.Errorf("%s/%s already exists", frontendDir, slice)
+	}
+	// A slice named like a segment of the shared layer reads as that
+	// segment (Steiger's fsd/ambiguous-slice-names).
+	if shared := "src/shared/" + data.EntitySlice(); exists(filepath.Join(dir, frontendDir, filepath.FromSlash(shared))) {
+		return "", fmt.Errorf("an entity slice %s would be named like the segment %s/%s", slice, frontendDir, shared)
+	}
+	target := filepath.Join(dir, frontendDir, filepath.FromSlash(slice))
+	if err := render("templates/frontend/module", filepath.Join(target, "api"), data); err != nil {
+		return "", err
+	}
+	if err := render("templates/frontend/entity", target, data); err != nil {
+		return "", err
+	}
+	return frontendDir + "/" + slice + "/", nil
 }
 
 // withOutput appends what a tool printed to the error it ended with.

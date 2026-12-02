@@ -54,7 +54,7 @@ func frontendProject(t *testing.T, bare bool) (root string, r *recorder, api *fa
 func TestGenAPI(t *testing.T) {
 	ctx := context.Background()
 	root, r, api := frontendProject(t, false)
-	types := filepath.Join(root, apiTypesPath)
+	types := filepath.Join(root, apiTypesPath(false))
 	template := read(t, types)
 	if !strings.HasPrefix(template, apiTypesHeader) || !strings.Contains(template, `"/v1/hello/{id}"`) {
 		t.Fatalf("a new project starts with the types of its first module:\n%s", template)
@@ -199,7 +199,7 @@ func TestGenAPIExplainsWhatIsMissing(t *testing.T) {
 	// The application does not compile: what the compiler said is the
 	// explanation, and the file stays as it is.
 	root, r, _ := frontendProject(t, false)
-	before := read(t, filepath.Join(root, apiTypesPath))
+	before := read(t, filepath.Join(root, apiTypesPath(false)))
 	r.fail = map[string]string{"go run": "internal/hello/dto.go:12:2: undefined: Thing"}
 	e, out := r.env(root)
 	err := run(ctx, []string{"gen", "api"}, e)
@@ -209,7 +209,7 @@ func TestGenAPIExplainsWhatIsMissing(t *testing.T) {
 	if !strings.Contains(out.String(), "✖ Generating the API types") {
 		t.Errorf("got:\n%s", out)
 	}
-	if read(t, filepath.Join(root, apiTypesPath)) != before {
+	if read(t, filepath.Join(root, apiTypesPath(false))) != before {
 		t.Error("a failed generation must not touch the file")
 	}
 
@@ -225,7 +225,7 @@ func TestDevRegeneratesAPITypesAfterABuild(t *testing.T) {
 	ctx := context.Background()
 	root, r, api := frontendProject(t, false)
 	binary := filepath.Join(t.TempDir(), "app")
-	types := filepath.Join(root, apiTypesPath)
+	types := filepath.Join(root, apiTypesPath(false))
 
 	e, out := r.env(root)
 	d := &devAPITypes{e: e}
@@ -294,7 +294,7 @@ func TestGenModuleInAProjectWithAFrontend(t *testing.T) {
 	if strings.Contains(calls, "<%") {
 		t.Errorf("unrendered template:\n%s", calls)
 	}
-	has(t, root, apiTypesPath, `{"v":1}`)
+	has(t, root, apiTypesPath(false), `{"v":1}`)
 	has(t, root, "main.go", "payments.New(),")
 	r.ran(t, "go run . openapi -json", "[frontend] npm exec --no -- openapi-typescript")
 	for _, want := range []string{"Created internal/payments", "✔ Wrote the calls of the module for the frontend · frontend/src/api/payments.ts", "✔ Generated the API types · frontend/src/api/schema.d.ts"} {
@@ -306,13 +306,13 @@ func TestGenModuleInAProjectWithAFrontend(t *testing.T) {
 	// The types cannot be generated: the module and its calls are there all
 	// the same, and the command says what to run.
 	root, r, _ = frontendProject(t, true)
-	types := read(t, filepath.Join(root, apiTypesPath))
+	types := read(t, filepath.Join(root, apiTypesPath(false)))
 	e, out = r.env(root)
 	if err := run(ctx, []string{"gen", "module", "payments", "--entity", "Charge"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	has(t, root, "frontend/src/api/payments.ts", "export type Charge = ", "createCharge")
-	if read(t, filepath.Join(root, apiTypesPath)) != types {
+	if read(t, filepath.Join(root, apiTypesPath(false))) != types {
 		t.Error("schema.d.ts must be left as it is")
 	}
 	r.ran(t)
@@ -335,12 +335,12 @@ func TestGenModuleInAProjectWithAFrontend(t *testing.T) {
 
 	// A module whose calls would take the place of the client gets none.
 	root, r, _ = frontendProject(t, false)
-	client := read(t, filepath.Join(root, frontendDir, apiClientFile))
+	client := read(t, filepath.Join(root, frontendDir, apiDirFlat, apiClientName))
 	e, out = r.env(root)
 	if err := run(ctx, []string{"gen", "module", "client"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if read(t, filepath.Join(root, frontendDir, apiClientFile)) != client {
+	if read(t, filepath.Join(root, frontendDir, apiDirFlat, apiClientName)) != client {
 		t.Error("client.ts must not be overwritten")
 	}
 	if !strings.Contains(out.String(), `– Frontend calls · a module named "client" would take the place of frontend/src/api/client.ts`) {
@@ -396,7 +396,7 @@ func TestAddFrontendGeneratesTheAPITypes(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	r.ran(t, "[frontend] npm install", "go run . openapi -json", "[frontend] npm exec --no -- openapi-typescript")
-	has(t, root, apiTypesPath, apiTypesHeader, `{"modules":["hello","orders"]}`)
+	has(t, root, apiTypesPath(false), apiTypesHeader, `{"modules":["hello","orders"]}`)
 	has(t, root, "frontend/src/api/hello.ts", "createHello")
 	if _, err := os.Stat(filepath.Join(root, "frontend/src/api/orders.ts")); err == nil {
 		t.Error("only the module of the start page gets its calls written")
@@ -413,7 +413,7 @@ func TestAddFrontendGeneratesTheAPITypes(t *testing.T) {
 	if err := run(ctx, []string{"add", "frontend", "astro", "--no-install"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if _, err := os.Stat(filepath.Join(root, apiTypesPath)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(root, apiTypesPath(false))); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("schema.d.ts must not be left behind: %v", err)
 	}
 	has(t, root, "frontend/src/api/client.ts", "createClient<paths>()")

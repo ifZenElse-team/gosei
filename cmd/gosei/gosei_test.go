@@ -420,6 +420,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		"7", "2", // database: there is no seventh option; the second is pgx
 		"0", "5544", // its port, asked because a database was chosen
 		"3",                // frontend: the third option is Vue
+		"2",                // its layout, asked for a single-page frontend: Feature-Sliced Design
 		"Orders", "orders", // first module: the first one is not a package name
 		"99999", "9300", // HTTP port: the first one is out of range
 		"n", // git
@@ -429,18 +430,21 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	want := newOptions{Dir: "shop", Module: "example.com/acme/shop", FirstModule: "orders", Port: 9300, DB: dbPgx, DBPort: 5544, Frontend: feVue, Git: false}
+	want := newOptions{Dir: "shop", Module: "example.com/acme/shop", FirstModule: "orders", Port: 9300, DB: dbPgx, DBPort: 5544, Frontend: feVue, FSD: true, Git: false}
 	if o != want {
 		t.Errorf("got  %+v\nwant %+v", o, want)
 	}
 	for _, shown := range []string{
 		"gosei", "new project",
-		// the questions, counted; a database adds one
+		// the questions, counted; a database adds one, so does a
+		// single-page frontend
 		"Project directory  (1/7)", "Go module path", "Database  (3/7)", "PostgreSQL with GORM",
-		"PostgreSQL port", "(4/8)", "Frontend  (5/8)", "Svelte", "First module", "(6/8)", "HTTP port", "git repository", "Create the project?",
+		"PostgreSQL port", "(4/8)", "Frontend  (5/8)", "Svelte",
+		"Frontend layout  (6/9)", "1. Flat — one App component", "2. Feature-Sliced Design — layers: app, pages, features, entities, shared",
+		"First module", "(7/9)", "HTTP port", "git repository", "Create the project?",
 		// every answer stays on screen as a line
 		"✔ Directory      shop", "✔ Module path    example.com/acme/shop", "✔ Database       PostgreSQL · pgx",
-		"✔ Database port  5544", "✔ Frontend       Vue", "✔ First module   orders", "✔ HTTP port      9300", "✔ Git            no",
+		"✔ Database port  5544", "✔ Frontend       Vue", "✔ Layout         Feature-Sliced Design", "✔ First module   orders", "✔ HTTP port      9300", "✔ Git            no",
 		// invalid answers are explained
 		"not empty", "between 1 and 65535",
 	} {
@@ -451,8 +455,8 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 
 	// Empty answers keep what the flags suggested, and the plain prompts
 	// say what that is.
-	e, out = wizardEnv(dir, "", "", "", "", "", "", "", "", "")
-	o = newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, DBPort: 6000, Frontend: feSvelte, Git: true}
+	e, out = wizardEnv(dir, "", "", "", "", "", "", "", "", "", "")
+	o = newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, DBPort: 6000, Frontend: feSvelte, FSD: true, Git: true}
 	kept := o
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatal(err)
@@ -480,8 +484,8 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	// "Change the answers" goes through the questions again, keeping what
 	// was answered.
 	e, out = wizardEnv(dir,
-		"first", "", "1", "2", "", "", "", "2", // React; then the second option: change
-		"second", "", "", "", "", "", "", "", // only the directory is retyped
+		"first", "", "1", "2", "", "", "", "", "2", // React, flat; then the second option: change
+		"second", "", "", "", "", "", "", "", "", // only the directory is retyped
 	)
 	o = defaults()
 	if err := wizard(&o, e, newUI(e)); err != nil {
@@ -500,6 +504,10 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	}
 	if o.Frontend != feAstro || !strings.Contains(out.String(), "✔ Frontend       Astro") {
 		t.Errorf("got %+v\n%s", o, out)
+	}
+	// Astro has no choice of layout.
+	if strings.Contains(out.String(), "Frontend layout") || strings.Contains(out.String(), "(8/8)") {
+		t.Errorf("the layout must not be asked for Astro:\n%s", out)
 	}
 	for _, option := range []string{"4. Svelte", "5. Astro", "6. Go templates + htmx"} {
 		if !strings.Contains(out.String(), option) {

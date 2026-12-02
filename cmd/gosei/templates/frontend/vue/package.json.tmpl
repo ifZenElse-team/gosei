@@ -7,6 +7,9 @@
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
     "check": "vue-tsc -b",
+<%- if .FSD %>
+    "lint:fsd": "steiger ./src",
+<%- end %>
     "preview": "vite preview"
   },
   "dependencies": {
@@ -14,10 +17,16 @@
     "vue": "^3.5.46"
   },
   "devDependencies": {
+<%- if .FSD %>
+    "@feature-sliced/steiger-plugin": "^0.8.2",
+<%- end %>
     "@types/node": "^26.6.6",
     "@vitejs/plugin-vue": "^6.0.11",
     "@vue/tsconfig": "^0.9.1",
     "openapi-typescript": "7.13.0",
+<%- if .FSD %>
+    "steiger": "^0.10.0",
+<%- end %>
     "typescript": "~6.0.3",
     "vite": "^8.4.0",
     "vue-tsc": "^3.3.14"

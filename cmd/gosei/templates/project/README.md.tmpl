@@ -23,7 +23,7 @@ when the code changes:
 <%- if .JSFrontend %>
 - **the frontend** (<%.FrontendName%>, in `frontend/`) at <%.DevServerURL%>, with the
   API proxied to it; whenever the application is rebuilt, the TypeScript
-  types of the API are regenerated in `frontend/src/api/schema.d.ts`.
+  types of the API are regenerated in `frontend/<%.APIDir%>/schema.d.ts`.
 <%- end %>
 
 Configuration is read from the environment and from `.env`; see
@@ -40,7 +40,7 @@ The binary serves both the API and the pages; nothing else is deployed.
 ## The API in the frontend
 
 The frontend takes the types of every request and response from the
-backend: `frontend/src/api/schema.d.ts` is generated from the OpenAPI
+backend: `frontend/<%.APIDir%>/schema.d.ts` is generated from the OpenAPI
 document, which is generated from the `dto.go` files of the modules. Never
 edit it, and never write those types by hand.
 
@@ -86,7 +86,11 @@ internal/<name>  one module per directory
 <%- if .Pages %>
 internal/site    the shell of the site: layout, start page, static files
 <%- end %>
-<%- if .Vite %>
+<%- if .FSD %>
+frontend/        the single-page application (<%.FrontendName%>, Vite, TypeScript),
+                 laid out by Feature-Sliced Design: src/app, pages, features,
+                 entities, shared
+<%- else if .Vite %>
 frontend/        the single-page application (<%.FrontendName%>, Vite, TypeScript)
 <%- else if .JSFrontend %>
 frontend/        the static site (<%.FrontendName%>, TypeScript): a page per file in src/pages
@@ -96,5 +100,10 @@ frontend/        the static site (<%.FrontendName%>, TypeScript): a page per fil
 A module owns its routes, its logic and its data. Modules talk to each other
 through the interfaces they are given in `main.go`, never through each
 other's internals.
-
+<% if .FSD %>
+The frontend follows [Feature-Sliced Design](https://feature-sliced.design):
+a module imports only from the layers below its own, and from a slice only
+through its `index.ts`. `npm run lint:fsd` in `frontend/` checks it with
+[Steiger](https://github.com/feature-sliced/steiger).
+<% end %>
 `AGENTS.md` describes the conventions of the project for AI coding agents.

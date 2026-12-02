@@ -375,7 +375,7 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 			if err := genAPI("--check"); err != nil {
 				t.Fatalf("a new project must pass gen api --check: %v", err)
 			}
-			types := filepath.Join(root, apiTypesPath)
+			types := filepath.Join(root, apiTypesPath(false))
 
 			if tc.module == "" {
 				// A module added later brings its calls and its types along,

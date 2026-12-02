@@ -1,0 +1,25 @@
+import type { <%.Entity%> } from '../api/<%.FirstModule%>'
+
+/** The newest items, newest first, and how many there are in total. */
+export function <%.Entity%>List({ items, total }: { items: <%.Entity%>[]; total: number }) {
+  if (items.length === 0) {
+    return <p className="empty">Nothing yet. Add the first one.</p>
+  }
+  return (
+    <>
+      <ul className="items">
+        {items.map((item) => (
+          <li key={item.id}>
+            <span>{item.name}</span>
+            <span className="meta">
+              #{item.id} · {new Date(item.createdAt).toLocaleTimeString()}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="empty">
+        {total} in total{total > items.length ? `, the newest ${items.length} shown` : ''}.
+      </p>
+    </>
+  )
+}

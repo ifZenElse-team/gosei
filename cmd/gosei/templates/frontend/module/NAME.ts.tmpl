@@ -3,7 +3,11 @@
 // (internal/<%.Name%>/dto.go): when the backend changes, whatever here no
 // longer matches it fails the type check.
 import type { MethodResponse } from 'openapi-fetch'
+<%- if .FSD %>
+import { client, unwrap } from '@/shared/api'
+<%- else %>
 import { client, unwrap } from './client'
+<%- end %>
 
 /** One <%.EntityLower%>, as the API returns it. */
 export type <%.Entity%> = MethodResponse<typeof client, 'get', '/v1/<%.Name%>/{id}'>

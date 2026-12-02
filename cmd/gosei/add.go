@@ -26,6 +26,11 @@ type addOptions struct {
 	Kind    string // frontend or db; empty means "offer what is missing"
 	Variant string // react, vue, svelte / pgx, gorm; empty means "ask"
 
+	// FSD lays a single-page frontend out by Feature-Sliced Design.
+	FSD bool
+	// fsdSet tells that --fsd was given, so the layout is not asked.
+	fsdSet bool
+
 	DBPort    int
 	Local     string
 	NoTidy    bool
@@ -42,7 +47,8 @@ func newAddCommand(e env) *cobra.Command {
 Without arguments the command looks at the project, says what it has and
 offers what it lacks. With arguments it adds one thing directly:
 
-  gosei add frontend react     react, vue or svelte
+  gosei add frontend react     react, vue, svelte, astro or templates
+  gosei add frontend react --fsd   laid out by Feature-Sliced Design
   gosei add db pgx             pgx or gorm
 
 Existing code is extended, never rewritten: the frontend or the database is
@@ -61,6 +67,7 @@ recognised, the command leaves it alone and prints what to add by hand.`,
 			if len(args) > 1 {
 				o.Variant = args[1]
 			}
+			o.fsdSet = cmd.Flags().Changed("fsd")
 			return add(cmd.Context(), e, newUI(e), o)
 		},
 	}
@@ -69,6 +76,7 @@ recognised, the command leaves it alone and prints what to add by hand.`,
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
 	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
+	f.BoolVar(&o.FSD, "fsd", false, "lay the frontend (react, vue or svelte) out by Feature-Sliced Design — layers app, pages, features, entities, shared — instead of one App component")
 	return cmd
 }
 
@@ -78,7 +86,8 @@ type projectState struct {
 	module   string // Go module path
 	app      string
 	db       string // none, pgx or gorm
-	frontend string // none, react, vue or svelte
+	frontend string // none, react, vue, svelte, astro, templates or other
+	fsd      bool   // the frontend is laid out by Feature-Sliced Design
 	port     int    // HTTP port of local development
 	dbPort   int
 }
@@ -107,6 +116,7 @@ func inspectProject(dir string) (projectState, error) {
 		app:      path.Base(module),
 		db:       projectDB(dir),
 		frontend: projectFrontend(dir),
+		fsd:      projectFSD(dir),
 		port:     number("WEB__PORT", 8080),
 		dbPort:   number("DATABASE__PORT", 5432),
 	}, nil
@@ -142,7 +152,7 @@ func (p projectState) data() templateData {
 	return templateData{
 		App: p.app, Module: p.module, Port: p.port,
 		DB: p.db, DBPort: p.dbPort, DBName: databaseName(p.app),
-		Frontend: frontend, FrontendName: frontendLabel(frontend),
+		Frontend: frontend, FrontendName: frontendLabel(frontend), FSD: p.fsd && usesVite(frontend),
 	}
 }
 
@@ -154,7 +164,7 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 
 	u.intro("add to " + state.app)
 	u.fact("Database", databaseShort(state.db))
-	u.fact("Frontend", frontendLabel(state.frontend))
+	u.fact("Frontend", frontendSummary(state.frontend, state.fsd))
 	fmt.Fprintln(u.out)
 
 	var missing []string
@@ -207,12 +217,34 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 	}
 
 	if o.Kind == addFrontend {
+		asked := o.Variant == ""
 		if err := chooseVariant(e, &o.Variant, "Frontend",
 			"React, Vue, Svelte: a single-page application in frontend/, built with Vite\nand served by the Go binary. Astro: a static site with a page per route, in\nfrontend/, served the same way. Go templates: pages rendered by the\napplication itself, made interactive with htmx.",
 			[]string{feReact, feVue, feSvelte, feAstro, feTemplates}, frontendLabel, "gosei add frontend react|vue|svelte|astro|templates"); err != nil {
 			return err
 		}
+		if err := validateFSD(o.Variant, o.FSD); err != nil {
+			return err
+		}
 		u.answered("Frontend", frontendLabel(o.Variant))
+		// The layout is asked along with the framework, unless --fsd said it.
+		if asked && !o.fsdSet && usesVite(o.Variant) {
+			err := ask(e, huh.NewSelect[bool]().
+				Title("Frontend layout").
+				Description("Flat: the start page is one App component, and you organise the rest.\nFeature-Sliced Design: the code is split into layers, each importing only\nfrom the layers below it, checked by the Steiger linter (npm run lint:fsd).").
+				Filtering(false).
+				Options(
+					huh.NewOption("Flat — one App component", false),
+					huh.NewOption("Feature-Sliced Design — layers: app, pages, features, entities, shared", true),
+				).
+				Value(&o.FSD))
+			if err != nil {
+				return err
+			}
+		}
+		if usesVite(o.Variant) {
+			u.answered("Layout", layoutLabel(o.FSD))
+		}
 		fmt.Fprintln(u.out)
 		if o.Variant == feTemplates {
 			return addPagesTo(e, u, state, o)
@@ -220,6 +252,9 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 		return addFrontendTo(ctx, e, u, state, o)
 	}
 
+	if o.FSD {
+		return errors.New("--fsd lays out a frontend; a database has no layout")
+	}
 	if err := chooseVariant(e, &o.Variant, "Database",
 		"PostgreSQL with migrations, transactions and a compose.yaml for local development.",
 		[]string{dbPgx, dbGorm}, databaseLabel, "gosei add db pgx|gorm"); err != nil {
@@ -284,10 +319,10 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 
 	before := state.data()
 	after := before
-	after.Frontend, after.FrontendName = o.Variant, frontendLabel(o.Variant)
+	after.Frontend, after.FrontendName, after.FSD = o.Variant, frontendLabel(o.Variant), o.FSD
 	// The start page calls the API of a module, when the project has one
 	// that still looks the way the generator wrote it.
-	after = after.withDemo(demoModule(e.dir))
+	after = after.withDemo(demoModule(e.dir, o.FSD))
 	after.DemoInMemory = inMemory(e.dir, after.FirstModule)
 
 	err := u.step("Writing the frontend", "Wrote the frontend · "+frontendDir+"/", func() (string, error) {
@@ -356,13 +391,14 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 	// alone; the project may have more. It is generated from the API the
 	// project has, or not left behind at all.
 	if !apiTypesStep(ctx, e, u) {
-		if err := os.Remove(filepath.Join(e.dir, apiTypesPath)); err != nil && !os.IsNotExist(err) {
+		types := apiTypesPath(o.FSD)
+		if err := os.Remove(filepath.Join(e.dir, types)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		u.note("The frontend does not type-check without " + apiTypesPath + `: run "gosei gen api" once that is fixed ("gosei dev" does it too).`)
+		u.note("The frontend does not type-check without " + types + `: run "gosei gen api" once that is fixed ("gosei dev" does it too).`)
 	}
 
-	facts := [][2]string{{"Frontend", devServerURL(o.Variant) + "  (" + frontendLabel(o.Variant) + ", in " + frontendDir + "/)"}}
+	facts := [][2]string{{"Frontend", devServerURL(o.Variant) + "  (" + frontendSummary(o.Variant, o.FSD) + ", in " + frontendDir + "/)"}}
 	if after.FirstModule != "" {
 		facts = append(facts, [2]string{"Start page", "calls the API of the " + after.FirstModule + " module"})
 	} else {
@@ -382,14 +418,14 @@ var createRequest = regexp.MustCompile(`type Create(\w+)Request struct \{\s*Name
 // frontend can call: one that still has the list-and-create API with a name
 // the module template generates. Modules are tried in the order main.go
 // registers them. It returns "" when there is none.
-func demoModule(dir string) (module, entity string) {
+func demoModule(dir string, fsd bool) (module, entity string) {
 	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
 	if err != nil {
 		return "", ""
 	}
 	for _, m := range regexp.MustCompile(`(?m)^\s*(\w+)\.New\(`).FindAllSubmatch(main, -1) {
 		name := string(m[1])
-		if reservedAPIFiles[name] {
+		if !fsd && reservedAPIFiles[name] {
 			continue // its calls cannot have a file of their own in src/api
 		}
 		dto, err := os.ReadFile(filepath.Join(dir, "internal", name, "dto.go"))
@@ -397,6 +433,9 @@ func demoModule(dir string) (module, entity string) {
 			continue
 		}
 		if found := createRequest.FindSubmatch(dto); found != nil {
+			if fsd && kebab(string(found[1])) == "api" {
+				continue // its entity slice would be named like shared/api
+			}
 			return name, string(found[1])
 		}
 	}

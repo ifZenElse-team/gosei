@@ -145,6 +145,13 @@ func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
 		[]string{"5173", "App."},
 	)
 
+	// Feature-Sliced Design: the start page is the page slice home.
+	dir = project("WEB__PORT=9000\n", false)
+	check(banner(dir, projectState{app: "shop", db: dbNone, frontend: feSvelte, fsd: true}, "http://localhost:5173"),
+		[]string{"the page is frontend/src/pages/home/ui/HomePage.svelte"},
+		[]string{"App."},
+	)
+
 	// The bare minimum: an API only, documentation off.
 	dir = project("WEB__PORT=8080\n", false)
 	check(banner(dir, projectState{app: "api", db: dbNone, frontend: feNone}, ""),

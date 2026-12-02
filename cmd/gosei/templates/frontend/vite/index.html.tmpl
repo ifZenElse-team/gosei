@@ -8,6 +8,6 @@
   </head>
   <body>
     <div id="app"></div>
-    <script type="module" src="/src/main.<% if eq .Frontend "react" %>tsx<% else %>ts<% end %>"></script>
+    <script type="module" src="/src/<% if .FSD %>app/<% end %>main.<% if eq .Frontend "react" %>tsx<% else %>ts<% end %>"></script>
   </body>
 </html>

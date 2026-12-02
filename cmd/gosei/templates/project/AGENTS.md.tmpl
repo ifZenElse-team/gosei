@@ -63,6 +63,9 @@ gosei db reset --yes      # delete it with its data and start an empty one
 <%- if .JSFrontend %>
 gosei build               # the frontend, then one binary that embeds it
 (cd frontend && npm run check)   # type-check the frontend
+<%- if .FSD %>
+(cd frontend && npm run lint:fsd)  # check the layers of the frontend (Steiger)
+<%- end %>
 <%- end %>
 ```
 
@@ -114,7 +117,23 @@ internal/site    the shell of the site
   templates/       layout.html, home.html, error.html, partials/
   static/          app.css, htmx.min.js, images — served at /static
 <%- end %>
-<%- if .Vite %>
+<%- if .FSD %>
+frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript,
+                 laid out by Feature-Sliced Design (see "Frontend layers" below)
+  src/app/         the entry point, the root component, the global styles
+  src/pages/       a slice per page; home/ is the start page
+  src/features/    a slice per user action, such as create-<entity>/: a form
+  src/entities/    a slice per business entity: its calls (api/) and its UI (ui/)
+  src/shared/      what has no business meaning
+    api/             the client for the backend; every request goes through it
+      schema.d.ts      the types of the API, generated: never edit it
+      client.ts        the client, ApiError, describeError, readiness()
+      index.ts         the public API of the segment: import from '@/shared/api'
+  steiger.config.ts the linter of the layer rules (npm run lint:fsd)
+  vite.config.ts   the dev proxy to the backend, the @/ alias of src/, the build
+                   output directory
+internal/frontend  embeds the built frontend (dist/) into the Go binary
+<%- else if .Vite %>
 frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript
   src/api/         the client for the backend; every request goes through it
     schema.d.ts      the types of the API, generated: never edit it
@@ -213,7 +232,7 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 <%- if .JSFrontend %>
 **Frontend**
 
-- The frontend talks to the backend only through `frontend/src/api/`, with
+- The frontend talks to the backend only through `frontend/<%.APIDir%>/`, with
   relative paths (`/v1/…`). Never hard-code a host or a port: in development
   the <% if .Vite %>Vite<% else %><%.FrontendName%><% end %> dev server proxies those paths to the backend, in production the
   backend serves the built frontend itself — one origin either way, no CORS.
@@ -223,7 +242,7 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 - Errors of the backend arrive as `ApiError` carrying a `Problem`. Branch on
   `problem.errorCode`, show `describeError(e)`; do not parse the text.
 - The types of requests and responses come from the backend:
-  `frontend/src/api/schema.d.ts` is generated from the OpenAPI document,
+  `frontend/<%.APIDir%>/schema.d.ts` is generated from the OpenAPI document,
   which is generated from the `dto.go` of the modules. Never write a request
   or response type by hand — derive it from the schema
   (`MethodResponse<typeof client, 'get', '/v1/orders/{id}'>`, or
@@ -233,9 +252,17 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   the change. Then run `npm run check` in `frontend/`: what the change broke
   in the frontend shows up there, and a frontend that does not type-check
   is not finished.
+<%- if .FSD %>
+- The calls of a module are in its entity slice,
+  `frontend/src/entities/<entity>/api/<module>.ts`, made with `client` and
+  `unwrap` from `@/shared/api`, and exported by the `index.ts` of the slice.
+  `gosei gen module` writes the slice of a new module, with its calls only:
+  give it a `ui/` segment when a page shows the entity.
+<%- else %>
 - The calls of a module are in `frontend/src/api/<module>.ts`, made with
   `client` and `unwrap` from `client.ts`. `gosei gen module` writes the file
   for a new module.
+<%- end %>
 - CI runs `gosei gen api --check`: it fails when `schema.d.ts` is not what
   the backend produces.
 - `internal/frontend/dist` is build output: never edit it and never commit
@@ -245,6 +272,44 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 - Client-side routes work in production without extra setup: a page
   navigation to a path that is not a file gets `index.html`. API paths and
   missing assets still answer 404.
+<%- if .FSD %>
+
+**Frontend layers**
+
+The frontend follows Feature-Sliced Design (https://feature-sliced.design).
+The code is split into layers, from top to bottom: `app`, `pages`,
+`features`, `entities`, `shared`. Each layer but `app` and `shared` is split
+into slices — one per page, user action or business entity — and every
+slice into segments by purpose: `ui`, `api`, `model`, `lib`, `config`.
+
+- **A module imports only from the layers strictly below its own**, and
+  never from another slice of its own layer. A page may use features,
+  entities and shared; an entity may use shared only. `app` and `shared`
+  have no slices: their segments import each other freely.
+- Every slice has a public API, its `index.ts`. From outside the slice,
+  import only from it, through the `@/` alias of `src/`:
+  `import { createOrder } from '@/entities/order'`, never
+  `'@/entities/order/api/orders'`. Inside a slice, import by relative paths.
+  Each segment of `shared` has an `index.ts` of its own: `@/shared/api`.
+- Where new code goes:
+  - a page — `src/pages/<page>/` with `ui/` and `index.ts`, rendered from
+    `src/app/` (a router goes there once there is a second page);
+  - a block of one page only — stays in `ui/` of that page;
+  - a user action that changes something (create, edit, delete, log in) —
+    `src/features/<verb>-<entity>/`;
+  - a business entity, its calls and the UI that shows one —
+    `src/entities/<entity>/`;
+  - code with no business meaning (the API client, UI kit, helpers) —
+    `src/shared/<segment>/`, with an `index.ts`.
+- Segment names say what the code is for, not what it is: no
+  `components/`, `hooks/`, `types/`, `assets/`. Images go next to the
+  component that shows them.
+- After changing the structure run `npm run lint:fsd` in `frontend/`: the
+  Steiger linter checks these rules, and a frontend that fails it is not
+  finished. `steiger.config.ts` turns off one rule, `fsd/insignificant-slice`,
+  with the reason next to it; do not turn off others to make the check pass —
+  move the code instead.
+<%- end %>
 <%- else %>
 - A page is a file in `frontend/src/pages/`: `about.astro` is `/about`. In
   production the backend serves `/about` and `/about/` from

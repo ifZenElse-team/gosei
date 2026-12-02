@@ -69,11 +69,12 @@ func TestAddOffersWhatTheProjectLacks(t *testing.T) {
 	// Now only the frontend is missing: the first question is not asked.
 	e, out = r.env(root)
 	e.interactive, e.accessible = true, true
-	e.stdin = &lines{rest: []string{"3"}} // Svelte
+	e.stdin = &lines{rest: []string{"3", "1"}} // Svelte, flat
 	if err := run(ctx, []string{"add", "--no-install"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if strings.Contains(out.String(), "What to add?") || !strings.Contains(out.String(), "· Database       PostgreSQL · pgx") || !strings.Contains(out.String(), "✔ Frontend       Svelte") {
+	if strings.Contains(out.String(), "What to add?") || !strings.Contains(out.String(), "· Database       PostgreSQL · pgx") || !strings.Contains(out.String(), "✔ Frontend       Svelte") ||
+		!strings.Contains(out.String(), "Frontend layout") || !strings.Contains(out.String(), "✔ Layout         Flat") {
 		t.Errorf("got:\n%s", out)
 	}
 	has(t, root, "frontend/package.json", "svelte")
@@ -485,7 +486,7 @@ func TestAddToARealProject(t *testing.T) {
 				t.Errorf("gen api --check: %v\n%s", err, out)
 			}
 			for _, path := range []string{`"/v1/hello/{id}"`, `"/v1/orders/{id}"`} {
-				if types := read(t, filepath.Join(dir, "shop", apiTypesPath)); !strings.Contains(types, path) {
+				if types := read(t, filepath.Join(dir, "shop", apiTypesPath(false))); !strings.Contains(types, path) {
 					t.Errorf("schema.d.ts lacks %s", path)
 				}
 			}

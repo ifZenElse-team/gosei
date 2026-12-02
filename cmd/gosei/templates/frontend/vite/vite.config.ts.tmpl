@@ -5,6 +5,9 @@ import vue from '@vitejs/plugin-vue'
 <%- else %>
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 <%- end %>
+<%- if .FSD %>
+import { fileURLToPath } from 'node:url'
+<%- end %>
 import { defineConfig, loadEnv } from 'vite'
 
 // https://vite.dev/config/
@@ -16,6 +19,13 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [<% if eq .Frontend "react" %>react()<% else if eq .Frontend "vue" %>vue()<% else %>svelte()<% end %>],
+<%- if .FSD %>
+    resolve: {
+      // @/ is src/: a module imports from another layer by its public API,
+      // '@/shared/api', and from its own slice by a relative path.
+      alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    },
+<%- end %>
     server: {
       // In development the frontend and the API have different ports. The
       // dev server forwards API requests to the backend, so the browser
