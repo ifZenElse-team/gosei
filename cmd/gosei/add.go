@@ -119,13 +119,13 @@ func inspectProject(dir string) (projectState, error) {
 	return projectState{
 		migrations: migrations,
 		dir:        dir,
-		module:   module,
-		app:      path.Base(module),
-		db:       projectDB(dir),
-		frontend: projectFrontend(dir),
-		fsd:      projectFSD(dir),
-		port:     number("WEB__PORT", 8080),
-		dbPort:   number("DATABASE__PORT", 5432),
+		module:     module,
+		app:        path.Base(module),
+		db:         projectDB(dir),
+		frontend:   projectFrontend(dir),
+		fsd:        projectFSD(dir),
+		port:       number("WEB__PORT", 8080),
+		dbPort:     number("DATABASE__PORT", 5432),
 	}, nil
 }
 
