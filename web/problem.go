@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -136,6 +137,26 @@ func (s *Server) finishProblem(ctx huma.Context, _ string, v any) (any, error) {
 // oversized bodies, panics, errors from plain Fiber handlers — in the same
 // Problem shape.
 func (s *Server) errorHandler(c fiber.Ctx, err error) error {
+	p := problemFor(err)
+	status := p.Status
+	p.RequestID = logger.RequestID(c.Context())
+
+	// A person gets a page; a program gets the problem.
+	if s.views != nil && acceptsHTML(c) && c.Method() == fiber.MethodGet {
+		if renderErr := c.Status(status).Render(ErrorPage, p); renderErr == nil {
+			return nil
+		}
+		c.Response().ResetBody()
+	}
+	return c.Status(status).JSON(p, ProblemContentType)
+}
+
+// problemFor resolves an error that reached Fiber — returned by a plain
+// handler or a middleware, or raised by Fiber itself — to the problem it is
+// answered with. It is the one place that decides the status of such an
+// error: the error handler writes it, and the access log and the metrics
+// record it (responseStatus), so the three cannot disagree.
+func problemFor(err error) *Problem {
 	status := http.StatusInternalServerError
 	detail := "internal error"
 	code := ""
@@ -161,21 +182,15 @@ func (s *Server) errorHandler(c fiber.Ctx, err error) error {
 		if status < http.StatusInternalServerError {
 			detail = withStatus.Error()
 		}
+	case errors.Is(err, context.Canceled):
+		// The client went away before the answer; nobody reads it, but the
+		// log and the metrics must not count it as a failure of the server.
+		status, detail = statusClientClosedRequest, "client closed request"
 	}
 	if code == "" {
 		code = codeForStatus(status)
 	}
-	p := newProblem(status, code, detail)
-	p.RequestID = logger.RequestID(c.Context())
-
-	// A person gets a page; a program gets the problem.
-	if s.views != nil && acceptsHTML(c) && c.Method() == fiber.MethodGet {
-		if renderErr := c.Status(status).Render(ErrorPage, p); renderErr == nil {
-			return nil
-		}
-		c.Response().ResetBody()
-	}
-	return c.Status(status).JSON(p, ProblemContentType)
+	return newProblem(status, code, detail)
 }
 
 // ErrorPage is the name of the template an error is shown with to a
@@ -208,6 +223,8 @@ func codeForStatus(status int) string {
 		return "too_many_requests"
 	case http.StatusServiceUnavailable:
 		return "unavailable"
+	case statusClientClosedRequest:
+		return "client_closed_request"
 	}
 	if status >= http.StatusInternalServerError {
 		return "internal_error"
