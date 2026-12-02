@@ -59,6 +59,7 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 	}
 	u := newUI(e)
 	u.intro("dev · " + state.app)
+	remember(e, e.dir)
 
 	if !noServices {
 		if err := ensureDatabase(ctx, e, u); err != nil {

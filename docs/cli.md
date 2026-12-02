@@ -11,6 +11,8 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei new [dir]` | create a project (alias: `gosei init`) |
 | `gosei gen module <name>` | add a module to the project |
 | `gosei add [frontend\|db]` | add a frontend or a database to a project created without one |
+| `gosei list` | the projects created on this machine |
+| `gosei remove <name>` | delete a project and its development database |
 | `gosei dev` | run the project — database, application, frontend — and restart on changes |
 | `gosei build` | build the frontend and the binary that embeds it |
 | `gosei db …` | manage the development database |
@@ -120,6 +122,57 @@ to a newer framework, `go get` the modules it uses at the new version.
 
 `.env` is a working copy of `.env.example`, so the project runs right away;
 it is in `.gitignore`.
+
+### A database of its own
+
+`compose.yaml` of a new project names its Compose project — the application
+name and a short random suffix, `shop-3f9a2c`. That is the name Docker gives
+to the containers and the volume of the development database, so a new
+project never ends up with the database of another one: not even of a
+project with the same name that lived in the same directory and was deleted.
+
+If an earlier project of the same name left its database in Docker,
+`gosei new` notices. In a terminal it asks whether to delete it; otherwise
+it says so and prints the command that deletes it. It is never deleted
+unasked, and never when the registry shows a project of that name alive in
+another directory.
+
+## gosei list
+
+```
+  gosei · projects
+
+  api            ~/work/api        PostgreSQL · pgx
+  shop           ~/work/shop       PostgreSQL · GORM, Vue
+  old-site       ~/work/old-site   the directory is gone, its database is still in Docker — gosei remove old-site
+```
+
+The projects created on this machine, where they are and what they have.
+The list is kept in the configuration directory of the user
+(`projects.json` under `gosei/`; `$GOSEI_HOME` overrides the location) and
+is updated by `gosei new`, `gosei add` and `gosei dev` — a project made by
+an earlier version appears once one of the last two has run in it. A
+project whose directory is gone and which left nothing in Docker is
+forgotten.
+
+## gosei remove
+
+```sh
+gosei remove shop                 # ask, then delete the database and the directory
+gosei remove shop --keep-files    # only the database
+gosei remove ./old/shop --yes     # by path, without asking
+```
+
+Deletes a project: its development database in Docker — containers, volume,
+network — and its directory. It says exactly what it is about to delete and
+asks; without a terminal it requires `--yes`.
+
+- The database is deleted by its Compose project name, so it works after the
+  directory is gone — which is the usual reason to run it.
+- A directory is deleted only if it still is the project that was recorded:
+  a Go module of that name with a `main.go`. Anything else at that path is
+  left alone and the command says so.
+- When several projects share a name, name one by its path.
 
 ## gosei gen module
 

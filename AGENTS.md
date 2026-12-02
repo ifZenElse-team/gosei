@@ -190,6 +190,18 @@ what the templates produce, so a change to those templates must keep
 `gosei.CommandProvider` in the module that owns it; add a pass-through in
 `cmd/gosei/main.go` if it deserves a `gosei <command>` shortcut.
 
+**The registry of projects** (`cmd/gosei/registry.go`) is what the CLI
+remembers between runs. It is a cache of what the projects themselves say:
+a command must never fail because it is missing or unreadable, and tests
+must never write to the real one — `TestMain` points `GOSEI_HOME` at a
+temporary directory, and a test that looks at the registry gives its `env`
+a `home` of its own.
+
+**Anything that deletes** — `gosei remove`, `gosei db reset`, the cleanup
+of a leftover database — states what it is about to delete, asks, requires
+`--yes` without a terminal, and has a test showing that a "no" changes
+nothing and that somebody else's files at the same path survive.
+
 ## Pitfalls
 
 - `go test ./...` in the root covers only the core module. Use `make test`.

@@ -399,6 +399,14 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		return failed(err)
 	}
 
+	// A project of this name may have lived here before and left its
+	// database in Docker. This one has a database of its own; the old one
+	// is only worth deleting.
+	if records, err := loadRegistry(e); err == nil {
+		offerLeftovers(ctx, e, u, records, app, target, e.interactive && !o.Yes)
+	}
+	remember(e, target)
+
 	if o.NoTidy {
 		u.skipped("Dependencies", "--no-tidy; run \"go mod tidy\" in the project")
 	} else {
@@ -464,7 +472,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 func writeProject(project env, target, app string, o newOptions) (string, error) {
 	data := templateData{
 		App: app, Module: o.Module, Port: o.Port,
-		DB: o.DB, DBPort: o.DBPort, DBName: databaseName(app),
+		DB: o.DB, DBPort: o.DBPort, DBName: databaseName(app), ComposeName: newComposeProject(app),
 		Frontend: o.Frontend, FrontendName: frontendLabel(o.Frontend), FirstModule: o.FirstModule,
 	}
 	if err := render("templates/project", target, data); err != nil {

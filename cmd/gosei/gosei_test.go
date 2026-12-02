@@ -221,6 +221,11 @@ func TestNewProjectBuildsAndPassesItsTests(t *testing.T) {
 	}
 	goCmd("vet", "./...")
 	goCmd("test", "./...")
+	// Fiber v2 is deprecated, and nothing here uses it: it must not come
+	// along as an indirect dependency either.
+	if gomod := read(t, filepath.Join(dir, "shop", "go.mod")); strings.Contains(gomod, "gofiber/fiber/v2") {
+		t.Errorf("the project depends on the deprecated fiber/v2:\n%s", gomod)
+	}
 	if unformatted := strings.TrimSpace(goCmd("fmt", "./...")); unformatted != "" {
 		t.Errorf("generated files are not gofmt-ed: %s", unformatted)
 	}

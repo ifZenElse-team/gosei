@@ -350,6 +350,7 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 	} else {
 		facts = append(facts, [2]string{"Start page", "shows the state of the backend; no module with the generated API was found to call"})
 	}
+	remember(e, e.dir)
 	u.outro("The frontend is added", []string{
 		"gosei dev  # run the API and the frontend dev server",
 		"gosei build  # the frontend, then one binary that embeds it",
@@ -386,7 +387,7 @@ func demoModule(dir string) (module, entity string) {
 func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addOptions) error {
 	before := state.data()
 	after := before
-	after.DB, after.DBPort = o.Variant, o.DBPort
+	after.DB, after.DBPort, after.ComposeName = o.Variant, o.DBPort, newComposeProject(state.app)
 
 	err := u.step("Writing the database settings", "Wrote compose.yaml and the settings in .env", func() (string, error) {
 		if !exists(filepath.Join(e.dir, composeFile)) {
@@ -457,6 +458,7 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 	if state.frontend != feNone {
 		facts = append(facts, [2]string{"Start page", "to show the database there, read checks.db from readiness() in frontend/src/api.ts"})
 	}
+	remember(e, e.dir)
 	u.outro("The database is added", []string{
 		"gosei dev  # starts PostgreSQL, then the application",
 		"gosei db psql  # open psql in the database",

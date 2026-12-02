@@ -21,8 +21,18 @@ minor version may change the API.
   built yet gets a page saying so and where the frontend is, instead of a
   bare 404.
 
+- `gosei list`: the projects created on this machine. `gosei remove`: delete
+  a project and its development database, after a confirmation.
+
 ### Fixed
 
+- A new project could inherit the development database of a deleted project
+  with the same name: Docker Compose named both after the directory. Every
+  project now has a Compose project name of its own, and `gosei new` offers
+  to delete a database an earlier project of the same name left behind.
+- Generated projects no longer depend on the deprecated `fiber/v2`: the
+  Fiber v3 adapter of Huma lives in `gosei/web`, so the package that bundles
+  the adapters of both versions is not imported.
 - The start page of a generated frontend says where the items of the demo
   are stored according to the module it calls, not to the project.
 

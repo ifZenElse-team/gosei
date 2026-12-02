@@ -48,13 +48,15 @@ const (
 
 // templateData is what the templates can refer to.
 type templateData struct {
-	App      string // application name: shop
-	Module   string // Go module path: example.com/shop
-	Port     int    // HTTP port for local development
-	DB       string // storage: none, pgx or gorm
-	DBPort   int    // PostgreSQL port for local development
-	DBName   string // database, user and password for local development
-	Frontend string // frontend framework: none, react, vue or svelte
+	App    string // application name: shop
+	Module string // Go module path: example.com/shop
+	Port   int    // HTTP port for local development
+	DB     string // storage: none, pgx or gorm
+	DBPort int    // PostgreSQL port for local development
+	DBName string // database, user and password for local development
+	// ComposeName is the Compose project of the development database.
+	ComposeName string
+	Frontend    string // frontend framework: none, react, vue or svelte
 	// FrontendName is the framework the way people write it: React.
 	FrontendName string
 	FirstModule  string // the example module of a new project, or ""

@@ -39,7 +39,9 @@ either by URL or by host, user and name; the URL wins.
 ## In development
 
 A project created with a database has a `compose.yaml` that runs PostgreSQL
-with the settings of `.env`. `gosei dev` starts it when the database does
+with the settings of `.env`. Its Compose project has a name of its own
+(`name: shop-3f9a2c`), so the database belongs to this project alone;
+`gosei remove` deletes it together with the project. `gosei dev` starts it when the database does
 not answer and leaves it running; `gosei db up | down | reset | psql |
 status` do the same by hand. See [CLI](cli.md#gosei-db).
 

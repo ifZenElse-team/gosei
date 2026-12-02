@@ -55,10 +55,19 @@ func (r *recorder) env(dir string) (env, *bytes.Buffer) {
 	return e, out
 }
 
+// ran checks what was run. Questions put to Docker — is there a volume, is
+// there a container — change nothing and are left out; a test that cares
+// about them looks at r.calls.
 func (r *recorder) ran(t *testing.T, want ...string) {
 	t.Helper()
-	if strings.Join(r.calls, "\n") != strings.Join(want, "\n") {
-		t.Errorf("ran:\n  %s\nwant:\n  %s", strings.Join(r.calls, "\n  "), strings.Join(want, "\n  "))
+	var acted []string
+	for _, call := range r.calls {
+		if !strings.Contains(call, "docker volume ls") && !strings.Contains(call, "docker ps") {
+			acted = append(acted, call)
+		}
+	}
+	if strings.Join(acted, "\n") != strings.Join(want, "\n") {
+		t.Errorf("ran:\n  %s\nwant:\n  %s", strings.Join(acted, "\n  "), strings.Join(want, "\n  "))
 	}
 }
 
