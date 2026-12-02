@@ -53,7 +53,11 @@ https://github.com/ifzenelse-team/gosei/tree/main/docs
 ```sh
 gosei dev                 # run everything; rebuilds and restarts on changes
 go test ./...             # tests
+<%- if .GofmtList %>
 go vet ./... && gofmt -l . # must be clean before a commit
+<%- else %>
+go vet ./... && test -z "$(gofmt -l .)" # must pass before a commit
+<%- end %>
 gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
 gosei gen module <name>   # add a module<% if .Pages %>, with its pages<% end %>
@@ -527,8 +531,14 @@ with htmx. There is no JavaScript build and no `node_modules`.
 - Assert on `errorCode`, not on the error text.
 - No mocking libraries. For a unit test of a service, write a small
   in-memory fake of its `Repository` interface.
+<%- if .GofmtList %>
 - A change is not finished until `go vet ./...`, `gofmt -l .` and
   `go test ./...` are clean.
+<%- else %>
+- A change is not finished until `go vet ./...` and `go test ./...` pass
+  and `gofmt -l .` lists nothing: it succeeds even when it lists files.
+  `gofmt -w .` formats them.
+<%- end %>
 
 ## Recipes
 

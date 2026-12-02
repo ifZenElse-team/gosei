@@ -120,10 +120,12 @@ The repository holds several Go modules, tied together by `go.work`.
 ## Commands
 
 ```sh
-make db      # start PostgreSQL for the data tests (Docker)
-make test    # go test -race in every module
-make lint    # golangci-lint in every module
-make fmt     # gofmt -w
+make gate       # the gate: fmt-check, test, lint (below)
+make db         # start PostgreSQL for the data tests (Docker)
+make test       # go test -race in every module
+make lint       # golangci-lint in every module
+make fmt        # gofmt -w
+make fmt-check  # fail when a Go file is not gofmt-ed, naming it
 ```
 
 `make test` sets `GOSEI_TEST_DATABASE_URL` to the server `make db` starts.
@@ -135,13 +137,15 @@ To work in one module: `cd web && go test ./...`.
 
 ## The gate
 
-Before every commit, in one chain, so that a failure cannot be overlooked:
+Before every commit:
 
 ```sh
-gofmt -l . && make test && make lint
+make gate
 ```
 
-`gofmt -l .` must print nothing. Do not commit on a red gate, and do not
+It checks the formatting, then runs the tests, then the linter, and stops
+at the first failure. Do not run `gofmt -l .` instead: it succeeds while
+it lists unformatted files. Do not commit on a red gate, and do not
 weaken a test to make it pass: a failing test is either a bug in the code or
 a wrong expectation, and you must know which before changing either.
 
@@ -295,7 +299,7 @@ Go module proxy keeps a published version forever.
 
 1. On a branch: `scripts/release.sh prepare vX.Y.Z` sets every requirement
    of one gosei module on another to that version. Move the entries of
-   `[Unreleased]` in `CHANGELOG.md` under the new version. Run the gate.
+   `[Unreleased]` in `CHANGELOG.md` under the new version. Run `make gate`.
    Open a pull request.
 2. After it is merged, on an up-to-date `main`:
    `scripts/release.sh tag vX.Y.Z` creates and pushes one tag per module —
