@@ -70,8 +70,12 @@ type templateData struct {
 	// AGENTS.md of projects generated before that keep describing their
 	// flat modules (see refreshDocs).
 	ModuleContracts bool
-	DBPort          int    // PostgreSQL port for local development
-	DBName          string // database, user and password for local development
+	// Events tells that README.md and AGENTS.md describe events between
+	// modules (docs/events.md). Those of projects generated before keep
+	// their text (see refreshDocs). It is set only with ModuleContracts.
+	Events bool
+	DBPort int    // PostgreSQL port for local development
+	DBName string // database, user and password for local development
 	// ComposeName is the Compose project of the development database.
 	ComposeName string
 	Frontend    string // frontend: none, react, vue, svelte, astro or templates

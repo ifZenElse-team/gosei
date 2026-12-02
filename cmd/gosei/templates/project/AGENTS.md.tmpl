@@ -23,6 +23,9 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 <%- if .ModuleContracts %>
 | `modules.md` | let one module use another, add a table, or wonder where code goes |
 <%- end %>
+<%- if .Events %>
+| `events.md` | let modules react to what happens in another: events, the outbox, idempotent handlers |
+<%- end %>
 | `configuration.md` | add or change a setting |
 | `http.md` | add a route, an error, pagination, middleware |
 | `data.md` | write a query, a migration or a transaction |
@@ -218,6 +221,26 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   take it in A's `New`, and pass B in `main.go`. A's import of B's root
   package is the dependency; Go refuses cycles.
 - Modules never call each other over HTTP.
+<%- if .Events %>
+- **Contract or event.** Call another module's contract when you need an
+  answer now. When other modules must react to what happened in a module,
+  and the module must not know them, publish an event (`events.md`):
+  - an event is a value type with a stable `EventName()`
+    (`"orders.created"`, a fact in the past tense) in the `api.go` of the
+    module that publishes it. It carries IDs and the data subscribers need,
+    and only ever gains fields; never change its name;
+  - the publisher takes an `events.Publisher` in `New` and publishes in the
+    transaction of its change (`db.Tx`, `orm.Tx`), so that the event is stored with
+    the change or not at all;
+  - a subscriber implements `Subscribe(s *events.Subscriptions)` and
+    registers its handlers with `events.On`. It imports the publisher's root
+    package, never the other way round;
+  - **handlers must be idempotent**: an event may be delivered more than
+    once. Store `events.DeliveryFrom(ctx).ID` with the effect, under a
+    unique key;
+  - a handler's work is its own transaction. **Never publish from inside
+    another module's transaction.**
+<%- end %>
 - Registration order in `main.go` is dependency order: the database first,
   then the modules others depend on, the HTTP server last.
 - Add a module with `gosei gen module <name>` rather than by copying a
@@ -320,7 +343,8 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   `ON DELETE RESTRICT` / `NO ACTION` (or no action at all) — never
   `CASCADE`, `SET NULL` or `SET DEFAULT`. Foreign keys inside a module are
   free.
-- A transaction stays inside one module.
+- A transaction stays inside one module.<% if .Events %> When another module must react to the
+  change, publish an event in the transaction (`events.md`).<% end %>
 <%- else %>
 - A migration changes the tables of one module. Modules refer to each
   other's rows by ID and never query each other's tables.
@@ -522,6 +546,18 @@ with `gosei routes`.
 interface with only that method, keep it in the service and take it in A's
 `New`; in `main.go`, create B first and pass it to A. A test of A passes a
 stub of the interface. See `modules.md` for the full example.
+<%- if .Events %>
+
+**Let other modules react to module B**: declare the event in
+`internal/b/api.go` (a type and its `EventName`); take an
+`events.Publisher` in B's `New` and publish in the transaction of the
+change. In `main.go`, create the publisher — `outbox.New(db, cfg.Events)`
+with a database, `events.NewBus(cfg.Events)` without — pass it to B, and
+register it after the modules and before the HTTP server (`app.Use(bus)`);
+add `Events outbox.Config` to `Config`. In each reacting module, implement
+`Subscribe` and an idempotent handler, and test it with `eventstest`.
+`gosei events status` shows the deliveries. See `events.md`.
+<%- end %>
 <%- else -%>
 **Add an endpoint**: the request, response, input and output types in
 `dto.go`; the handler in `handler.go`; the logic in `service.go`; a method on `Repository` and its
