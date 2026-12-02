@@ -869,14 +869,17 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 		// documents of flat modules, and one generated before events the
 		// documents without them; each keeps what it has. One generated
 		// before the formatting check failed on unformatted files is
-		// recognised by its bare "gofmt -l ." and gets the check that fails.
+		// recognised by its bare "gofmt -l ." and gets the check that fails;
+		// one generated before AGENTS.md had the part on an existing HTTP
+		// contract gets it.
 		generated := false
 		fresh := after
 	search:
 		for _, shape := range []struct{ contracts, events bool }{{true, true}, {true, false}, {false, false}} {
-			for _, gofmtList := range []bool{false, true} {
+			for _, older := range []struct{ gofmtList, noExistingContract bool }{{false, false}, {false, true}, {true, true}} {
 				b := before
-				b.ModuleContracts, b.Events, b.GofmtList = shape.contracts, shape.events, gofmtList
+				b.ModuleContracts, b.Events = shape.contracts, shape.events
+				b.GofmtList, b.NoExistingContract = older.gofmtList, older.noExistingContract
 				if original, err := renderFile("templates/project", name, b); err == nil && bytes.Equal(current, original) {
 					generated, fresh.ModuleContracts, fresh.Events = true, shape.contracts, shape.events
 					break search

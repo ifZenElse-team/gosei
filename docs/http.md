@@ -312,3 +312,47 @@ reuses for the next request; gosei turns that off (`Immutable`).
 With `WEB__TRUST_PROXY=false` the client address is the address of the
 connection. Forwarding headers can be written by anyone; enable the option
 only when the application is reachable solely through a proxy you control.
+
+## Keeping an existing contract
+
+Everything above is how gosei shapes a new API: operations under `/v1`,
+problems with an `errorCode`, `web.Page[T]` for lists. An application that
+replaces a service whose clients cannot change keeps that service's HTTP
+contract instead, and builds it from the same parts:
+
+- **Paths.** `r.API()` registers operations without a prefix, so
+  `huma.Get(r.API(), "/feedback/{id}", …)` serves `/feedback/7`. What an
+  operation cannot express is a plain route on `r.Fiber()`, which takes any
+  path and any body; plain routes are not in the OpenAPI document.
+- **Error bodies.** Errors of operations are always problems (see the note
+  under [Errors](#errors)). A plain handler returns an error as usual, and
+  one middleware of `web.WithMiddleware` writes it in the shape of the
+  contract. It answers the errors of unknown routes and wrong methods too —
+  `POST /healthz` included, see [Probes and metrics](#probes-and-metrics) —
+  and the access log and the metrics record the response it wrote:
+
+  ```go
+  func legacyErrors(c fiber.Ctx) error {
+  	err := c.Next()
+  	if err == nil {
+  		return nil
+  	}
+  	status, message := http.StatusInternalServerError, "Internal Server Error"
+  	var fe *fiber.Error
+  	if errors.As(err, &fe) {
+  		status, message = fe.Code, fe.Message
+  	}
+  	return c.Status(status).JSON(fiber.Map{"error": message})
+  }
+
+  web.New(cfg.Web, web.WithMiddleware(legacyErrors))
+  ```
+
+  A panic is recovered outside that middleware and answered as a problem;
+  a middleware that must answer it in the contract's shape recovers it
+  itself, before gosei does.
+- **Bodies and lists** are the types of the contract, not `web.Page[T]`.
+- **Tests** assert on what the contract fixes — the status, the body, and the
+  text of an error when clients read it.
+
+What does not change: modules, their boundaries and the architecture test.

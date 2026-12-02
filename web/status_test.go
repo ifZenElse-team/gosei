@@ -305,3 +305,76 @@ func TestAccessLogLeavesAStreamAlone(t *testing.T) {
 		t.Errorf("bytes=%d, want -1 for a stream", got)
 	}
 }
+
+// legacy is a module whose plain routes keep the error shape of an existing
+// API: {"error": "…"}.
+type legacy struct{}
+
+func (legacy) Name() string { return "legacy" }
+
+func (legacy) Routes(r *web.Router) {
+	r.Fiber().Get("/feedback/:id", func(c fiber.Ctx) error {
+		return fiber.NewError(http.StatusNotFound, "feedback not found")
+	})
+}
+
+// legacyErrors answers every error in the shape of the existing API. It runs
+// inside the access log and the metrics, so both record what it writes.
+func legacyErrors(c fiber.Ctx) error {
+	err := c.Next()
+	if err == nil {
+		return nil
+	}
+	status, message := http.StatusInternalServerError, "Internal Server Error"
+	var fe *fiber.Error
+	if errors.As(err, &fe) {
+		status, message = fe.Code, fe.Message
+	}
+	return c.Status(status).JSON(fiber.Map{"error": message})
+}
+
+// TestAMiddlewareKeepsAnErrorShapeOfItsOwn guards what docs/http.md promises
+// to an application that keeps an existing contract: a middleware of
+// web.WithMiddleware answers the errors of plain routes, of unknown routes
+// and of wrong methods in its own shape, and the access log and the metrics
+// record the response it wrote.
+func TestAMiddlewareKeepsAnErrorShapeOfItsOwn(t *testing.T) {
+	logs := &records{}
+	server := web.New(web.Config{Host: "127.0.0.1"}, web.WithMiddleware(legacyErrors))
+	app := gosei.New(gosei.Config{Name: "test", Env: "test", ShutdownTimeout: 5 * time.Second},
+		gosei.WithLogger(slog.New(logs)))
+	app.Use(legacy{}).Use(server)
+	goseitest.Run(t, app)
+	base := "http://" + server.Addr()
+
+	for _, tc := range []struct {
+		method, path string
+		status       int
+		body         string
+	}{
+		{http.MethodGet, "/feedback/7", http.StatusNotFound, `{"error":"feedback not found"}`},
+		{http.MethodGet, "/nope", http.StatusNotFound, `{"error":"Not Found"}`},
+		{http.MethodPost, web.PathLive, http.StatusMethodNotAllowed, `{"error":"Method Not Allowed"}`},
+	} {
+		req, _ := http.NewRequestWithContext(context.Background(), tc.method, base+tc.path, nil)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != tc.status || string(body) != tc.body {
+			t.Errorf("%s %s: %d %s, want %d %s", tc.method, tc.path, res.StatusCode, body, tc.status, tc.body)
+		}
+		if tc.path == web.PathLive {
+			continue // the paths of the probes are left out of the access log
+		}
+		rec := logs.accessRecord(t, tc.path)
+		if got := attrInt(rec, "status"); got != int64(tc.status) {
+			t.Errorf("%s: access log status=%d", tc.path, got)
+		}
+		if got := attrInt(rec, "bytes"); got != int64(len(body)) {
+			t.Errorf("%s: access log bytes=%d, the client got %d", tc.path, got, len(body))
+		}
+	}
+}

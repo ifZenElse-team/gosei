@@ -539,6 +539,28 @@ with htmx. There is no JavaScript build and no `node_modules`.
   and `gofmt -l .` lists nothing: it succeeds even when it lists files.
   `gofmt -w .` formats them.
 <%- end %>
+<%- if and .ModuleContracts (not .NoExistingContract) %>
+
+**Only when the application keeps an existing HTTP contract**
+
+This part applies only to an application that replaces a service whose
+clients cannot change, when the task says so. Every other API follows the
+rules above. Where the contract fixes something, it wins over them:
+
+- Paths are those of the contract, without `/v1`: operations on `r.API()`,
+  or plain routes on `r.Fiber()` for what an operation cannot express
+  (plain routes are not in the OpenAPI document).
+- Error bodies have the contract's shape: plain handlers return errors as
+  usual and one middleware of `web.WithMiddleware` writes them; errors of
+  Huma operations are always problems.
+- Lists and bodies are the contract's types, not `web.Page[T]`.
+- Tests assert on what the contract fixes — status, body, and the text of
+  an error when clients read it.
+- Nothing else changes: modules, their boundaries, the tables of a module
+  named after it, the architecture test.
+
+How: "Keeping an existing contract" in `http.md`.
+<%- end %>
 
 ## Recipes
 
