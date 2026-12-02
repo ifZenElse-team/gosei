@@ -220,6 +220,56 @@ func TestValidateRunsOnNestedAndRoot(t *testing.T) {
 	}
 }
 
+// Limits is exported so that it can be embedded: unexported embedded
+// structs are skipped.
+type Limits = limits
+
+// databaseSection embeds a section with a Validate of its own, the way an
+// application embeds data.Config to add settings next to it.
+type databaseSection struct {
+	Limits
+	Timezone string `default:"UTC"`
+}
+
+type ownValidate struct {
+	Limits
+	Timezone string `default:"UTC"`
+}
+
+func (o *ownValidate) Validate() error {
+	if o.Timezone == "" {
+		return errors.New("TIMEZONE is empty")
+	}
+	return errors.New("own check failed")
+}
+
+func TestValidateOfAnEmbeddedSectionRunsOnce(t *testing.T) {
+	// The Validate of limits is promoted to databaseSection: it is the same
+	// check, and its problem is reported once.
+	var cfg struct{ Database databaseSection }
+	err := Load(&cfg, WithFiles(), env("DATABASE__MIN", "50"))
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if n := strings.Count(err.Error(), "LIMITS__MIN must not exceed"); n != 1 {
+		t.Errorf("reported %d times: %v", n, err)
+	}
+
+	// Embedded at the root, too.
+	var root databaseSection
+	err = Load(&root, WithFiles(), env("MIN", "50"))
+	if err == nil || strings.Count(err.Error(), "LIMITS__MIN must not exceed") != 1 {
+		t.Errorf("got %v", err)
+	}
+
+	// A struct with a Validate of its own keeps both checks.
+	var own struct{ Database ownValidate }
+	err = Load(&own, WithFiles(), env("DATABASE__MIN", "50"))
+	if err == nil || strings.Count(err.Error(), "LIMITS__MIN must not exceed") != 1 || !strings.Contains(err.Error(), "own check failed") {
+		t.Errorf("got %v", err)
+	}
+}
+
 type base struct {
 	Name string `required:"true"`
 }
