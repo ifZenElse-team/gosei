@@ -171,8 +171,24 @@ How they are applied:
 - **Under a lock.** A PostgreSQL advisory lock serializes migrations across
   instances: when several start at once, one migrates and the others wait,
   then find nothing left to do.
-- **Each in a transaction.** A migration that fails leaves nothing behind;
-  the ones before it stay applied.
+- **Each in a transaction**, unless it says otherwise. A migration that
+  fails leaves nothing behind; the ones before it stay applied.
+- **Or without one.** A file that starts with `-- +goose NO TRANSACTION`
+  runs outside a transaction, statement by statement — for what PostgreSQL
+  refuses inside one, such as `CREATE INDEX CONCURRENTLY`. If one of its
+  statements fails, the ones before it stay done and the migration is not
+  recorded as applied: put one statement in such a file, and write it so
+  that running it again is harmless (`CREATE INDEX CONCURRENTLY IF NOT
+  EXISTS`; a failed concurrent build leaves an invalid index to drop first).
+
+```sql
+-- +goose NO TRANSACTION
+-- +goose Up
+CREATE INDEX CONCURRENTLY IF NOT EXISTS orders_status ON orders (status);
+
+-- +goose Down
+DROP INDEX CONCURRENTLY IF EXISTS orders_status;
+```
 
 One sequence makes the order deterministic: a migration of one module that
 needs a table of another comes after it. Modules still refer to each other's

@@ -94,6 +94,11 @@ func (b *Billing) Validate() error {
 }
 ```
 
+A struct that embeds a section with a `Validate` — `data.Config` with
+settings of the application next to it — gets that method promoted; the
+check runs once and its problem is reported once. When the struct declares
+a `Validate` of its own, both run: the embedded section's and its own.
+
 ## Describing the configuration
 
 `config.Describe(&cfg)` returns every variable the struct is loaded from —

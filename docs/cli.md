@@ -57,7 +57,9 @@ The questions:
    [Frontend](frontend.md#two-layouts));
 7. the first module — a working example; empty means none;
 8. the HTTP port for local development;
-9. whether to initialize a git repository.
+9. whether to initialize a git repository — with a first commit of the
+   generated project, `Initial commit`, when git knows your `user.name` and
+   `user.email`.
 
 The closing block names the layout of a frontend laid out by
 Feature-Sliced Design: `Frontend  http://localhost:5173  (React,
@@ -69,7 +71,7 @@ through the questions again, each answer kept as the suggestion) or
 
 While the project is created each step is reported — writing the files,
 resolving dependencies, installing the dependencies of the frontend,
-initializing git. The output of the tools behind
+initializing git and making the first commit. The output of the tools behind
 them is shown only if one fails. The closing block lists the commands to
 run next.
 
@@ -77,6 +79,7 @@ run next.
   ✔ Wrote the project · 18 files
   ✔ Resolved dependencies · 3.4s
   ✔ Initialized a git repository
+  ✔ Made the first commit · Initial commit
 
   ✔ shop is ready
 
@@ -101,7 +104,7 @@ animation. `NO_COLOR` turns the colours off in a terminal too.
 | `--no-install` | | do not install the dependencies of the frontend |
 | `--first-module name` | `hello` | example module; `""` for none |
 | `--port n` | `8080` | HTTP port for local development |
-| `--git` | `true` | run `git init` (skipped inside a repository, or without git) |
+| `--git` | `true` | run `git init` and commit the generated project as `Initial commit` (skipped inside a repository, or without git; see below) |
 | `--no-tidy` | | do not run `go mod tidy` |
 | `--local dir` | `$GOSEI_LOCAL` | use a gosei checkout instead of the published modules |
 | `--yes`, `-y` | | ask nothing |
@@ -116,6 +119,15 @@ gosei init . --module github.com/acme/shop --first-module orders --yes
 
 With `ACCESSIBLE=1` or `TERM=dumb` the questions are plain line-by-line
 prompts; each shows in brackets the suggestion an empty answer keeps.
+
+**The repository.** With `--git` the project gets a repository and a first
+commit of everything generated (`.env` and the other ignored files left
+out): `git status` is clean, and your changes show against what the
+generator wrote. The commit is made under the identity you gave git — its
+`user.name` and `user.email`. Without one there is no commit — git would
+otherwise make an identity up from the name of the machine — and a note
+says how to make it yourself; the command does not fail. Neither does it
+when the commit fails (signing it, say): the note quotes git.
 
 What is created:
 
@@ -494,11 +506,34 @@ then the log of the application follows:
   ── log ─────────────────────────────────────────────────────────
 ```
 
-The block lists only what the project has. The address of the frontend is
-the one its dev server reports — it takes another port when its usual one
-(5173 for Vite, 4321 for Astro) is busy.
+The block lists only what the project has. Every address in it is one the
+running program reported, not one read from a file: the frontend's is the one
+its dev server prints — it takes another port when its usual one (5173 for
+Vite, 4321 for Astro) is busy — and those of the API and the database are
+the ones the application logs, `web.listening` and `db.connected` — where
+it really listens, also when the environment overrides `.env`. The log of the
+application is held back until it logs `web.listening`, then follows the
+block in full. An application that stops before it listens has its output
+shown at once, and the block waits for a start that listens; one that runs
+for 15 seconds without logging `web.listening` — with a log level above
+`info` it never does — gets the block without the addresses of the API.
 If the first build fails, the compiler errors are shown and the application
 starts as soon as a save makes it compile.
+
+**Names the CLI still reads.** What happens before the application runs, or
+without it, cannot be learnt from its log, and is read from `.env` under
+gosei's default names:
+
+- whether the database answers before the application starts, and
+  `gosei db psql`: `DATABASE__HOST`, `DATABASE__PORT`, `DATABASE__USER`,
+  `DATABASE__NAME` (or `DATABASE__URL`) — the names `compose.yaml` passes
+  to the container, so they stay right as long as the two agree;
+- the proxy of the frontend dev server: `WEB__PORT` in `../.env`
+  (`vite.config.ts`, `astro.config.mjs`), with the port the project was
+  generated with as the fallback;
+- `gosei add`: the ports it writes into new files (the proxy above,
+  `compose.yaml`) are `WEB__PORT` and `DATABASE__PORT` of `.env` or
+  `.env.example`, 8080 and 5432 without them.
 
 **The database.** When the project has a `compose.yaml` and the database
 configured in `.env` does not answer, `gosei dev` runs

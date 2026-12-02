@@ -98,8 +98,10 @@ func WithServers(urls ...string) Option {
 }
 
 // WithMiddleware adds Fiber middleware. It runs after the built-in chain
-// (request id, access log, recovery, metrics) and does not apply to
-// /healthz, /readyz and /metrics.
+// (request id, access log, metrics, recovery). It does not run for the
+// probes and the metrics — GET and HEAD of /healthz, /readyz and /metrics,
+// which are answered before it — but does for any other method on those
+// paths, which no route answers (a 405, say).
 func WithMiddleware(middleware ...fiber.Handler) Option {
 	return func(s *Server) { s.middleware = append(s.middleware, middleware...) }
 }
@@ -171,10 +173,11 @@ func (s *Server) Init(app *gosei.App) error {
 	})
 
 	// The order matters. The request id comes first so that every later log
-	// record carries it. The access log wraps recovery so that it sees the
-	// 500 of a recovered panic. Metrics come after recovery so that a panic
-	// cannot leave the in-flight gauge incremented.
-	s.app.Use(requestID(), s.accessLog(), s.recovery(), s.metrics.middleware())
+	// record carries it. The access log answers errors itself, so that its
+	// record has the size of the body the error handler writes. The access
+	// log and the metrics wrap recovery, so that both see the 500 of a
+	// recovered panic; a panic never unwinds through them.
+	s.app.Use(requestID(), s.accessLog(), s.metrics.middleware(), s.recovery())
 
 	// Probes and metrics are registered ahead of application middleware:
 	// the orchestrator and the scraper come without credentials.

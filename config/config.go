@@ -46,6 +46,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -360,23 +361,44 @@ func setScalar(v reflect.Value, raw string) error {
 
 // validate calls Validate on nested sections first, then on the struct itself.
 func validate(v reflect.Value) error {
-	var errs []error
+	errs, own := validateSection(v)
+	if own != nil {
+		errs = append(errs, own)
+	}
+	return errors.Join(errs...)
+}
+
+// validateSection returns the problems of the nested sections of v and,
+// separately, the one of v's own Validate.
+//
+// A struct that embeds a section with a Validate gets that method promoted:
+// calling it on the struct runs the same check on the same values again.
+// Its problem is then the one the embedded section already reported, and is
+// left out, so that every problem is reported once. A struct that declares
+// its own Validate returns its own problems, which are kept.
+func validateSection(v reflect.Value) (nested []error, own error) {
+	var embedded []string
 	t := v.Type()
 	for i := range t.NumField() {
 		sf := t.Field(i)
 		if !sf.IsExported() || sf.Tag.Get("env") == "-" || !isSection(sf.Type) {
 			continue
 		}
-		if err := validate(v.Field(i)); err != nil {
-			errs = append(errs, err)
+		errs, sub := validateSection(v.Field(i))
+		nested = append(nested, errs...)
+		if sub != nil {
+			nested = append(nested, sub)
+			if sf.Anonymous {
+				embedded = append(embedded, sub.Error())
+			}
 		}
 	}
 	if val, ok := v.Addr().Interface().(Validator); ok {
-		if err := val.Validate(); err != nil {
-			errs = append(errs, err)
+		if err := val.Validate(); err != nil && !slices.Contains(embedded, err.Error()) {
+			own = err
 		}
 	}
-	return errors.Join(errs...)
+	return nested, own
 }
 
 // envName converts a Go field name to upper snake case:
