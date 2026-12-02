@@ -1,0 +1,154 @@
+# AGENTS.md
+
+Instructions for AI coding agents working **on gosei itself**. `CLAUDE.md`
+and `GEMINI.md` are symlinks to this file. For an application built with
+gosei, read the `AGENTS.md` of that application instead.
+
+## What this is
+
+gosei is a Go framework for modular monoliths: an application is composed of
+modules that share one process, one lifecycle and one configuration. The
+user-facing documentation is in [`docs/`](docs/README.md); read the page of
+the part you are about to change.
+
+## Layout
+
+The repository holds several Go modules, tied together by `go.work`.
+
+| Directory | Go module | Depends on |
+|-----------|-----------|-----------|
+| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `goseitest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
+| `web/` (+ `web/webtest`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
+| `data/` (+ `data/datatest`) | `…/gosei/data` | pgx v5, goose v3 |
+| `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
+| `cmd/gosei/` | `…/gosei/cmd/gosei` | Cobra, huh, fsnotify |
+
+- `cmd/gosei/templates/` — templates of generated projects and modules
+  (`text/template` with `<% %>` delimiters, because `{{ }}` and `[[ ]]`
+  collide with Go code).
+- `docs/` — the guide. `examples/` — runnable examples of the core.
+
+## Commands
+
+```sh
+make db      # start PostgreSQL for the data tests (Docker)
+make test    # go test -race in every module
+make lint    # golangci-lint in every module
+make fmt     # gofmt -w
+```
+
+`make test` sets `GOSEI_TEST_DATABASE_URL` to the server `make db` starts.
+Without a reachable server the database tests **skip**, they do not fail —
+when you touch `data/`, `data/gormdb/` or the templates, make sure they
+actually ran (`go test -v` shows `SKIP`).
+
+To work in one module: `cd web && go test ./...`.
+
+## The gate
+
+Before every commit, in one chain, so that a failure cannot be overlooked:
+
+```sh
+gofmt -l . && make test && make lint
+```
+
+`gofmt -l .` must print nothing. Do not commit on a red gate, and do not
+weaken a test to make it pass: a failing test is either a bug in the code or
+a wrong expectation, and you must know which before changing either.
+
+## Workflow
+
+1. Every change belongs to a GitHub issue. If there is none, create one.
+2. Branch from the latest `main`: `<issue>-<short-slug>`, e.g. `1-data`.
+3. One pull request per issue, with `Closes #<issue>` in the description.
+4. The owner merges. Do not merge your own pull request unless told to.
+5. Stage files explicitly; never commit `.env`, binaries or editor files.
+
+Everything in the repository — code, comments, documentation, commit
+messages, issues — is in English.
+
+## Rules of the codebase
+
+**Dependencies**
+
+- The core module must not gain a dependency outside the standard library.
+  Anything that needs one goes into its own Go module, like `web`.
+- A new third-party dependency in any module needs a reason in the pull
+  request.
+- Until the first release, modules refer to each other through `replace`
+  directives pointing into the repository. Keep them; they are removed at
+  release time (issue #2).
+
+**API design**
+
+- A module is a value with `Name()`; behaviour comes from small optional
+  interfaces (`Starter`, `RouteProvider`, `Migrator`, …). Add a capability
+  as a new optional interface, not as a method on an existing one.
+- A capability that modules of other layers must offer lives in the core
+  (`gosei.HealthChecker`), so that offering it does not require importing a
+  heavy module.
+- No global state, no `init()` side effects, no `slog.SetDefault`. The one
+  exception is documented in `web/problem.go`.
+- Errors say what to do: name the variable, the file, the module.
+  An error must never contain a secret (see the tests named
+  `…DoNotLeakThePassword`).
+- The zero value of a `Config` should be usable in tests.
+
+**Tests**
+
+- Test behaviour through the public API of the package (`package x_test`).
+- No mocking libraries and no test-only branches in production code.
+  Database code is tested against a real PostgreSQL (`datatest`), HTTP code
+  against a real server (`webtest`).
+- A test of concurrent or timing behaviour must pass repeatedly:
+  `go test -race -count=20 -run TestName`.
+- Any change to `cmd/gosei/templates/` must keep the end-to-end tests green
+  (`TestNewProject…` in `cmd/gosei`): they generate a project and run its
+  own `go vet` and `go test`.
+
+**Documentation — part of the change, not a follow-up**
+
+A feature is not done until:
+
+- every exported identifier has a doc comment that says what it guarantees;
+- the page in `docs/` describes it, with an example;
+- if it changes how applications are written, the project `AGENTS.md`
+  template (`cmd/gosei/templates/project/AGENTS.md.tmpl`) says so;
+- if it changes how gosei is developed, this file says so;
+- `README.md` still tells the truth (roadmap, quick start).
+
+Documentation states what the code does now. No plans, no history, no
+"recently added".
+
+## How to add things
+
+**A new part of the framework** (say, `auth`): decide whether it needs
+third-party dependencies. If so, create a directory with its own `go.mod`
+(copy the `replace` block from `data/go.mod`), add it to `go.work` and to
+`MODULES` in the `Makefile`. Write `docs/<part>.md` and link it from
+`docs/README.md` and the README.
+
+**A new option for generated projects**: add the field to `newOptions` and
+`templateData` (`cmd/gosei`), a flag, a step in `wizard`, the template
+changes, and tests for the flag path, the wizard path and the end-to-end
+build. Describe it in `docs/cli.md`.
+
+**A new command of the application binary**: implement
+`gosei.CommandProvider` in the module that owns it; add a pass-through in
+`cmd/gosei/main.go` if it deserves a `gosei <command>` shortcut.
+
+## Pitfalls
+
+- `go test ./...` in the root covers only the core module. Use `make test`.
+- A command (`openapi`, `migrate`, …) runs after `Init` and **without**
+  `Start`: do not rely on a started resource there.
+- A module must not touch the database in its constructor or `Init`; the
+  pool exists from `Start` on.
+- Template files are not compiled: a syntax error in one surfaces only when
+  a project is generated. Run the `cmd/gosei` tests after editing them.
+- In templates, write `<%- … %>` / `<% … -%>` to trim the newline of a line
+  that holds only a directive; check the generated file is `gofmt`-clean
+  (the end-to-end test does).
+- The wizard has two modes: full-screen forms and plain prompts
+  (`ACCESSIBLE=1`). Tests drive the plain one; check the other by hand when
+  you change the steps.
