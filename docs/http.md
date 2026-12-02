@@ -247,10 +247,12 @@ to add their own collectors.
 
 ## Serving a frontend
 
-`web.WithFrontend(fsys)` serves a built single-page application next to the
-API: files of the build as they are, `index.html` for page navigations to
-client-side routes, and the usual 404 for everything else. API routes and
-the probes always win. See [Frontend](frontend.md).
+`web.WithFrontend(fsys)` serves a built frontend next to the API — a
+single-page application or a multi-page static site: files of the build as
+they are, `<path>/index.html` for a page, and for a page navigation to
+anything else the build's `404.html` with status 404 or, without one,
+`index.html` for client-side routes; the usual 404 for everything else. API
+routes and the probes always win. See [Frontend](frontend.md).
 
 ## Rendering pages
 

@@ -12,7 +12,8 @@
 //   - /healthz, /readyz (fed by modules implementing gosei.HealthChecker)
 //     and /metrics;
 //   - the "openapi" and "routes" commands of the application binary;
-//   - optionally, a built single-page application served next to the API
+//   - optionally, a built frontend — a single-page application or a static
+//     multi-page site — served next to the API
 //     (see WithFrontend).
 //
 // A module exposes its API by implementing RouteProvider:

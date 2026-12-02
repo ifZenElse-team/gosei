@@ -12,9 +12,9 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// WithFrontend serves a built single-page application from fsys next to
-// the API: one process and one artifact for the whole product. fsys is the
-// output directory of the frontend build, usually embedded into the binary:
+// WithFrontend serves a built frontend from fsys next to the API: one
+// process and one artifact for the whole product. fsys is the output
+// directory of the frontend build, usually embedded into the binary:
 //
 //	//go:embed all:dist
 //	var dist embed.FS
@@ -22,12 +22,25 @@ import (
 //	sub, _ := fs.Sub(dist, "dist")
 //	web.New(cfg.Web, web.WithFrontend(sub))
 //
-// A request is answered from fsys when it names a file there. A page
-// navigation that names no file gets index.html, so that client-side routes
-// survive a reload. Everything else — an unknown API path, a missing asset —
-// stays a 404 in the usual error shape.
+// It serves both a single-page application (one index.html, routes handled
+// in the browser) and a multi-page static site (an index.html per page, as
+// Astro builds it). A GET or HEAD request that no route answered is
+// resolved in this order:
 //
-// API routes, the probes and /metrics always win over files.
+//   - the path names a file in fsys: that file;
+//   - <path>/index.html exists: that file, so /about and /about/ both get
+//     about/index.html;
+//   - a page navigation (the request accepts text/html, the path has no file
+//     extension): 404.html with status 404 when the build has one — a
+//     multi-page site knows its pages — otherwise index.html with status
+//     200, so that client-side routes of a single-page application survive
+//     a reload;
+//   - everything else — an unknown API path, a missing asset, another
+//     method — stays a 404 in the usual error shape.
+//
+// API routes, the probes and /metrics always win over files. Files under
+// assets/ (Vite) and _astro/ (Astro) carry a content hash in their names and
+// are cached for a year; every other file must be revalidated.
 //
 // When fsys has no index.html the frontend is simply not served: that is the
 // state of a checkout before the frontend is built, and in development the
@@ -36,7 +49,10 @@ func WithFrontend(fsys fs.FS) Option {
 	return func(s *Server) { s.frontend = fsys }
 }
 
-const frontendIndex = "index.html"
+const (
+	frontendIndex    = "index.html"
+	frontendNotFound = "404.html"
+)
 
 // frontendHandler is registered after every route of the application, so it
 // sees only the requests nothing else has answered.
@@ -50,16 +66,28 @@ func (s *Server) frontendHandler(fsys fs.FS) fiber.Handler {
 			name = frontendIndex
 		}
 
+		status := http.StatusOK
 		data, err := readFrontendFile(fsys, name)
 		if err != nil {
-			// Not a file. A person navigating to a client-side route gets
-			// the application; a program asking for a path that does not
-			// exist gets the truth.
+			// A directory of a multi-page site: its page.
+			if page := path.Join(name, frontendIndex); name != frontendIndex {
+				if data, err = readFrontendFile(fsys, page); err == nil {
+					name = page
+				}
+			}
+		}
+		if err != nil {
+			// Not a file. A person navigating to a page gets the page that
+			// says it does not exist, when the build has one, or else the
+			// single-page application, whose routes live in the browser. A
+			// program asking for a path that does not exist gets the truth.
 			if !acceptsHTML(c) || path.Ext(name) != "" {
 				return c.Next()
 			}
 			name = frontendIndex
-			if data, err = readFrontendFile(fsys, name); err != nil {
+			if notFound, err := readFrontendFile(fsys, frontendNotFound); err == nil {
+				name, data, status = frontendNotFound, notFound, http.StatusNotFound
+			} else if data, err = readFrontendFile(fsys, name); err != nil {
 				return c.Next()
 			}
 		}
@@ -70,6 +98,7 @@ func (s *Server) frontendHandler(fsys fs.FS) fiber.Handler {
 			c.Set(fiber.HeaderContentType, http.DetectContentType(data))
 		}
 		c.Set(fiber.HeaderCacheControl, frontendCacheControl(name))
+		c.Status(status)
 		if c.Method() == fiber.MethodHead {
 			c.Set(fiber.HeaderContentLength, strconv.Itoa(len(data)))
 			return nil
@@ -110,7 +139,7 @@ const frontendNotBuiltPage = `<!doctype html>
   <h1>This is the API. The frontend is not built yet.</h1>
   <p>The application has a frontend, but there is no build of it to serve from here.</p>
   <ul>
-    <li><strong>In development</strong> the frontend has its own dev server: <code>gosei dev</code> starts it and prints its address, usually <a href="http://localhost:5173">http://localhost:5173</a>.</li>
+    <li><strong>In development</strong> the frontend has its own dev server: <code>gosei dev</code> starts it and prints its address: usually <a href="http://localhost:5173">http://localhost:5173</a> for a Vite application, <a href="http://localhost:4321">http://localhost:4321</a> for Astro.</li>
     <li><strong>To serve it from this address</strong> build the project with <code>gosei build</code>: the frontend is embedded into the binary.</li>
   </ul>
   <p>The API itself is running: see <a href="/readyz">/readyz</a>, and <a href="/docs">/docs</a> when the documentation page is enabled.</p>
@@ -119,11 +148,12 @@ const frontendNotBuiltPage = `<!doctype html>
 `
 
 // frontendCacheControl tells the browser how long to keep a file. Bundlers
-// put a content hash into the names of the files under assets/, so those
-// never change and can be kept forever; everything else — index.html first
-// of all — must be revalidated, or a deploy would not reach the user.
+// put a content hash into the names of the files they emit — under assets/
+// (Vite) or _astro/ (Astro) — so those never change and can be kept
+// forever; everything else — the pages first of all — must be revalidated,
+// or a deploy would not reach the user.
 func frontendCacheControl(name string) string {
-	if strings.HasPrefix(name, "assets/") {
+	if strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "_astro/") {
 		return "public, max-age=31536000, immutable"
 	}
 	return "no-cache"
