@@ -3,8 +3,8 @@ module github.com/ifzenelse-team/gosei/data/gormdb
 go 1.27.0
 
 require (
-	github.com/ifzenelse-team/gosei v0.2.0
-	github.com/ifzenelse-team/gosei/data v0.2.0
+	github.com/ifzenelse-team/gosei v0.3.0
+	github.com/ifzenelse-team/gosei/data v0.3.0
 	github.com/jackc/pgx/v5 v5.13.0
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
