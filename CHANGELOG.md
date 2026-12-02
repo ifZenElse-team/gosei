@@ -18,6 +18,10 @@ minor version may change the API.
 
 ### Fixed
 
+- `gosei gen module` with an entity of several words wrote a camelCase
+  error code (`--entity FormType` → `formType_not_found`); codes are lower
+  snake_case: `form_type_not_found`. Comments and messages of the module
+  write the entity as words (`no such form type`).
 - `web`: a missing required member — also one `dependentRequired` asks
   for — is reported in `errors[]` at its own location (`body.slug`)
   without a value, like a wrong value of the same member; it was at the

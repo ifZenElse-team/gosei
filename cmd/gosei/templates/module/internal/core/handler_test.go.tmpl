@@ -83,7 +83,7 @@ func TestErrors(t *testing.T) {
 	c := client(t)
 
 	p := c.Get("/v1/<%.Name%>/42").RequireStatus(http.StatusNotFound).Problem()
-	if p.Code != "<%.EntityLower%>_not_found" {
+	if p.Code != "<%.EntitySnake%>_not_found" {
 		t.Fatalf("errorCode = %q", p.Code)
 	}
 

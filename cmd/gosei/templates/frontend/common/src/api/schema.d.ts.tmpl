@@ -100,7 +100,7 @@ export interface components {
         };
 <%- else if eq .Kind "create" %>
         <%.Name%>: {
-            /** @description Name of the <%$.EntityLower%> */
+            /** @description Name of the <%$.EntityWords%> */
             name: string;
         };
 <%- else if eq .Kind "response" %>

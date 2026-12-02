@@ -19,7 +19,7 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// List returns one page of <%.EntityLower%>s.
+// List returns one page of <%.EntityWords%>s.
 func (h *Handler) List(ctx context.Context, in *ListInput) (*ListOutput, error) {
 	items, total, err := h.service.List(ctx, in.Limit(), in.Offset())
 	if err != nil {
@@ -32,7 +32,7 @@ func (h *Handler) List(ctx context.Context, in *ListInput) (*ListOutput, error) 
 	return &ListOutput{Body: web.NewPage(out, total, in.PageQuery)}, nil
 }
 
-// Get returns one <%.EntityLower%>.
+// Get returns one <%.EntityWords%>.
 func (h *Handler) Get(ctx context.Context, in *GetInput) (*ItemOutput, error) {
 	item, err := h.service.Get(ctx, in.ID)
 	if err != nil {
@@ -41,7 +41,7 @@ func (h *Handler) Get(ctx context.Context, in *GetInput) (*ItemOutput, error) {
 	return &ItemOutput{Body: toResponse(item)}, nil
 }
 
-// Create creates a <%.EntityLower%>.
+// Create creates a <%.EntityWords%>.
 func (h *Handler) Create(ctx context.Context, in *CreateInput) (*ItemOutput, error) {
 	item, err := h.service.Create(ctx, in.Body.Name)
 	if err != nil {
@@ -56,7 +56,7 @@ func (h *Handler) Create(ctx context.Context, in *CreateInput) (*ItemOutput, err
 func mapErr(err error) error {
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return web.NotFound("<%.EntityLower%>_not_found", "no such <%.EntityLower%>")
+		return web.NotFound("<%.EntitySnake%>_not_found", "no such <%.EntityWords%>")
 	default:
 		return err
 	}

@@ -223,7 +223,10 @@ Created migrations/00004_create_payments.sql, the migration of its table.
 
 - The name must be a lower-case Go package name.
 - The main type is the singular of the name (`orders` → `Order`,
-  `categories` → `Category`); `--entity` overrides the guess.
+  `categories` → `Category`); `--entity` overrides the guess. An entity of
+  several words keeps its case in identifiers (`FormTypeResponse`) and is
+  snake_case in the error code of the module (`--entity FormType` →
+  `form_type_not_found`).
 - The storage is what the project uses, detected from the imports of
   `main.go`; `--db` overrides it.
 - In a project with server-rendered pages the module also gets

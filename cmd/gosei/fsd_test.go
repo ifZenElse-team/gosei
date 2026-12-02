@@ -464,3 +464,17 @@ func TestKebab(t *testing.T) {
 		}
 	}
 }
+
+func TestEntityNames(t *testing.T) {
+	for entity, want := range map[string][2]string{
+		"Order":    {"order", "order"},
+		"FormType": {"form_type", "form type"},
+		"HTTPLog":  {"http_log", "http log"},
+		"Item2Box": {"item2_box", "item2 box"},
+	} {
+		d := templateData{Entity: entity}
+		if got := [2]string{d.EntitySnake(), d.EntityWords()}; got != want {
+			t.Errorf("%s: snake and words %q, want %q", entity, got, want)
+		}
+	}
+}

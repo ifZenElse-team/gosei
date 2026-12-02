@@ -9,16 +9,16 @@ package <%.Name%>
 // types it sees and methods of Module that return them, mapping from the
 // service so that only what is declared here is exposed. For instance:
 //
-//	// <%.Entity%> is a <%.EntityLower%> as other modules see it.
+//	// <%.Entity%> is a <%.EntityWords%> as other modules see it.
 //	type <%.Entity%> struct {
 //		ID   int64
 //		Name string
 //	}
 //
-//	// ErrNotFound is returned when there is no <%.EntityLower%> with the ID.
+//	// ErrNotFound is returned when there is no <%.EntityWords%> with the ID.
 //	var ErrNotFound = core.ErrNotFound
 //
-//	// <%.Entity%> returns the <%.EntityLower%> with the ID, or ErrNotFound.
+//	// <%.Entity%> returns the <%.EntityWords%> with the ID, or ErrNotFound.
 //	func (m *Module) <%.Entity%>(ctx context.Context, id int64) (<%.Entity%>, error) {
 //		item, err := m.service.Get(ctx, id)
 //		if err != nil {

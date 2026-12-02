@@ -308,6 +308,15 @@ func (d templateData) ComponentImport() string {
 // order-line.
 func (d templateData) EntitySlice() string { return kebab(d.Entity) }
 
+// EntitySnake is the entity in lower snake case, the form of error codes:
+// FormType is form_type, so its code is form_type_not_found.
+func (d templateData) EntitySnake() string { return strings.ReplaceAll(kebab(d.Entity), "-", "_") }
+
+// EntityWords is the entity as words of a sentence: FormType is
+// "form type". Comments, documentation and messages use it; EntityLower is
+// for Go identifiers.
+func (d templateData) EntityWords() string { return strings.ReplaceAll(kebab(d.Entity), "-", " ") }
+
 // kebab writes a Go identifier in kebab case: OrderLine is order-line,
 // HTTPLog is http-log. A word starts at an upper-case letter that follows a
 // lower-case one or a digit, or that starts a word after an acronym.
