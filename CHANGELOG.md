@@ -7,6 +7,12 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- `gosei new` requires the framework modules at the version of the CLI
+  instead of leaving the choice to the module proxy, whose idea of "latest"
+  lags behind a release.
+
 ## [v0.1.0] — 2026-12-02
 
 The first release.
