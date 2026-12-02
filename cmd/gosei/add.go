@@ -865,15 +865,20 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 			continue
 		}
 		// A project generated before modules had a contract has the
-		// documents of flat modules, and keeps them.
+		// documents of flat modules, and keeps them. One generated before
+		// the formatting check failed on unformatted files is recognised
+		// by its bare "gofmt -l ." and gets the check that fails.
 		generated := false
 		fresh := after
+	search:
 		for _, contracts := range []bool{true, false} {
-			b := before
-			b.ModuleContracts = contracts
-			if original, err := renderFile("templates/project", name, b); err == nil && bytes.Equal(current, original) {
-				generated, fresh.ModuleContracts = true, contracts
-				break
+			for _, gofmtList := range []bool{false, true} {
+				b := before
+				b.ModuleContracts, b.GofmtList = contracts, gofmtList
+				if original, err := renderFile("templates/project", name, b); err == nil && bytes.Equal(current, original) {
+					generated, fresh.ModuleContracts = true, contracts
+					break search
+				}
 			}
 		}
 		if !generated {
