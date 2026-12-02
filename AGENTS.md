@@ -75,9 +75,13 @@ messages, issues — is in English.
   Anything that needs one goes into its own Go module, like `web`.
 - A new third-party dependency in any module needs a reason in the pull
   request.
-- Until the first release, modules refer to each other through `replace`
-  directives pointing into the repository. Keep them; they are removed at
-  release time (issue #2).
+- Modules of the repository require each other at the last released
+  version and carry `replace` directives pointing into the repository, so
+  that inside it they always build against each other's current code. Keep
+  both. A `replace` in a dependency is ignored by whoever depends on it, so
+  users are not affected. The CLI module depends on no other gosei module
+  and must stay without `replace`: `go install …@version` refuses a module
+  that has one.
 
 **API design**
 
@@ -110,6 +114,7 @@ messages, issues — is in English.
 
 A feature is not done until:
 
+- `CHANGELOG.md` has a line for it under `[Unreleased]`;
 - every exported identifier has a doc comment that says what it guarantees;
 - the page in `docs/` describes it, with an example;
 - if it changes how applications are written, the project `AGENTS.md`
@@ -122,12 +127,35 @@ A feature is not done until:
 Documentation states what the code does now. No plans, no history, no
 "recently added".
 
+## Releasing
+
+All modules are released together, under one version, from one commit of
+`main`. Only the owner decides to release; tags cannot be taken back — the
+Go module proxy keeps a published version forever.
+
+1. On a branch: `scripts/release.sh prepare vX.Y.Z` sets every requirement
+   of one gosei module on another to that version. Move the entries of
+   `[Unreleased]` in `CHANGELOG.md` under the new version. Run the gate.
+   Open a pull request.
+2. After it is merged, on an up-to-date `main`:
+   `scripts/release.sh tag vX.Y.Z` creates and pushes one tag per module —
+   `vX.Y.Z`, `web/vX.Y.Z`, `data/vX.Y.Z`, `data/gormdb/vX.Y.Z`,
+   `cmd/gosei/vX.Y.Z`. It refuses to run off `main`, on a dirty tree, or
+   when a module still requires another at a different version.
+3. Verify from a clean directory, without `GOSEI_LOCAL` and outside the
+   workspace: `go install github.com/ifzenelse-team/gosei/cmd/gosei@vX.Y.Z`,
+   then `gosei new shop --db pgx --yes` must build and pass its tests.
+4. Create the GitHub release from the changelog entry.
+
+Every user-visible change adds a line to `[Unreleased]` in `CHANGELOG.md`
+in the same pull request.
+
 ## How to add things
 
 **A new part of the framework** (say, `auth`): decide whether it needs
 third-party dependencies. If so, create a directory with its own `go.mod`
-(copy the `replace` block from `data/go.mod`), add it to `go.work` and to
-`MODULES` in the `Makefile`. Write `docs/<part>.md` and link it from
+(copy the `replace` block from `data/go.mod`), add it to `go.work`, to
+`MODULES` in the `Makefile` and to `DIRS` in `scripts/release.sh`. Write `docs/<part>.md` and link it from
 `docs/README.md` and the README.
 
 **A new option for generated projects**: add the field to `newOptions` and
