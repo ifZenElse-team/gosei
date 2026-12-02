@@ -32,6 +32,20 @@ The repository holds several Go modules, tied together by `go.work`.
   `templates/frontend/module` is the file of calls of one module
   (`src/api/<name>.ts`), written for the first module and by
   `gosei gen module`.
+  A single-page frontend has two layouts. The flat one is the files above.
+  The Feature-Sliced Design one (`--fsd`, `.FSD` in templates) takes the
+  same shared files to the places of its layers (`fsdPath` in
+  `scaffold.go`: `src/api/` → `src/shared/api/`, `src/style.css` →
+  `src/app/styles/`, the logos → `src/pages/home/ui/`), drops the flat
+  `src/App.*` and `src/main.*`, and adds `templates/frontend/fsd/common`
+  (`shared/api/index.ts`, `steiger.config.ts`), `fsd/<framework>` (`app`,
+  `pages/home`) and, with a first module, `fsd/<framework>-demo` (the
+  feature, the list of the entity, the card of the page).
+  `templates/frontend/entity` is the public API of an entity slice; with
+  `module/NAME.ts` it is what `gosei gen module` writes in such a
+  frontend. In file names, `SLICE` is the entity slice (`order-line`) and
+  `ENTITY` the entity (`OrderLine`). The layout of a project is never
+  stored: `frontendFSD` reads it from which `client.ts` exists.
   `isJSFrontend` (`.JSFrontend` in templates) gates everything a frontend
   in `frontend/` brings — embedding, `.gitignore`, `npm install`, the dev
   server, `gosei build`; `usesVite` (`.Vite`) what only Vite brings.
@@ -152,6 +166,20 @@ messages, issues — is in English.
   `gosei gen api --check` on fresh projects, which fails on any byte of
   difference. When one of those changes, regenerate a project, compare
   its `schema.d.ts` with the template's output and update the template.
+- **The flat layout is byte-for-byte what it was before the Feature-Sliced
+  Design one existed**, and must stay so unless a change is meant for it:
+  everything `.FSD` adds to a shared template is inside `<% if .FSD %>`.
+  When you touch a shared frontend template, generate the flat projects
+  before and after (every framework, with and without a first module, and
+  `gosei gen module` in them) and compare the trees.
+- A Feature-Sliced Design frontend must pass its own linter, Steiger
+  (`npm run lint:fsd`; `steiger` and `@feature-sliced/steiger-plugin` in the
+  three `package.json` templates). `TestFrontendTemplatesTypeCheckAndBuild`
+  runs it on fresh projects, after `gosei gen module`, and checks that an
+  import breaking the layer rule fails it. `steiger.config.ts` turns off
+  `fsd/insignificant-slice` only, with the reason; do not turn off another
+  rule to make a template pass — put the code where the methodology says.
+  Steiger needs Node.js 22.18 or later.
 - `openapi-typescript` is pinned to an exact version in the four
   `package.json` templates, because the template above is its output. To
   upgrade it: change the version in all four, run the end-to-end test,

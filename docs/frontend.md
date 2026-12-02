@@ -15,12 +15,14 @@ binary: one process and one artifact serve both the API and the pages.
 
 ```sh
 gosei new shop --frontend react     # or vue, svelte, astro; or pick it in the wizard
+gosei new shop --frontend react --fsd   # laid out by Feature-Sliced Design
 gosei add frontend react            # in a project created without one
 ```
 
 ## Layout
 
-A single-page application:
+A single-page application, in the flat layout (the default; for the other
+one see [Two layouts](#two-layouts)):
 
 ```
 frontend/                 the sources of the application
@@ -56,6 +58,117 @@ talks to the backend: it reads `/readyz` to show that the API is running and
 — in a project with a database — that the database is connected, and it
 lists and creates items through the API of the first module. It is a working
 example of everything described below; replace it with your own pages.
+
+## Two layouts
+
+A React, Vue or Svelte frontend comes in one of two layouts.
+
+- **Flat** — the default. The start page is one component, `src/App.*`, the
+  client of the API is in `src/api/`, and how the rest is organised is up
+  to you. Choose it for a small frontend, a prototype, or when your team
+  has a structure of its own.
+- **Feature-Sliced Design** — `--fsd`, or "Feature-Sliced Design" in the
+  wizard. The code is organised by
+  [Feature-Sliced Design](https://feature-sliced.design), a methodology
+  with fixed layers and an import rule that a linter checks. Choose it for
+  a frontend that will grow — many pages, several people — where the
+  question "where does this go, and what may it use" should have one
+  answer.
+
+Astro has no such choice: an Astro site is organised by its pages
+(`src/pages` is its router), and server-rendered pages live in the modules.
+
+The start page looks and works the same in both. In the Feature-Sliced
+Design layout, with a first module `orders`:
+
+```
+frontend/src/
+  app/                      the application: what wraps every page
+    main.tsx                  the entry point (main.ts for Vue and Svelte)
+    App.tsx                   the root component; providers and a router go here
+    styles/style.css          the global styles
+  pages/                    a slice per page
+    home/                     the start page
+      index.ts                  its public API: HomePage
+      ui/HomePage.tsx           the page: header, the blocks below, footer
+      ui/BackendStatus.tsx      the state of the backend, from readiness()
+      ui/Demo.tsx               the card that lists and creates orders
+      ui/gosei.svg, react.svg   the logos the page shows
+  features/                 a slice per user action
+    create-order/             creating an order
+      index.ts                  CreateOrderForm
+      ui/CreateOrderForm.tsx    the form; shows the error the backend answers
+  entities/                 a slice per business entity
+    order/
+      index.ts                  Order, latestOrders, createOrder, OrderList
+      api/orders.ts             the calls of the orders module
+      ui/OrderList.tsx          the newest orders and their count
+  shared/                   what has no business meaning
+    api/                      the client of the backend
+      index.ts                  its public API: client, unwrap, ApiError, …
+      client.ts                 the client, ApiError, describeError, readiness()
+      schema.d.ts               the types of the API, generated; never edited
+```
+
+Without a first module there is no `features/`, no `entities/` and no
+`Demo` card: layers that would hold nothing are not created.
+
+**The import rule.** A module imports only from the layers strictly below
+its own — `app` → `pages` → `features` → `entities` → `shared` — and never
+from another slice of its own layer. `app` and `shared` have no slices;
+their segments may import each other. So the form of `create-order` may use
+the `order` entity and `shared/api`, but not the page, and the `order`
+entity may not use another entity.
+
+**Public API.** Every slice exposes what others may use in its `index.ts`,
+and the rest of the application imports only from there, through the `@/`
+alias of `src/` (set in `vite.config.ts` and in the `paths` of
+`tsconfig.app.json`):
+
+```ts
+import { createOrder } from '@/entities/order'          // yes
+import { createOrder } from '@/entities/order/api/orders' // no: past the public API
+```
+
+Inside a slice, files import each other by relative paths. Each segment of
+`shared` has an `index.ts` of its own: `@/shared/api`.
+
+Why the pieces are where they are:
+
+- the state of the backend is a block of the start page and of no other
+  page, so it stays in the page slice, `pages/home/ui/` — the methodology
+  puts a block that one page uses into that page, not into a widget; what
+  it calls, `readiness()`, is part of the API client in `shared/api`;
+- creating an order is a user action, so it is a feature; the list shows
+  the entity, so it belongs to the entity;
+- the logos are shown by the start page alone and live next to it; `shared`
+  has no `assets` segment, because segments are named by purpose.
+
+**Where the API goes.** The client and the generated types are in
+`src/shared/api/`. `gosei gen api` and `gosei dev` find them there by
+looking at the project — which `client.ts` exists — and nothing else
+records the layout. `gosei gen module <name>` writes the calls of the new
+module as an entity slice, `src/entities/<entity>/` with `api/<name>.ts`
+and `index.ts`; it invents no UI for an entity no page shows yet.
+
+**The linter.** The project carries
+[Steiger](https://github.com/feature-sliced/steiger), the linter of
+Feature-Sliced Design, with its recommended rules, configured in
+`frontend/steiger.config.ts`:
+
+```sh
+cd frontend
+npm run lint:fsd       # steiger ./src
+```
+
+An import from a higher layer, a cross-import between two slices of a
+layer, an import past a public API, a slice without one, a segment named
+`components` or `hooks` — each fails the command. One rule is off in
+`steiger.config.ts`: `fsd/insignificant-slice`, which reports a slice that
+has a single user, or none. In a new project that is every slice (one page
+uses the one feature and the one entity, and an entity written by
+`gosei gen module` has no user yet); turn it on when the slices have more
+users. Steiger needs Node.js 22.18 or later.
 
 In the Astro site the page itself is static HTML, built once; what it shows
 of the backend is fetched in the browser by a `<script>` of the page that
@@ -108,7 +221,9 @@ the code. `schema.d.ts` is generated from that document with
 wrapper typed by it. A change of a `dto.go` that the frontend does not
 follow is then a type error in the frontend, not a bug in production.
 
-`src/api/` holds everything that knows about HTTP, and nothing else:
+`src/api/` — `src/shared/api/` in the
+[Feature-Sliced Design layout](#two-layouts) — holds everything that knows
+about HTTP, and nothing else:
 
 - `schema.d.ts` — generated; **never edit it**. It starts with a comment
   that says so and names the command that writes it.
@@ -120,7 +235,9 @@ follow is then a type error in the frontend, not a bug in production.
   the API and so are not in the document.
 - `<module>.ts` — the calls of one module. `gosei gen module` writes one for
   a new module; for the first module of a new project it is part of the
-  template.
+  template. In the Feature-Sliced Design layout the calls of a module are
+  not here but in its entity slice, `src/entities/<entity>/api/<module>.ts`,
+  and import the client from `@/shared/api`.
 
 The calls of a module, as `gosei gen module orders` writes them:
 
@@ -180,7 +297,7 @@ In an Astro page the same calls go into a `<script>`:
 ### Keeping the types current
 
 ```sh
-gosei gen api            # regenerate frontend/src/api/schema.d.ts
+gosei gen api            # regenerate schema.d.ts (frontend/src/api/, or src/shared/api/)
 gosei gen api --check    # write nothing; fail when it is out of date
 ```
 
@@ -268,6 +385,7 @@ Building by hand is the same two steps: `npm run build` in `frontend/`, then
 ```sh
 cd frontend
 npm run check      # type-check: tsc, vue-tsc, svelte-check or astro check
+npm run lint:fsd   # the Feature-Sliced Design layout only: the import rules
 cd ..
 gosei gen api --check  # the API types are those of the backend
 npm run build      # build; React and Vue type-check first
@@ -277,10 +395,13 @@ npm run build      # build; React and Vue type-check first
 
 ```sh
 gosei add frontend react     # or vue, svelte, astro; without the name it asks
+gosei add frontend react --fsd   # laid out by Feature-Sliced Design
 ```
 
 writes `frontend/` and `internal/frontend/`, adds the `web.WithFrontend`
 option to `main.go`, extends `.gitignore`, installs the dependencies and
 generates `schema.d.ts` from the API of the project. The start page is wired
 to a module of the project that still has the generated list-and-create API,
-and gets its calls in `src/api/<module>.ts`. See [CLI](cli.md#gosei-add).
+and gets its calls in `src/api/<module>.ts` — with `--fsd`, the entity slice
+of the module. Asked in a terminal, the command asks for the layout after
+the framework. See [CLI](cli.md#gosei-add).

@@ -17,6 +17,18 @@ minor version may change the API.
   `gosei dev` regenerates it after every build of the application,
   `gosei gen module` and `gosei add frontend` after they change the project.
   A new project starts with the file the generator would write.
+- Feature-Sliced Design as a layout of the React, Vue and Svelte frontends:
+  `gosei new --fsd` (and a question in the wizard), `gosei add frontend
+  react --fsd` (and a question in interactive `gosei add`). The start page
+  is split into the layers `app`, `pages`, `features`, `entities` and
+  `shared`, each slice with a public API, `index.ts`, and imports between
+  layers through the `@/` alias of `src/`. The project carries Steiger, the
+  linter of the methodology: `npm run lint:fsd`. In such a frontend the API
+  client and the generated types are in `src/shared/api/`, where
+  `gosei gen api` and `gosei dev` find them, and `gosei gen module` writes
+  the calls of a module as an entity slice, `src/entities/<entity>/`. The
+  generated `README.md` and `AGENTS.md` describe the layout the project
+  has. The flat layout stays the default and is unchanged.
 - The OpenAPI document always describes the error body: the reusable
   response `#/components/responses/Problem` refers to the `Problem` schema,
   also when no operation is registered.

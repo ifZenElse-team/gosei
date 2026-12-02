@@ -26,8 +26,10 @@ gosei new
 `gosei new` (or `gosei init`) walks through the setup step by step: the
 directory, the Go module path, the database (none, PostgreSQL with pgx, or
 PostgreSQL with GORM), the frontend (none; React, Vue or Svelte; an Astro
-site; or pages rendered by the application with Go templates and htmx), an
-example module, the HTTP port, a git repository.
+site; or pages rendered by the application with Go templates and htmx), for
+React, Vue and Svelte the layout of the frontend (flat, or
+[Feature-Sliced Design](https://feature-sliced.design) checked by its
+linter Steiger), an example module, the HTTP port, a git repository.
 Flags set the suggested answers; `--yes` skips the questions:
 
 ```sh
@@ -256,7 +258,7 @@ See [docs/data.md](docs/data.md).
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
 - [x] Server-rendered pages: Go templates and htmx
 - [x] JavaScript frontends: API types and a typed client generated from OpenAPI
-- [ ] JavaScript frontends: Feature-Sliced Design as an option
+- [x] JavaScript frontends: Feature-Sliced Design as an option
 
 ## Development
 

@@ -49,9 +49,17 @@ The questions:
 3. the database — none, PostgreSQL with pgx, or PostgreSQL with GORM;
 4. the PostgreSQL port for local development — only with a database;
 5. the frontend — none; React, Vue or Svelte; Astro; or Go templates with htmx;
-6. the first module — a working example; empty means none;
-7. the HTTP port for local development;
-8. whether to initialize a git repository.
+6. the layout of the frontend — only for React, Vue and Svelte: **Flat**
+   (one App component, the default) or **Feature-Sliced Design** (layers
+   app, pages, features, entities, shared; see
+   [Frontend](frontend.md#two-layouts));
+7. the first module — a working example; empty means none;
+8. the HTTP port for local development;
+9. whether to initialize a git repository.
+
+The closing block names the layout of a frontend laid out by
+Feature-Sliced Design: `Frontend  http://localhost:5173  (React,
+Feature-Sliced Design, in frontend/)`.
 
 Then, with every answer on screen: **Create**, **Change the answers** (go
 through the questions again, each answer kept as the suggestion) or
@@ -87,6 +95,7 @@ animation. `NO_COLOR` turns the colours off in a terminal too.
 | `--db none\|pgx\|gorm` | `none` | storage of the modules |
 | `--db-port n` | `5432` | PostgreSQL port for local development |
 | `--frontend none\|react\|vue\|svelte\|astro\|templates` | `none` | `react`, `vue`, `svelte`: a Vite application in `frontend/`; `astro`: a static site with a page per route in `frontend/`, see [Frontend](frontend.md); `templates`: pages rendered by the application with Go templates and htmx, see [Server-rendered pages](pages.md) |
+| `--fsd` | | lay the frontend out by Feature-Sliced Design; only with `react`, `vue` or `svelte` — with `astro`, `templates` or no frontend it is an error that says why |
 | `--no-install` | | do not install the dependencies of the frontend |
 | `--first-module name` | `hello` | example module; `""` for none |
 | `--port n` | `8080` | HTTP port for local development |
@@ -99,6 +108,7 @@ animation. `NO_COLOR` turns the colours off in a terminal too.
 gosei new                                  # ask everything
 gosei new shop --db pgx                    # ask everything, with suggestions
 gosei new shop --db gorm --yes             # ask nothing
+gosei new shop --frontend react --fsd --yes   # React, laid out by Feature-Sliced Design
 gosei init . --module github.com/acme/shop --first-module orders --yes
 ```
 
@@ -203,13 +213,22 @@ module in `main.go`: adds the import and a line above the
   add by hand.
 - An existing `internal/<name>` is never overwritten.
 - In a project with a JavaScript frontend the module also gets its calls
-  for the frontend, `frontend/src/api/<name>.ts`, and
-  `frontend/src/api/schema.d.ts` is regenerated so that they type-check (see
-  `gosei gen api`). Neither fails the command: when the types cannot be
-  generated — the frontend's dependencies are not installed, the
-  application does not compile — it says why and to run `gosei gen api`
-  once that is fixed. A module named `client` or `schema` gets no calls
-  file: those names are taken in `src/api/`.
+  for the frontend, and `schema.d.ts` is regenerated so that they
+  type-check (see `gosei gen api`). Where the calls go depends on the layout
+  of the frontend, which the command reads from the project:
+  - flat: `frontend/src/api/<name>.ts`. A module named `client` or `schema`
+    gets no calls file: those names are taken in `src/api/`.
+  - Feature-Sliced Design: the entity slice of the module,
+    `frontend/src/entities/<entity>/` — `api/<name>.ts` and `index.ts`, its
+    public API. The slice is named after the entity in kebab case
+    (`--entity OrderLine` → `order-line`). It has no UI: give it a `ui/`
+    segment when a page shows the entity. An existing slice is not
+    overwritten, and a slice named like a segment of `shared` (`api`) is
+    refused.
+
+  Neither fails the command: when the types cannot be generated — the
+  frontend's dependencies are not installed, the application does not
+  compile — or the calls cannot be written, it says why and what to do.
 
 ```
 Created internal/payments and registered the module in main.go.
@@ -217,19 +236,32 @@ Created internal/payments and registered the module in main.go.
   ✔ Generated the API types · frontend/src/api/schema.d.ts · 2.1s
 ```
 
+In a frontend laid out by Feature-Sliced Design:
+
+```
+Created internal/payments and registered the module in main.go.
+  ✔ Wrote the calls of the module for the frontend · frontend/src/entities/payment/
+  ✔ Generated the API types · frontend/src/shared/api/schema.d.ts · 2.1s
+```
+
 ## gosei gen api
 
 ```sh
-gosei gen api            # regenerate frontend/src/api/schema.d.ts
+gosei gen api            # regenerate schema.d.ts
 gosei gen api --check    # write nothing; fail when it is out of date
 ```
 
 Generates the TypeScript types of every request and response of the API,
-`frontend/src/api/schema.d.ts`, from the OpenAPI document of the
-application: it runs `go run . openapi -json` and gives the document to
-`openapi-typescript` from the frontend's own `node_modules`, through the
-package manager of the frontend (`npm exec --no`, `pnpm exec`, `yarn run`,
-`bun run`) — nothing is downloaded. The file is written only when its
+`schema.d.ts`, from the OpenAPI document of the application. The file is
+written next to the API client of the frontend, wherever the project has
+it: `frontend/src/api/` in the flat layout, `frontend/src/shared/api/` in a
+frontend laid out by Feature-Sliced Design. The layout is read from the
+project — which of the two `client.ts` exists — and stored nowhere else;
+with both or neither the command fails and says why. It runs
+`go run . openapi -json` and gives the document to `openapi-typescript`
+from the frontend's own `node_modules`, through the package manager of the
+frontend (`npm exec --no`, `pnpm exec`, `yarn run`, `bun run`) — nothing is
+downloaded. The file is written only when its
 content changes.
 
 `--check` writes nothing and fails, naming the file, when the file is not
@@ -252,6 +284,7 @@ Adds to an existing project what it was created without.
 gosei add                    # look at the project, offer what it lacks
 gosei add frontend           # ask which framework
 gosei add frontend svelte    # react, vue, svelte, astro or templates
+gosei add frontend react --fsd   # laid out by Feature-Sliced Design
 gosei add db pgx             # pgx or gorm
 ```
 
@@ -260,7 +293,11 @@ rest: with both a database and a frontend missing it asks which to add,
 with one missing it goes straight to the choice of the variant, with
 nothing missing it says so. Without a terminal it does not ask: it prints
 the commands to run, and `gosei add frontend` / `gosei add db` require the
-variant.
+variant. When the framework is chosen in the terminal and it is React, Vue
+or Svelte, the layout is asked next — flat or Feature-Sliced Design — unless
+`--fsd` was given; with the framework on the command line the layout is
+flat unless `--fsd` says otherwise. `--fsd` with `astro`, `templates` or
+`db` is an error.
 
 ```
   gosei · add to shop
@@ -281,10 +318,12 @@ variant.
 appends the frontend lines to `.gitignore` and installs the dependencies
 (`--no-install` skips that). The start page calls the API of the first
 module registered in `main.go` that still has the generated list-and-create
-API, through `frontend/src/api/<module>.ts`; when there is none, it shows
-the state of the backend only. Last, it generates
-`frontend/src/api/schema.d.ts` from the API of the project — all its
-modules (see `gosei gen api`). When that cannot run (`--no-install`, no
+API, through `frontend/src/api/<module>.ts` — with `--fsd`, through the
+entity slice of the module and a feature that creates one; when there is
+none, it shows the state of the backend only. Last, it generates
+`schema.d.ts` (`frontend/src/api/`, or `frontend/src/shared/api/` with
+`--fsd`) from the API of the project — all its modules (see
+`gosei gen api`). When that cannot run (`--no-install`, no
 Node.js, the application does not compile) the command says so and leaves
 no `schema.d.ts` behind rather than one that might not match the project;
 `gosei gen api`, or `gosei dev`, writes it later.
