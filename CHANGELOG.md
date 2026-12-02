@@ -20,6 +20,15 @@ minor version may change the API.
   `gosei add frontend templates` adds them to an existing one.
 - `gosei dev` restarts the application when a template, a static file or a
   migration is saved, and the page in the browser reloads itself.
+- Astro as a frontend: `gosei new --frontend astro` (and a choice in the
+  wizard), `gosei add frontend astro`. A static site with a page per route
+  in `frontend/`, developed with `astro dev` behind `gosei dev` and embedded
+  into the binary by `gosei build`.
+- `web.WithFrontend` serves a multi-page static build: `/about` and
+  `/about/` get `about/index.html`, and a page navigation to a path that is
+  not a page gets the build's `404.html` with status 404. A build without
+  `404.html` is served as a single-page application, as before. Files under
+  `_astro/` are cached like those under `assets/`.
 
 ### Fixed
 

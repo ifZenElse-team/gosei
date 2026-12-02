@@ -25,9 +25,9 @@ gosei new
 
 `gosei new` (or `gosei init`) walks through the setup step by step: the
 directory, the Go module path, the database (none, PostgreSQL with pgx, or
-PostgreSQL with GORM), the frontend (none; React, Vue or Svelte; or pages
-rendered by the application with Go templates and htmx), an example module,
-the HTTP port, a git repository.
+PostgreSQL with GORM), the frontend (none; React, Vue or Svelte; an Astro
+site; or pages rendered by the application with Go templates and htmx), an
+example module, the HTTP port, a git repository.
 Flags set the suggested answers; `--yes` skips the questions:
 
 ```sh
@@ -249,7 +249,7 @@ See [docs/data.md](docs/data.md).
 - [x] `data`: PostgreSQL with a choice of GORM or sqlc/pgx, migrations, transactions
 - [ ] `auth`, event bus, outbox, background jobs
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
-- [x] Frontend templates: React, Vue, Svelte, embedded into the binary
+- [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
 - [x] Server-rendered pages: Go templates and htmx
 - [ ] SPA frontends: types generated from OpenAPI, FSD as an option
 

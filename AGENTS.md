@@ -26,7 +26,12 @@ The repository holds several Go modules, tied together by `go.work`.
 - `cmd/gosei/templates/` — templates of generated projects, modules and
   frontends (`text/template` with `<% %>` delimiters, because `{{ }}` and
   `[[ ]]` collide with Go code). `templates/frontend/common` is shared by
-  the three frameworks; `react`, `vue` and `svelte` hold what differs.
+  every JavaScript frontend (the API client, styles, logo, `go.mod` stub);
+  `templates/frontend/vite` is the Vite set-up shared by the single-page
+  applications; `react`, `vue`, `svelte` and `astro` hold what differs.
+  `isJSFrontend` (`.JSFrontend` in templates) gates everything a frontend
+  in `frontend/` brings — embedding, `.gitignore`, `npm install`, the dev
+  server, `gosei build`; `usesVite` (`.Vite`) what only Vite brings.
   `templates/site` is the shell of a site with server-rendered pages; its
   `.html` files are Go templates of the *generated project* (`{{ }}`), which
   is exactly why the generator uses other delimiters. A file named `dot_x`
@@ -118,8 +123,21 @@ messages, issues — is in English.
   first module — the combinations differ in what is imported, and an unused
   import is a type error.
 - The frontend templates follow what `npm create vite@latest` generates for
-  the framework (configs, versions). When updating them, generate a fresh
-  reference and compare; do not edit versions from memory.
+  the framework, and `npm create astro@latest -- --template minimal` for
+  Astro (configs, versions; `astro check` adds `@astrojs/check` and
+  `typescript`). When updating them, generate a fresh reference and
+  compare; do not edit versions from memory.
+- `gosei dev` finds the address of a frontend dev server in its banner
+  (`localURL` in `dev.go`): Vite prints `Local:   http://…`, Astro
+  `┃ Local    http://…`. A new dev server needs its real banner added to
+  `TestAnnouncementHoldsTheBannerUntilTheAddress`. Astro detaches its dev
+  server when it detects an AI agent; `gosei dev` starts it with
+  `ASTRO_DEV_BACKGROUND=0`, so when you run `astro dev` by hand as an agent,
+  expect it to go to the background (`astro dev stop` ends it).
+- `web.WithFrontend` serves both shapes of a build: a single-page
+  application (no `404.html`: unknown page navigations get `index.html`) and
+  a multi-page site (`<path>/index.html` per page, `404.html` with status
+  404). Keep both covered in `web/frontend_test.go`.
 - A page of a frontend template is judged in a browser, not only by the
   type checker: run `gosei dev` in a generated project and look. The same
   goes for the server-rendered pages: check the form with JavaScript and

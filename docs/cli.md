@@ -47,7 +47,7 @@ The questions:
 2. the Go module path — suggested from the directory;
 3. the database — none, PostgreSQL with pgx, or PostgreSQL with GORM;
 4. the PostgreSQL port for local development — only with a database;
-5. the frontend — none; React, Vue or Svelte; or Go templates with htmx;
+5. the frontend — none; React, Vue or Svelte; Astro; or Go templates with htmx;
 6. the first module — a working example; empty means none;
 7. the HTTP port for local development;
 8. whether to initialize a git repository.
@@ -85,7 +85,7 @@ animation. `NO_COLOR` turns the colours off in a terminal too.
 | `--module path` | directory name | Go module path |
 | `--db none\|pgx\|gorm` | `none` | storage of the modules |
 | `--db-port n` | `5432` | PostgreSQL port for local development |
-| `--frontend none\|react\|vue\|svelte\|templates` | `none` | `react`, `vue`, `svelte`: a Vite application in `frontend/`, see [Frontend](frontend.md); `templates`: pages rendered by the application with Go templates and htmx, see [Server-rendered pages](pages.md) |
+| `--frontend none\|react\|vue\|svelte\|astro\|templates` | `none` | `react`, `vue`, `svelte`: a Vite application in `frontend/`; `astro`: a static site with a page per route in `frontend/`, see [Frontend](frontend.md); `templates`: pages rendered by the application with Go templates and htmx, see [Server-rendered pages](pages.md) |
 | `--no-install` | | do not install the dependencies of the frontend |
 | `--first-module name` | `hello` | example module; `""` for none |
 | `--port n` | `8080` | HTTP port for local development |
@@ -111,7 +111,7 @@ main.go  config.go  go.mod
 .env  .env.example  .gitignore
 README.md  AGENTS.md  (CLAUDE.md, GEMINI.md → AGENTS.md)
 compose.yaml                  with a database
-frontend/  internal/frontend/ with a single-page frontend
+frontend/  internal/frontend/ with a JavaScript frontend
 internal/site/                with server-rendered pages
 internal/<first-module>/      module.go dto.go handler.go service.go
                               repository.go handler_test.go migrations/
@@ -209,7 +209,7 @@ Adds to an existing project what it was created without.
 ```sh
 gosei add                    # look at the project, offer what it lacks
 gosei add frontend           # ask which framework
-gosei add frontend svelte    # react, vue, svelte or templates
+gosei add frontend svelte    # react, vue, svelte, astro or templates
 gosei add db pgx             # pgx or gorm
 ```
 
@@ -311,7 +311,8 @@ then the log of the application follows:
 ```
 
 The block lists only what the project has. The address of the frontend is
-the one its dev server reports — it takes another port when 5173 is busy.
+the one its dev server reports — it takes another port when its usual one
+(5173 for Vite, 4321 for Astro) is busy.
 If the first build fails, the compiler errors are shown and the application
 starts as soon as a save makes it compile.
 
@@ -330,7 +331,9 @@ then reloads itself.
 
 **The frontend.** When the project has one, its dev server (`npm run dev`
 in `frontend/`) runs next to the application; the dependencies are installed
-first if `node_modules` is missing. See [Frontend](frontend.md).
+first if `node_modules` is missing. It is started with
+`ASTRO_DEV_BACKGROUND=0`, so that Astro, when it detects an AI agent, does
+not detach its dev server from `gosei dev`. See [Frontend](frontend.md).
 
 - The application is stopped with an interrupt, so it shuts down gracefully.
 - **A build that fails leaves the previous process running.** The compiler
