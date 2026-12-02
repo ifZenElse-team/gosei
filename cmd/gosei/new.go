@@ -474,6 +474,7 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		// The start page of the frontend calls the API of the first module.
 		if o.FirstModule != "" {
 			data.Entity = entityName(o.FirstModule, "")
+			data.DemoInMemory = o.DB == dbNone
 		}
 		if err := renderFrontend(target, data); err != nil {
 			return "", err

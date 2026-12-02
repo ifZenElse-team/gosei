@@ -39,6 +39,7 @@ The API is at http://127.0.0.1:8080, its documentation at `/docs`. Then:
 
 ```sh
 gosei gen module orders   # internal/orders: routes, handlers, service, repository, migration, tests
+gosei add                 # add a database or a frontend to a project created without one
 go test ./...
 gosei routes              # list the API operations
 gosei openapi -o api.yaml # write the OpenAPI document

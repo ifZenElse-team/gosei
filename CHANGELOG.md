@@ -7,6 +7,25 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Added
+
+- `gosei add`: a frontend or a database for a project created without one.
+  Without arguments it looks at the project and offers what it lacks;
+  `gosei add frontend react|vue|svelte` and `gosei add db pgx|gorm` add one
+  thing directly. Existing code is extended, never rewritten.
+
+- `gosei dev` says where everything is once it is up — the frontend, the
+  API and its documentation, the database — and what to do next, before the
+  log takes over. The address of the frontend is read from its dev server.
+- A browser opening the API address of a project whose frontend is not
+  built yet gets a page saying so and where the frontend is, instead of a
+  bare 404.
+
+### Fixed
+
+- The start page of a generated frontend says where the items of the demo
+  are stored according to the module it calls, not to the project.
+
 ## [v0.2.0] — 2026-12-02
 
 ### Added

@@ -3,13 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -48,10 +53,12 @@ Arguments after "--" are passed to the application.`,
 }
 
 func dev(ctx context.Context, args []string, e env, noServices bool) error {
-	if _, err := projectModulePath(e.dir); err != nil {
+	state, err := inspectProject(e.dir)
+	if err != nil {
 		return err
 	}
 	u := newUI(e)
+	u.intro("dev · " + state.app)
 
 	if !noServices {
 		if err := ensureDatabase(ctx, e, u); err != nil {
@@ -60,7 +67,7 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 	}
 
 	// The dev server of the frontend lives as long as this command.
-	frontend, err := startFrontend(ctx, e, u)
+	frontend, frontendURL, err := startFrontend(ctx, e, u)
 	if err != nil {
 		return err
 	}
@@ -79,13 +86,8 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 	var proc *process
 	defer func() { proc.stop() }()
 
-	restart := func() {
-		if err := goTool(ctx, e, "build", "-o", binary+".next", "."); err != nil {
-			if ctx.Err() == nil {
-				fmt.Fprintln(e.stderr, "gosei: build failed; waiting for changes")
-			}
-			return
-		}
+	// run swaps the running application for a freshly built one.
+	run := func() {
 		proc.stop()
 		if err := os.Rename(binary+".next", binary); err != nil {
 			fmt.Fprintln(e.stderr, "gosei:", err)
@@ -96,10 +98,34 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 		}
 	}
 
-	restart()
+	// The first build is a step of the startup: what it prints is shown
+	// only if it fails.
+	var buildOutput bytes.Buffer
+	quiet := e
+	quiet.stdout, quiet.stderr = &buildOutput, &buildOutput
+	built := u.step("Building the application", "Built the application", func() (string, error) {
+		return "", goTool(ctx, quiet, "build", "-o", binary+".next", ".")
+	})
+	if ctx.Err() != nil {
+		return nil
+	}
+
+	devBanner(u, e.dir, state, frontendURL)
+	if built != nil {
+		fmt.Fprintf(e.stderr, "%s\n\ngosei: the build failed; fix it and save — the application starts as soon as it compiles\n", strings.TrimSpace(buildOutput.String()))
+	} else {
+		run()
+	}
+
 	return watch(ctx, e.dir, func(file string) {
 		fmt.Fprintf(e.stderr, "gosei: %s changed; restarting\n", file)
-		restart()
+		if err := goTool(ctx, e, "build", "-o", binary+".next", "."); err != nil {
+			if ctx.Err() == nil {
+				fmt.Fprintln(e.stderr, "gosei: build failed; waiting for changes")
+			}
+			return
+		}
+		run()
 	})
 }
 
@@ -215,16 +241,17 @@ func watched(name string) bool {
 
 // startFrontend runs the dev server of the frontend, if the project has
 // one, installing its dependencies first when they are missing. It returns
-// nil when there is nothing to run.
-func startFrontend(ctx context.Context, e env, u *ui) (*process, error) {
+// the address the dev server reports — it picks another port when the usual
+// one is taken — or nil and "" when there is nothing to run.
+func startFrontend(ctx context.Context, e env, u *ui) (*process, string, error) {
 	if !hasFrontend(e.dir) {
-		return nil, nil
+		return nil, "", nil
 	}
 	dir := filepath.Join(e.dir, frontendDir)
 	manager := packageManager(dir)
 	if !e.has(manager) {
-		u.note(manager + " is not installed: the frontend in " + frontendDir + "/ is not started. Install Node.js to run it.")
-		return nil, nil
+		u.skipped("Frontend", manager+" is not installed; install Node.js to run the frontend in "+frontendDir+"/")
+		return nil, "", nil
 	}
 	if !exists(filepath.Join(dir, "node_modules")) {
 		var output bytes.Buffer
@@ -232,16 +259,179 @@ func startFrontend(ctx context.Context, e env, u *ui) (*process, error) {
 			return "", e.exec(ctx, command{dir: dir, name: manager, args: []string{"install"}, stdout: &output, stderr: &output})
 		})
 		if err != nil {
-			return nil, fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
+			return nil, "", fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
 		}
 	}
 	path, err := exec.LookPath(manager)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+
+	// The dev server announces itself with a banner of its own. It is held
+	// back until the address is read from it; this command then says where
+	// everything is in one place.
+	announced := newAnnouncement(e.stdout)
 	frontend := e
 	frontend.dir = dir
-	return start(path, []string{"run", "dev"}, frontend)
+	frontend.stdout, frontend.stderr = announced, announced
+
+	var proc *process
+	err = u.step("Starting the frontend dev server", "Started the frontend dev server", func() (string, error) {
+		if proc, err = start(path, []string{"run", "dev"}, frontend); err != nil {
+			return "", err
+		}
+		select {
+		case <-announced.found:
+			return "", nil
+		case <-proc.done:
+			return "", errors.New("the dev server exited")
+		case <-time.After(30 * time.Second):
+			return "", errors.New("the dev server did not report its address within 30s")
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	})
+	if err != nil {
+		// Whatever it printed is the explanation.
+		announced.release()
+		if ctx.Err() != nil {
+			return proc, "", nil
+		}
+		u.note("The application is started without it; run \"" + manager + " run dev\" in " + frontendDir + "/ to see what is wrong.")
+		return proc, "", nil
+	}
+	return proc, announced.url, nil
+}
+
+// announcement is the output of a dev server, held back until the server
+// has said where it listens. From then on the output passes through.
+type announcement struct {
+	out   io.Writer
+	found chan struct{}
+
+	mu       sync.Mutex
+	held     bytes.Buffer
+	url      string
+	passing  bool
+	quietTil time.Time
+}
+
+func newAnnouncement(out io.Writer) *announcement {
+	return &announcement{out: out, found: make(chan struct{})}
+}
+
+var (
+	ansi     = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+	localURL = regexp.MustCompile(`Local:\s+(https?://[^\s/]+)`)
+)
+
+func (a *announcement) Write(p []byte) (int, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.passing {
+		// The rest of the banner arrives right behind the address.
+		if time.Now().Before(a.quietTil) {
+			return len(p), nil
+		}
+		return a.out.Write(p)
+	}
+	a.held.Write(p)
+	if m := localURL.FindSubmatch(ansi.ReplaceAll(a.held.Bytes(), nil)); m != nil {
+		a.url = string(m[1])
+		a.passing, a.quietTil = true, time.Now().Add(400*time.Millisecond)
+		a.held.Reset()
+		close(a.found)
+	}
+	return len(p), nil
+}
+
+// release prints what was held back and lets the rest through: used when
+// the address never came, and what the server printed instead matters.
+func (a *announcement) release() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.passing {
+		a.passing = true
+		_, _ = a.out.Write(a.held.Bytes())
+		a.held.Reset()
+	}
+}
+
+// devBanner says where everything is and what to do next, once, before the
+// log of the application takes over the terminal.
+func devBanner(u *ui, dir string, state projectState, frontendURL string) {
+	get := projectEnv(dir)
+	host := get("WEB__HOST")
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	port := get("WEB__PORT")
+	if port == "" {
+		port = "8080"
+	}
+	api := "http://" + net.JoinHostPort(host, port)
+
+	var where [][3]string
+	if frontendURL != "" {
+		entry := map[string]string{feReact: "src/App.tsx", feVue: "src/App.vue", feSvelte: "src/App.svelte"}[state.frontend]
+		hint := "open this one in the browser"
+		if entry != "" {
+			hint += "; the page is " + frontendDir + "/" + entry
+		}
+		where = append(where, [3]string{"Frontend", frontendURL, hint})
+	}
+	where = append(where, [3]string{"API", api, ""})
+	if get("WEB__DOCS") == "true" {
+		where = append(where, [3]string{"API docs", api + "/docs", "try the operations from the browser"})
+	}
+	if addr := databaseAddr(dir); addr != "" && state.db != dbNone {
+		name := get("DATABASE__NAME")
+		if name != "" {
+			addr += "/" + name
+		}
+		hint := ""
+		if exists(filepath.Join(dir, composeFile)) {
+			hint = "gosei db psql opens it"
+		}
+		where = append(where, [3]string{"Database", "PostgreSQL · " + addr, hint})
+	}
+
+	next := []string{"gosei gen module <name>  # add a module: routes, handlers, service, tests", "gosei routes  # list the API operations"}
+	if state.db != dbNone {
+		next = append(next, "gosei migrate status  # the migrations and their state")
+	}
+	if state.db == dbNone || state.frontend == feNone {
+		next = append(next, "gosei add  # add "+strings.Join(missingParts(state), " or "))
+	}
+	if state.frontend != feNone {
+		next = append(next, "gosei build  # one binary with the frontend inside")
+	}
+
+	saving := "Saving a .go or .env file rebuilds and restarts the API."
+	if frontendURL != "" {
+		saving += " The frontend updates in place."
+	}
+	stopping := "Ctrl+C stops it all."
+	if state.db != dbNone && exists(filepath.Join(dir, composeFile)) {
+		stopping = "Ctrl+C stops it all except the database, which keeps running (gosei db down)."
+	}
+
+	u.places(where)
+	u.commands("In another terminal", next)
+	u.note(saving)
+	u.note(stopping)
+	u.rule("log")
+}
+
+func missingParts(state projectState) []string {
+	var parts []string
+	if state.db == dbNone {
+		parts = append(parts, "a database")
+	}
+	if state.frontend == feNone {
+		parts = append(parts, "a frontend")
+	}
+	return parts
 }
 
 type process struct {

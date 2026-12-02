@@ -37,6 +37,9 @@ The binary serves both the API and the pages; nothing else is deployed.
 
 ```sh
 gosei gen module orders   # add a module in internal/orders
+<%- if or (eq .DB "none") (eq .Frontend "none") %>
+gosei add                 # add<% if eq .DB "none" %> a database<% end %><% if and (eq .DB "none") (eq .Frontend "none") %> or<% end %><% if eq .Frontend "none" %> a frontend<% end %>
+<%- end %>
 go test ./...             # run the tests
 gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document

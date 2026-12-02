@@ -34,8 +34,20 @@ func exists(path string) bool {
 // application itself does: the process environment first, then .env.local,
 // then .env.
 func projectEnv(dir string) func(key string) string {
+	files := envFiles(dir, ".env", ".env.local")
+	return func(key string) string {
+		if v := os.Getenv(key); v != "" {
+			return v
+		}
+		return files(key)
+	}
+}
+
+// envFiles reads variables from .env-style files of a project; a later
+// file overrides an earlier one. Files that do not exist are skipped.
+func envFiles(dir string, names ...string) func(key string) string {
 	files := map[string]string{}
-	for _, name := range []string{".env", ".env.local"} { // later files win
+	for _, name := range names {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			continue
@@ -55,12 +67,7 @@ func projectEnv(dir string) func(key string) string {
 			files[strings.TrimSpace(key)] = value
 		}
 	}
-	return func(key string) string {
-		if v := os.Getenv(key); v != "" {
-			return v
-		}
-		return files[key]
-	}
+	return func(key string) string { return files[key] }
 }
 
 // databaseAddr returns the host:port of the database the project is

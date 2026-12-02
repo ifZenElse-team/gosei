@@ -2,6 +2,7 @@
 //
 //	gosei new [dir]            create a project, asking what to set up
 //	gosei gen module <name>    add a module to the project
+//	gosei add [frontend|db]    add a frontend or a database to the project
 //	gosei dev                  run the project and restart it on changes
 //	gosei build                build the frontend and the binary
 //	gosei db up | down | …     manage the database of the project
@@ -127,6 +128,7 @@ func newRoot(e env) *cobra.Command {
 	root.AddCommand(
 		newNewCommand(e),
 		newGenCommand(e),
+		newAddCommand(e),
 		newDevCommand(e),
 		newBuildCommand(e),
 		newDBCommand(e),

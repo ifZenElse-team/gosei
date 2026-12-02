@@ -1,0 +1,637 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/charmbracelet/huh"
+	"github.com/spf13/cobra"
+)
+
+// What can be added to a project.
+const (
+	addFrontend = "frontend"
+	addDatabase = "db"
+)
+
+type addOptions struct {
+	Kind    string // frontend or db; empty means "offer what is missing"
+	Variant string // react, vue, svelte / pgx, gorm; empty means "ask"
+
+	DBPort    int
+	Local     string
+	NoTidy    bool
+	NoInstall bool
+}
+
+func newAddCommand(e env) *cobra.Command {
+	o := addOptions{}
+	cmd := &cobra.Command{
+		Use:   "add [frontend|db] [variant]",
+		Short: "Add a frontend or a database to the project",
+		Long: `Add to an existing project what it was created without.
+
+Without arguments the command looks at the project, says what it has and
+offers what it lacks. With arguments it adds one thing directly:
+
+  gosei add frontend react     react, vue or svelte
+  gosei add db pgx             pgx or gorm
+
+Existing code is extended, never rewritten: the frontend or the database is
+wired into main.go and config.go, and the modules of the project stay as
+they are. Where a file was reworked so much that the place to extend is not
+recognised, the command leaves it alone and prints what to add by hand.`,
+		Example: `  gosei add                    # offer what the project lacks
+  gosei add frontend           # ask which framework
+  gosei add frontend svelte
+  gosei add db gorm --db-port 5433`,
+		Args: cobra.MaximumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				o.Kind = args[0]
+			}
+			if len(args) > 1 {
+				o.Variant = args[1]
+			}
+			return add(cmd.Context(), e, newUI(e), o)
+		},
+	}
+	f := cmd.Flags()
+	f.IntVar(&o.DBPort, "db-port", 5432, "PostgreSQL port for local development")
+	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
+	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
+	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
+	return cmd
+}
+
+// projectState is what a project already has.
+type projectState struct {
+	dir      string
+	module   string // Go module path
+	app      string
+	db       string // none, pgx or gorm
+	frontend string // none, react, vue or svelte
+	port     int    // HTTP port of local development
+	dbPort   int
+}
+
+func inspectProject(dir string) (projectState, error) {
+	module, err := projectModulePath(dir)
+	if err != nil {
+		return projectState{}, err
+	}
+	if !exists(filepath.Join(dir, "main.go")) {
+		return projectState{}, errors.New("there is no main.go here: run the command in the root of a gosei project")
+	}
+	// The ports that describe the project are the ones everybody shares —
+	// .env.example — not the ones a developer overrides for themselves in
+	// .env.local or in the shell.
+	get := envFiles(dir, ".env", ".env.example")
+	number := func(key string, fallback int) int {
+		if n, err := strconv.Atoi(get(key)); err == nil && n > 0 {
+			return n
+		}
+		return fallback
+	}
+	return projectState{
+		dir:      dir,
+		module:   module,
+		app:      path.Base(module),
+		db:       projectDB(dir),
+		frontend: projectFrontend(dir),
+		port:     number("WEB__PORT", 8080),
+		dbPort:   number("DATABASE__PORT", 5432),
+	}, nil
+}
+
+// projectFrontend tells which frontend framework the project uses, by the
+// dependencies of frontend/package.json.
+func projectFrontend(dir string) string {
+	pkg, err := os.ReadFile(filepath.Join(dir, frontendDir, "package.json"))
+	if err != nil {
+		return feNone
+	}
+	for _, fw := range []string{feSvelte, feVue, feReact} {
+		if bytes.Contains(pkg, []byte(`"`+fw+`"`)) {
+			return fw
+		}
+	}
+	// A frontend the generator does not know: still a frontend.
+	return "other"
+}
+
+// data describes the project to the templates, as it is now.
+func (p projectState) data() templateData {
+	frontend := p.frontend
+	if frontend == "other" {
+		frontend = feNone
+	}
+	return templateData{
+		App: p.app, Module: p.module, Port: p.port,
+		DB: p.db, DBPort: p.dbPort, DBName: databaseName(p.app),
+		Frontend: frontend, FrontendName: frontendLabel(frontend),
+	}
+}
+
+func add(ctx context.Context, e env, u *ui, o addOptions) error {
+	state, err := inspectProject(e.dir)
+	if err != nil {
+		return err
+	}
+
+	u.intro("add to " + state.app)
+	u.fact("Database", databaseShort(state.db))
+	u.fact("Frontend", frontendLabel(state.frontend))
+	fmt.Fprintln(u.out)
+
+	var missing []string
+	if state.frontend == feNone {
+		missing = append(missing, addFrontend)
+	}
+	if state.db == dbNone {
+		missing = append(missing, addDatabase)
+	}
+
+	switch o.Kind {
+	case "":
+		switch {
+		case len(missing) == 0:
+			u.note("The project has both a database and a frontend; there is nothing to add.")
+			return nil
+		case !e.interactive:
+			return fmt.Errorf("say what to add: %s", strings.Join(addHints(missing), " or "))
+		case len(missing) == 1:
+			o.Kind = missing[0]
+		default:
+			o.Kind = addFrontend
+			err := ask(e, huh.NewSelect[string]().
+				Title("What to add?").
+				Filtering(false).
+				Options(
+					huh.NewOption("A frontend — React, Vue or Svelte", addFrontend),
+					huh.NewOption("A database — PostgreSQL", addDatabase),
+				).
+				Value(&o.Kind))
+			if err != nil {
+				return err
+			}
+		}
+	case addFrontend:
+		if state.frontend != feNone {
+			name := frontendLabel(state.frontend)
+			if name == "" {
+				name = "not one of the generated ones"
+			}
+			return fmt.Errorf("the project already has a frontend (%s, in %s/)", name, frontendDir)
+		}
+	case addDatabase, "database":
+		o.Kind = addDatabase
+		if state.db != dbNone {
+			return fmt.Errorf("the project already has a database (%s)", databaseShort(state.db))
+		}
+	default:
+		return fmt.Errorf("cannot add %q: want frontend or db", o.Kind)
+	}
+
+	if o.Kind == addFrontend {
+		if err := chooseVariant(e, &o.Variant, "Frontend",
+			"A single-page application in frontend/, built with Vite and TypeScript.\nIn production the Go binary serves it.",
+			[]string{feReact, feVue, feSvelte}, frontendLabel, "gosei add frontend react|vue|svelte"); err != nil {
+			return err
+		}
+		u.answered("Frontend", frontendLabel(o.Variant))
+		fmt.Fprintln(u.out)
+		return addFrontendTo(ctx, e, u, state, o)
+	}
+
+	if err := chooseVariant(e, &o.Variant, "Database",
+		"PostgreSQL with migrations, transactions and a compose.yaml for local development.",
+		[]string{dbPgx, dbGorm}, databaseLabel, "gosei add db pgx|gorm"); err != nil {
+		return err
+	}
+	if err := validatePort(strconv.Itoa(o.DBPort)); err != nil {
+		return fmt.Errorf("--db-port: %w", err)
+	}
+	u.answered("Database", databaseShort(o.Variant))
+	fmt.Fprintln(u.out)
+	return addDatabaseTo(ctx, e, u, state, o)
+}
+
+func addHints(missing []string) []string {
+	hints := make([]string, len(missing))
+	for i, m := range missing {
+		if m == addFrontend {
+			hints[i] = `"gosei add frontend react|vue|svelte"`
+		} else {
+			hints[i] = `"gosei add db pgx|gorm"`
+		}
+	}
+	return hints
+}
+
+// chooseVariant settles which variant to add: the one given on the command
+// line if it is valid, otherwise a question — or, without a terminal, an
+// error that shows the command to run.
+func chooseVariant(e env, variant *string, title, description string, choices []string, label func(string) string, usage string) error {
+	if *variant != "" {
+		for _, c := range choices {
+			if c == *variant {
+				return nil
+			}
+		}
+		return fmt.Errorf("unknown choice %q: want %s", *variant, strings.Join(choices, ", "))
+	}
+	if !e.interactive {
+		return fmt.Errorf("say which one: %s", usage)
+	}
+	*variant = choices[0]
+	options := make([]huh.Option[string], len(choices))
+	for i, c := range choices {
+		options[i] = huh.NewOption(label(c), c)
+	}
+	return ask(e, huh.NewSelect[string]().
+		Title(title).
+		Description(description).
+		Filtering(false).
+		Options(options...).
+		Value(variant))
+}
+
+// --- frontend ---------------------------------------------------------------
+
+func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addOptions) error {
+	for _, dir := range []string{frontendDir, filepath.Join("internal", "frontend")} {
+		if exists(filepath.Join(e.dir, dir)) {
+			return fmt.Errorf("%s/ already exists; move it away or remove it first", filepath.ToSlash(dir))
+		}
+	}
+
+	before := state.data()
+	after := before
+	after.Frontend, after.FrontendName = o.Variant, frontendLabel(o.Variant)
+	// The start page calls the API of a module, when the project has one
+	// that still looks the way the generator wrote it.
+	after.FirstModule, after.Entity = demoModule(e.dir)
+	after.DemoInMemory = inMemory(e.dir, after.FirstModule)
+
+	err := u.step("Writing the frontend", "Wrote the frontend · "+frontendDir+"/", func() (string, error) {
+		if err := renderFrontend(e.dir, after); err != nil {
+			return "", err
+		}
+		// The package that embeds the built frontend into the binary.
+		err := renderEach("templates/project", after, func(rel string, content []byte) error {
+			if !strings.HasPrefix(rel, "internal/frontend/") {
+				return nil
+			}
+			out := filepath.Join(e.dir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(out, content, 0o644)
+		})
+		if err != nil {
+			return "", err
+		}
+		return "", appendSection(e.dir, ".gitignore", "node_modules/", "# Frontend:", after)
+	})
+	if err != nil {
+		return err
+	}
+
+	wired := editFile(filepath.Join(e.dir, "main.go"), func(src []byte) ([]byte, error) {
+		src, err := addImport(src, state.module+"/internal/frontend", state.module+"/")
+		if err != nil {
+			return nil, err
+		}
+		return addCallArgument(src, "web", "New", "web.WithFrontend(frontend.Dist())")
+	})
+	if wired == nil {
+		u.done("Wired it into main.go")
+	} else {
+		u.manual("main.go was not changed ("+wired.Error()+"). Add by hand:",
+			`import "`+state.module+`/internal/frontend"`,
+			"",
+			"web.New(cfg.Web, web.WithFrontend(frontend.Dist()))",
+		)
+	}
+
+	refreshDocs(e.dir, u, before, after)
+
+	frontend := e
+	frontend.dir = filepath.Join(e.dir, frontendDir)
+	manager := packageManager(frontend.dir)
+	switch {
+	case o.NoInstall:
+		u.skipped("Frontend dependencies", "--no-install; run \""+manager+" install\" in "+frontendDir+"/")
+	case !e.has(manager):
+		u.skipped("Frontend dependencies", manager+" is not installed; install Node.js, then run \""+manager+" install\" in "+frontendDir+"/")
+	default:
+		var output bytes.Buffer
+		frontend.stdout, frontend.stderr = &output, &output
+		err := u.step("Installing frontend dependencies", "Installed frontend dependencies", func() (string, error) {
+			return "", frontend.tool(ctx, manager, "install")
+		})
+		if err != nil {
+			return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
+		}
+	}
+
+	facts := [][2]string{{"Frontend", "http://localhost:5173  (" + frontendLabel(o.Variant) + ", in " + frontendDir + "/)"}}
+	if after.FirstModule != "" {
+		facts = append(facts, [2]string{"Start page", "calls the API of the " + after.FirstModule + " module"})
+	} else {
+		facts = append(facts, [2]string{"Start page", "shows the state of the backend; no module with the generated API was found to call"})
+	}
+	u.outro("The frontend is added", []string{
+		"gosei dev  # run the API and the frontend dev server",
+		"gosei build  # the frontend, then one binary that embeds it",
+	}, facts)
+	return nil
+}
+
+var createRequest = regexp.MustCompile(`type Create(\w+)Request struct \{\s*Name\s+string`)
+
+// demoModule finds a module of the project whose API the start page of the
+// frontend can call: one that still has the list-and-create API with a name
+// the module template generates. Modules are tried in the order main.go
+// registers them. It returns "" when there is none.
+func demoModule(dir string) (module, entity string) {
+	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
+	if err != nil {
+		return "", ""
+	}
+	for _, m := range regexp.MustCompile(`(?m)^\s*(\w+)\.New\(`).FindAllSubmatch(main, -1) {
+		name := string(m[1])
+		dto, err := os.ReadFile(filepath.Join(dir, "internal", name, "dto.go"))
+		if err != nil {
+			continue
+		}
+		if found := createRequest.FindSubmatch(dto); found != nil {
+			return name, string(found[1])
+		}
+	}
+	return "", ""
+}
+
+// --- database ---------------------------------------------------------------
+
+func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addOptions) error {
+	before := state.data()
+	after := before
+	after.DB, after.DBPort = o.Variant, o.DBPort
+
+	err := u.step("Writing the database settings", "Wrote compose.yaml and the settings in .env", func() (string, error) {
+		if !exists(filepath.Join(e.dir, composeFile)) {
+			content, err := renderFile("templates/project", composeFile, after)
+			if err != nil {
+				return "", err
+			}
+			if err := os.WriteFile(filepath.Join(e.dir, composeFile), content, 0o644); err != nil {
+				return "", err
+			}
+		}
+		for _, name := range []string{".env.example", ".env"} {
+			if !exists(filepath.Join(e.dir, name)) {
+				continue
+			}
+			if err := appendSection(e.dir, name, "DATABASE__", "# PostgreSQL.", after); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
+	})
+	if err != nil {
+		return err
+	}
+
+	wired := wireDatabase(e.dir, o.Variant)
+	if wired == nil {
+		u.done("Wired it into main.go and config.go")
+	} else {
+		lines := []string{
+			"// config.go, in the Config struct:",
+			"Database data.Config",
+			"",
+			"// main.go, right after gosei.New:",
+			"db := data.New(cfg.Database)",
+			"app.Use(db)",
+		}
+		if o.Variant == dbGorm {
+			lines = append(lines, "orm := gormdb.New(db)", "app.Use(orm)")
+		}
+		u.manual("main.go and config.go were not changed ("+wired.Error()+"). Add by hand:", lines...)
+	}
+
+	if o.NoTidy {
+		u.skipped("Dependencies", "--no-tidy; run \"go mod tidy\" in the project")
+	} else {
+		var output bytes.Buffer
+		quiet := e
+		quiet.stdout, quiet.stderr = &output, &output
+		err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
+			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: o.Variant})
+		})
+		if err != nil {
+			return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
+		}
+	}
+
+	refreshDocs(e.dir, u, before, after)
+
+	arg := constructorArg(o.Variant)
+	facts := [][2]string{{"New modules", "gosei gen module <name> creates them with a repository and a migration"}}
+	if inMemory := modulesInMemory(e.dir); len(inMemory) > 0 {
+		facts = append(facts,
+			[2]string{"In memory", strings.Join(inMemory, ", ") + " — existing modules are not rewritten"},
+			[2]string{"To move one", "see \"Moving a module to the database\" in the data guide; its constructor then takes " + arg},
+		)
+	}
+	if state.frontend != feNone {
+		facts = append(facts, [2]string{"Start page", "to show the database there, read checks.db from readiness() in frontend/src/api.ts"})
+	}
+	u.outro("The database is added", []string{
+		"gosei dev  # starts PostgreSQL, then the application",
+		"gosei db psql  # open psql in the database",
+	}, facts)
+	return nil
+}
+
+// wireDatabase adds the Database section to config.go and the database
+// module (and GORM) to main.go. Both files are changed, or neither.
+func wireDatabase(dir, variant string) error {
+	mainFile, configFile := filepath.Join(dir, "main.go"), filepath.Join(dir, "config.go")
+	main, err := os.ReadFile(mainFile)
+	if err != nil {
+		return err
+	}
+	config, err := os.ReadFile(configFile)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"db", "orm"} {
+		if declares(main, name) && (name == "db" || variant == dbGorm) {
+			return fmt.Errorf("main.go already declares a variable named %q", name)
+		}
+	}
+
+	statements := "\n\t// The database goes first: it is started before the modules that use\n" +
+		"\t// it and closed after them.\n" +
+		"\tdb := data.New(cfg.Database)\n\tapp.Use(db)\n"
+	if variant == dbGorm {
+		statements += "\n\t// GORM runs on the connection pool of the database module.\n" +
+			"\torm := gormdb.New(db)\n\tapp.Use(orm)\n"
+	}
+
+	if main, err = addImport(main, dataPath, corePath); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if variant == dbGorm {
+		if main, err = addImport(main, gormPath, corePath); err != nil {
+			return fmt.Errorf("main.go: %w", err)
+		}
+	}
+	if main, err = addAfterAssignment(main, "gosei", "New", statements); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if main, err = formatted(main); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+
+	if config, err = addImport(config, dataPath, corePath); err != nil {
+		return fmt.Errorf("config.go: %w", err)
+	}
+	if config, err = addStructField(config, "Config", "\tDatabase data.Config"); err != nil {
+		return fmt.Errorf("config.go: %w", err)
+	}
+	if config, err = formatted(config); err != nil {
+		return fmt.Errorf("config.go: %w", err)
+	}
+
+	if err := os.WriteFile(configFile, config, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(mainFile, main, 0o644)
+}
+
+// modulesInMemory lists the modules of the project that still keep their
+// data in the in-memory repository the generator writes.
+func modulesInMemory(dir string) []string {
+	entries, err := os.ReadDir(filepath.Join(dir, "internal"))
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		if inMemory(dir, entry.Name()) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
+// inMemory reports whether a module of the project keeps its data in the
+// in-memory repository the generator writes.
+func inMemory(dir, module string) bool {
+	if module == "" {
+		return false
+	}
+	repo, err := os.ReadFile(filepath.Join(dir, "internal", module, "repository.go"))
+	return err == nil && bytes.Contains(repo, []byte("keeps the module's data in memory"))
+}
+
+// --- shared -----------------------------------------------------------------
+
+// editFile applies an edit to a Go file and writes the result, formatted.
+// When the edit fails the file is left untouched.
+func editFile(file string, edit func([]byte) ([]byte, error)) error {
+	src, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	out, err := edit(src)
+	if err != nil {
+		return err
+	}
+	if out, err = formatted(out); err != nil {
+		return err
+	}
+	return os.WriteFile(file, out, 0o644)
+}
+
+// appendSection appends to a file of the project the part of its template
+// that starts at the line beginning with from, unless the file already
+// contains present. It is how .gitignore and .env learn about something
+// added later without losing what the user put there.
+func appendSection(dir, name, present, from string, data templateData) error {
+	file := filepath.Join(dir, name)
+	current, err := os.ReadFile(file)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if bytes.Contains(current, []byte(present)) {
+		return nil
+	}
+	template := name
+	if name == ".env" {
+		template = ".env.example" // .env starts as a copy of it
+	}
+	rendered, err := renderFile("templates/project", template, data)
+	if err != nil {
+		return err
+	}
+	start := bytes.Index(rendered, []byte(from))
+	if start < 0 {
+		return fmt.Errorf("the template of %s has no %q section", name, from)
+	}
+	// The section runs to the next empty line.
+	section := rendered[start:]
+	if end := bytes.Index(section, []byte("\n\n")); end >= 0 {
+		section = section[:end]
+	}
+	section = bytes.TrimRight(section, "\n")
+	out := bytes.TrimRight(current, "\n")
+	if len(out) > 0 {
+		out = append(out, "\n\n"...)
+	}
+	out = append(append(out, section...), '\n')
+	return os.WriteFile(file, out, 0o644)
+}
+
+// refreshDocs regenerates README.md and AGENTS.md of the project for its
+// new shape — but only a file that is still exactly what the generator
+// wrote. A file somebody edited is theirs, and is left alone with a note.
+func refreshDocs(dir string, u *ui, before, after templateData) {
+	var updated, kept []string
+	for _, name := range []string{"README.md", "AGENTS.md"} {
+		file := filepath.Join(dir, name)
+		current, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		original, err := renderFile("templates/project", name, before)
+		if err != nil || !bytes.Equal(current, original) {
+			kept = append(kept, name)
+			continue
+		}
+		fresh, err := renderFile("templates/project", name, after)
+		if err != nil || os.WriteFile(file, fresh, 0o644) != nil {
+			kept = append(kept, name)
+			continue
+		}
+		updated = append(updated, name)
+	}
+	if len(updated) > 0 {
+		u.done("Updated " + strings.Join(updated, " and "))
+	}
+	if len(kept) > 0 {
+		u.skipped(strings.Join(kept, " and "), "edited by hand, left as it is; describe the change there yourself")
+	}
+}

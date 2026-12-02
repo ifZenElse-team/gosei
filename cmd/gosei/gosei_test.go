@@ -628,7 +628,7 @@ func TestNewWithADatabase(t *testing.T) {
 			t.Errorf("%s must not exist in a project without a database", file)
 		}
 	}
-	for _, file := range []string{"main.go", "config.go", ".env", "README.md", "internal/hello/module.go"} {
+	for _, file := range []string{"main.go", "config.go", ".env", "internal/hello/module.go"} {
 		content := read(t, filepath.Join(dir, "plain", file))
 		if strings.Contains(strings.ToLower(content), "database") || strings.Contains(content, "gosei/data") {
 			t.Errorf("%s mentions a database:\n%s", file, content)

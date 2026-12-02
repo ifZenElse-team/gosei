@@ -145,10 +145,10 @@ function Demo() {
       <h2>Try the API</h2>
       <p className="hint">
         The form sends <code>POST /v1/<%.FirstModule%></code>; the list is <code>GET /v1/<%.FirstModule%></code>.{' '}
-<%- if ne .DB "none" %>
-        Items are rows of the <code><%.FirstModule%></code> table in PostgreSQL.
-<%- else %>
+<%- if .DemoInMemory %>
         Items are kept in memory: restart the backend and they are gone.
+<%- else %>
+        Items are rows of the <code><%.FirstModule%></code> table in PostgreSQL.
 <%- end %>{' '}
         Submit an empty name to see how the backend reports a validation error.
       </p>

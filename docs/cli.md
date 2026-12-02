@@ -10,6 +10,7 @@ The CLI creates and runs projects. Applications never import it.
 |---------|--------------|
 | `gosei new [dir]` | create a project (alias: `gosei init`) |
 | `gosei gen module <name>` | add a module to the project |
+| `gosei add [frontend\|db]` | add a frontend or a database to a project created without one |
 | `gosei dev` | run the project — database, application, frontend — and restart on changes |
 | `gosei build` | build the frontend and the binary that embeds it |
 | `gosei db …` | manage the development database |
@@ -144,10 +145,110 @@ module in `main.go`: adds the import and a line above the
   add by hand.
 - An existing `internal/<name>` is never overwritten.
 
+## gosei add
+
+Adds to an existing project what it was created without.
+
+```sh
+gosei add                    # look at the project, offer what it lacks
+gosei add frontend           # ask which framework
+gosei add frontend svelte    # react, vue or svelte
+gosei add db pgx             # pgx or gorm
+```
+
+Without arguments the command says what the project has and offers the
+rest: with both a database and a frontend missing it asks which to add,
+with one missing it goes straight to the choice of the variant, with
+nothing missing it says so. Without a terminal it does not ask: it prints
+the commands to run, and `gosei add frontend` / `gosei add db` require the
+variant.
+
+```
+  gosei · add to shop
+
+  · Database       PostgreSQL · pgx
+  · Frontend       none
+
+  ✔ Frontend       Svelte
+
+  ✔ Wrote the frontend · frontend/
+  ✔ Wired it into main.go
+  ✔ Updated README.md and AGENTS.md
+  ✔ Installed frontend dependencies · 6.4s
+```
+
+**`add frontend`** writes `frontend/` and `internal/frontend/`, adds
+`web.WithFrontend(frontend.Dist())` to the `web.New` call in `main.go`,
+appends the frontend lines to `.gitignore` and installs the dependencies
+(`--no-install` skips that). The start page calls the API of the first
+module registered in `main.go` that still has the generated list-and-create
+API; when there is none, it shows the state of the backend only.
+
+**`add db`** adds the `Database` section to `config.go`, the database module
+— and GORM, for `gorm` — to `main.go` right after `gosei.New`, the
+`DATABASE__…` settings to `.env` and `.env.example`, and writes
+`compose.yaml`. `--db-port` sets the local port. Then it resolves the
+dependencies (`--no-tidy` skips that).
+
+Existing modules are **not rewritten**. The command lists the ones that
+still keep their data in memory; [Data](data.md#moving-a-module-to-the-database)
+says how to move one. Modules created afterwards with `gosei gen module`
+use the database.
+
+What the command guarantees:
+
+- **It extends, never rewrites.** Where a file was reworked so much that the
+  place to extend is not found — no `web.New` call, no `Config` struct, a
+  variable named `db` already taken — the file is left untouched and the
+  command prints the lines to add by hand. `main.go` and `config.go` are
+  changed together or not at all.
+- **Asking twice changes nothing.** A project that already has a frontend
+  or a database gets an error naming what it has.
+- **Your documents stay yours.** `README.md` and `AGENTS.md` are
+  regenerated for the new shape of the project only when they are still
+  exactly what the generator wrote; an edited one is left alone, with a
+  note.
+- `.env.local` is never touched.
+
+Replacing one variant with another — pgx with GORM, React with Vue — is not
+something the command does.
+
 ## gosei dev
 
 Runs everything the project needs in development, and stops it all on
 `Ctrl+C` — except the database, which is left running for the next time.
+
+Once everything is up, it says where everything is and what to do next;
+then the log of the application follows:
+
+```
+  gosei · dev · shop
+
+  ✔ Started the database · 127.0.0.1:5432 · 2.8s
+  ✔ Started the frontend dev server
+  ✔ Built the application · 2s
+
+  Frontend       http://localhost:5173             open this one in the browser; the page is frontend/src/App.tsx
+  API            http://127.0.0.1:8080
+  API docs       http://127.0.0.1:8080/docs        try the operations from the browser
+  Database       PostgreSQL · 127.0.0.1:5432/shop  gosei db psql opens it
+
+  In another terminal
+    gosei gen module <name>   add a module: routes, handlers, service, tests
+    gosei routes              list the API operations
+    gosei migrate status      the migrations and their state
+    gosei build               one binary with the frontend inside
+
+  Saving a .go or .env file rebuilds and restarts the API. The frontend updates in place.
+  Ctrl+C stops it all except the database, which keeps running (gosei db down).
+
+  ── log ─────────────────────────────────────────────────────────
+```
+
+The block lists only what the project has. The address of the frontend is
+the one its dev server reports — it takes another port when 5173 is busy.
+If the first build fails, the compiler errors are shown and the application
+starts as soon as a save makes it compile.
 
 **The database.** When the project has a `compose.yaml` and the database
 configured in `.env` does not answer, `gosei dev` runs
