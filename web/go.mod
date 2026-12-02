@@ -6,7 +6,7 @@ require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/google/uuid v1.6.0
-	github.com/ifzenelse-team/gosei v0.0.0
+	github.com/ifzenelse-team/gosei v0.1.0
 	github.com/prometheus/client_golang v1.25.0
 )
 
@@ -37,5 +37,6 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-// Until the first tagged release the core is taken from the repository.
+// Inside the repository the core is always the current code; the directive
+// is ignored by modules that depend on this one.
 replace github.com/ifzenelse-team/gosei => ../

@@ -3,8 +3,8 @@ module github.com/ifzenelse-team/gosei/data/gormdb
 go 1.27.0
 
 require (
-	github.com/ifzenelse-team/gosei v0.0.0
-	github.com/ifzenelse-team/gosei/data v0.0.0
+	github.com/ifzenelse-team/gosei v0.1.0
+	github.com/ifzenelse-team/gosei/data v0.1.0
 	github.com/jackc/pgx/v5 v5.13.0
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
@@ -23,8 +23,8 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 )
 
-// Until the first tagged release the other modules of the repository are
-// taken from it.
+// Inside the repository the other modules are always the current code; the
+// directive is ignored by modules that depend on this one.
 replace (
 	github.com/ifzenelse-team/gosei => ../../
 	github.com/ifzenelse-team/gosei/data => ../

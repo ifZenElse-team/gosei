@@ -3,7 +3,7 @@ module github.com/ifzenelse-team/gosei/data
 go 1.27.0
 
 require (
-	github.com/ifzenelse-team/gosei v0.0.0
+	github.com/ifzenelse-team/gosei v0.1.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pressly/goose/v3 v3.30.2
 )
@@ -18,5 +18,6 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 )
 
-// Until the first tagged release the core is taken from the repository.
+// Inside the repository the core is always the current code; the directive
+// is ignored by modules that depend on this one.
 replace github.com/ifzenelse-team/gosei => ../

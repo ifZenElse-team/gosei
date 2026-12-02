@@ -1,0 +1,41 @@
+# Changelog
+
+All modules of the repository are released together, under one version.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versions follow [Semantic Versioning](https://semver.org/). Before v1.0 a
+minor version may change the API.
+
+## [Unreleased]
+
+## [v0.1.0] — 2026-12-02
+
+The first release.
+
+### Added
+
+- **Core** (`github.com/ifzenelse-team/gosei`, standard library only)
+  - `gosei.App` and modules with the `Init` / `Start` / `Run` / `Stop`
+    lifecycle, hooks, `Find` for extension points, panics turned into errors.
+  - `gosei.HealthChecker` and commands of the application binary
+    (`gosei.CommandProvider`, `App.Execute`).
+  - `config`: typed configuration from the environment and `.env` files.
+  - `logger`: `slog` with correlation fields from the context and masking of
+    secrets.
+  - `goseitest`: an application for the duration of a test.
+- **web** (`…/gosei/web`): HTTP on Fiber v3 and Huma v2 — typed operations,
+  OpenAPI 3.1, RFC 9457 errors with `errorCode` and `requestId`, pagination,
+  request id, access log, recovery, Prometheus metrics, probes, the
+  `openapi` and `routes` commands, `webtest`.
+- **data** (`…/gosei/data`): PostgreSQL on pgx v5 — connection pool,
+  per-module goose migrations applied at startup under an advisory lock,
+  transactions carried in the context, a sqlc-compatible `Conn`, the
+  `migrate` command, `datatest`.
+- **gormdb** (`…/gosei/data/gormdb`): GORM on the same pool.
+- **CLI** (`…/gosei/cmd/gosei`): `gosei new` with a step-by-step wizard,
+  `gosei gen module`, `gosei dev`, `gosei routes`, `gosei openapi`,
+  `gosei migrate`.
+- The guide in `docs/` and `AGENTS.md` for AI agents, in the repository and
+  in every generated project.
+
+[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.1.0...HEAD
+[v0.1.0]: https://github.com/ifZenElse-team/gosei/releases/tag/v0.1.0
