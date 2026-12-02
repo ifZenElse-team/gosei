@@ -57,7 +57,9 @@ The questions:
    [Frontend](frontend.md#two-layouts));
 7. the first module — a working example; empty means none;
 8. the HTTP port for local development;
-9. whether to initialize a git repository.
+9. whether to initialize a git repository — with a first commit of the
+   generated project, `Initial commit`, when git knows your `user.name` and
+   `user.email`.
 
 The closing block names the layout of a frontend laid out by
 Feature-Sliced Design: `Frontend  http://localhost:5173  (React,
@@ -69,7 +71,7 @@ through the questions again, each answer kept as the suggestion) or
 
 While the project is created each step is reported — writing the files,
 resolving dependencies, installing the dependencies of the frontend,
-initializing git. The output of the tools behind
+initializing git and making the first commit. The output of the tools behind
 them is shown only if one fails. The closing block lists the commands to
 run next.
 
@@ -77,6 +79,7 @@ run next.
   ✔ Wrote the project · 18 files
   ✔ Resolved dependencies · 3.4s
   ✔ Initialized a git repository
+  ✔ Made the first commit · Initial commit
 
   ✔ shop is ready
 
@@ -101,7 +104,7 @@ animation. `NO_COLOR` turns the colours off in a terminal too.
 | `--no-install` | | do not install the dependencies of the frontend |
 | `--first-module name` | `hello` | example module; `""` for none |
 | `--port n` | `8080` | HTTP port for local development |
-| `--git` | `true` | run `git init` (skipped inside a repository, or without git) |
+| `--git` | `true` | run `git init` and commit the generated project as `Initial commit` (skipped inside a repository, or without git; see below) |
 | `--no-tidy` | | do not run `go mod tidy` |
 | `--local dir` | `$GOSEI_LOCAL` | use a gosei checkout instead of the published modules |
 | `--yes`, `-y` | | ask nothing |
@@ -116,6 +119,15 @@ gosei init . --module github.com/acme/shop --first-module orders --yes
 
 With `ACCESSIBLE=1` or `TERM=dumb` the questions are plain line-by-line
 prompts; each shows in brackets the suggestion an empty answer keeps.
+
+**The repository.** With `--git` the project gets a repository and a first
+commit of everything generated (`.env` and the other ignored files left
+out): `git status` is clean, and your changes show against what the
+generator wrote. The commit is made under the identity you gave git — its
+`user.name` and `user.email`. Without one there is no commit — git would
+otherwise make an identity up from the name of the machine — and a note
+says how to make it yourself; the command does not fail. Neither does it
+when the commit fails (signing it, say): the note quotes git.
 
 What is created:
 
