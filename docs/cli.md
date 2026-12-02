@@ -67,6 +67,10 @@ internal/<first-module>/      module.go dto.go handler.go service.go
                               repository.go handler_test.go migrations/
 ```
 
+A released CLI creates the project on the framework version it was built
+for: `gosei` v0.3.0 requires every gosei module at v0.3.0. To move a project
+to a newer framework, `go get` the modules it uses at the new version.
+
 `.env` is a working copy of `.env.example`, so the project runs right away;
 it is in `.gitignore`.
 

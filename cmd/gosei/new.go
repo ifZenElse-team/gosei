@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -260,6 +261,13 @@ func createProject(ctx context.Context, e env, o newOptions) error {
 		}
 	}
 	if !o.NoTidy {
+		// A released CLI creates projects on the framework version it was
+		// built for, instead of whatever the module proxy calls latest.
+		if pins := frameworkPins(version(), o.DB); o.Local == "" && len(pins) > 0 {
+			if err := goTool(ctx, project, append([]string{"get"}, pins...)...); err != nil {
+				return fmt.Errorf("%w\nthe project is created; fix the problem and run \"go mod tidy\" in %s", err, o.Dir)
+			}
+		}
 		if err := goTool(ctx, project, "mod", "tidy"); err != nil {
 			return fmt.Errorf("%w\nthe project is created; fix the problem and run \"go mod tidy\" in %s", err, o.Dir)
 		}
@@ -296,6 +304,30 @@ func databaseName(app string) string {
 		name = "app_" + name
 	}
 	return strings.TrimRight(name, "_")
+}
+
+var releaseVersion = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+
+// frameworkPins lists the framework modules a project with the given
+// storage uses, each at the version of the CLI: all gosei modules are
+// released together under one version. A development build of the CLI has
+// no release version and pins nothing.
+func frameworkPins(cliVersion, db string) []string {
+	if !releaseVersion.MatchString(cliVersion) {
+		return nil
+	}
+	modules := []string{corePath, webPath}
+	switch db {
+	case dbPgx:
+		modules = append(modules, dataPath)
+	case dbGorm:
+		modules = append(modules, dataPath, gormPath)
+	}
+	pins := make([]string, len(modules))
+	for i, m := range modules {
+		pins[i] = m + "@" + cliVersion
+	}
+	return pins
 }
 
 // gitInit creates a repository for the project. It is a convenience: when

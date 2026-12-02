@@ -662,3 +662,26 @@ func TestNewProjectWithADatabasePassesItsTests(t *testing.T) {
 		})
 	}
 }
+
+func TestFrameworkPins(t *testing.T) {
+	const core, web, data, gorm = "github.com/ifzenelse-team/gosei", "github.com/ifzenelse-team/gosei/web",
+		"github.com/ifzenelse-team/gosei/data", "github.com/ifzenelse-team/gosei/data/gormdb"
+	for _, tc := range []struct {
+		version, db string
+		want        []string
+	}{
+		{"v0.1.0", dbNone, []string{core + "@v0.1.0", web + "@v0.1.0"}},
+		{"v1.2.3", dbPgx, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3"}},
+		{"v1.2.3", dbGorm, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3", gorm + "@v1.2.3"}},
+		// Development builds and pseudo-versions pin nothing.
+		{"(devel)", dbPgx, nil},
+		{"v0.0.0-20261202012044-6ac6591b07aa", dbNone, nil},
+		{"v0.2.0-rc.1", dbNone, nil},
+		{"", dbNone, nil},
+	} {
+		got := frameworkPins(tc.version, tc.db)
+		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("frameworkPins(%q, %q) = %v, want %v", tc.version, tc.db, got, tc.want)
+		}
+	}
+}
