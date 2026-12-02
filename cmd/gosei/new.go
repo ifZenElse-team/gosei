@@ -188,7 +188,7 @@ func createProject(ctx context.Context, e env, o newOptions) error {
 		return err
 	}
 	// The module file is written by hand: "go mod tidy" completes it.
-	gomod := "module " + o.Module + "\n\ngo 1.26\n"
+	gomod := "module " + o.Module + "\n\ngo 1.27\n"
 	if err := os.WriteFile(filepath.Join(target, "go.mod"), []byte(gomod), 0o644); err != nil {
 		return err
 	}

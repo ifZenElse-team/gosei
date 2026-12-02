@@ -53,7 +53,7 @@ func main() {
 
 func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 	dir := t.TempDir()
-	write(t, filepath.Join(dir, "go.mod"), "module example.com/shop\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/shop\n\ngo 1.27\n")
 	write(t, filepath.Join(dir, "main.go"), mainGo)
 	e, out := testEnv(dir)
 
