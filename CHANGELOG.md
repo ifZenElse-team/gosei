@@ -7,6 +7,8 @@ minor version may change the API.
 
 ## [Unreleased]
 
+## [v0.5.0] — 2026-12-03
+
 ### Added
 
 - `data.WithMigrations(fsys)`: the migrations of the project, one numbered
@@ -292,7 +294,8 @@ The first release.
 - The guide in `docs/` and `AGENTS.md` for AI agents, in the repository and
   in every generated project.
 
-[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.5.0...HEAD
+[v0.5.0]: https://github.com/ifZenElse-team/gosei/compare/v0.4.0...v0.5.0
 [v0.4.0]: https://github.com/ifZenElse-team/gosei/compare/v0.3.0...v0.4.0
 [v0.3.0]: https://github.com/ifZenElse-team/gosei/compare/v0.2.0...v0.3.0
 [v0.2.0]: https://github.com/ifZenElse-team/gosei/compare/v0.1.1...v0.2.0
