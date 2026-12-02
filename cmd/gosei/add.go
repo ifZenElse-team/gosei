@@ -90,6 +90,9 @@ type projectState struct {
 	fsd      bool   // the frontend is laid out by Feature-Sliced Design
 	port     int    // HTTP port of local development
 	dbPort   int
+	// migrations tells that the project keeps its migrations in
+	// migrations/ at the root rather than in its modules.
+	migrations bool
 }
 
 func inspectProject(dir string) (projectState, error) {
@@ -110,8 +113,12 @@ func inspectProject(dir string) (projectState, error) {
 		}
 		return fallback
 	}
+	// A project whose layout is half moved is described as the old one: its
+	// README.md and AGENTS.md are then left as they are.
+	migrations, _ := projectMigrations(dir, module)
 	return projectState{
-		dir:      dir,
+		migrations: migrations,
+		dir:        dir,
 		module:   module,
 		app:      path.Base(module),
 		db:       projectDB(dir),
@@ -153,6 +160,7 @@ func (p projectState) data() templateData {
 		App: p.app, Module: p.module, Port: p.port,
 		DB: p.db, DBPort: p.dbPort, DBName: databaseName(p.app),
 		Frontend: frontend, FrontendName: frontendLabel(frontend), FSD: p.fsd && usesVite(frontend),
+		ProjectMigrations: p.db != dbNone && p.migrations,
 	}
 }
 
@@ -583,6 +591,10 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 	before := state.data()
 	after := before
 	after.DB, after.DBPort, after.ComposeName = o.Variant, o.DBPort, newComposeProject(state.app)
+	after.ProjectMigrations = true
+	if exists(filepath.Join(e.dir, migrationsDir)) && !exists(filepath.Join(e.dir, migrationsDir, "migrations.go")) {
+		return fmt.Errorf("%s/ already exists and is not the migrations package of gosei; move it away or remove it first", migrationsDir)
+	}
 
 	err := u.step("Writing the database settings", "Wrote compose.yaml and the settings in .env", func() (string, error) {
 		if !exists(filepath.Join(e.dir, composeFile)) {
@@ -608,7 +620,14 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		return err
 	}
 
-	wired := wireDatabase(e.dir, o.Variant)
+	err = u.step("Writing the migrations directory", "Wrote "+migrationsDir+"/, the migrations of the project", func() (string, error) {
+		return "", writeMigrationsPackage(e.dir, after)
+	})
+	if err != nil {
+		return err
+	}
+
+	wired := wireDatabase(e.dir, state.module, o.Variant)
 	if wired == nil {
 		u.done("Wired it into main.go and config.go")
 	} else {
@@ -616,8 +635,11 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 			"// config.go, in the Config struct:",
 			"Database data.Config",
 			"",
+			"// main.go, in the imports:",
+			`"` + state.module + "/" + migrationsDir + `"`,
+			"",
 			"// main.go, right after gosei.New:",
-			"db := data.New(cfg.Database)",
+			"db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))",
 			"app.Use(db)",
 		}
 		if o.Variant == dbGorm {
@@ -643,7 +665,10 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 	refreshDocs(e.dir, u, before, after)
 
 	arg := constructorArg(o.Variant)
-	facts := [][2]string{{"New modules", "gosei gen module <name> creates them with a repository and a migration"}}
+	facts := [][2]string{
+		{"New modules", "gosei gen module <name> creates them with a repository, and the migration of their table in " + migrationsDir + "/"},
+		{"Migrations", "gosei gen migration <name> adds the next one to " + migrationsDir + "/"},
+	}
 	if inMemory := modulesInMemory(e.dir); len(inMemory) > 0 {
 		facts = append(facts,
 			[2]string{"In memory", strings.Join(inMemory, ", ") + " — existing modules are not rewritten"},
@@ -662,8 +687,9 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 }
 
 // wireDatabase adds the Database section to config.go and the database
-// module (and GORM) to main.go. Both files are changed, or neither.
-func wireDatabase(dir, variant string) error {
+// module (and GORM) to main.go, with the migrations of the project. Both
+// files are changed, or neither.
+func wireDatabase(dir, module, variant string) error {
 	mainFile, configFile := filepath.Join(dir, "main.go"), filepath.Join(dir, "config.go")
 	main, err := os.ReadFile(mainFile)
 	if err != nil {
@@ -680,8 +706,9 @@ func wireDatabase(dir, variant string) error {
 	}
 
 	statements := "\n\t// The database goes first: it is started before the modules that use\n" +
-		"\t// it and closed after them.\n" +
-		"\tdb := data.New(cfg.Database)\n\tapp.Use(db)\n"
+		"\t// it and closed after them. Starting, it applies the migrations of the\n" +
+		"\t// project, in migrations/.\n" +
+		"\tdb := data.New(cfg.Database, data.WithMigrations(migrations.Files()))\n\tapp.Use(db)\n"
 	if variant == dbGorm {
 		statements += "\n\t// GORM runs on the connection pool of the database module.\n" +
 			"\torm := gormdb.New(db)\n\tapp.Use(orm)\n"
@@ -694,6 +721,12 @@ func wireDatabase(dir, variant string) error {
 		if main, err = addImport(main, gormPath, corePath); err != nil {
 			return fmt.Errorf("main.go: %w", err)
 		}
+	}
+	if declares(main, "migrations") {
+		return errors.New(`main.go already declares a variable named "migrations"`)
+	}
+	if main, err = addImport(main, module+"/"+migrationsDir, module+"/"); err != nil {
+		return fmt.Errorf("main.go: %w", err)
 	}
 	if main, err = addAfterAssignment(main, "gosei", "New", statements); err != nil {
 		return fmt.Errorf("main.go: %w", err)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -579,14 +580,14 @@ func TestNewFromWizardAndFromFlags(t *testing.T) {
 func TestNewWithADatabase(t *testing.T) {
 	for db, want := range map[string]struct{ main, repository, test []string }{
 		dbPgx: {
-			main:       []string{"db := data.New(cfg.Database)", "app.Use(db)", "hello.New(db),"},
+			main:       []string{"db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))", `"my-shop/migrations"`, "app.Use(db)", "hello.New(db),"},
 			repository: []string{`"github.com/jackc/pgx/v5"`, "r.db.Conn(ctx)", "FROM hello"},
-			test:       []string{"data.New(datatest.Config(t))", "hello.New(db)"},
+			test:       []string{"datatest.DB(t, migrations.Files())", `"my-shop/migrations"`, "hello.New(db)"},
 		},
 		dbGorm: {
-			main:       []string{"db := data.New(cfg.Database)", "orm := gormdb.New(db)", "app.Use(orm)", "hello.New(orm),"},
+			main:       []string{"db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))", "orm := gormdb.New(db)", "app.Use(orm)", "hello.New(orm),"},
 			repository: []string{`"gorm.io/gorm"`, "r.orm.Conn(ctx)", `return "hello"`},
-			test:       []string{"gormdb.New(db)", "hello.New(orm)"},
+			test:       []string{"datatest.DB(t, migrations.Files())", "gormdb.New(db)", "hello.New(orm)"},
 		},
 	} {
 		t.Run(db, func(t *testing.T) {
@@ -610,17 +611,34 @@ func TestNewWithADatabase(t *testing.T) {
 					t.Errorf("%s has unrendered template markers", file)
 				}
 			}
+			lacks := func(file string, unwanted ...string) {
+				t.Helper()
+				content := read(t, filepath.Join(root, file))
+				for _, u := range unwanted {
+					if strings.Contains(content, u) {
+						t.Errorf("%s has %q:\n%s", file, u, content)
+					}
+				}
+			}
 			contains("main.go", want.main)
 			contains("config.go", []string{"Database data.Config"})
 			contains("internal/hello/repository.go", want.repository)
 			contains("internal/hello/handler_test.go", want.test)
-			contains("internal/hello/module.go", []string{"//go:embed migrations/*.sql", "func (m *Module) Migrations() fs.FS"})
-			contains("internal/hello/migrations/00001_create_hello.sql", []string{"-- +goose Up", "CREATE TABLE hello", "-- +goose Down"})
+			// The migrations live in one directory of the project, not in the module.
+			contains("migrations/migrations.go", []string{"package migrations", "//go:embed *", "func Files() fs.FS"})
+			contains("migrations/00001_create_hello.sql", []string{"-- +goose Up", "CREATE TABLE hello", "-- +goose Down"})
+			lacks("internal/hello/module.go", "migrations", "Migrations()", "embed")
+			lacks("internal/hello/handler_test.go", "data.New(")
+			if exists(filepath.Join(root, "internal", "hello", "migrations")) {
+				t.Error("a module of a new project carries no migrations of its own")
+			}
 			// The application name is not a valid identifier; the database name is.
 			contains(".env", []string{"DATABASE__PORT=5544", "DATABASE__NAME=my_shop", "DATABASE__USER=my_shop"})
 			contains("compose.yaml", []string{"image: postgres:18", "${DATABASE__PORT:-5544}:5432", "POSTGRES_DB: ${DATABASE__NAME:-my_shop}"})
 			contains("README.md", []string{"started with Docker from `compose.yaml`", "GOSEI_TEST_DATABASE_URL", "gosei migrate status", "gosei db psql"})
-			contains("AGENTS.md", []string{"gosei db", "migrations/", "Never edit a migration", constructorArg(db) + ".Conn(ctx)", constructorArg(db) + ".Tx(ctx"})
+			contains("AGENTS.md", []string{"gosei db", "migrations/      the SQL migrations of the whole project", "gosei gen migration <name>", "Never edit a migration", constructorArg(db) + ".Conn(ctx)", constructorArg(db) + ".Tx(ctx"})
+			lacks("AGENTS.md", "# migrations of every module and their state", "SQL migrations of the tables this module owns")
+			contains("README.md", []string{"migrations/      the SQL migrations of the project", "gosei gen migration add_status_to_orders"})
 			if !strings.Contains(out.String(), "start PostgreSQL, run the API; restart on changes") {
 				t.Errorf("the summary must say what gosei dev starts:\n%s", out)
 			}
@@ -631,7 +649,7 @@ func TestNewWithADatabase(t *testing.T) {
 				t.Fatal(err)
 			}
 			contains("internal/orders/repository.go", want.repository[:2])
-			contains("internal/orders/migrations/00001_create_orders.sql", []string{"CREATE TABLE orders"})
+			contains("migrations/00002_create_orders.sql", []string{"CREATE TABLE orders"})
 			contains("main.go", []string{"orders.New(" + constructorArg(db) + "),"})
 
 			// …unless told otherwise.
@@ -643,6 +661,9 @@ func TestNewWithADatabase(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(root, "internal", "cache", "migrations")); err == nil {
 				t.Error("a module without a database has no migrations")
 			}
+			if entries, _ := os.ReadDir(filepath.Join(root, "migrations")); len(entries) != 3 {
+				t.Errorf("a module without a database adds no migration: %v", entries)
+			}
 		})
 	}
 
@@ -652,7 +673,7 @@ func TestNewWithADatabase(t *testing.T) {
 	if err := run(context.Background(), []string{"new", "plain", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{"compose.yaml", "internal/hello/migrations"} {
+	for _, file := range []string{"compose.yaml", "migrations", "internal/hello/migrations"} {
 		if _, err := os.Stat(filepath.Join(dir, "plain", file)); err == nil {
 			t.Errorf("%s must not exist in a project without a database", file)
 		}
@@ -708,30 +729,144 @@ func TestNewProjectWithADatabasePassesItsTests(t *testing.T) {
 			if err := run(ctx, []string{"new", "shop", "--db", db, "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			project, _ := testEnv(filepath.Join(dir, "shop"))
-			if err := run(ctx, []string{"gen", "module", "orders"}, project); err != nil {
-				t.Fatal(err)
-			}
+			root := filepath.Join(dir, "shop")
+			project, _ := testEnv(root)
 
 			goCmd := func(args ...string) string {
 				t.Helper()
 				cmd := exec.Command("go", args...)
-				cmd.Dir = filepath.Join(dir, "shop")
+				cmd.Dir = root
 				output, err := cmd.CombinedOutput()
 				if err != nil {
 					t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, output)
 				}
 				return string(output)
 			}
-			goCmd("mod", "tidy") // the second module added imports
-			goCmd("vet", "./...")
-			if unformatted := strings.TrimSpace(goCmd("fmt", "./...")); unformatted != "" {
-				t.Errorf("generated files are not gofmt-ed: %s", unformatted)
+			check := func(passes int) {
+				t.Helper()
+				goCmd("mod", "tidy") // a module added imports
+				goCmd("vet", "./...")
+				if unformatted := strings.TrimSpace(goCmd("fmt", "./...")); unformatted != "" {
+					t.Errorf("generated files are not gofmt-ed: %s", unformatted)
+				}
+				// -v shows whether the tests ran or were skipped for lack of a database.
+				if result := goCmd("test", "-count=1", "-v", "./..."); strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS") < passes {
+					t.Errorf("the tests of the generated project did not all run:\n%s", result)
+				}
 			}
-			// -v shows whether the tests ran or were skipped for lack of a database.
-			if result := goCmd("test", "-count=1", "-v", "./..."); strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS") < 4 {
-				t.Errorf("the tests of the generated project did not all run:\n%s", result)
+
+			// The first module, with the migration of its table in migrations/.
+			check(2)
+
+			// A second module: its migration is the next in the sequence.
+			if err := run(ctx, []string{"gen", "module", "orders"}, project); err != nil {
+				t.Fatal(err)
 			}
+			if got := migrationFiles(t, root); !slices.Equal(got, []string{"00001_create_hello.sql", "00002_create_orders.sql", "migrations.go"}) {
+				t.Errorf("migrations/: %v", got)
+			}
+			check(4)
+
+			// A migration of one's own, which the tests then run against.
+			var printed bytes.Buffer
+			project.stdout = &printed
+			if err := run(ctx, []string{"gen", "migration", "add_note_to_orders"}, project); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(root, strings.TrimSpace(printed.String()))
+			write(t, file, "-- +goose Up\nALTER TABLE orders ADD COLUMN note text NOT NULL DEFAULT '';\n\n-- +goose Down\nALTER TABLE orders DROP COLUMN note;\n")
+			if filepath.Base(file) != "00003_add_note_to_orders.sql" {
+				t.Errorf("gen migration wrote %s", file)
+			}
+			check(4)
+
+			// A broken migration fails the tests: they really apply them.
+			write(t, file, "-- +goose Up\nALTER TABLE no_such_table ADD COLUMN note text;\n")
+			cmd := exec.Command("go", "test", "-count=1", "./internal/orders/")
+			cmd.Dir = root
+			if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), "no_such_table") {
+				t.Errorf("a broken migration must fail the tests: %v\n%s", err, output)
+			}
+		})
+	}
+}
+
+// TestNewProjectWithADatabaseAndNoModuleBuilds checks the migrations
+// directory before it holds a migration: the package that embeds it must
+// compile. That data starts on such a set is tested in data.
+func TestNewProjectWithADatabaseAndNoModuleBuilds(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds projects; skipped with -short")
+	}
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []string{dbPgx, dbGorm} {
+		t.Run(db, func(t *testing.T) {
+			dir := t.TempDir()
+			e, out := testEnv(dir)
+			if err := run(context.Background(), []string{"new", "shop", "--db", db, "--first-module", "", "--local", repo, "--git=false"}, e); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			for _, args := range [][]string{{"vet", "./..."}, {"build", "./..."}, {"test", "./..."}} {
+				cmd := exec.Command("go", args...)
+				cmd.Dir = filepath.Join(dir, "shop")
+				if output, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, output)
+				}
+			}
+		})
+	}
+}
+
+// TestReleasedProjectStillWorks is the proof of compatibility: a project
+// generated by v0.4.0, whose modules carry their own migrations, builds and
+// passes its tests — migrations applied — on the current framework, before
+// and after a module is added to it.
+func TestReleasedProjectStillWorks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds projects; skipped with -short")
+	}
+	if os.Getenv("GOSEI_TEST_DATABASE_URL") == "" {
+		t.Skip("GOSEI_TEST_DATABASE_URL is not set; skipping a test that needs PostgreSQL")
+	}
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []string{dbPgx, dbGorm} {
+		t.Run(db, func(t *testing.T) {
+			root := releasedProject(t, db)
+			project, out := testEnv(root)
+			ctx := context.Background()
+			if err := resolveDependencies(ctx, project, newOptions{Local: repo, DB: db}); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			goCmd := func(args ...string) string {
+				t.Helper()
+				cmd := exec.Command("go", args...)
+				cmd.Dir = root
+				output, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, output)
+				}
+				return string(output)
+			}
+			check := func(passes int) {
+				t.Helper()
+				goCmd("vet", "./...")
+				if result := goCmd("test", "-count=1", "-v", "./..."); strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS") < passes {
+					t.Errorf("the tests of the released project did not all run:\n%s", result)
+				}
+			}
+			check(2)
+
+			if err := run(ctx, []string{"gen", "module", "customers"}, project); err != nil {
+				t.Fatal(err)
+			}
+			goCmd("mod", "tidy")
+			check(4)
 		})
 	}
 }

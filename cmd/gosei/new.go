@@ -516,6 +516,7 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		App: app, Module: o.Module, Port: o.Port,
 		DB: o.DB, DBPort: o.DBPort, DBName: databaseName(app), ComposeName: newComposeProject(app),
 		Frontend: o.Frontend, FrontendName: frontendLabel(o.Frontend), FSD: o.FSD, FirstModule: o.FirstModule,
+		ProjectMigrations: o.DB != dbNone,
 	}
 	if err := render("templates/project", target, data); err != nil {
 		return "", err
@@ -556,7 +557,7 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		_ = os.Symlink("AGENTS.md", filepath.Join(target, alias))
 	}
 	if o.FirstModule != "" {
-		if err := generateModule(project, o.FirstModule, "", o.DB); err != nil {
+		if _, err := generateModule(project, o.FirstModule, "", o.DB); err != nil {
 			return "", err
 		}
 	}

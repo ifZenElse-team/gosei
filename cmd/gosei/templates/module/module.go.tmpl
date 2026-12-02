@@ -7,7 +7,7 @@
 //	handler.go     the HTTP handlers and error mapping
 //	service.go     the logic, and the Repository interface it needs
 //	repository.go  the storage behind that interface
-<%- if ne .DB "none" %>
+<%- if .OwnMigrations %>
 //	migrations/    the SQL migrations of the tables the module owns
 <%- end %>
 <%- if .Pages %>
@@ -17,7 +17,7 @@
 package <%.Name%>
 
 import (
-<%- if or (ne .DB "none") .Pages %>
+<%- if or .OwnMigrations .Pages %>
 	"embed"
 	"io/fs"
 <%- end %>
@@ -35,7 +35,7 @@ import (
 	"github.com/ifzenelse-team/gosei/web/view"
 <%- end %>
 )
-<% if ne .DB "none" %>
+<% if .OwnMigrations %>
 //go:embed migrations/*.sql
 var migrations embed.FS
 <% end -%>
@@ -108,7 +108,7 @@ func (m *Module) Nav() []view.Link {
 	return []view.Link{{Title: "<%.Name%>", Path: "/<%.Name%>"}}
 }
 <%- end %>
-<% if ne .DB "none" %>
+<% if .OwnMigrations %>
 // Migrations implements data.Migrator: the module ships the migrations of
 // its own tables, and they are applied when the application starts.
 func (m *Module) Migrations() fs.FS {

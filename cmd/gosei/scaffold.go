@@ -59,6 +59,11 @@ type templateData struct {
 	Module string // Go module path: example.com/shop
 	Port   int    // HTTP port for local development
 	DB     string // storage: none, pgx or gorm
+	// ProjectMigrations tells that the migrations of the project live in
+	// migrations/ at its root, in one sequence, handed to the database in
+	// main.go. Without it, as in projects generated before that layout,
+	// every module with a database ships its own.
+	ProjectMigrations bool
 	DBPort int    // PostgreSQL port for local development
 	DBName string // database, user and password for local development
 	// ComposeName is the Compose project of the development database.
@@ -112,17 +117,21 @@ the public API index.ts).`,
 			if err := validateDB(db); err != nil {
 				return err
 			}
-			if err := generateModule(e, args[0], entity, db); err != nil {
+			migration, err := generateModule(e, args[0], entity, db)
+			if err != nil {
 				return err
 			}
 			fmt.Fprintf(e.stdout, "Created internal/%s and registered the module in main.go.\n", args[0])
+			if migration != "" {
+				fmt.Fprintf(e.stdout, "Created %s, the migration of its table.\n", migration)
+			}
 			moduleForFrontend(cmd.Context(), e, newUI(e), args[0], entityName(args[0], entity))
 			return nil
 		},
 	}
 	module.Flags().StringVar(&entity, "entity", "", "`name` of the main type of the module (default: the singular of the module name)")
 	module.Flags().StringVar(&db, "db", "", "storage of the module: none, pgx or gorm (default: what the project uses)")
-	gen.AddCommand(module, newGenAPICommand(e))
+	gen.AddCommand(module, newGenMigrationCommand(e), newGenAPICommand(e))
 	return gen
 }
 
@@ -307,6 +316,11 @@ func kebab(name string) string {
 // frontend/: src/api, or src/shared/api in the Feature-Sliced Design layout.
 func (d templateData) APIDir() string { return apiDir(d.FSD) }
 
+// OwnMigrations tells the templates that a module ships the migrations of
+// its tables itself (data.Migrator): the layout of projects without a
+// migrations/ directory at the root.
+func (d templateData) OwnMigrations() bool { return d.DB != dbNone && !d.ProjectMigrations }
+
 // Pages tells the templates that the pages of the project are rendered on
 // the server, so a module has pages of its own.
 func (d templateData) Pages() bool { return d.Frontend == feTemplates }
@@ -430,23 +444,32 @@ func constructorArg(db string) string {
 }
 
 // generateModule writes internal/<name> into the project at e.dir and
-// registers the module in main.go.
-func generateModule(e env, name, entity, db string) error {
+// registers the module in main.go. A module with a database gets the
+// migration of its table: in migrations/ of the project, whose path it
+// returns, or — in a project whose modules carry their own migrations —
+// in internal/<name>/migrations/.
+func generateModule(e env, name, entity, db string) (string, error) {
 	if err := validateModuleName(name); err != nil {
-		return err
+		return "", err
 	}
 	entity = entityName(name, entity)
 	if !token.IsExported(entity) || !token.IsIdentifier(entity) {
-		return fmt.Errorf("entity name %q must be an exported Go identifier", entity)
+		return "", fmt.Errorf("entity name %q must be an exported Go identifier", entity)
 	}
 
 	modulePath, err := projectModulePath(e.dir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	target := filepath.Join(e.dir, "internal", name)
 	if _, err := os.Stat(target); err == nil {
-		return fmt.Errorf("internal/%s already exists", name)
+		return "", fmt.Errorf("internal/%s already exists", name)
+	}
+	project := false
+	if db != dbNone {
+		if project, err = projectMigrations(e.dir, modulePath); err != nil {
+			return "", err
+		}
 	}
 
 	data := templateData{
@@ -457,27 +480,40 @@ func generateModule(e env, name, entity, db string) error {
 		EntityLower: strings.ToLower(entity[:1]) + entity[1:],
 		DB:          db,
 		Frontend:    feNone,
+
+		ProjectMigrations: project,
 	}
 	if rendersPages(e.dir) {
 		data.Frontend = feTemplates
 		data.DemoInMemory = db == dbNone
 	}
 	if err := render("templates/module", target, data); err != nil {
-		return err
+		return "", err
+	}
+	var migration string
+	if project && db != dbNone {
+		if migration, err = writeModuleMigration(e.dir, data); err != nil {
+			return "", err
+		}
 	}
 
 	arg := constructorArg(db)
 	mainFile := filepath.Join(e.dir, "main.go")
-	if err := registerModule(mainFile, modulePath+"/internal/"+name, name, arg); err != nil {
+	if err := registerModule(mainFile, modulePath, name, arg); err != nil {
 		fmt.Fprintf(e.stderr, "warning: main.go was not changed (%v).\nAdd the module by hand:\n\n\timport \"%s/internal/%s\"\n\n\tapp.Use(%s.New(%s))\n\n",
 			err, modulePath, name, name, arg)
+		if migration != "" && !importsPackageFile(mainFile, modulePath+"/"+migrationsDir) {
+			fmt.Fprintf(e.stderr, "The migrations of the project are applied when main.go hands them to the database:\n\n\timport \"%s/%s\"\n\n\tdb := data.New(cfg.Database, data.WithMigrations(migrations.Files()))\n\n",
+				modulePath, migrationsDir)
+		}
 	}
-	return nil
+	return migration, nil
 }
 
-// registerModule adds the import and the "name.New(arg)," line above the
-// marker in main.go.
-func registerModule(file, importPath, name, arg string) error {
+// registerModule adds the import of internal/<name> of the project and the
+// "name.New(arg)," line above the marker in main.go.
+func registerModule(file, modulePath, name, arg string) error {
+	importPath := modulePath + "/internal/" + name
 	src, err := os.ReadFile(file)
 	if err != nil {
 		return err
@@ -511,7 +547,7 @@ func registerModule(file, importPath, name, arg string) error {
 
 	// A separate import group for the project's own packages.
 	importLine := "\n\n\t\"" + importPath + "\""
-	if strings.Contains(string(src[:lastImport]), projectPrefix(importPath)) {
+	if strings.Contains(string(src[:lastImport]), `"`+modulePath+`/`) {
 		importLine = "\n\t\"" + importPath + "\""
 	}
 
@@ -527,12 +563,6 @@ func registerModule(file, importPath, name, arg string) error {
 		return fmt.Errorf("the result does not parse: %w", err)
 	}
 	return os.WriteFile(file, formatted, 0o644)
-}
-
-// projectPrefix is the quoted prefix shared by the imports of the project's
-// own modules: "example.com/shop/internal/
-func projectPrefix(importPath string) string {
-	return `"` + importPath[:strings.LastIndex(importPath, "/")+1]
 }
 
 // projectModulePath reads the module path from go.mod in dir.
@@ -605,6 +635,10 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 		}
 		rel := strings.TrimSuffix(strings.TrimPrefix(p, dir+"/"), ".tmpl")
 		if data.DB == dbNone && (rel == "compose.yaml" || strings.HasPrefix(rel, "migrations/")) {
+			return nil
+		}
+		// The migrations live in the project or in each module, never both.
+		if strings.HasPrefix(rel, "migrations/") && (dir == "templates/module") == data.ProjectMigrations {
 			return nil
 		}
 		if !data.JSFrontend() && strings.HasPrefix(rel, "internal/frontend/") {

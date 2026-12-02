@@ -15,11 +15,16 @@ import (
 	"github.com/ifzenelse-team/gosei/web"
 <%- if eq .Frontend "templates" %>
 	"github.com/ifzenelse-team/gosei/web/view"
-
+<%- end %>
+<%- if or .ProjectMigrations (ne .Frontend "none") %>
+<% end %>
+<%- if eq .Frontend "templates" %>
 	"<%.Module%>/internal/site"
 <%- else if ne .Frontend "none" %>
-
 	"<%.Module%>/internal/frontend"
+<%- end %>
+<%- if .ProjectMigrations %>
+	"<%.Module%>/migrations"
 <%- end %>
 )
 
@@ -33,8 +38,14 @@ func main() {
 	app := gosei.New(cfg.App)
 <% if ne .DB "none" %>
 	// The database goes first: it is started before the modules that use
+<%- if .ProjectMigrations %>
+	// it and closed after them. Starting, it applies the migrations of the
+	// project, in migrations/.
+	db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
+<%- else %>
 	// it and closed after them.
 	db := data.New(cfg.Database)
+<%- end %>
 	app.Use(db)
 <% end -%>
 <% if eq .DB "gorm" %>
