@@ -370,6 +370,9 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		if err := validateModuleName(o.FirstModule); err != nil {
 			return err
 		}
+		if isJSFrontend(o.Frontend) && reservedAPIFiles[o.FirstModule] {
+			return fmt.Errorf("a first module named %q would take the place of %s/%s/%s.ts of the frontend; choose another name", o.FirstModule, frontendDir, apiDir, o.FirstModule)
+		}
 	}
 
 	target, err := filepath.Abs(resolve(e, o.Dir))
@@ -486,7 +489,7 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 	if isJSFrontend(o.Frontend) {
 		// The start page of the frontend calls the API of the first module.
 		if o.FirstModule != "" {
-			data.Entity = entityName(o.FirstModule, "")
+			data = data.withDemo(o.FirstModule, entityName(o.FirstModule, ""))
 			data.DemoInMemory = o.DB == dbNone
 		}
 		if err := renderFrontend(target, data); err != nil {

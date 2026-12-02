@@ -41,7 +41,9 @@ func newDevCommand(e env) *cobra.Command {
     .env file changes — rebuilt and restarted. A build that fails leaves the
     previous process running, so a typo does not take the application down;
   - the frontend: when the project has one, its dev server runs next to the
-    application, with the API proxied to it.
+    application, with the API proxied to it; after every build of the
+    application the TypeScript types of the API are regenerated
+    (frontend/src/api/schema.d.ts), the file written only when it changes.
 
 Arguments after "--" are passed to the application.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -111,11 +113,15 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 		return nil
 	}
 
+	// The API types of the frontend follow every build of the application.
+	types := &devAPITypes{e: e}
+
 	devBanner(u, e.dir, state, frontendURL)
 	if built != nil {
 		fmt.Fprintf(e.stderr, "%s\n\ngosei: the build failed; fix it and save — the application starts as soon as it compiles\n", strings.TrimSpace(buildOutput.String()))
 	} else {
 		run()
+		types.refresh(ctx, binary)
 	}
 
 	return watch(ctx, e.dir, func(file string) {
@@ -127,6 +133,7 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 			return
 		}
 		run()
+		types.refresh(ctx, binary)
 	})
 }
 

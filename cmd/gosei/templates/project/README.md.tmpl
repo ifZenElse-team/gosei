@@ -22,7 +22,8 @@ when the code changes:
   http://127.0.0.1:<%.Port%>/docs;
 <%- if .JSFrontend %>
 - **the frontend** (<%.FrontendName%>, in `frontend/`) at <%.DevServerURL%>, with the
-  API proxied to it.
+  API proxied to it; whenever the application is rebuilt, the TypeScript
+  types of the API are regenerated in `frontend/src/api/schema.d.ts`.
 <%- end %>
 
 Configuration is read from the environment and from `.env`; see
@@ -35,6 +36,21 @@ gosei build        # the frontend, then one binary that embeds it: bin/<%.App%>
 ```
 
 The binary serves both the API and the pages; nothing else is deployed.
+
+## The API in the frontend
+
+The frontend takes the types of every request and response from the
+backend: `frontend/src/api/schema.d.ts` is generated from the OpenAPI
+document, which is generated from the `dto.go` files of the modules. Never
+edit it, and never write those types by hand.
+
+```sh
+gosei gen api             # regenerate schema.d.ts (gosei dev does it on every rebuild)
+gosei gen api --check     # in CI: fail when schema.d.ts is out of date
+```
+
+Commit `schema.d.ts` with the change of the API. A change that breaks the
+frontend then fails `npm run check` in `frontend/`.
 <% end %>
 ## Work on it
 

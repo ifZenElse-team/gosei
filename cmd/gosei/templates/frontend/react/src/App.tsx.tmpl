@@ -4,9 +4,10 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react'
 import { useEffect, useState } from 'react'
 <%- end %>
 <%- if .FirstModule %>
-import { type <%.Entity%>, type Readiness, create<%.Entity%>, describeError, latest<%.Entity%>s, readiness } from './api.ts'
+import { type Readiness, describeError, readiness } from './api/client.ts'
+import { type <%.Entity%>, create<%.Entity%>, latest<%.Entity%>s } from './api/<%.FirstModule%>.ts'
 <%- else %>
-import { type Readiness, readiness } from './api.ts'
+import { type Readiness, readiness } from './api/client.ts'
 <%- end %>
 import goseiLogo from './assets/gosei.svg'
 import reactLogo from './assets/react.svg'

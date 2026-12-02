@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte'
 <%- if .FirstModule %>
-  import { type <%.Entity%>, type Readiness, create<%.Entity%>, describeError, latest<%.Entity%>s, readiness } from './api'
+  import { type Readiness, describeError, readiness } from './api/client'
+  import { type <%.Entity%>, create<%.Entity%>, latest<%.Entity%>s } from './api/<%.FirstModule%>'
 <%- else %>
-  import { type Readiness, readiness } from './api'
+  import { type Readiness, readiness } from './api/client'
 <%- end %>
   import goseiLogo from './assets/gosei.svg'
   import svelteLogo from './assets/svelte.svg'

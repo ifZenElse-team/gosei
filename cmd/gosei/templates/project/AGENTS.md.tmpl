@@ -116,13 +116,19 @@ internal/site    the shell of the site
 <%- end %>
 <%- if .Vite %>
 frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript
-  src/api.ts       the client for the backend; every request goes through it
+  src/api/         the client for the backend; every request goes through it
+    schema.d.ts      the types of the API, generated: never edit it
+    client.ts        the client, ApiError, describeError, readiness()
+    <module>.ts      the calls of a module
   src/App.*        the start page
   vite.config.ts   the dev proxy to the backend and the build output directory
 internal/frontend  embeds the built frontend (dist/) into the Go binary
 <%- else if .JSFrontend %>
 frontend/        the static site: <%.FrontendName%>, TypeScript
-  src/api.ts       the client for the backend; every request goes through it
+  src/api/         the client for the backend; every request goes through it
+    schema.d.ts      the types of the API, generated: never edit it
+    client.ts        the client, ApiError, describeError, readiness()
+    <module>.ts      the calls of a module
   src/pages/       a page per file: index.astro is the start page, 404.astro
                    the page for paths that do not exist
   src/layouts/     the shell every page is rendered into
@@ -207,7 +213,7 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 <%- if .JSFrontend %>
 **Frontend**
 
-- The frontend talks to the backend only through `frontend/src/api.ts`, with
+- The frontend talks to the backend only through `frontend/src/api/`, with
   relative paths (`/v1/…`). Never hard-code a host or a port: in development
   the <% if .Vite %>Vite<% else %><%.FrontendName%><% end %> dev server proxies those paths to the backend, in production the
   backend serves the built frontend itself — one origin either way, no CORS.
@@ -216,9 +222,22 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   of the backend.
 - Errors of the backend arrive as `ApiError` carrying a `Problem`. Branch on
   `problem.errorCode`, show `describeError(e)`; do not parse the text.
-- When an endpoint changes, change its types in `api.ts` in the same commit.
-  Run `npm run check` in `frontend/` — a frontend that does not type-check
+- The types of requests and responses come from the backend:
+  `frontend/src/api/schema.d.ts` is generated from the OpenAPI document,
+  which is generated from the `dto.go` of the modules. Never write a request
+  or response type by hand — derive it from the schema
+  (`MethodResponse<typeof client, 'get', '/v1/orders/{id}'>`, or
+  `components['schemas'][…]`) — and never edit `schema.d.ts`.
+- After changing a `dto.go`, regenerate the types: `gosei dev` does it on
+  every rebuild, `gosei gen api` does it by hand. Commit `schema.d.ts` with
+  the change. Then run `npm run check` in `frontend/`: what the change broke
+  in the frontend shows up there, and a frontend that does not type-check
   is not finished.
+- The calls of a module are in `frontend/src/api/<module>.ts`, made with
+  `client` and `unwrap` from `client.ts`. `gosei gen module` writes the file
+  for a new module.
+- CI runs `gosei gen api --check`: it fails when `schema.d.ts` is not what
+  the backend produces.
 - `internal/frontend/dist` is build output: never edit it and never commit
   it (only its `.gitkeep` is tracked). `frontend/go.mod` exists only to keep
   the Go tools out of `node_modules`; leave it alone.
@@ -234,7 +253,7 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   paths and missing assets answer 404 in the usual error shape.
 - The pages are static: they are built once, by `gosei build`. Data from
   the backend is fetched in the browser, in a `<script>` of the page that
-  calls `api.ts`. Do not give a page a path the backend owns (`/v1`,
+  calls `src/api/`. Do not give a page a path the backend owns (`/v1`,
   `/docs`, `/healthz`, `/readyz`, `/metrics`): the backend wins.
 - Run the dev server through `gosei dev`. Started by hand by an AI agent,
   `astro dev` detaches into the background; `npx astro dev stop` in

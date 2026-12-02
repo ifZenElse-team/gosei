@@ -73,7 +73,7 @@ import astroLogo from '../assets/astro.svg';
 
 <script>
   // Asks the backend whether it is ready, every few seconds.
-  import { type Readiness, readiness } from '../api.ts';
+  import { type Readiness, readiness } from '../api/client.ts';
 
   const api = document.getElementById('api')!;
   const apiDot = document.getElementById('api-dot')!;
@@ -117,7 +117,8 @@ import astroLogo from '../assets/astro.svg';
 <% if .FirstModule %>
 <script>
   // Calls the API of the <%.FirstModule%> module: creates items and lists the newest.
-  import { type <%.Entity%>, create<%.Entity%>, describeError, latest<%.Entity%>s } from '../api.ts';
+  import { describeError } from '../api/client.ts';
+  import { type <%.Entity%>, create<%.Entity%>, latest<%.Entity%>s } from '../api/<%.FirstModule%>.ts';
 
   const form = document.getElementById('create') as HTMLFormElement;
   const input = form.elements.namedItem('name') as HTMLInputElement;

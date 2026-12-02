@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -90,10 +91,15 @@ func newGenCommand(e env) *cobra.Command {
 	module := &cobra.Command{
 		Use:   "module <name>",
 		Short: "Add a module in internal/<name> and register it in main.go",
+		Long: `Add a module in internal/<name> and register it in main.go.
+
+In a project with a JavaScript frontend the command also writes the calls of
+the module for the frontend, frontend/src/api/<name>.ts, and regenerates the
+API types the calls are checked against (frontend/src/api/schema.d.ts).`,
 		Example: `  gosei gen module orders
   gosei gen module people --entity Person`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			if db == "" {
 				db = projectDB(e.dir)
 			}
@@ -104,13 +110,34 @@ func newGenCommand(e env) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(e.stdout, "Created internal/%s and registered the module in main.go.\n", args[0])
+			moduleForFrontend(cmd.Context(), e, newUI(e), args[0], entityName(args[0], entity))
 			return nil
 		},
 	}
 	module.Flags().StringVar(&entity, "entity", "", "`name` of the main type of the module (default: the singular of the module name)")
 	module.Flags().StringVar(&db, "db", "", "storage of the module: none, pgx or gorm (default: what the project uses)")
-	gen.AddCommand(module)
+	gen.AddCommand(module, newGenAPICommand(e))
 	return gen
+}
+
+// moduleForFrontend gives a new module its place in the JavaScript frontend
+// of the project, if there is one with the generated API client: a file with
+// the calls of the module, and the API types regenerated to include it. The
+// module exists already, so nothing here fails the command: what could not
+// be done is said, with what to run.
+func moduleForFrontend(ctx context.Context, e env, u *ui, name, entity string) {
+	if !exists(filepath.Join(e.dir, frontendDir, filepath.FromSlash(apiClientFile))) {
+		return
+	}
+	data := templateData{Name: name}.withDemo("", entity)
+	if err := writeModuleAPI(e.dir, data); err != nil {
+		u.skipped("Frontend calls", err.Error()+"; write the calls of the module by hand")
+	} else {
+		u.done("Wrote the calls of the module for the frontend · " + frontendDir + "/" + apiDir + "/" + name + ".ts")
+	}
+	if !apiTypesStep(ctx, e, u) {
+		u.note("The frontend does not type-check until " + apiTypesPath + ` knows the module: run "gosei gen api" once that is fixed ("gosei dev" does it too).`)
+	}
 }
 
 func validateModuleName(name string) error {
@@ -207,7 +234,8 @@ func (d templateData) Pages() bool { return d.Frontend == feTemplates }
 
 // renderFrontend writes the JavaScript frontend of the chosen framework
 // into frontend/ of the project: the files all of them share, the Vite
-// set-up the single-page applications share, then the framework's own.
+// set-up the single-page applications share, then the framework's own —
+// and the calls of the module the start page uses, when there is one.
 func renderFrontend(target string, data templateData) error {
 	dir := filepath.Join(target, frontendDir)
 	if err := render("templates/frontend/common", dir, data); err != nil {
@@ -218,7 +246,24 @@ func renderFrontend(target string, data templateData) error {
 			return err
 		}
 	}
-	return render("templates/frontend/"+data.Frontend, dir, data)
+	if err := render("templates/frontend/"+data.Frontend, dir, data); err != nil {
+		return err
+	}
+	if data.FirstModule == "" {
+		return nil
+	}
+	module := data
+	module.Name = data.FirstModule
+	return writeModuleAPI(target, module)
+}
+
+// withDemo makes the start page of the frontend call the API of a module.
+func (d templateData) withDemo(module, entity string) templateData {
+	d.FirstModule, d.Entity = module, entity
+	if entity != "" {
+		d.EntityLower = strings.ToLower(entity[:1]) + entity[1:]
+	}
+	return d
 }
 
 // entityName is the name of the main type of a module, as the module

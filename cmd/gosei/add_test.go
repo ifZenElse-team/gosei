@@ -131,7 +131,7 @@ func TestAddFrontend(t *testing.T) {
 	}
 	// The documents the generator wrote are regenerated for the new shape.
 	has(t, root, "README.md", "the frontend", "gosei build")
-	has(t, root, "AGENTS.md", "frontend/src/api.ts", "npm run check")
+	has(t, root, "AGENTS.md", "frontend/src/api/", "schema.d.ts", "gosei gen api", "npm run check")
 
 	r.ran(t, "[frontend] npm install")
 	for _, want := range []string{"✔ Wrote the frontend", "✔ Wired it into main.go", "✔ Updated README.md and AGENTS.md", "✔ Installed frontend dependencies", "calls the API of the hello module"} {
@@ -478,6 +478,16 @@ func TestAddToARealProject(t *testing.T) {
 			tool("frontend", "npm", "run", "check")
 			if _, err := os.Stat(filepath.Join(dir, "shop", "internal/frontend/dist/index.html")); err != nil {
 				t.Error(err)
+			}
+			// The types of the frontend are generated from the whole API, both
+			// modules, not from the template that knows only the first.
+			if err := run(ctx, []string{"gen", "api", "--check"}, project); err != nil {
+				t.Errorf("gen api --check: %v\n%s", err, out)
+			}
+			for _, path := range []string{`"/v1/hello/{id}"`, `"/v1/orders/{id}"`} {
+				if types := read(t, filepath.Join(dir, "shop", apiTypesPath)); !strings.Contains(types, path) {
+					t.Errorf("schema.d.ts lacks %s", path)
+				}
 			}
 		})
 	}

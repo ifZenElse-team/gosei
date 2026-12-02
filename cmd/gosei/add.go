@@ -287,7 +287,7 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 	after.Frontend, after.FrontendName = o.Variant, frontendLabel(o.Variant)
 	// The start page calls the API of a module, when the project has one
 	// that still looks the way the generator wrote it.
-	after.FirstModule, after.Entity = demoModule(e.dir)
+	after = after.withDemo(demoModule(e.dir))
 	after.DemoInMemory = inMemory(e.dir, after.FirstModule)
 
 	err := u.step("Writing the frontend", "Wrote the frontend · "+frontendDir+"/", func() (string, error) {
@@ -352,6 +352,16 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		}
 	}
 
+	// The schema.d.ts of the template describes the module of the start page
+	// alone; the project may have more. It is generated from the API the
+	// project has, or not left behind at all.
+	if !apiTypesStep(ctx, e, u) {
+		if err := os.Remove(filepath.Join(e.dir, apiTypesPath)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		u.note("The frontend does not type-check without " + apiTypesPath + `: run "gosei gen api" once that is fixed ("gosei dev" does it too).`)
+	}
+
 	facts := [][2]string{{"Frontend", devServerURL(o.Variant) + "  (" + frontendLabel(o.Variant) + ", in " + frontendDir + "/)"}}
 	if after.FirstModule != "" {
 		facts = append(facts, [2]string{"Start page", "calls the API of the " + after.FirstModule + " module"})
@@ -379,6 +389,9 @@ func demoModule(dir string) (module, entity string) {
 	}
 	for _, m := range regexp.MustCompile(`(?m)^\s*(\w+)\.New\(`).FindAllSubmatch(main, -1) {
 		name := string(m[1])
+		if reservedAPIFiles[name] {
+			continue // its calls cannot have a file of their own in src/api
+		}
 		dto, err := os.ReadFile(filepath.Join(dir, "internal", name, "dto.go"))
 		if err != nil {
 			continue
@@ -599,7 +612,7 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		)
 	}
 	if state.frontend != feNone {
-		facts = append(facts, [2]string{"Start page", "to show the database there, read checks.db from readiness() in frontend/src/api.ts"})
+		facts = append(facts, [2]string{"Start page", "to show the database there, read checks.db from readiness() in frontend/src/api/client.ts"})
 	}
 	remember(e, e.dir)
 	u.outro("The database is added", []string{
