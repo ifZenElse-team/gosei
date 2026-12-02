@@ -55,7 +55,12 @@ gosei gen module <name>   # add a module<% if .Pages %>, with its pages<% end %>
 gosei add                 # add what the project was created without:<% if eq .DB "none" %> a database<% end %><% if and (eq .DB "none") (eq .Frontend "none") %>,<% end %><% if eq .Frontend "none" %> a frontend<% end %>
 <%- end %>
 <%- if ne .DB "none" %>
+<%- if .ProjectMigrations %>
+gosei gen migration <name> # add the next SQL migration to migrations/
+gosei migrate status      # the migrations and their state
+<%- else %>
 gosei migrate status      # migrations of every module and their state
+<%- end %>
 gosei db up               # start the development database (gosei dev does it too)
 gosei db psql             # open psql in it
 gosei db reset --yes      # delete it with its data and start an empty one
@@ -99,13 +104,16 @@ port: the API port serves pages only from a built frontend.
 main.go          the whole wiring: modules in dependency order
 config.go        the Config struct; one section per part of the application
 .env.example     every configuration variable, with comments
+<%- if .ProjectMigrations %>
+migrations/      the SQL migrations of the whole project, one numbered sequence
+<%- end %>
 internal/<name>  a module
   module.go        its name, routes and dependencies
   dto.go           the API contract: request and response types
   handler.go       HTTP handlers, error mapping
   service.go       logic, and the Repository interface it needs
   repository.go    storage behind that interface
-<%- if ne .DB "none" %>
+<%- if .OwnMigrations %>
   migrations/      SQL migrations of the tables this module owns
 <%- end %>
   handler_test.go  tests through the HTTP API
@@ -223,11 +231,28 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   `db.Tx(ctx, func(ctx context.Context) error { … })`; use the `ctx` the
   function receives. Repositories never begin or commit.
 <%- end %>
+<%- if .ProjectMigrations %>
+- The migrations of every module are in `migrations/` at the root, one
+  sequence for the whole project: `00001_create_orders.sql`,
+  `00002_add_status_to_orders.sql`, … in the goose format (`-- +goose Up` /
+  `-- +goose Down`). To change the schema, run
+  `gosei gen migration <name>`: it creates the next numbered file with an
+  empty skeleton and prints its path. `gosei gen module` adds the migration
+  of a new module's table the same way.
+- **Never edit a migration that has been applied anywhere.** Add a new one.
+- A migration changes the tables of one module. Modules refer to each
+  other's rows by ID and never query each other's tables.
+- Two files with the same number — two branches each added one — stop the
+  application at startup. Renumber the newer one to the next free number.
+- Migrations are applied at startup. Keep each one compatible with the
+  previous version of the code.
+<%- else %>
 - To change the schema, add a file to the module's `migrations/`:
   `00002_add_status.sql`, in the goose format (`-- +goose Up` /
   `-- +goose Down`). Never edit a migration that has been applied anywhere.
 - Migrations are applied at startup. Keep each one compatible with the
   previous version of the code.
+<%- end %>
 <% end %>
 <%- if .JSFrontend %>
 **Frontend**

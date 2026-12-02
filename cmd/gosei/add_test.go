@@ -64,7 +64,7 @@ func TestAddOffersWhatTheProjectLacks(t *testing.T) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
 	}
-	has(t, root, "main.go", "db := data.New(cfg.Database)")
+	has(t, root, "main.go", "db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))")
 
 	// Now only the frontend is missing: the first question is not asked.
 	e, out = r.env(root)
@@ -276,7 +276,7 @@ func TestAddLeavesReworkedFilesAlone(t *testing.T) {
 	if read(t, filepath.Join(root, "main.go")) != taken || read(t, filepath.Join(root, "config.go")) != config {
 		t.Error("both files must be left untouched when one cannot be changed")
 	}
-	for _, want := range []string{`already declares a variable named "db"`, "Database data.Config", "db := data.New(cfg.Database)", "orm := gormdb.New(db)"} {
+	for _, want := range []string{`already declares a variable named "db"`, "Database data.Config", `"example.com/acme/shop/migrations"`, "db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))", "orm := gormdb.New(db)"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
@@ -288,7 +288,7 @@ func TestAddLeavesReworkedFilesAlone(t *testing.T) {
 func TestAddDatabase(t *testing.T) {
 	ctx := context.Background()
 	for variant, want := range map[string]struct{ main, moduleArg string }{
-		dbPgx:  {"db := data.New(cfg.Database)\n\tapp.Use(db)\n", "orders.New(db),"},
+		dbPgx:  {"db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))\n\tapp.Use(db)\n", "orders.New(db),"},
 		dbGorm: {"orm := gormdb.New(db)\n\tapp.Use(orm)\n", "orders.New(orm),"},
 	} {
 		t.Run(variant, func(t *testing.T) {
@@ -299,7 +299,7 @@ func TestAddDatabase(t *testing.T) {
 				t.Fatalf("%v\n%s", err, out)
 			}
 
-			main := has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/data"`, "db := data.New(cfg.Database)", want.main)
+			main := has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/data"`, `"example.com/acme/shop/migrations"`, "db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))", want.main)
 			if strings.Index(main, "db := data.New") > strings.Index(main, "hello.New()") {
 				t.Errorf("the database must be registered ahead of the modules:\n%s", main)
 			}
@@ -315,10 +315,12 @@ func TestAddDatabase(t *testing.T) {
 			}
 			has(t, root, "compose.yaml", "image: postgres:18", "${DATABASE__PORT:-5599}:5432")
 			has(t, root, "README.md", "PostgreSQL", "gosei db psql")
-			has(t, root, "AGENTS.md", "migrations/", constructorArg(variant)+".Conn(ctx)")
+			has(t, root, "AGENTS.md", "migrations/      the SQL migrations of the whole project", "gosei gen migration <name>", constructorArg(variant)+".Conn(ctx)")
+			has(t, root, "README.md", "gosei gen migration")
+			has(t, root, "migrations/migrations.go", "package migrations", "//go:embed *", "func Files() fs.FS")
 
 			r.ran(t, "go mod tidy")
-			for _, w := range []string{"✔ Wrote compose.yaml and the settings in .env", "✔ Wired it into main.go and config.go", "✔ Resolved dependencies", "✔ Updated README.md and AGENTS.md", "In memory      hello — existing modules are not rewritten", "its constructor then takes " + constructorArg(variant)} {
+			for _, w := range []string{"✔ Wrote compose.yaml and the settings in .env", "✔ Wired it into main.go and config.go", "✔ Resolved dependencies", "✔ Wrote migrations/, the migrations of the project", "✔ Updated README.md and AGENTS.md", "In memory      hello — existing modules are not rewritten", "its constructor then takes " + constructorArg(variant)} {
 				if !strings.Contains(out.String(), w) {
 					t.Errorf("the output lacks %q:\n%s", w, out)
 				}
@@ -332,7 +334,12 @@ func TestAddDatabase(t *testing.T) {
 				t.Fatal(err)
 			}
 			has(t, root, "main.go", want.moduleArg)
-			has(t, root, "internal/orders/migrations/00001_create_orders.sql", "CREATE TABLE orders")
+			// Its migration goes to the directory of the project.
+			has(t, root, "migrations/00001_create_orders.sql", "CREATE TABLE orders")
+			if exists(filepath.Join(root, "internal", "orders", "migrations")) {
+				t.Error("after add db the modules carry no migrations of their own")
+			}
+			has(t, root, "internal/orders/handler_test.go", "datatest.DB(t, migrations.Files())")
 		})
 	}
 

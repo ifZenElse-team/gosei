@@ -53,6 +53,17 @@ The repository holds several Go modules, tied together by `go.work`.
   `.html` files are Go templates of the *generated project* (`{{ }}`), which
   is exactly why the generator uses other delimiters. A file named `dot_x`
   is written as `.x`: files starting with a dot are not embedded.
+  A project with a database has two layouts of migrations. The current one
+  (`.ProjectMigrations`) keeps them in `migrations/` at the root, one
+  sequence, embedded by `templates/project/migrations/migrations.go` and
+  handed to `data.WithMigrations` in `main.go`. The one of v0.4.0 and
+  before (`.OwnMigrations`) has every module carry its own
+  `migrations/` and implement `data.Migrator`. The layout is never stored:
+  `projectMigrations` (`cmd/gosei/migrations.go`) reads it from `main.go`
+  and the directory, and refuses a project that has half of each.
+- `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
+  by gosei v0.4.0. Never regenerate them with the current CLI: they are the
+  proof that projects of the old layout keep working.
 - `docs/` — the guide. `examples/` — runnable examples of the core.
 
 ## Commands
@@ -195,6 +206,12 @@ messages, issues — is in English.
   type checker: run `gosei dev` in a generated project and look. The same
   goes for the server-rendered pages: check the form with JavaScript and
   without it.
+- **The old layout of migrations renders byte for byte what v0.4.0
+  wrote.** Everything the current layout changes in a shared template is
+  behind `.ProjectMigrations` / `.OwnMigrations`.
+  `TestProjectsWhoseModulesCarryTheirMigrations` regenerates the `README.md`
+  and `AGENTS.md` of the fixtures, and `TestReleasedProjectStillWorks`
+  builds them and runs their tests on the current framework.
 - Run the generated project's tests with every kind of storage. The
   in-memory one catches what a database hides: it was the in-memory
   repository that showed a form value changing after its request.

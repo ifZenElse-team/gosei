@@ -2,6 +2,7 @@
 //
 //	gosei new [dir]            create a project, asking what to set up
 //	gosei gen module <name>    add a module to the project
+//	gosei gen migration <name> add the next SQL migration to migrations/
 //	gosei add [frontend|db]    add a frontend or a database to the project
 //	gosei list                 the projects created on this machine
 //	gosei remove <name>        delete a project and its development database
@@ -142,7 +143,7 @@ func newRoot(e env) *cobra.Command {
 		newDBCommand(e),
 		passThrough(e, "openapi", "Print the OpenAPI document of the project (-o file, -json)"),
 		passThrough(e, "routes", "List the API operations of the project"),
-		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down <module>)"),
+		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module])"),
 	)
 	return root
 }

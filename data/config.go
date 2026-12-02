@@ -34,7 +34,7 @@ type Config struct {
 	MaxConnIdleTime time.Duration `default:"5m" doc:"an idle connection is closed after this time"`
 	ConnectTimeout  time.Duration `default:"5s" doc:"time allowed to establish a connection"`
 
-	Migrate bool `default:"true" doc:"apply the migrations of the modules at startup"`
+	Migrate bool `default:"true" doc:"apply the migrations at startup"`
 }
 
 // Validate implements config.Validator.

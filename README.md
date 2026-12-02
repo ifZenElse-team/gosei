@@ -41,7 +41,8 @@ gosei dev      # starts PostgreSQL, the API and the frontend dev server
 The API is at http://127.0.0.1:8080, its documentation at `/docs`. Then:
 
 ```sh
-gosei gen module orders   # internal/orders: routes, handlers, service, repository, migration, tests
+gosei gen module orders   # internal/orders: routes, handlers, service, repository, tests; its migration in migrations/
+gosei gen migration add_status_to_orders   # the next SQL migration in migrations/
 gosei add                 # add a database or a frontend to a project created without one
 go test ./...
 gosei routes              # list the API operations
@@ -224,15 +225,17 @@ func (m *Module) get(ctx context.Context, in *getInput) (*orderOutput, error) {
 `data.DB` is the PostgreSQL module: a pgx pool, migrations, transactions.
 
 ```go
-db := data.New(cfg.Database)
+db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 app.Use(db)                 // first: started before, closed after its users
 app.Use(orders.New(db))
 ```
 
-- **Migrations per module.** A module ships the SQL migrations of its own
-  tables (`migrations/00001_create_orders.sql`, goose format). They are
-  applied at startup, each module with its own version sequence, under a
-  database lock — several instances starting at once are safe.
+- **Migrations in one directory.** The project keeps its SQL migrations in
+  `migrations/` (`00001_create_orders.sql`, goose format), one numbered
+  sequence for all its modules. They are applied at startup under a
+  database lock — several instances starting at once are safe; two files
+  with the same number stop the startup with what to rename. A reusable
+  module can ship its own (`data.Migrator`).
 - **Transactions in the context.** `db.Tx(ctx, fn)` runs a function in a
   transaction; `db.Conn(ctx)` returns that transaction, or the pool, to
   whoever asks. A repository does not care whether it is called inside one.
@@ -240,9 +243,10 @@ app.Use(orders.New(db))
   (`db.Conn(ctx)` is sqlc's `DBTX`), or use GORM through `gormdb` — a
   separate Go module on the same pool, so applications that do not use GORM
   do not depend on it.
-- **Tests on a real database.** `datatest.Config(t)` gives every test its
-  own empty PostgreSQL database.
-- **Commands.** `go run . migrate status | up | down <module>`.
+- **Tests on a real database.** `datatest.DB(t, migrations.Files())` gives
+  every test its own empty PostgreSQL database with the project's
+  migrations.
+- **Commands.** `go run . migrate status | up | down [module]`.
 
 See [docs/data.md](docs/data.md).
 

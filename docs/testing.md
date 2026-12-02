@@ -52,27 +52,38 @@ is for people.
 ## With a database
 
 ```go
+import "example.com/shop/migrations"
+
 func client(t *testing.T) *webtest.Client {
-	db := data.New(datatest.Config(t))
+	db := datatest.DB(t, migrations.Files())
 	return webtest.New(t, []gosei.Module{db, orders.New(db)})
 }
 ```
 
-`datatest.Config(t)` creates an empty database for this one test and drops
-it when the test ends. The module's migrations are applied when the
-application starts, as in production. Tests are isolated from each other and
-can run in parallel.
+`datatest.DB(t, migrations.Files())` creates an empty database for this
+one test, drops it when the test ends, and returns the database module with
+the project's migrations. They are applied when the application starts, as
+in production — all of them, so a module's test runs on the schema of the
+whole project. Tests are isolated from each other and can run in parallel.
 
-For a repository without HTTP, `datatest.New(t, modules...)` returns a
-started `*data.DB` with the migrations of the given modules applied.
+For a repository without HTTP, `datatest.NewWithMigrations(t,
+migrations.Files())` returns a started `*data.DB` with the project's
+migrations applied.
 
 With GORM:
 
 ```go
-db := data.New(datatest.Config(t))
+db := datatest.DB(t, migrations.Files())
 orm := gormdb.New(db)
 c := webtest.New(t, []gosei.Module{db, orm, orders.New(orm)})
 ```
+
+A reusable module that ships its own migrations (`data.Migrator`) is
+tested with the database configuration alone — its migrations come with
+it: `db := data.New(datatest.Config(t))`, or `datatest.New(t, module)` for
+a started database with the migrations of the given modules applied.
+`datatest.Config(t)` is the configuration of a fresh, empty database,
+for anything else.
 
 ### The test server
 

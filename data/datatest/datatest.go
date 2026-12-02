@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"io/fs"
 	"net/url"
 	"os"
 	"testing"
@@ -81,20 +82,49 @@ func Config(t testing.TB) data.Config {
 	return data.Config{URL: u.String(), Migrate: true}
 }
 
+// DB returns the database module of a fresh, empty database, given the
+// migrations of the project. It is not started: hand it to webtest or an
+// application, and the migrations are applied when it starts, as they are
+// in production.
+//
+//	db := datatest.DB(t, migrations.Files())
+//	c := webtest.New(t, []gosei.Module{db, orders.New(db)})
+//
+// It skips the test when no test server is configured.
+func DB(t testing.TB, migrations fs.FS) *data.DB {
+	t.Helper()
+	return data.New(Config(t), data.WithMigrations(migrations))
+}
+
 // New returns a started database with the migrations of the given modules
-// applied — what a test of a repository needs. The modules are run as an
-// application: they go through Init and Start, and are stopped when the
-// test ends.
+// applied — what a test of a repository of a module that implements
+// data.Migrator needs. The modules are run as an application: they go
+// through Init and Start, and are stopped when the test ends.
 //
 //	db := datatest.New(t, orders.Migrations{})
 //
-// To test through HTTP, combine Config with webtest instead:
-//
-//	db := data.New(datatest.Config(t))
-//	c := webtest.New(t, []gosei.Module{db, orders.New(db)})
+// For the migrations of the project use NewWithMigrations; to test through
+// HTTP, use DB with webtest.
 func New(t testing.TB, modules ...gosei.Module) *data.DB {
 	t.Helper()
-	db := data.New(Config(t))
+	return start(t, data.New(Config(t)), modules)
+}
+
+// NewWithMigrations returns a started database with the migrations of the
+// project applied, then those of the given modules — what a test of a
+// repository needs:
+//
+//	db := datatest.NewWithMigrations(t, migrations.Files())
+//
+// The modules are run as an application: they go through Init and Start,
+// and are stopped when the test ends.
+func NewWithMigrations(t testing.TB, migrations fs.FS, modules ...gosei.Module) *data.DB {
+	t.Helper()
+	return start(t, DB(t, migrations), modules)
+}
+
+func start(t testing.TB, db *data.DB, modules []gosei.Module) *data.DB {
+	t.Helper()
 	app := goseitest.New()
 	app.Use(db).Use(modules...)
 	goseitest.Run(t, app)

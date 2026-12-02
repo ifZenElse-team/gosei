@@ -427,6 +427,9 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string) {
 	next := []string{"gosei gen module <name>  # add a module: routes, handlers, service, tests", "gosei routes  # list the API operations"}
 	if state.db != dbNone {
 		next = append(next, "gosei migrate status  # the migrations and their state")
+		if state.migrations {
+			next = append(next, "gosei gen migration <name>  # add the next migration to migrations/")
+		}
 	}
 	if state.db == dbNone || state.frontend == feNone {
 		next = append(next, "gosei add  # add "+strings.Join(missingParts(state), " or "))

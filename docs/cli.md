@@ -10,6 +10,7 @@ The CLI creates and runs projects. Applications never import it.
 |---------|--------------|
 | `gosei new [dir]` | create a project (alias: `gosei init`) |
 | `gosei gen module <name>` | add a module to the project |
+| `gosei gen migration <name>` | add the next SQL migration to `migrations/` |
 | `gosei gen api [--check]` | generate the TypeScript types of the API for the frontend |
 | `gosei add [frontend\|db]` | add a frontend or a database to a project created without one |
 | `gosei list` | the projects created on this machine |
@@ -122,11 +123,18 @@ main.go  config.go  go.mod
 .env  .env.example  .gitignore
 README.md  AGENTS.md  (CLAUDE.md, GEMINI.md → AGENTS.md)
 compose.yaml                  with a database
+migrations/                   with a database: migrations.go, and with a first
+                              module 00001_create_<first-module>.sql
 frontend/  internal/frontend/ with a JavaScript frontend
 internal/site/                with server-rendered pages
 internal/<first-module>/      module.go dto.go handler.go service.go
-                              repository.go handler_test.go migrations/
+                              repository.go handler_test.go
 ```
+
+With a database the project keeps its migrations in `migrations/`, one
+numbered sequence for the whole project; `migrations.go` embeds the
+directory and `main.go` hands it to the database. It compiles while the
+directory holds no migration yet. See [Data](data.md#migrations).
 
 A released CLI creates the project on the framework version it was built
 for: `gosei` v0.3.0 requires every gosei module at v0.3.0. To move a project
@@ -196,9 +204,15 @@ gosei gen module cache --db none
 
 Creates `internal/<name>` — routes for list, get and create (`module.go`),
 the API types (`dto.go`), the handlers (`handler.go`), a service, a
-repository, tests, and with a database a first migration — and registers the
-module in `main.go`: adds the import and a line above the
-`// gosei:modules` marker.
+repository and tests — and registers the module in `main.go`: adds the
+import and a line above the `// gosei:modules` marker. With a database the
+migration of the module's table goes to `migrations/` of the project as the
+next number, `migrations/00004_create_<name>.sql`:
+
+```
+Created internal/payments and registered the module in main.go.
+Created migrations/00004_create_payments.sql, the migration of its table.
+```
 
 - The name must be a lower-case Go package name.
 - The main type is the singular of the name (`orders` → `Order`,
@@ -210,8 +224,20 @@ module in `main.go`: adds the import and a line above the
   navigation of the site.
 - If `main.go` has no marker, or declares no `db` / `orm` variable the
   module needs, the files are still created and the command prints what to
-  add by hand.
+  add by hand. `--db pgx` in a project without a database writes the
+  migration to `migrations/` (creating it with `migrations.go`) and prints
+  the `data.WithMigrations` line too; `gosei add db` later keeps the
+  directory and wires it.
 - An existing `internal/<name>` is never overwritten.
+- Where the migration goes is read from the project. A project generated
+  by gosei v0.4.0 or before has no `migrations/` handed to the database in
+  `main.go`, and its modules carry their own migrations; there the new
+  module does too, in `internal/<name>/migrations/00001_create_<name>.sql`,
+  with a `Migrations()` method. A project with only one half — a
+  `migrations/` directory that `main.go` does not hand to the database, or
+  the other way round — is refused with what to fix: the layouts are never
+  mixed. [Data](data.md#moving-to-one-migrations-directory) says how to move
+  a project to one directory.
 - In a project with a JavaScript frontend the module also gets its calls
   for the frontend, and `schema.d.ts` is regenerated so that they
   type-check (see `gosei gen api`). Where the calls go depends on the layout
@@ -243,6 +269,31 @@ Created internal/payments and registered the module in main.go.
   ✔ Wrote the calls of the module for the frontend · frontend/src/entities/payment/
   ✔ Generated the API types · frontend/src/shared/api/schema.d.ts · 2.1s
 ```
+
+## gosei gen migration
+
+```sh
+$ gosei gen migration add_status_to_orders
+migrations/00005_add_status_to_orders.sql
+```
+
+Creates the next numbered migration in `migrations/` — the highest number
+there plus one, in five digits — with an empty goose skeleton, and prints
+its path:
+
+```sql
+-- +goose Up
+
+-- +goose Down
+```
+
+Write the change under `Up` and its reversal under `Down`; it is applied
+when the application starts next. The name must be snake_case: lower-case
+letters and digits in words joined by underscores. The command refuses a
+project without a database (add one with `gosei add db`) and a project whose
+modules carry their own migrations, with what to do instead. Never edit a
+migration that has been applied anywhere; add a new one. See
+[Data](data.md#migrations).
 
 ## gosei gen api
 
@@ -339,13 +390,18 @@ one pages; modules created afterwards have them.
 **`add db`** adds the `Database` section to `config.go`, the database module
 — and GORM, for `gorm` — to `main.go` right after `gosei.New`, the
 `DATABASE__…` settings to `.env` and `.env.example`, and writes
-`compose.yaml`. `--db-port` sets the local port. Then it resolves the
-dependencies (`--no-tidy` skips that).
+`compose.yaml` and `migrations/` with its `migrations.go`, handed to the
+database in `main.go`
+(`data.New(cfg.Database, data.WithMigrations(migrations.Files()))`).
+`--db-port` sets the local port. Then it resolves the dependencies
+(`--no-tidy` skips that). A `migrations/` directory the project already has
+for something else is refused.
 
 Existing modules are **not rewritten**. The command lists the ones that
 still keep their data in memory; [Data](data.md#moving-a-module-to-the-database)
-says how to move one. Modules created afterwards with `gosei gen module`
-use the database.
+says how to move one — its migration goes to `migrations/` like any other.
+Modules created afterwards with `gosei gen module` use the database, with
+the migration of their table in `migrations/`.
 
 What the command guarantees:
 
@@ -389,6 +445,7 @@ then the log of the application follows:
     gosei gen module <name>   add a module: routes, handlers, service, tests
     gosei routes              list the API operations
     gosei migrate status      the migrations and their state
+    gosei gen migration <name>  add the next migration to migrations/
     gosei build               one binary with the frontend inside
 
   Saving a .go or .env file rebuilds and restarts the API. The frontend updates in place.
@@ -483,5 +540,6 @@ command of the application binary in the project directory —
 gosei openapi -o api.yaml
 gosei openapi -json
 gosei migrate status
-gosei migrate down orders
+gosei migrate down            # the last migration of the project
+gosei migrate down billing    # the last migration of a module that ships its own
 ```

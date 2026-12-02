@@ -10,7 +10,7 @@ PostgreSQL for the modules of an application.
 An application that does not use GORM does not depend on it.
 
 ```go
-db := data.New(cfg.Database)
+db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 app.Use(db)                       // first: started before, closed after its users
 app.Use(orders.New(db))
 ```
@@ -49,8 +49,8 @@ status` do the same by hand. See [CLI](cli.md#gosei-db).
 
 A project created without a database gets one with `gosei add db pgx` (or
 `gorm`) — see [CLI](cli.md#gosei-add). The command wires the database into
-`main.go` and `config.go` and writes the settings; it does not rewrite the
-modules the project already has.
+`main.go` and `config.go`, writes the settings and the `migrations/`
+directory; it does not rewrite the modules the project already has.
 
 ### Moving a module to the database
 
@@ -59,17 +59,17 @@ A module generated without a database keeps its data in an in-memory
 moving it is a change of that one file, plus a migration:
 
 1. Generate a reference: `gosei gen module scratch` creates a module with a
-   database-backed repository and a migration.
-2. Copy `internal/scratch/repository.go` over the repository of your module
-   and `internal/scratch/migrations/` next to it; rename the table and the
-   types to yours, and make the columns of the migration match your entity.
-3. In `module.go`: embed the migrations and add the `Migrations()` method,
-   as `internal/scratch/module.go` does, and make `New` take the database —
-   `New(db *data.DB)`, or `New(orm *gormdb.DB)` with GORM — and pass it to
-   the repository.
-4. In `main.go`: `orders.New(db)` (or `orm`).
-5. In the tests: give the module a database, as `internal/scratch/handler_test.go` does.
-6. Remove `internal/scratch` and its line in `main.go`.
+   database-backed repository, and the migration of its table in
+   `migrations/`, `…_create_scratch.sql`.
+2. Copy `internal/scratch/repository.go` over the repository of your module;
+   rename the table and the types to yours.
+3. `gosei gen migration create_orders` and write the table of your entity
+   into it, the way `…_create_scratch.sql` does.
+4. In `module.go`: make `New` take the database — `New(db *data.DB)`, or
+   `New(orm *gormdb.DB)` with GORM — and pass it to the repository.
+5. In `main.go`: `orders.New(db)` (or `orm`).
+6. In the tests: give the module a database, as `internal/scratch/handler_test.go` does.
+7. Remove `internal/scratch`, its line in `main.go` and its migration.
 
 The handlers, the DTOs and the service do not change.
 
@@ -88,8 +88,129 @@ pool exists from `Start` on. Doing so panics with a message saying this.
 
 ## Migrations
 
-A module that owns tables ships their migrations and implements
-`data.Migrator`:
+The migrations of a project are in one directory at its root,
+`migrations/`: SQL files in the [goose](https://github.com/pressly/goose)
+format, numbered in **one sequence for the whole project**.
+
+```
+migrations/
+  migrations.go                    embeds the directory
+  00001_create_orders.sql
+  00002_create_customers.sql
+  00003_add_status_to_orders.sql
+```
+
+```sql
+-- +goose Up
+CREATE TABLE orders (
+    id         bigserial   PRIMARY KEY,
+    name       text        NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- +goose Down
+DROP TABLE orders;
+```
+
+`migrations.go` makes them part of the binary, and `main.go` gives them to
+the database:
+
+```go
+// Package migrations holds the SQL migrations of the project.
+package migrations
+
+import (
+	"embed"
+	"io/fs"
+)
+
+// The pattern is "*" rather than "*.sql" because a pattern must match a
+// file, and a project starts without migrations. A file whose name does
+// not start with a number, like this one, is not a migration.
+//
+//go:embed *
+var files embed.FS
+
+func Files() fs.FS { return files }
+```
+
+```go
+db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
+```
+
+`gosei new` and `gosei add db` write both; `gosei gen module` adds the
+migration of a new module's table to the directory, and
+`gosei gen migration <name>` adds an empty one:
+
+```sh
+$ gosei gen migration add_status_to_orders
+migrations/00003_add_status_to_orders.sql
+```
+
+The file gets the highest number in the directory plus one, in five
+digits. Fill in both halves of the skeleton:
+
+```sql
+-- +goose Up
+ALTER TABLE orders ADD COLUMN status text NOT NULL DEFAULT 'new';
+
+-- +goose Down
+ALTER TABLE orders DROP COLUMN status;
+```
+
+How they are applied:
+
+- **At startup**, before the application serves: the project's migrations
+  first, in the order of their numbers, then those of reusable modules
+  (below), in module registration order.
+- **Once.** Applied versions are recorded in the table `gosei_migrations`.
+  A file whose name does not start with a number is not a migration.
+- **Under a lock.** A PostgreSQL advisory lock serializes migrations across
+  instances: when several start at once, one migrates and the others wait,
+  then find nothing left to do.
+- **Each in a transaction.** A migration that fails leaves nothing behind;
+  the ones before it stay applied.
+
+One sequence makes the order deterministic: a migration of one module that
+needs a table of another comes after it. Modules still refer to each other's
+rows by ID and never query each other's tables.
+
+Rules for writing them:
+
+- **Never edit a migration that has been applied anywhere.** Add a new one.
+- Keep a migration compatible with the previous version of the code: during
+  a rolling deploy both run against the same schema. Add a column first,
+  start using it in the next release, drop the old one in the release after.
+- A migration changes the tables of one module.
+
+### When the numbers collide
+
+Two branches that each add a migration both take the next number: once
+both are merged, the directory has two `00007_…` files. The application then
+refuses to start, and `migrate status` refuses to run, naming both files:
+
+```
+data: the project's migrations (migrations/): 00007_add_notes.sql and
+00007_add_tags.sql have the same version 7; every migration needs a number
+of its own. Two branches probably each added one. Renumber the newer one to
+the next free number (for example 00007_add_tags.sql → 00009_add_tags.sql)
+and leave the one that may already be applied as it is
+```
+
+Rename the migration that was merged later; the other one may already be
+applied somewhere. Before merging, renumber a branch's migration after the
+last one on the main branch.
+
+A file that was applied and has since been removed from the directory is
+left as it is: the application starts, `migrate status` does not list it,
+and `migrate down`, when it is the last one applied, fails, naming the
+version and the directory, until the file is restored.
+
+### Reusable modules: `data.Migrator`
+
+A module made to be imported by several applications — a library that
+brings its own tables — cannot add files to the application's directory.
+It ships its migrations itself and implements `data.Migrator`:
 
 ```go
 //go:embed migrations/*.sql
@@ -104,55 +225,154 @@ func (m *Module) Migrations() fs.FS {
 }
 ```
 
-`internal/orders/migrations/00001_create_orders.sql`, in the
-[goose](https://github.com/pressly/goose) format:
+Its migrations are numbered within the module, recorded in a table of its
+own, `gosei_migrations_<module>` (so the module name must be lower-case
+letters, digits and underscores), and applied after the project's, in
+module registration order. The modules of an application are not written
+this way: their migrations belong in `migrations/`. Projects generated by
+gosei v0.4.0 and before have every module in this shape and keep working;
+see [Moving to one migrations directory](#moving-to-one-migrations-directory).
 
-```sql
--- +goose Up
-CREATE TABLE orders (
-    id         bigserial   PRIMARY KEY,
-    name       text        NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now()
-);
-
--- +goose Down
-DROP TABLE orders;
-```
-
-How they are applied:
-
-- **At startup**, before the application serves, for every module in
-  registration order.
-- **Per module.** Each module has its own sequence of versions, recorded in
-  its own table, `gosei_migrations_<module>`. Two modules can both have a
-  `00001_…` file; adding a migration needs no coordination between modules.
-  The module name becomes part of that table name, so a module with
-  migrations must be named in lower-case letters, digits and underscores.
-- **Under a lock.** A PostgreSQL advisory lock serializes migrations across
-  instances: when several start at once, one migrates and the others wait,
-  then find nothing left to do.
-- **Each in a transaction.** A migration that fails leaves nothing behind;
-  the ones before it stay applied.
-
-Rules for writing them:
-
-- Never edit a migration that has been applied anywhere. Add a new one.
-- Files are numbered within the module: `00002_add_status.sql`.
-- Keep a migration compatible with the previous version of the code: during
-  a rolling deploy both run against the same schema. Add a column first,
-  start using it in the next release, drop the old one in the release after.
-- A module migrates only its own tables.
-
-The `migrate` command of the application binary:
+### The `migrate` command
 
 ```sh
-go run . migrate status          # every migration of every module and its state
+go run . migrate status          # every migration and its state
 go run . migrate up              # apply what is pending
-go run . migrate down orders     # roll back the last migration of one module
+go run . migrate down            # roll back the last migration of the project
+go run . migrate down billing    # roll back the last migration of a reusable module
 ```
+
+```
+MODULE     VERSION  MIGRATION                       STATE
+(project)  1        00001_create_orders.sql         applied 2026-12-02 07:07:51
+(project)  2        00002_add_status_to_orders.sql  pending
+billing    1        00001_create_invoices.sql       applied 2026-12-02 07:07:51
+```
+
+`status` lists the project's migrations as the group `(project)`, then
+those of every reusable module. `down` rolls back exactly one migration of
+exactly one sequence: without an argument, the project's — the one of its
+migrations applied last; with a module name, that module's. It never moves
+from one sequence to another, whichever was applied last. An application
+without `WithMigrations` has only module sequences, and `down` needs the
+module name. `gosei migrate …` runs the same command in the project.
 
 With `DATABASE__MIGRATE=false` nothing is applied at startup, and `migrate
 up` becomes a deliberate deployment step.
+
+### Moving to one migrations directory
+
+A project generated by gosei v0.4.0 or before keeps the migrations of every
+module in `internal/<name>/migrations/`, each module with its own sequence
+and bookkeeping table. It keeps working as it is, and `gosei gen module`
+still generates modules that way there. To move it to one directory:
+
+1. **Choose the order.** List the migrations in the order they were applied
+   on a database that has all of them — that order is known to work:
+
+   ```sql
+   SELECT 'orders' AS module, version_id, tstamp FROM gosei_migrations_orders WHERE version_id > 0
+   UNION ALL
+   SELECT 'customers', version_id, tstamp FROM gosei_migrations_customers WHERE version_id > 0
+   ORDER BY tstamp;
+   ```
+
+   (one `SELECT` per module with migrations). Number them 1, 2, 3, … in
+   that order and write the mapping down: module, old version, new version.
+
+2. **Move the files** into `migrations/` at the root under their new
+   numbers, keeping their content byte for byte:
+
+   ```
+   internal/orders/migrations/00001_create_orders.sql       → migrations/00001_create_orders.sql
+   internal/orders/migrations/00002_add_note.sql            → migrations/00002_add_note_to_orders.sql
+   internal/customers/migrations/00001_create_customers.sql → migrations/00003_create_customers.sql
+   ```
+
+   and remove the empty `internal/*/migrations/` directories.
+
+3. **Embed the directory**: add `migrations/migrations.go` as shown in
+   [Migrations](#migrations).
+
+4. **Wire it.** In `main.go`, import `<module path>/migrations` and give the
+   files to the database:
+   `data.New(cfg.Database, data.WithMigrations(migrations.Files()))`. In
+   every `module.go`, remove the `//go:embed migrations/*.sql` line, the
+   `migrations` variable, the `Migrations()` method and the imports only
+   they used (`embed`, `io/fs`). In every test that does
+   `data.New(datatest.Config(t))`, use
+   `datatest.DB(t, migrations.Files())` instead.
+
+   `go vet ./... && go test ./...` (with `GOSEI_TEST_DATABASE_URL` set)
+   now applies the new sequence to fresh databases.
+
+5. **Carry the history over** in every database that ran the old
+   migrations — production, staging, the development databases — before
+   the moved code starts there. Without it the moved code would try to apply
+   `00001_create_orders.sql` again; that fails and changes nothing, but the
+   application does not start. In one transaction, with the mapping of
+   step 1:
+
+   ```sql
+   BEGIN;
+   -- Waits for an application that is migrating, and holds back the next
+   -- one, until this is committed.
+   SELECT pg_advisory_xact_lock(444251465065);
+
+   -- The table of the project's migrations, as goose creates it. It may exist
+   -- already, empty: "migrate status" of the moved code creates it.
+   CREATE TABLE IF NOT EXISTS gosei_migrations (
+       id         integer   PRIMARY KEY GENERATED BY DEFAULT AS IDENTITY,
+       version_id bigint    NOT NULL,
+       is_applied boolean   NOT NULL,
+       tstamp     timestamp NOT NULL DEFAULT now()
+   );
+   DO $$
+   BEGIN
+       IF EXISTS (SELECT 1 FROM gosei_migrations WHERE version_id > 0) THEN
+           RAISE EXCEPTION 'gosei_migrations already records migrations: this database has been moved, or the moved code applied something';
+       END IF;
+   END $$;
+   INSERT INTO gosei_migrations (version_id, is_applied)
+   SELECT 0, true WHERE NOT EXISTS (SELECT 1 FROM gosei_migrations);
+
+   -- Every migration applied under its old number, recorded under its new one.
+   INSERT INTO gosei_migrations (version_id, is_applied, tstamp)
+   SELECT renumbered.new_version, true, applied.tstamp
+   FROM (
+       SELECT 'orders' AS module, version_id, tstamp FROM gosei_migrations_orders WHERE version_id > 0
+       UNION ALL
+       SELECT 'customers', version_id, tstamp FROM gosei_migrations_customers WHERE version_id > 0
+   ) AS applied
+   JOIN (VALUES
+       ('orders',    1, 1),
+       ('orders',    2, 2),
+       ('customers', 1, 3)
+   ) AS renumbered (module, old_version, new_version)
+     ON renumbered.module = applied.module AND renumbered.old_version = applied.version_id
+   ORDER BY renumbered.new_version;
+   COMMIT;
+   ```
+
+   `444251465065` is the advisory lock gosei migrates under. A database
+   that missed some of the old migrations gets only what it applied; the
+   rest are pending and applied at the next start. Running the script twice
+   fails at the check and changes nothing.
+
+   Then `go run . migrate status` (or `gosei migrate status`) lists every
+   migration of `(project)` as applied and none pending.
+
+6. **Drop the old tables** once no instance runs the old code any more —
+   an instance of the old code that restarts would find them gone and
+   apply everything again:
+
+   ```sql
+   DROP TABLE gosei_migrations_orders, gosei_migrations_customers;
+   ```
+
+From then on, `gosei gen module` and `gosei gen migration` add to
+`migrations/`. A reusable module imported from elsewhere keeps its own
+sequence and table: leave it out of all of this.
 
 ## Queries with pgx
 
@@ -189,16 +409,16 @@ func (r *repository) Get(ctx context.Context, id int64) (*Order, error) {
 ```
 
 ```yaml
-# sqlc.yaml of a module
+# sqlc.yaml at the root of the project
 version: "2"
 sql:
   - engine: postgresql
     schema: migrations
-    queries: queries.sql
+    queries: internal/orders/queries.sql
     gen:
       go:
         package: sqlcgen
-        out: sqlcgen
+        out: internal/orders/sqlcgen
         sql_package: pgx/v5
 ```
 

@@ -9,6 +9,8 @@ import (
 	"io"
 	"io/fs"
 	"regexp"
+	"slices"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/jackc/pgx/v5/stdlib"
@@ -19,9 +21,14 @@ import (
 	"github.com/ifzenelse-team/gosei"
 )
 
-// Migrator is implemented by modules that own database tables. Migrations
-// returns a file system whose root holds the migration files of the module
-// in the goose format:
+// Migrator is implemented by a module that ships the migrations of its own
+// tables: a reusable module, imported by several applications, that brings
+// its schema along. The migrations of an application's own modules live in
+// one directory of the project instead and are given to the database with
+// WithMigrations.
+//
+// Migrations returns a file system whose root holds the migration files of
+// the module in the goose format:
 //
 //	//go:embed migrations/*.sql
 //	var migrations embed.FS
@@ -39,35 +46,69 @@ import (
 //	-- +goose Down
 //	DROP TABLE orders;
 //
-// Every module has its own sequence of versions, recorded in its own table
-// (gosei_migrations_<module>), so modules add migrations without
-// coordinating numbers with each other.
+// Every such module has its own sequence of versions, recorded in its own
+// table (gosei_migrations_<module>), so it adds migrations without
+// coordinating numbers with the application that uses it. Its migrations
+// are applied after the project's, in module registration order.
 type Migrator interface {
 	Migrations() fs.FS
 }
 
-type moduleMigrations struct {
-	module string
+// projectTable records the migrations given with WithMigrations.
+const projectTable = "gosei_migrations"
+
+// projectLabel names the project's migrations in errors and output. A
+// generated project keeps them in migrations/.
+const projectLabel = "the project's migrations (migrations/)"
+
+// migrationSet is one sequence of migrations with its own bookkeeping
+// table: the project's, or those of one Migrator module.
+type migrationSet struct {
+	module string // "" for the project's migrations
 	table  string
 	fsys   fs.FS
 }
 
 var tableSafe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-func newModuleMigrations(module string, fsys fs.FS) (moduleMigrations, error) {
+func newModuleMigrations(module string, fsys fs.FS) (migrationSet, error) {
 	if fsys == nil {
-		return moduleMigrations{}, fmt.Errorf("data: module %q returned no migrations file system", module)
+		return migrationSet{}, fmt.Errorf("data: module %q returned no migrations file system", module)
 	}
 	if !tableSafe.MatchString(module) {
-		return moduleMigrations{}, fmt.Errorf("data: module %q has migrations, so its name must be lower-case letters, digits and underscores: it becomes part of a table name", module)
+		return migrationSet{}, fmt.Errorf("data: module %q has migrations, so its name must be lower-case letters, digits and underscores: it becomes part of a table name", module)
 	}
-	return moduleMigrations{module: module, table: "gosei_migrations_" + module, fsys: fsys}, nil
+	return migrationSet{module: module, table: "gosei_migrations_" + module, fsys: fsys}, nil
 }
 
-// provider builds the goose provider of one module. locked makes changes
-// wait for a database-wide advisory lock.
-func (mm moduleMigrations) provider(db *sql.DB, locked bool) (*goose.Provider, error) {
-	store, err := database.NewStore(database.DialectPostgres, mm.table)
+// label names the set in errors.
+func (ms migrationSet) label() string {
+	if ms.module == "" {
+		return projectLabel
+	}
+	return fmt.Sprintf("migrations of module %q", ms.module)
+}
+
+// name names the set in the output of the migrate command.
+func (ms migrationSet) name() string {
+	if ms.module == "" {
+		return "(project)"
+	}
+	return ms.module
+}
+
+func (ms migrationSet) wrap(err error) error {
+	return fmt.Errorf("data: %s: %w", ms.label(), err)
+}
+
+// provider builds the goose provider of one set. locked makes changes wait
+// for a database-wide advisory lock. It fails, before goose looks at the
+// files, when two of them have the same version.
+func (ms migrationSet) provider(db *sql.DB, locked bool) (*goose.Provider, error) {
+	if err := ms.checkVersions(); err != nil {
+		return nil, err
+	}
+	store, err := database.NewStore(database.DialectPostgres, ms.table)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +116,52 @@ func (mm moduleMigrations) provider(db *sql.DB, locked bool) (*goose.Provider, e
 	if locked {
 		opts = append(opts, goose.WithSessionLocker(advisoryLock{}))
 	}
-	return goose.NewProvider("", db, mm.fsys, opts...)
+	return goose.NewProvider("", db, ms.fsys, opts...)
+}
+
+// checkVersions finds files with the same version — what two branches
+// that each added the next migration leave behind once both are merged —
+// and says how to resolve it. Files whose name does not start with a
+// version are not migrations, and goose ignores them as well.
+func (ms migrationSet) checkVersions() error {
+	byVersion := map[int64][]string{}
+	var highest int64
+	for _, pattern := range []string{"*.sql", "*.go"} {
+		files, err := fs.Glob(ms.fsys, pattern)
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			if strings.HasSuffix(file, "_test.go") {
+				continue
+			}
+			version, err := goose.NumericComponent(file)
+			if err != nil {
+				continue
+			}
+			byVersion[version] = append(byVersion[version], file)
+			highest = max(highest, version)
+		}
+	}
+	versions := make([]int64, 0, len(byVersion))
+	for v, files := range byVersion {
+		if len(files) > 1 {
+			versions = append(versions, v)
+		}
+	}
+	if len(versions) == 0 {
+		return nil
+	}
+	slices.Sort(versions)
+	files := byVersion[versions[0]]
+	slices.Sort(files)
+	newer := files[len(files)-1]
+	digits := len(newer) - len(strings.TrimLeft(newer, "0123456789"))
+	renamed := fmt.Sprintf("%0*d", digits, highest+1) + newer[digits:]
+	return fmt.Errorf("%s have the same version %d; every migration needs a number of its own. "+
+		"Two branches probably each added one. Renumber the newer one to the next free number "+
+		"(for example %s → %s) and leave the one that may already be applied as it is",
+		strings.Join(files, " and "), versions[0], newer, renamed)
 }
 
 // migrationLockID is the PostgreSQL advisory lock taken while migrating.
@@ -100,26 +186,30 @@ func (advisoryLock) SessionUnlock(ctx context.Context, conn *sql.Conn) error {
 	return err
 }
 
-// migrateUp applies the pending migrations of every module, in module
-// registration order.
+// migrateUp applies the pending migrations: the project's first, then those
+// of every Migrator module, in module registration order.
 func (db *DB) migrateUp(ctx context.Context) error {
 	sqlDB := stdlib.OpenDBFromPool(db.pool)
 	defer func() { _ = sqlDB.Close() }()
 
-	for _, mm := range db.migrations {
-		p, err := mm.provider(sqlDB, true)
+	for _, ms := range db.migrations {
+		p, err := ms.provider(sqlDB, true)
 		if errors.Is(err, goose.ErrNoMigrations) {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("data: migrations of module %q: %w", mm.module, err)
+			return ms.wrap(err)
 		}
 		results, err := p.Up(ctx)
 		if err != nil {
-			return fmt.Errorf("data: migrations of module %q: %w", mm.module, err)
+			return ms.wrap(err)
 		}
 		version, _ := p.GetDBVersion(ctx)
-		db.log.InfoContext(ctx, "db.migrated", "module", mm.module, "applied", len(results), "version", version)
+		if ms.module == "" {
+			db.log.InfoContext(ctx, "db.migrated", "migrations", "project", "applied", len(results), "version", version)
+		} else {
+			db.log.InfoContext(ctx, "db.migrated", "module", ms.module, "applied", len(results), "version", version)
+		}
 	}
 	return nil
 }
@@ -128,7 +218,7 @@ func (db *DB) migrateUp(ctx context.Context) error {
 func (db *DB) Commands() []gosei.Command {
 	return []gosei.Command{{
 		Name:    "migrate",
-		Summary: "apply or inspect database migrations (up, status, down <module>)",
+		Summary: "apply or inspect database migrations (up, status, down [module])",
 		Run:     db.migrateCommand,
 	}}
 }
@@ -136,9 +226,10 @@ func (db *DB) Commands() []gosei.Command {
 const migrateUsage = `Usage: migrate <action>
 
 Actions:
-  up               apply the pending migrations of every module
-  status           list the migrations of every module and their state
-  down <module>    roll back the last applied migration of a module
+  up               apply the pending migrations: the project's, then each module's
+  status           list the migrations and their state
+  down             roll back the last applied migration of the project
+  down <module>    roll back the last applied migration of a module that ships its own
 `
 
 func (db *DB) migrateCommand(ctx context.Context, out io.Writer, args []string) error {
@@ -155,6 +246,9 @@ func (db *DB) migrateCommand(ctx context.Context, out io.Writer, args []string) 
 	if action == "" {
 		fmt.Fprint(out, migrateUsage)
 		return errors.New("migrate: an action is required")
+	}
+	if action == "down" && fs.Arg(1) == "" && !db.hasProject {
+		return errors.New("migrate down: name the module, e.g. \"migrate down orders\"; the application has no project migrations (data.WithMigrations)")
 	}
 
 	// A command runs without the Start phase, so it connects on its own.
@@ -175,11 +269,7 @@ func (db *DB) migrateCommand(ctx context.Context, out io.Writer, args []string) 
 	case "status":
 		return db.migrateStatus(ctx, out)
 	case "down":
-		module := fs.Arg(1)
-		if module == "" {
-			return errors.New("migrate down: name the module, e.g. \"migrate down orders\"")
-		}
-		return db.migrateDown(ctx, out, module)
+		return db.migrateDown(ctx, out, fs.Arg(1))
 	default:
 		fmt.Fprint(out, migrateUsage)
 		return fmt.Errorf("migrate: unknown action %q", action)
@@ -192,50 +282,67 @@ func (db *DB) migrateStatus(ctx context.Context, out io.Writer) error {
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "MODULE\tVERSION\tMIGRATION\tSTATE")
-	for _, mm := range db.migrations {
-		p, err := mm.provider(sqlDB, false)
+	for _, ms := range db.migrations {
+		p, err := ms.provider(sqlDB, false)
 		if errors.Is(err, goose.ErrNoMigrations) {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("data: migrations of module %q: %w", mm.module, err)
+			return ms.wrap(err)
 		}
 		statuses, err := p.Status(ctx)
 		if err != nil {
-			return fmt.Errorf("data: migrations of module %q: %w", mm.module, err)
+			return ms.wrap(err)
 		}
 		for _, s := range statuses {
 			state := "pending"
 			if s.State == goose.StateApplied {
 				state = "applied " + s.AppliedAt.UTC().Format("2006-01-02 15:04:05")
 			}
-			fmt.Fprintf(w, "%s\t%d\t%s\t%s\n", mm.module, s.Source.Version, s.Source.Path, state)
+			fmt.Fprintf(w, "%s\t%d\t%s\t%s\n", ms.name(), s.Source.Version, s.Source.Path, state)
 		}
 	}
 	return w.Flush()
 }
 
+// migrateDown rolls back the most recently applied migration of one set:
+// the project's when module is "", otherwise that of the named Migrator
+// module. Sets are never crossed: the project's down does not touch a
+// module's, whatever was applied last.
 func (db *DB) migrateDown(ctx context.Context, out io.Writer, module string) error {
 	sqlDB := stdlib.OpenDBFromPool(db.pool)
 	defer func() { _ = sqlDB.Close() }()
 
-	for _, mm := range db.migrations {
-		if mm.module != module {
+	for _, ms := range db.migrations {
+		if ms.module != module {
 			continue
 		}
-		p, err := mm.provider(sqlDB, true)
-		if err != nil {
-			return fmt.Errorf("data: migrations of module %q: %w", module, err)
+		subject := module
+		if module == "" {
+			subject = "project"
 		}
-		result, err := p.Down(ctx)
-		if errors.Is(err, goose.ErrNoNextVersion) {
-			fmt.Fprintf(out, "%s: nothing to roll back\n", module)
+		p, err := ms.provider(sqlDB, true)
+		if errors.Is(err, goose.ErrNoMigrations) {
+			fmt.Fprintf(out, "%s: nothing to roll back\n", subject)
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("data: migrations of module %q: %w", module, err)
+			return ms.wrap(err)
 		}
-		fmt.Fprintf(out, "%s: rolled back %s\n", module, result.Source.Path)
+		result, err := p.Down(ctx)
+		if errors.Is(err, goose.ErrNoNextVersion) || err == nil && result == nil {
+			fmt.Fprintf(out, "%s: nothing to roll back\n", subject)
+			return nil
+		}
+		if errors.Is(err, goose.ErrVersionNotFound) {
+			version, _ := p.GetDBVersion(ctx)
+			return ms.wrap(fmt.Errorf("version %d is the last one recorded as applied in %s, but no file of that version is there; "+
+				"restore the file (from version control) to roll it back", version, ms.table))
+		}
+		if err != nil {
+			return ms.wrap(err)
+		}
+		fmt.Fprintf(out, "%s: rolled back %s\n", subject, result.Source.Path)
 		return nil
 	}
 	return fmt.Errorf("migrate down: no module %q with migrations", module)

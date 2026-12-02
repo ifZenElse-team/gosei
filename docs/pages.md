@@ -30,7 +30,7 @@ internal/orders/            a module
   pages_test.go
 ```
 
-Pages are owned the way routes and migrations are: **a module ships its
+Pages are owned the way routes are: **a module ships its
 pages, the application ships the shell around them.**
 
 ## Wiring

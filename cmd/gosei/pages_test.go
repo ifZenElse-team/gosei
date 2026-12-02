@@ -34,14 +34,14 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	has(t, root, "internal/orders/module.go",
 		"//go:embed templates/*.html", "func (m *Module) Templates() fs.FS", "func (m *Module) Nav() []view.Link",
 		`r.Fiber().Get("/orders", m.page)`, `r.Fiber().Post("/orders", m.submit)`,
-		`huma.Get(api, "", m.list,`, // the API is still there
-		"//go:embed migrations/*.sql")
+		`huma.Get(api, "", m.list,`) // the API is still there
+	has(t, root, "migrations/00001_create_orders.sql", "CREATE TABLE orders")
 	has(t, root, "internal/orders/pages.go", `view.Fragment(c, "orders/index", "panel")`, `c.FormValue("name")`, "fiber.StatusSeeOther", "m.service.Create")
 	page := has(t, root, "internal/orders/templates/index.html", `{{define "panel"}}`, `hx-post="/orders"`, `method="post" action="/orders"`, `hx-target="#orders-panel"`, "rows of the <code>orders</code> table")
 	if strings.Contains(page, "kept in memory") || strings.Contains(page, "<%") {
 		t.Errorf("the page of a module with a database:\n%s", page)
 	}
-	has(t, root, "internal/orders/pages_test.go", "view.New(view.Config{}, site.Files())", "web.WithViews(engine)", "datatest.Config(t)")
+	has(t, root, "internal/orders/pages_test.go", "view.New(view.Config{}, site.Files())", "web.WithViews(engine)", "datatest.DB(t, migrations.Files())", `"shop/migrations"`)
 
 	// The wiring.
 	main := has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/web/view"`, `"shop/internal/site"`,

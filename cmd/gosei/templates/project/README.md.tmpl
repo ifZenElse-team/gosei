@@ -63,6 +63,9 @@ go test ./...             # run the tests
 gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
 <%- if ne .DB "none" %>
+<%- if .ProjectMigrations %>
+gosei gen migration add_status_to_orders   # the next SQL migration in migrations/
+<%- end %>
 gosei migrate status      # list the migrations and their state
 gosei db psql             # open psql in the development database
 gosei db reset            # delete the development database and start an empty one
@@ -76,12 +79,22 @@ databases on, and are skipped without one:
 export GOSEI_TEST_DATABASE_URL='postgres://<%.DBName%>:<%.DBName%>@127.0.0.1:<%.DBPort%>/<%.DBName%>?sslmode=disable'
 go test ./...
 ```
+<%- if .ProjectMigrations %>
+
+The schema is changed by SQL migrations in `migrations/`: one numbered
+sequence for the whole project, applied when the application starts.
+`gosei gen migration <name>` creates the next one. Never edit a migration
+that has been applied anywhere; add a new one.
+<%- end %>
 <% end %>
 ## Layout
 
 ```
 main.go          builds the application out of modules
 config.go        typed configuration
+<%- if .ProjectMigrations %>
+migrations/      the SQL migrations of the project, one numbered sequence
+<%- end %>
 internal/<name>  one module per directory
 <%- if .Pages %>
 internal/site    the shell of the site: layout, start page, static files

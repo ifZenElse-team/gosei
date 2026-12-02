@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -289,5 +290,300 @@ func TestIsolationBetweenTests(t *testing.T) {
 	a, b := datatest.Config(t), datatest.Config(t)
 	if a.URL == b.URL {
 		t.Fatal("every call must return its own database")
+	}
+}
+
+// project is the migrations directory of a project, the way a generated one
+// embeds it: the SQL files and the Go file that embeds them.
+var project = fstest.MapFS{
+	"migrations.go":               sql("package migrations\n"),
+	"00001_create_orders.sql":     sql("-- +goose Up\nCREATE TABLE orders (id int PRIMARY KEY, note text);\n-- +goose Down\nDROP TABLE orders;\n"),
+	"00002_seed_orders.sql":       sql("-- +goose Up\nINSERT INTO orders VALUES (1, 'first');\n-- +goose Down\nDELETE FROM orders;\n"),
+	"00003_add_status.sql":        sql("-- +goose Up\nALTER TABLE orders ADD COLUMN status text NOT NULL DEFAULT 'new';\n-- +goose Down\nALTER TABLE orders DROP COLUMN status;\n"),
+	"README.md":                   sql("not a migration"),
+	"00001_create_orders_test.go": sql("package migrations_test\n"),
+}
+
+func TestStartAppliesTheProjectMigrationsOnce(t *testing.T) {
+	cfg := datatest.Config(t)
+	run := func() *data.DB {
+		db := data.New(cfg, data.WithMigrations(project))
+		app := goseitest.New()
+		app.Use(db)
+		goseitest.Run(t, app)
+		return db
+	}
+
+	db := run()
+	ctx := context.Background()
+	if got := scalar[string](t, db.Conn(ctx), "SELECT note || '/' || status FROM orders WHERE id = 1"); got != "first/new" {
+		t.Errorf("orders: %q", got)
+	}
+	if got := scalar[int](t, db.Conn(ctx), "SELECT max(version_id) FROM gosei_migrations"); got != 3 {
+		t.Errorf("project version = %d", got)
+	}
+
+	second := run()
+	if got := scalar[int](t, second.Conn(ctx), "SELECT count(*) FROM orders"); got != 1 {
+		t.Errorf("the seed was applied twice: %d rows", got)
+	}
+	if got := scalar[int](t, second.Conn(ctx), "SELECT count(*) FROM gosei_migrations WHERE version_id > 0"); got != 3 {
+		t.Errorf("%d migrations recorded, want 3", got)
+	}
+}
+
+func TestProjectMigrationsComeBeforeTheModulesInRegistrationOrder(t *testing.T) {
+	step := func(who string) string {
+		return "-- +goose Up\nINSERT INTO steps (who) VALUES ('" + who + "');\n-- +goose Down\nDELETE FROM steps WHERE who = '" + who + "';\n"
+	}
+	own := fstest.MapFS{
+		"00001_create_steps.sql": sql("-- +goose Up\nCREATE TABLE steps (n serial PRIMARY KEY, who text NOT NULL);\n-- +goose Down\nDROP TABLE steps;\n"),
+		"00002_step.sql":         sql(step("project")),
+	}
+	// The modules write into a table of the project: they fail unless the
+	// project's migrations ran first.
+	second := owner{name: "second", files: fstest.MapFS{"00001_step.sql": sql(step("second"))}}
+	first := owner{name: "first", files: fstest.MapFS{"00001_step.sql": sql(step("first"))}}
+
+	db := data.New(datatest.Config(t), data.WithMigrations(own))
+	app := goseitest.New()
+	app.Use(db, second, first)
+	goseitest.Run(t, app)
+
+	got := scalar[string](t, db.Conn(context.Background()), "SELECT string_agg(who, ',' ORDER BY n) FROM steps")
+	if got != "project,second,first" {
+		t.Errorf("order: %s", got)
+	}
+}
+
+func TestInstancesStartingAtOnceMigrateTheProjectOnce(t *testing.T) {
+	cfg := datatest.Config(t)
+	cfg.MaxConns = 3
+
+	const instances = 6
+	errs := make(chan error, instances)
+	stop := make(chan struct{})
+	var started, stopped sync.WaitGroup
+	for range instances {
+		started.Add(1)
+		stopped.Go(func() {
+			app := goseitest.New()
+			app.Use(data.New(cfg, data.WithMigrations(project)), accounts, notes)
+			app.OnStart("up", func(context.Context) error { started.Done(); return nil })
+			ctx, cancel := context.WithCancel(context.Background())
+			go func() { <-stop; cancel() }()
+			if err := app.Run(ctx); err != nil {
+				errs <- err
+				started.Done()
+			}
+		})
+	}
+	started.Wait()
+	close(stop)
+	stopped.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("an instance failed: %v", err)
+	}
+
+	ctx := context.Background()
+	verify := data.New(cfg, data.WithMigrations(project))
+	app := goseitest.New()
+	app.Use(verify, accounts, notes)
+	goseitest.Run(t, app)
+	if got := scalar[int](t, verify.Conn(ctx), "SELECT count(*) FROM orders"); got != 1 {
+		t.Errorf("the project's seed ran %d/1 times", got)
+	}
+	if got := scalar[int](t, verify.Conn(ctx), "SELECT count(*) FROM accounts"); got != 2 {
+		t.Errorf("the module's seed ran %d/2 times", got)
+	}
+	if got := scalar[int](t, verify.Conn(ctx), "SELECT count(*) FROM gosei_migrations WHERE version_id > 0"); got != 3 {
+		t.Errorf("%d project migrations recorded, want 3", got)
+	}
+}
+
+func TestMigrateCommandWithProjectAndModuleMigrations(t *testing.T) {
+	cfg := datatest.Config(t)
+	cfg.Migrate = false
+
+	execute := func(fsys fs.FS, args ...string) (string, error) {
+		var out strings.Builder
+		app := gosei.New(gosei.Config{Name: "test"}, gosei.WithStdout(&out), gosei.WithLogger(goseitest.New().Logger()))
+		var opts []data.Option
+		if fsys != nil {
+			opts = append(opts, data.WithMigrations(fsys))
+		}
+		app.Use(data.New(cfg, opts...), accounts)
+		err := app.Execute(context.Background(), append([]string{"migrate"}, args...))
+		return out.String(), err
+	}
+
+	out, err := execute(project, "status")
+	if err != nil || strings.Count(out, "pending") != 5 || strings.Count(out, "(project)") != 3 {
+		t.Fatalf("status before: %v\n%s", err, out)
+	}
+	// The project's group comes first.
+	if strings.Index(out, "(project)") > strings.Index(out, "accounts") {
+		t.Errorf("the project's migrations must be listed first:\n%s", out)
+	}
+
+	out, err = execute(project, "up")
+	if err != nil || strings.Count(out, "applied") != 5 || strings.Contains(out, "pending") {
+		t.Fatalf("up: %v\n%s", err, out)
+	}
+
+	// Without a module, down is the project's; with one, the module's.
+	out, err = execute(project, "down")
+	if err != nil || !strings.Contains(out, "project: rolled back 00003_add_status.sql") {
+		t.Fatalf("down: %v\n%s", err, out)
+	}
+	out, err = execute(project, "down", "accounts")
+	if err != nil || !strings.Contains(out, "accounts: rolled back 00002_seed.sql") {
+		t.Fatalf("down accounts: %v\n%s", err, out)
+	}
+	out, _ = execute(project, "status")
+	for _, want := range [][]string{{"(project)", "3", "00003_add_status.sql", "pending"}, {"accounts", "2", "00002_seed.sql", "pending"}} {
+		found := false
+		for _, line := range strings.Split(out, "\n") {
+			found = found || slices.Equal(strings.Fields(line), want)
+		}
+		if !found {
+			t.Errorf("status after down lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, "applied") != 3 {
+		t.Errorf("status after down:\n%s", out)
+	}
+
+	// Down goes one migration at a time, and stops at the bottom.
+	for range 2 {
+		if _, err := execute(project, "down"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err = execute(project, "down"); err != nil || !strings.Contains(out, "project: nothing to roll back") {
+		t.Errorf("down at the bottom: %v\n%s", err, out)
+	}
+
+	// An application without project migrations still needs a module name.
+	if _, err = execute(nil, "down"); err == nil || !strings.Contains(err.Error(), "name the module") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestDuplicateVersionsFailStartupAndStatus(t *testing.T) {
+	cfg := datatest.Config(t)
+	twice := fstest.MapFS{
+		"00001_create_orders.sql": project["00001_create_orders.sql"],
+		"00002_add_notes.sql":     sql("-- +goose Up\nSELECT 1;\n"),
+		"00002_add_tags.sql":      sql("-- +goose Up\nSELECT 1;\n"),
+		"00003_more.sql":          sql("-- +goose Up\nSELECT 1;\n"),
+	}
+	check := func(err error) {
+		t.Helper()
+		for _, want := range []string{"migrations/", "00002_add_notes.sql and 00002_add_tags.sql", "Renumber the newer one", "00002_add_tags.sql → 00004_add_tags.sql"} {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("the error lacks %q: %v", want, err)
+			}
+		}
+	}
+
+	app := goseitest.New()
+	app.Use(data.New(cfg, data.WithMigrations(twice)))
+	check(app.Run(context.Background()))
+
+	var out strings.Builder
+	cmd := gosei.New(gosei.Config{Name: "test"}, gosei.WithStdout(&out), gosei.WithLogger(goseitest.New().Logger()))
+	cmd.Use(data.New(cfg, data.WithMigrations(twice)))
+	check(cmd.Execute(context.Background(), []string{"migrate", "status"}))
+
+	// Nothing was applied.
+	db := data.New(cfg)
+	ok := goseitest.New()
+	ok.Use(db)
+	goseitest.Run(t, ok)
+	if got := scalar[bool](t, db.Conn(context.Background()), "SELECT to_regclass('orders') IS NULL"); !got {
+		t.Error("a migration was applied despite the duplicate")
+	}
+}
+
+func TestAnEmptyProjectDirectory(t *testing.T) {
+	cfg := datatest.Config(t)
+	empty := fstest.MapFS{"migrations.go": sql("package migrations\n")}
+
+	db := data.New(cfg, data.WithMigrations(empty))
+	app := goseitest.New()
+	app.Use(db, notes)
+	goseitest.Run(t, app)
+	if got := scalar[int](t, db.Conn(context.Background()), "SELECT count(*) FROM notes"); got != 0 {
+		t.Errorf("notes: %d", got)
+	}
+
+	execute := func(args ...string) (string, error) {
+		var out strings.Builder
+		app := gosei.New(gosei.Config{Name: "test"}, gosei.WithStdout(&out), gosei.WithLogger(goseitest.New().Logger()))
+		app.Use(data.New(cfg, data.WithMigrations(empty)), notes)
+		err := app.Execute(context.Background(), append([]string{"migrate"}, args...))
+		return out.String(), err
+	}
+	if out, err := execute("status"); err != nil || strings.Contains(out, "(project)") || !strings.Contains(out, "notes") {
+		t.Errorf("status: %v\n%s", err, out)
+	}
+	if out, err := execute("down"); err != nil || !strings.Contains(out, "project: nothing to roll back") {
+		t.Errorf("down: %v\n%s", err, out)
+	}
+
+	broken := goseitest.New()
+	broken.Use(data.New(cfg, data.WithMigrations(nil)))
+	if err := broken.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "WithMigrations was given no file system") {
+		t.Errorf("a nil file system: %v", err)
+	}
+}
+
+func TestAnAppliedMigrationWhoseFileIsGone(t *testing.T) {
+	cfg := datatest.Config(t)
+	full := data.New(cfg, data.WithMigrations(project))
+	app := goseitest.New()
+	app.Use(full)
+	goseitest.Run(t, app)
+
+	gone := fstest.MapFS{}
+	for name, file := range project {
+		if name != "00003_add_status.sql" {
+			gone[name] = file
+		}
+	}
+	// Starting is what goose does: the applied migration is left alone.
+	again := goseitest.New()
+	again.Use(data.New(cfg, data.WithMigrations(gone)))
+	goseitest.Run(t, again)
+
+	var out strings.Builder
+	cmd := gosei.New(gosei.Config{Name: "test"}, gosei.WithStdout(&out), gosei.WithLogger(goseitest.New().Logger()))
+	cmd.Use(data.New(cfg, data.WithMigrations(gone)))
+	err := cmd.Execute(context.Background(), []string{"migrate", "down"})
+	for _, want := range []string{"migrations/", "version 3", "gosei_migrations", "restore the file"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("the error lacks %q: %v", want, err)
+		}
+	}
+}
+
+func TestDatatestHelpersApplyTheProjectMigrations(t *testing.T) {
+	ctx := context.Background()
+	started := datatest.NewWithMigrations(t, project, notes)
+	if got := scalar[int](t, started.Conn(ctx), "SELECT count(*) FROM orders"); got != 1 {
+		t.Errorf("orders: %d", got)
+	}
+	if got := scalar[int](t, started.Conn(ctx), "SELECT count(*) FROM notes"); got != 0 {
+		t.Errorf("notes: %d", got)
+	}
+
+	db := datatest.DB(t, project)
+	app := goseitest.New()
+	app.Use(db)
+	goseitest.Run(t, app)
+	if got := scalar[string](t, db.Conn(ctx), "SELECT status FROM orders"); got != "new" {
+		t.Errorf("status: %q", got)
 	}
 }
