@@ -51,6 +51,11 @@ func validRequestID(s string) bool {
 }
 
 // accessLog writes one record per served request.
+//
+// An error returned by a later handler is answered here, by the error
+// handler, rather than after the chain unwinds: the record then carries the
+// status and the size of the response the client gets. The error is still
+// logged, and nothing outside the access log (the request id) acts on it.
 func (s *Server) accessLog() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if isBuiltinPath(c.Path()) {
@@ -58,15 +63,23 @@ func (s *Server) accessLog() fiber.Handler {
 		}
 		start := time.Now()
 		err := c.Next()
+		var answerErr error
+		if err != nil {
+			answerErr = s.errorHandler(c, err)
+		}
 		dur := time.Since(start)
-		status := responseStatus(c, err)
+		status := c.Response().StatusCode()
+		if answerErr != nil {
+			// Fiber answers what the error handler could not.
+			status = responseStatus(c, answerErr)
+		}
 
 		attrs := []slog.Attr{
 			slog.String("method", c.Method()),
 			slog.String("path", c.Path()),
 			slog.Int("status", status),
 			slog.Int64("latency_ms", dur.Milliseconds()),
-			slog.Int("bytes", len(c.Response().Body())),
+			slog.Int("bytes", bodySize(c)),
 			slog.String("ip", s.clientIP(c)),
 			slog.String("user_agent", c.Get(fiber.HeaderUserAgent)),
 		}
@@ -82,8 +95,20 @@ func (s *Server) accessLog() fiber.Handler {
 			level = slog.LevelError
 		}
 		s.log.LogAttrs(c.Context(), level, "http.request.completed", attrs...)
-		return err
+		return answerErr
 	}
+}
+
+// bodySize is the size of the body of the response as it is sent. A
+// streamed body is not read — that would hold the stream back until it
+// ends — and its size is its Content-Length, -1 when that is not known in
+// advance.
+func bodySize(c fiber.Ctx) int {
+	res := c.Response()
+	if res.IsBodyStream() {
+		return res.Header.ContentLength()
+	}
+	return len(res.Body())
 }
 
 // recovery turns a panic in a handler into a logged 500.

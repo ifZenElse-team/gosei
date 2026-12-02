@@ -259,6 +259,12 @@ func TestMiddlewareDoesNotGuardProbes(t *testing.T) {
 	c.Get(web.PathLive).RequireStatus(http.StatusOK)
 	c.Get(web.PathReady).RequireStatus(http.StatusOK)
 	c.Get(web.PathMetrics).RequireStatus(http.StatusOK)
+	c.Do(http.MethodHead, web.PathLive, nil).RequireStatus(http.StatusOK)
+
+	// Another method on the path of a probe is not a probe: no route
+	// answers it, so it goes through the middleware like any other request.
+	c.Post(web.PathLive, nil).RequireStatus(http.StatusUnauthorized)
+	c.Do(http.MethodDelete, web.PathMetrics, nil).RequireStatus(http.StatusUnauthorized)
 }
 
 func TestBusyPortFailsStartup(t *testing.T) {
