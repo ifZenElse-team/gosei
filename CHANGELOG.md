@@ -36,6 +36,11 @@ minor version may change the API.
   error code (`--entity FormType` → `formType_not_found`); codes are lower
   snake_case: `form_type_not_found`. Comments and messages of the module
   write the entity as words (`no such form type`).
+- `web.Page`: the schema of `items` in the OpenAPI document allowed
+  `null` (a generated type was `T[] | null`); it is an array, and a page
+  without items is sent as `"items": []` also when it was built without
+  `NewPage`. The `schema.d.ts` of a new project and the calls of a
+  generated module follow.
 - `web`: a missing required member — also one `dependentRequired` asks
   for — is reported in `errors[]` at its own location (`body.slug`)
   without a value, like a wrong value of the same member; it was at the

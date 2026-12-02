@@ -113,7 +113,7 @@ export interface components {
         };
 <%- else if eq .Kind "page" %>
         <%.Name%>: {
-            items: components["schemas"]["<%$.APIResponse%>"][] | null;
+            items: components["schemas"]["<%$.APIResponse%>"][];
             /** Format: int64 */
             page: number;
             /** Format: int64 */

@@ -30,7 +30,7 @@ export async function latest<%.Entity%>s(count: number): Promise<{ items: <%.Ent
     // The last page may be short; the one before it fills the gap.
     pages.unshift(page(lastPage - 1, count))
   }
-  const items = (await Promise.all(pages)).flatMap((p) => p.items ?? [])
+  const items = (await Promise.all(pages)).flatMap((p) => p.items)
   return { items: items.slice(-count).reverse(), total }
 }
 

@@ -304,7 +304,10 @@ func (m *Module) list(ctx context.Context, in *listInput) (*listOutput, error) {
 `page` starts at 1; `pageSize` defaults to 20 and is capped at 100 (a larger
 value is a validation error). The response is
 `{"items": […], "total": 57, "page": 1, "pageSize": 20}`; `items` is `[]`,
-never `null`.
+never `null` — also for a `web.Page` built without `NewPage` — and the
+schema of the page in the OpenAPI document says so: every member is
+required and `items` is an array, so a generated TypeScript type has
+`items: T[]`.
 
 ## OpenAPI
 
