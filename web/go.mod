@@ -6,7 +6,7 @@ require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/google/uuid v1.6.0
-	github.com/ifzenelse-team/gosei v0.1.0
+	github.com/ifzenelse-team/gosei v0.1.1
 	github.com/prometheus/client_golang v1.25.0
 )
 

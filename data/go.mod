@@ -3,7 +3,7 @@ module github.com/ifzenelse-team/gosei/data
 go 1.27.0
 
 require (
-	github.com/ifzenelse-team/gosei v0.1.0
+	github.com/ifzenelse-team/gosei v0.1.1
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pressly/goose/v3 v3.30.2
 )
