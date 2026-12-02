@@ -7,7 +7,23 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Added
+
+- `web.Invalid(fieldErrors…)` and `web.FieldError(location, message,
+  value)`: invalid input found in code — a rule the tags cannot express —
+  answered exactly like a failed tag: 422 `invalid_argument`, detail
+  `validation failed` and `errors[]` with each location, message and value,
+  from an operation and from a plain route. `web.CodeInvalidArgument` is
+  its code.
+
 ### Fixed
+
+- `web`: a missing required member — also one `dependentRequired` asks
+  for — is reported in `errors[]` at its own location (`body.slug`)
+  without a value, like a wrong value of the same member; it was at the
+  object that lacks it (`body`), with the object as the value.
+- `web`: a `*web.Problem` returned from a plain route kept only its status,
+  code and detail; its `errors[]` reach the client now.
 
 - `web`: a path parameter reaches an operation percent-decoded (`a%20b` is
   `"a b"`), as with Huma's other adapters; it was handed over as sent.
