@@ -1,0 +1,945 @@
+// Package archtest checks the boundaries between the modules of a gosei
+// application: which module owns which table, which module may refer to
+// which through a foreign key, and that modules use each other only through
+// their contracts.
+//
+// A project runs the check as a test, at its root:
+//
+//	func TestArchitecture(t *testing.T) {
+//		archtest.Verify(t, ".")
+//	}
+//
+// Describe returns the same analysis as data: the modules, their shapes and
+// dependencies, the tables and who owns them, the violations.
+//
+// # What a module is
+//
+// A module is a directory internal/<name> whose package declares a method
+// Name — the gosei.Module. Its shape is "closed" when it has Go packages in
+// internal/<name>/internal/: its root package is then its contract, and the
+// Go compiler keeps every other module out of the rest. Without such
+// packages it is "flat": everything it exports is reachable.
+//
+// # The rules
+//
+//   - A module depends on another when one of its packages (tests left
+//     out) imports the other's root package. Those imports are the whole
+//     dependency graph.
+//   - A module imports nothing of another module but its root package. For
+//     a closed module the compiler enforces it for internal/; the check also
+//     reports other packages of it. Imports of a flat module are reported as
+//     notes: it has no closed part to protect.
+//   - A table belongs to the module it is named after: orders, or
+//     orders_<anything>. When several module names fit, the longest wins
+//     (orders_items belongs to orders_items, not to orders, when both
+//     modules exist). A table created by migrations a module carries itself
+//     (internal/<name>/migrations, the layout of gosei v0.4.0) belongs to
+//     that module. A table that belongs to no module is a violation.
+//   - A foreign key from a table of module A to a table of module B is
+//     allowed only when A depends on B, and only with ON DELETE and ON
+//     UPDATE RESTRICT or NO ACTION (the default). Foreign keys inside a
+//     module are not restricted.
+//   - The Go code of a module (tests left out) and the .sql files of its
+//     queries do not name a table of another module after FROM, JOIN, INTO
+//     or UPDATE.
+//
+// # What it reads
+//
+// The migrations are the .sql files of migrations/ at the root of the
+// project and of internal/<name>/migrations/, in the order goose applies
+// them; only their "up" part counts. The check follows CREATE TABLE (with
+// REFERENCES on columns and FOREIGN KEY constraints), ALTER TABLE … ADD /
+// DROP CONSTRAINT / DROP COLUMN / RENAME, and DROP TABLE, and judges the
+// schema the migrations leave behind. A statement it cannot follow — a
+// function body or DO block that changes tables, SELECT … INTO, a table in
+// another schema — is reported as a violation that says the check cannot
+// tell, rather than passed over.
+//
+// A query is recognised in a string constant of the Go code (or a
+// concatenation of constants) that starts like SQL — SELECT, INSERT,
+// UPDATE, DELETE, WITH, MERGE, or a JOIN clause — and in the statements of
+// .sql files outside migrations/, such as the queries of sqlc. Strings
+// handed to errors.New, fmt.Errorf, logging and printing functions are not
+// queries, and neither are SQL comments and string constants inside a
+// query. A method TableName returning a constant names the table of a GORM
+// model. Queries built at run time are not seen.
+//
+// # Escape hatch
+//
+// A comment "archtest:allow <reason>" — "// archtest:allow …" in Go,
+// "-- archtest:allow …" in SQL — on the line of a finding, or in the
+// comment lines right above it, accepts that finding. For a statement of a
+// migration the line is the one it starts on (the statement the check
+// cannot tell about) or the line of REFERENCES (a foreign key). The reason
+// is required: a directive without one is itself a violation.
+package archtest
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Shape is how a module is laid out.
+type Shape string
+
+const (
+	// Closed is a module whose root package is its contract and whose
+	// other packages are in internal/, closed to other modules.
+	Closed Shape = "closed"
+	// Flat is a module without packages in internal/: everything it
+	// exports is reachable by other modules.
+	Flat Shape = "flat"
+)
+
+// Rule names a rule of the check.
+type Rule string
+
+// The rules a violation can break.
+const (
+	RuleTableOwner          Rule = "table-owner"
+	RuleForeignKeyDirection Rule = "foreign-key-direction"
+	RuleForeignKeyAction    Rule = "foreign-key-action"
+	RuleImport              Rule = "import"
+	RuleForeignTable        Rule = "foreign-table"
+	RuleCannotTell          Rule = "cannot-tell"
+	RuleDirective           Rule = "directive"
+)
+
+// Project is the analysis of one project.
+type Project struct {
+	Dir        string      `json:"dir"`    // absolute path of the project
+	Module     string      `json:"module"` // its Go module path
+	Modules    []Module    `json:"modules"`
+	Tables     []Table     `json:"tables"`
+	Violations []Violation `json:"violations"`
+	Notes      []Note      `json:"notes"`
+}
+
+// Module is one module of the project.
+type Module struct {
+	Name      string   `json:"name"`      // the directory in internal/
+	Path      string   `json:"path"`      // the import path of its root package
+	Shape     Shape    `json:"shape"`     // closed or flat
+	DependsOn []string `json:"dependsOn"` // modules whose root package it imports, sorted
+	Tables    []string `json:"tables"`    // the tables it owns, sorted
+}
+
+// Table is a table the migrations of the project leave behind.
+type Table struct {
+	Name  string `json:"name"`
+	Owner string `json:"owner"` // the module that owns it; "" for none
+	File  string `json:"file"`  // the migration that created it, relative to the project
+	Line  int    `json:"line"`
+}
+
+// Violation is a broken rule, at a place in a file.
+type Violation struct {
+	Rule    Rule   `json:"rule"`
+	File    string `json:"file"` // relative to the project, with forward slashes
+	Line    int    `json:"line"`
+	Module  string `json:"module,omitempty"` // the module that breaks the rule
+	Other   string `json:"other,omitempty"`  // the other module involved
+	Message string `json:"message"`          // what is wrong and what to do
+}
+
+// String is the violation as a line of a report: file:line: message.
+func (v Violation) String() string { return fmt.Sprintf("%s:%d: %s", v.File, v.Line, v.Message) }
+
+// Note is information that is not a violation, such as a module importing
+// a flat module.
+type Note struct {
+	File    string `json:"file"`
+	Line    int    `json:"line"`
+	Module  string `json:"module,omitempty"`
+	Other   string `json:"other,omitempty"`
+	Message string `json:"message"`
+}
+
+// String is the note as a line of a report: file:line: message.
+func (n Note) String() string { return fmt.Sprintf("%s:%d: %s", n.File, n.Line, n.Message) }
+
+// Verify runs the check on the project in dir and fails t with one error
+// per violation. Notes are logged. It needs no database: it reads the
+// sources.
+func Verify(t testing.TB, dir string) {
+	t.Helper()
+	p, err := Describe(dir)
+	if err != nil {
+		t.Fatalf("architecture check: %v", err)
+		return
+	}
+	for _, n := range p.Notes {
+		t.Log(n)
+	}
+	for _, v := range p.Violations {
+		t.Error(v)
+	}
+}
+
+// Describe analyses the project in dir: the directory with its go.mod.
+// It returns an error only when the project cannot be read; what breaks
+// the rules is in Violations.
+func Describe(dir string) (*Project, error) {
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	modulePath, err := readModulePath(root)
+	if err != nil {
+		return nil, err
+	}
+	a := &analysis{
+		root:        root,
+		modulePath:  modulePath,
+		modules:     map[string]*moduleInfo{},
+		directives:  map[string]map[int]string{},
+		commentOnly: map[string]map[int]bool{},
+		schema:      newSchema(),
+	}
+	if err := a.findModules(); err != nil {
+		return nil, err
+	}
+	if err := a.readGo(); err != nil {
+		return nil, err
+	}
+	if err := a.readMigrations(); err != nil {
+		return nil, err
+	}
+	if err := a.readQueryFiles(); err != nil {
+		return nil, err
+	}
+	return a.result(), nil
+}
+
+// readModulePath reads the module path from go.mod in dir.
+func readModulePath(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return "", fmt.Errorf("%s is not the root of a Go module: %w", dir, err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module"); ok && (rest == "" || rest[0] == ' ' || rest[0] == '\t') {
+			if p := strings.Trim(strings.TrimSpace(rest), `"`); p != "" {
+				return p, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%s/go.mod has no module line", dir)
+}
+
+// --- the analysis ---------------------------------------------------------------
+
+type moduleInfo struct {
+	name     string
+	dir      string // absolute
+	shape    Shape
+	packages []string // absolute directories of its Go packages
+	deps     map[string]bool
+}
+
+// goRef is a table named by Go code or a query file of a module.
+type goRef struct {
+	module  string
+	file    string
+	line    int
+	table   string
+	keyword string // from, join, into, update or TableName
+}
+
+type importRef struct {
+	module string
+	file   string
+	line   int
+	path   string
+}
+
+type analysis struct {
+	root       string
+	modulePath string
+	modules    map[string]*moduleInfo
+	names      []string // of the modules, sorted
+
+	imports []importRef
+	refs    []goRef
+	schema  *schema
+
+	// directives holds, per file, the lines with an archtest:allow
+	// directive and its reason; commentOnly the lines that hold nothing but
+	// a comment.
+	directives  map[string]map[int]string
+	commentOnly map[string]map[int]bool
+	violations  []Violation
+	notes       []Note
+}
+
+func (a *analysis) rel(file string) string {
+	r, err := filepath.Rel(a.root, file)
+	if err != nil {
+		return filepath.ToSlash(file)
+	}
+	return filepath.ToSlash(r)
+}
+
+// skipDir reports whether a directory holds no code of the project.
+func skipDir(name string) bool {
+	return name == "testdata" || name == "vendor" || name == "node_modules" ||
+		strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+}
+
+// findModules finds the modules in internal/ and their packages.
+func (a *analysis) findModules() error {
+	entries, err := os.ReadDir(filepath.Join(a.root, "internal"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !e.IsDir() || skipDir(e.Name()) {
+			continue
+		}
+		dir := filepath.Join(a.root, "internal", e.Name())
+		isModule, err := declaresName(dir)
+		if err != nil {
+			return err
+		}
+		if !isModule {
+			continue
+		}
+		m := &moduleInfo{name: e.Name(), dir: dir, shape: Flat, deps: map[string]bool{}}
+		err = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if !d.IsDir() {
+				return nil
+			}
+			if p != dir && (skipDir(d.Name()) || fileExists(filepath.Join(p, "go.mod"))) {
+				return filepath.SkipDir
+			}
+			if hasGoFiles(p) {
+				m.packages = append(m.packages, p)
+				if strings.HasPrefix(p, filepath.Join(dir, "internal")+string(filepath.Separator)) || p == filepath.Join(dir, "internal") {
+					m.shape = Closed
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		a.modules[m.name] = m
+		a.names = append(a.names, m.name)
+	}
+	slices.Sort(a.names)
+	return nil
+}
+
+// declaresName reports whether the Go package in dir declares a method
+// named Name: the method of gosei.Module.
+func declaresName(dir string) (bool, error) {
+	files, err := goFiles(dir)
+	if err != nil {
+		return false, err
+	}
+	for _, f := range files {
+		parsed, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.SkipObjectResolution)
+		if err != nil {
+			continue // a file that does not parse does not build either
+		}
+		for _, d := range parsed.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv != nil && fn.Name.Name == "Name" {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// goFiles lists the Go files of the package in dir, tests left out.
+func goFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, e := range entries {
+		n := e.Name()
+		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") || strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_") {
+			continue
+		}
+		files = append(files, filepath.Join(dir, n))
+	}
+	return files, nil
+}
+
+func hasGoFiles(dir string) bool {
+	files, err := goFiles(dir)
+	return err == nil && len(files) > 0
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// --- Go -------------------------------------------------------------------------
+
+// readGo reads the imports, the queries and the directives of the Go code
+// of every module.
+func (a *analysis) readGo() error {
+	for _, name := range a.names {
+		m := a.modules[name]
+		for _, dir := range m.packages {
+			files, err := goFiles(dir)
+			if err != nil {
+				return err
+			}
+			for _, f := range files {
+				if err := a.readGoFile(m, f); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// notQueries are the functions whose string arguments are messages, not
+// queries.
+var notQueries = map[string]bool{
+	"Errorf": true, "Error": true, "ErrorContext": true, "Warn": true, "WarnContext": true,
+	"Info": true, "InfoContext": true, "Debug": true, "DebugContext": true, "Log": true, "LogAttrs": true,
+	"Print": true, "Printf": true, "Println": true, "Fatal": true, "Fatalf": true, "Fatalln": true,
+	"Panic": true, "Panicf": true, "Panicln": true,
+}
+
+func (a *analysis) readGoFile(m *moduleInfo, file string) error {
+	src, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, file, src, parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil {
+		return fmt.Errorf("%s: %w", a.rel(file), err)
+	}
+	rel := a.rel(file)
+	a.markCommentLines(rel, string(src), "//")
+	for _, group := range parsed.Comments {
+		for _, c := range group.List {
+			text := strings.TrimPrefix(c.Text, "//")
+			text = strings.TrimSuffix(strings.TrimPrefix(text, "/*"), "*/")
+			a.directive(rel, fset.Position(c.Pos()).Line, text)
+		}
+	}
+	for _, imp := range parsed.Imports {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		a.imports = append(a.imports, importRef{module: m.name, file: rel, line: fset.Position(imp.Pos()).Line, path: p})
+	}
+
+	// String constants and concatenations of them that read as queries.
+	seen := map[*ast.BasicLit]bool{}
+	var stack []ast.Node
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		var parent ast.Node
+		if len(stack) > 0 {
+			parent = stack[len(stack)-1]
+		}
+		stack = append(stack, n)
+		switch x := n.(type) {
+		case *ast.FuncDecl:
+			// The table of a GORM model: func (row) TableName() string { return "orders" }.
+			if x.Recv != nil && x.Name.Name == "TableName" && x.Body != nil && len(x.Body.List) == 1 {
+				if ret, ok := x.Body.List[0].(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
+					if lit, ok := ret.Results[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						if v, err := strconv.Unquote(lit.Value); err == nil {
+							seen[lit] = true
+							a.refs = append(a.refs, goRef{module: m.name, file: rel, line: fset.Position(lit.Pos()).Line, table: v, keyword: "TableName"})
+						}
+					}
+				}
+			}
+		case *ast.BinaryExpr:
+			if x.Op != token.ADD || isConcat(parent) {
+				return true
+			}
+			var pieces []*ast.BasicLit
+			if !collectConcat(x, &pieces) || len(pieces) == 0 {
+				return true
+			}
+			for _, p := range pieces {
+				seen[p] = true
+			}
+			if !isMessage(stack) {
+				a.queryInGo(m, rel, fset, pieces)
+			}
+		case *ast.BasicLit:
+			if x.Kind == token.STRING && !seen[x] && !isMessage(stack) {
+				a.queryInGo(m, rel, fset, []*ast.BasicLit{x})
+			}
+		}
+		return true
+	})
+	return nil
+}
+
+func isConcat(n ast.Node) bool {
+	b, ok := n.(*ast.BinaryExpr)
+	return ok && b.Op == token.ADD
+}
+
+// collectConcat collects the string constants of a concatenation; a nil
+// entry stands for an operand that is not a constant. It returns false
+// when the expression is not a concatenation of strings.
+func collectConcat(e ast.Expr, pieces *[]*ast.BasicLit) bool {
+	switch x := e.(type) {
+	case *ast.BinaryExpr:
+		if x.Op != token.ADD {
+			*pieces = append(*pieces, nil)
+			return true
+		}
+		return collectConcat(x.X, pieces) && collectConcat(x.Y, pieces)
+	case *ast.ParenExpr:
+		return collectConcat(x.X, pieces)
+	case *ast.BasicLit:
+		if x.Kind != token.STRING {
+			return false
+		}
+		*pieces = append(*pieces, x)
+		return true
+	default:
+		*pieces = append(*pieces, nil)
+		return true
+	}
+}
+
+// isMessage reports whether the expression on top of the stack is an
+// argument of a function that takes a message rather than a query.
+func isMessage(stack []ast.Node) bool {
+	for i := len(stack) - 2; i >= 0; i-- {
+		switch x := stack[i].(type) {
+		case *ast.BinaryExpr, *ast.ParenExpr:
+			continue
+		case *ast.CallExpr:
+			sel, ok := x.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return false
+			}
+			if notQueries[sel.Sel.Name] {
+				return true
+			}
+			pkg, ok := sel.X.(*ast.Ident)
+			return ok && pkg.Name == "errors" && sel.Sel.Name == "New"
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// queryInGo reads the tables named by a query made of string constants.
+// Each piece starts on a line of its own in the text that is read, so that
+// a table found in it is reported on its line in the source.
+func (a *analysis) queryInGo(m *moduleInfo, rel string, fset *token.FileSet, pieces []*ast.BasicLit) {
+	type span struct {
+		start  int // line of the joined text where the piece starts
+		line   int // line of the source where it starts
+		raw    bool
+		length int // lines it spans in the joined text
+	}
+	var (
+		text  strings.Builder
+		spans []span
+		at    = 1
+	)
+	for _, p := range pieces {
+		if p == nil {
+			text.WriteString("?\n")
+			at++
+			continue
+		}
+		v, err := strconv.Unquote(p.Value)
+		if err != nil {
+			return
+		}
+		lines := strings.Count(v, "\n") + 1
+		spans = append(spans, span{start: at, line: fset.Position(p.Pos()).Line, raw: strings.HasPrefix(p.Value, "`"), length: lines})
+		text.WriteString(v)
+		text.WriteString("\n")
+		at += lines
+	}
+	toks, _ := lexSQL(text.String(), 1)
+	if !looksLikeSQL(toks) {
+		return
+	}
+	for _, r := range tableRefs(toks) {
+		line := 0
+		for _, s := range spans {
+			if r.line >= s.start && r.line < s.start+s.length {
+				line = s.line
+				if s.raw {
+					line += r.line - s.start
+				}
+			}
+		}
+		a.refs = append(a.refs, goRef{module: m.name, file: rel, line: line, table: r.table, keyword: r.keyword})
+	}
+}
+
+// directive records an archtest:allow directive found in a comment.
+func (a *analysis) directive(file string, line int, text string) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(text), "archtest:allow")
+	if !ok || rest != "" && rest[0] != ' ' && rest[0] != '\t' {
+		return
+	}
+	reason := strings.TrimSpace(rest)
+	if a.directives[file] == nil {
+		a.directives[file] = map[int]string{}
+	}
+	a.directives[file][line] = reason
+	if reason == "" {
+		a.violations = append(a.violations, Violation{
+			Rule: RuleDirective, File: file, Line: line,
+			Message: "archtest:allow without a reason: write why the rule does not apply here, as in \"archtest:allow the report reads every table, by design\"",
+		})
+	}
+}
+
+// allowed reports whether a directive with a reason accepts what was found
+// at the line.
+func (a *analysis) allowed(file string, line int) bool {
+	lines := a.directives[file]
+	if reason, ok := lines[line]; ok && reason != "" {
+		return true
+	}
+	// The comment lines right above.
+	for l := line - 1; a.commentOnly[file][l]; l-- {
+		if reason, ok := lines[l]; ok && reason != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// markCommentLines records which lines of a file hold nothing but a line
+// comment starting with prefix.
+func (a *analysis) markCommentLines(file, src, prefix string) {
+	marks := map[int]bool{}
+	for i, l := range strings.Split(src, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), prefix) {
+			marks[i+1] = true
+		}
+	}
+	a.commentOnly[file] = marks
+}
+
+// --- SQL files ------------------------------------------------------------------
+
+var migrationFile = regexp.MustCompile(`^([0-9]+)_.*\.sql$`)
+
+// migrationFiles lists the migrations in dir in the order goose applies
+// them: by the number their name starts with.
+func migrationFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	type numbered struct {
+		n    uint64
+		name string
+	}
+	var files []numbered
+	for _, e := range entries {
+		m := migrationFile.FindStringSubmatch(e.Name())
+		if e.IsDir() || m == nil {
+			continue
+		}
+		n, err := strconv.ParseUint(m[1], 10, 63)
+		if err != nil {
+			continue
+		}
+		files = append(files, numbered{n, e.Name()})
+	}
+	slices.SortFunc(files, func(x, y numbered) int { return cmp.Or(cmp.Compare(x.n, y.n), strings.Compare(x.name, y.name)) })
+	out := make([]string, len(files))
+	for i, f := range files {
+		out[i] = filepath.Join(dir, f.name)
+	}
+	return out, nil
+}
+
+// readMigrations reads the migrations of the project, then those modules
+// carry themselves, in the order of the modules' names.
+func (a *analysis) readMigrations() error {
+	type set struct{ dir, heldBy string }
+	sets := []set{{filepath.Join(a.root, "migrations"), ""}}
+	for _, name := range a.names {
+		sets = append(sets, set{filepath.Join(a.modules[name].dir, "migrations"), name})
+	}
+	for _, s := range sets {
+		files, err := migrationFiles(s.dir)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			src, err := os.ReadFile(f)
+			if err != nil {
+				return err
+			}
+			rel := a.rel(f)
+			a.sqlDirectives(rel, string(src))
+			a.schema.apply(rel, string(src), s.heldBy)
+		}
+	}
+	return nil
+}
+
+// sqlDirectives records the archtest:allow directives in the comments of
+// SQL text.
+func (a *analysis) sqlDirectives(rel, src string) {
+	a.markCommentLines(rel, src, "--")
+	_, comments := lexSQL(src, 1)
+	for _, c := range comments {
+		a.directive(rel, c.line, c.text)
+	}
+}
+
+// readQueryFiles reads the .sql files of the modules outside migrations
+// directories: the queries of sqlc and the like.
+func (a *analysis) readQueryFiles() error {
+	for _, name := range a.names {
+		m := a.modules[name]
+		err := filepath.WalkDir(m.dir, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if p != m.dir && (skipDir(d.Name()) || d.Name() == "migrations") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(p, ".sql") {
+				return nil
+			}
+			src, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			rel := a.rel(p)
+			a.sqlDirectives(rel, string(src))
+			toks, _ := lexSQL(string(src), 1)
+			for _, st := range splitStatements(toks, nil) {
+				for _, r := range tableRefs(st) {
+					a.refs = append(a.refs, goRef{module: name, file: rel, line: r.line, table: r.table, keyword: r.keyword})
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// --- judgement ------------------------------------------------------------------
+
+// ownerByName is the module a table belongs to by its name: the longest
+// module name that is the table name or its prefix followed by "_".
+func (a *analysis) ownerByName(table string) string {
+	owner := ""
+	for _, name := range a.names {
+		if (table == name || strings.HasPrefix(table, name+"_")) && len(name) > len(owner) {
+			owner = name
+		}
+	}
+	return owner
+}
+
+// owner is the module a table of the schema belongs to.
+func (a *analysis) owner(table string) string {
+	if t, ok := a.schema.tables[table]; ok && t.heldBy != "" {
+		return t.heldBy
+	}
+	return a.ownerByName(table)
+}
+
+func (a *analysis) violate(v Violation) {
+	if a.allowed(v.File, v.Line) {
+		return
+	}
+	a.violations = append(a.violations, v)
+}
+
+func (a *analysis) result() *Project {
+	modulePrefix := a.modulePath + "/internal/"
+
+	// Imports: the dependencies, and what reaches past a contract.
+	noted := map[[2]string]bool{}
+	for _, imp := range a.imports {
+		rest, ok := strings.CutPrefix(imp.path, modulePrefix)
+		if !ok {
+			continue
+		}
+		target, sub, _ := strings.Cut(rest, "/")
+		other, ok := a.modules[target]
+		if !ok || target == imp.module {
+			continue
+		}
+		if sub == "" {
+			a.modules[imp.module].deps[target] = true
+			if other.shape == Flat && !noted[[2]string{imp.module, target}] {
+				noted[[2]string{imp.module, target}] = true
+				a.notes = append(a.notes, Note{File: imp.file, Line: imp.line, Module: imp.module, Other: target,
+					Message: fmt.Sprintf("%s imports %s, a flat module: everything %s exports is reachable from %s. "+
+						"Give %s a contract (internal/%s/api.go) and move the rest into internal/%s/internal/, as described in \"Moving a flat module\" of docs/modules.md.",
+						imp.module, target, target, imp.module, target, target, target)})
+			}
+			continue
+		}
+		if other.shape == Flat && !strings.HasPrefix(sub, "internal") {
+			if !noted[[2]string{imp.module, imp.path}] {
+				noted[[2]string{imp.module, imp.path}] = true
+				a.notes = append(a.notes, Note{File: imp.file, Line: imp.line, Module: imp.module, Other: target,
+					Message: fmt.Sprintf("%s imports %s, a package of the flat module %s rather than its root package.", imp.module, imp.path, target)})
+			}
+			continue
+		}
+		a.violate(Violation{Rule: RuleImport, File: imp.file, Line: imp.line, Module: imp.module, Other: target,
+			Message: fmt.Sprintf("%s imports %s, which is not the root package of %s: only %s%s itself is its contract. "+
+				"Use what internal/%s/api.go offers, or add what %s needs there.",
+				imp.module, imp.path, target, modulePrefix, target, target, imp.module)})
+	}
+
+	// Tables and their owners.
+	var tables []Table
+	for _, name := range a.schema.order {
+		t := a.schema.tables[name]
+		owner := a.owner(name)
+		tables = append(tables, Table{Name: name, Owner: owner, File: t.file, Line: t.line})
+		if owner != "" {
+			continue
+		}
+		modules := "the project has no modules"
+		if len(a.names) > 0 {
+			modules = "the modules are " + strings.Join(a.names, ", ")
+		}
+		a.violate(Violation{Rule: RuleTableOwner, File: t.file, Line: t.line,
+			Message: fmt.Sprintf("table %q belongs to no module: a table belongs to the module it is named after (<module> or <module>_<anything>), and %s. "+
+				"Rename it after the module that owns it in a new migration (ALTER TABLE %s RENAME TO <module>_%s), or create the module it is named after.",
+				name, modules, name, name)})
+	}
+	slices.SortFunc(tables, func(x, y Table) int { return strings.Compare(x.Name, y.Name) })
+
+	// Foreign keys between modules.
+	for _, k := range a.schema.keys {
+		from, to := a.owner(k.from), a.owner(k.to)
+		if from == "" || to == "" || from == to {
+			continue
+		}
+		if !a.modules[from].deps[to] {
+			a.violate(Violation{Rule: RuleForeignKeyDirection, File: k.file, Line: k.line, Module: from, Other: to,
+				Message: fmt.Sprintf("foreign key %s(%s) → %s: %s does not depend on %s. A foreign key between modules may only point at a module "+
+					"the table's module depends on (imports its root package), so that the database holds no dependency the code does not show. "+
+					"Make %s take the contract of %s in its constructor if it really depends on it; otherwise drop the key and keep the ID as a plain column.",
+					k.from, strings.Join(k.columns, ", "), k.to, from, to, from, to)})
+		}
+		for _, act := range []struct{ event, action string }{{"DELETE", k.onDelete}, {"UPDATE", k.onUpdate}} {
+			if act.action == "no action" || act.action == "restrict" {
+				continue
+			}
+			a.violate(Violation{Rule: RuleForeignKeyAction, File: k.file, Line: k.line, Module: from, Other: to,
+				Message: fmt.Sprintf("foreign key %s(%s) → %s has ON %s %s: between modules only RESTRICT or NO ACTION (the default) are allowed, "+
+					"so that a change in %s never deletes or rewrites rows of %s behind its back. Write ON %s RESTRICT or leave the action out, "+
+					"and let %s handle it in its own code.",
+					k.from, strings.Join(k.columns, ", "), k.to, act.event, strings.ToUpper(act.action), to, from, act.event, from)})
+		}
+	}
+
+	for _, u := range a.schema.unknown {
+		a.violate(Violation{Rule: RuleCannotTell, File: u.file, Line: u.line,
+			Message: "the architecture check cannot tell what this statement does to tables: " + u.message + ". " +
+				"Check by hand that it follows the rules of docs/modules.md (table ownership, foreign keys between modules), " +
+				"then put \"-- archtest:allow <reason>\" on the line above it."})
+	}
+
+	// Tables named in the queries of a module.
+	for _, r := range a.refs {
+		if _, known := a.schema.tables[r.table]; !known {
+			continue
+		}
+		owner := a.owner(r.table)
+		if owner == "" || owner == r.module {
+			continue
+		}
+		where := "after " + strings.ToUpper(r.keyword)
+		if r.keyword == "TableName" {
+			where = "as the table of a model (TableName)"
+		}
+		a.violate(Violation{Rule: RuleForeignTable, File: r.file, Line: r.line, Module: r.module, Other: owner,
+			Message: fmt.Sprintf("%s names the table %q (%s), which belongs to %s: a module reads and writes only its own tables. "+
+				"Get the data through the contract of %s (internal/%s/api.go) instead. If this is not a query, or it is deliberate, "+
+				"put \"// archtest:allow <reason>\" on the line.",
+				r.module, r.table, where, owner, owner, owner)})
+	}
+
+	p := &Project{Dir: a.root, Module: a.modulePath, Tables: tables}
+	if p.Tables == nil {
+		p.Tables = []Table{}
+	}
+	for _, name := range a.names {
+		m := a.modules[name]
+		deps := make([]string, 0, len(m.deps))
+		for d := range m.deps {
+			deps = append(deps, d)
+		}
+		slices.Sort(deps)
+		owned := []string{}
+		for _, t := range tables {
+			if t.Owner == name {
+				owned = append(owned, t.Name)
+			}
+		}
+		p.Modules = append(p.Modules, Module{Name: name, Path: path.Join(a.modulePath, "internal", name), Shape: m.shape, DependsOn: deps, Tables: owned})
+	}
+	if p.Modules == nil {
+		p.Modules = []Module{}
+	}
+	slices.SortStableFunc(a.violations, func(x, y Violation) int {
+		return cmp.Or(strings.Compare(x.File, y.File), cmp.Compare(x.Line, y.Line))
+	})
+	p.Violations = a.violations
+	if p.Violations == nil {
+		p.Violations = []Violation{}
+	}
+	p.Notes = a.notes
+	if p.Notes == nil {
+		p.Notes = []Note{}
+	}
+	return p
+}

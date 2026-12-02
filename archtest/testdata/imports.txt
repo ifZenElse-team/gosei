@@ -1,0 +1,55 @@
+A project without a database: only the imports are checked.
+
+-- go.mod --
+module example.com/shop
+-- main.go --
+package main
+
+import (
+	_ "example.com/shop/internal/orders"
+	_ "example.com/shop/internal/users/internal/core"
+)
+
+func main() {}
+-- internal/users/module.go --
+package users
+
+import "example.com/shop/internal/users/internal/core"
+
+type Module struct{ s *core.Service }
+
+func (m *Module) Name() string { return "users" }
+-- internal/users/internal/core/service.go --
+package core
+
+type Service struct{}
+-- internal/users/events/events.go --
+package events
+-- internal/catalog/module.go --
+package catalog
+
+type Module struct{}
+
+func (m *Module) Name() string { return "catalog" }
+-- internal/catalog/price/price.go --
+package price
+-- internal/orders/module.go --
+package orders
+
+import (
+	"example.com/shop/internal/catalog"
+	_ "example.com/shop/internal/catalog/price"
+	"example.com/shop/internal/users"
+	_ "example.com/shop/internal/users/events"
+)
+
+type Module struct {
+	u *users.Module
+	c *catalog.Module
+}
+
+func (m *Module) Name() string { return "orders" }
+-- internal/orders/internal/core/core.go --
+package core
+
+import _ "example.com/shop/internal/users/internal/core"

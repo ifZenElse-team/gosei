@@ -1,0 +1,49 @@
+What later migrations drop and rename counts; the down part does not.
+
+-- go.mod --
+module example.com/shop
+-- internal/users/module.go --
+package users
+
+type Module struct{}
+
+func (m *Module) Name() string { return "users" }
+-- internal/orders/module.go --
+package orders
+
+import "example.com/shop/internal/users"
+
+type Module struct{ users *users.Module }
+
+func (m *Module) Name() string { return "orders" }
+-- migrations/00001_init.sql --
+-- +goose Up
+CREATE TABLE users (id bigserial PRIMARY KEY);
+CREATE TABLE orders (id bigserial PRIMARY KEY, user_id bigint REFERENCES users (id) ON DELETE CASCADE);
+CREATE TABLE orders_lines (id bigserial PRIMARY KEY, buyer_id bigint, CONSTRAINT lines_buyer FOREIGN KEY (buyer_id) REFERENCES users (id) ON DELETE CASCADE);
+CREATE TABLE orders_notes (id bigserial PRIMARY KEY, user_id bigint REFERENCES users (id) ON DELETE CASCADE);
+CREATE TABLE scratch (id bigserial PRIMARY KEY);
+CREATE TABLE legacy (id bigserial PRIMARY KEY, user_id bigint REFERENCES users ON DELETE SET NULL);
+-- +goose Down
+DROP TABLE orders;
+-- migrations/00002_fix.sql --
+-- +goose Up
+-- The default name of an unnamed key: orders_user_id_fkey.
+ALTER TABLE orders DROP CONSTRAINT orders_user_id_fkey;
+ALTER TABLE orders ADD CONSTRAINT orders_user FOREIGN KEY (user_id) REFERENCES users (id);
+ALTER TABLE orders_lines DROP CONSTRAINT IF EXISTS lines_buyer;
+ALTER TABLE orders_notes DROP COLUMN user_id;
+ALTER TABLE scratch RENAME TO orders_scratch;
+DROP TABLE IF EXISTS legacy CASCADE;
+-- +goose Down
+ALTER TABLE orders_scratch RENAME TO scratch;
+CREATE TABLE nobody (id bigint REFERENCES users ON DELETE CASCADE);
+-- migrations/00003_rename_constraint.sql --
+-- +goose Up
+CREATE TABLE orders_tags (id bigserial PRIMARY KEY, user_id bigint REFERENCES users (id) ON DELETE CASCADE);
+ALTER TABLE orders_tags RENAME CONSTRAINT orders_tags_user_id_fkey TO tags_user;
+ALTER TABLE orders_tags RENAME TO orders_labels;
+-- migrations/00004_still_there.sql --
+-- +goose Up
+-- The renamed key is dropped by its new name only later: until then it counts.
+ALTER TABLE orders_labels DROP CONSTRAINT orders_tags_user_id_fkey;
