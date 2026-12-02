@@ -140,7 +140,7 @@ func TestDocumentsOfFlatModulesAreKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	flat := state.data()
-	flat.ModuleContracts = false
+	flat.ModuleContracts, flat.Events = false, false
 	for _, name := range []string{"README.md", "AGENTS.md"} {
 		content, err := renderFile("templates/project", name, flat)
 		if err != nil {
@@ -159,6 +159,53 @@ func TestDocumentsOfFlatModulesAreKept(t *testing.T) {
 	for _, unwanted := range []string{"modules.md", "internal/core", "gosei modules"} {
 		if strings.Contains(agents, unwanted) {
 			t.Errorf("AGENTS.md of flat modules mentions %q", unwanted)
+		}
+	}
+}
+
+// README.md and AGENTS.md written before events were described are still
+// recognised as generated, and are regenerated without them.
+func TestDocumentsWithoutEventsAreKept(t *testing.T) {
+	root, r := plainProject(t)
+	state, err := inspectProject(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := state.data()
+	before.Events = false
+	for _, name := range []string{"README.md", "AGENTS.md"} {
+		content, err := renderFile("templates/project", name, before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(root, name), string(content))
+	}
+	e, out := r.env(root)
+	if err := run(context.Background(), []string{"add", "frontend", "react", "--no-install"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
+		t.Errorf("the documents must be recognised:\n%s", out)
+	}
+	agents := has(t, root, "AGENTS.md", "frontend/", "modules.md", "internal/core")
+	readme := read(t, filepath.Join(root, "README.md"))
+	for _, doc := range []string{agents, readme} {
+		for _, unwanted := range []string{"events.md", "events.Publisher", "\"Events\""} {
+			if strings.Contains(doc, unwanted) {
+				t.Errorf("a document generated before events mentions %q", unwanted)
+			}
+		}
+	}
+
+	// A new project describes them.
+	fresh := state.data()
+	agents2, err := renderFile("templates/project", "AGENTS.md", fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"| `events.md` |", "**handlers must be idempotent**", "**Never publish from inside\n    another module's transaction.**"} {
+		if !strings.Contains(string(agents2), want) {
+			t.Errorf("AGENTS.md of a new project lacks %q", want)
 		}
 	}
 }

@@ -163,6 +163,7 @@ func (p projectState) data() templateData {
 		ProjectMigrations: p.db != dbNone && p.migrations,
 		// Which documents a project has is told by refreshDocs.
 		ModuleContracts: true,
+		Events:          true,
 	}
 }
 
@@ -865,18 +866,19 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 			continue
 		}
 		// A project generated before modules had a contract has the
-		// documents of flat modules, and keeps them. One generated before
-		// the formatting check failed on unformatted files is recognised
-		// by its bare "gofmt -l ." and gets the check that fails.
+		// documents of flat modules, and one generated before events the
+		// documents without them; each keeps what it has. One generated
+		// before the formatting check failed on unformatted files is
+		// recognised by its bare "gofmt -l ." and gets the check that fails.
 		generated := false
 		fresh := after
 	search:
-		for _, contracts := range []bool{true, false} {
+		for _, shape := range []struct{ contracts, events bool }{{true, true}, {true, false}, {false, false}} {
 			for _, gofmtList := range []bool{false, true} {
 				b := before
-				b.ModuleContracts, b.GofmtList = contracts, gofmtList
+				b.ModuleContracts, b.Events, b.GofmtList = shape.contracts, shape.events, gofmtList
 				if original, err := renderFile("templates/project", name, b); err == nil && bytes.Equal(current, original) {
-					generated, fresh.ModuleContracts = true, contracts
+					generated, fresh.ModuleContracts, fresh.Events = true, shape.contracts, shape.events
 					break search
 				}
 			}

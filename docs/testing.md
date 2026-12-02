@@ -9,6 +9,7 @@ to run on every save.
 | `gosei/goseitest` | an application that lives as long as the test |
 | `gosei/web/webtest` | the same, with an HTTP server and a client |
 | `gosei/data/datatest` | an empty PostgreSQL database of its own |
+| `gosei/events/eventstest` | a publisher that records events; a subscriber's handler run synchronously |
 
 ## A module through HTTP
 
@@ -132,6 +133,24 @@ itself. Test its logic with a hand-written in-memory fake of that interface;
 no framework is involved and no mocking library is needed. What it needs
 from another module is an interface of its own too, and a test passes a
 stub of it — see [Modules and their boundaries](modules.md#using-another-module).
+
+## Events
+
+- **A publisher**: pass an `eventstest.Recorder` as its `events.Publisher`
+  and assert with `eventstest.Published[orders.Created](rec)`. The recorder
+  refuses what a real publisher refuses and delivers nothing.
+- **A subscriber**: `eventstest.Deliver(ctx, module, event)` runs the
+  handler the module registered, synchronously, through JSON, with a
+  `Delivery` in the context; `eventstest.DeliverMessage` delivers one
+  message again, to show the handler is idempotent.
+- **Both through the outbox**: register `outbox.New(db, outbox.Config{})`
+  with the modules, act, then `bus.Wait(ctx)` returns once every delivery
+  is done — no sleeping. A test of failures sets `MaxAttempts` and
+  `MinBackoff` low.
+
+[Events](events.md#testing) has the examples, [Modules and their
+boundaries](modules.md#reacting-to-another-module-events) a test of an
+order that becomes a notification only when its transaction commits.
 
 ## The architecture test
 

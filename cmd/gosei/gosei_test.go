@@ -418,6 +418,32 @@ func TestHelpAndUnknownCommands(t *testing.T) {
 	}
 }
 
+// The commands of the application binary run in the project with go run,
+// their arguments passed on as they are.
+func TestCommandsOfTheApplicationPassThrough(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/shop\n")
+	e, _ := testEnv(dir)
+	var ran []string
+	e.run = func(_ context.Context, c command) error {
+		ran = append(ran, c.dir+": "+c.String())
+		return nil
+	}
+	for _, args := range [][]string{{"events", "status"}, {"events", "retry", "notifications"}, {"migrate", "down", "billing"}} {
+		if err := run(context.Background(), args, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{
+		dir + ": go run . events status",
+		dir + ": go run . events retry notifications",
+		dir + ": go run . migrate down billing",
+	}
+	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
+		t.Errorf("ran:\n%s", strings.Join(ran, "\n"))
+	}
+}
+
 // lines feeds the wizard one answer per read, the way a terminal does.
 type lines struct{ rest []string }
 

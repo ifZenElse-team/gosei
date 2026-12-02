@@ -7,6 +7,7 @@ one configuration, and modules that keep their boundaries.
 |------|----------------|
 | [Application and modules](application.md) | `gosei.App`, the module lifecycle, hooks, extension points, health checks, commands of the application binary, logging |
 | [Modules and their boundaries](modules.md) | the shape of a module, its contract, one module using another, who owns which table, foreign keys between modules, the architecture check |
+| [Events](events.md) | events between modules: declaring, subscribing, publishing; the in-process bus and the transactional outbox, their guarantees, idempotent handlers, the `events` command |
 | [Configuration](configuration.md) | typed configuration from the environment and `.env` files |
 | [HTTP](http.md) | routes, typed operations, OpenAPI, errors, pagination, middleware, probes and metrics |
 | [Data](data.md) | PostgreSQL: connection, migrations, transactions, pgx/sqlc and GORM |

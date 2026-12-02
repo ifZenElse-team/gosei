@@ -571,10 +571,12 @@ application starts.
 
 ## Commands of the application
 
-`gosei routes`, `gosei openapi` and `gosei migrate` run the corresponding
-command of the application binary in the project directory —
-`gosei routes` is `go run . routes`. See [HTTP](http.md#openapi) and
-[Data](data.md#migrations).
+`gosei routes`, `gosei openapi`, `gosei migrate` and `gosei events` run
+the corresponding command of the application binary in the project
+directory — `gosei routes` is `go run . routes`. See [HTTP](http.md#openapi),
+[Data](data.md#migrations) and [Events](events.md#failures-and-the-events-command).
+`gosei events` works in an application that registers the outbox of
+events (`outbox.New`); without it the binary has no `events` command.
 
 ```sh
 gosei openapi -o api.yaml
@@ -582,4 +584,7 @@ gosei openapi -json
 gosei migrate status
 gosei migrate down            # the last migration of the project
 gosei migrate down billing    # the last migration of a module that ships its own
+gosei events status           # the deliveries of events, per subscriber, and the failed ones
+gosei events retry            # deliver the failed deliveries again
+gosei events retry notifications   # … those of one module
 ```

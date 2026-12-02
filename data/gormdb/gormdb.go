@@ -27,6 +27,8 @@
 //
 // Transactions of gormdb and of data are separate: a data.DB.Tx does not
 // cover GORM calls and the other way round. A module uses one of the two.
+// The one exception is the outbox of events (data/outbox): an event
+// published inside Tx is written in the GORM transaction.
 package gormdb
 
 import (
@@ -166,7 +168,14 @@ func (g *DB) TxWith(ctx context.Context, opts *sql.TxOptions, fn func(ctx contex
 		panic(errNotStarted.Error())
 	}
 	return g.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(context.WithValue(ctx, txKey{g}, tx))
+		ctx := context.WithValue(ctx, txKey{g}, tx)
+		// What writes on behalf of the caller through the data module — the
+		// outbox of events — writes in this transaction too.
+		ctx = g.data.WithTxExecutor(ctx, func(ctx context.Context, sql string, args ...any) error {
+			_, err := tx.Statement.ConnPool.ExecContext(ctx, sql, args...)
+			return err
+		})
+		return fn(ctx)
 	}, opts)
 }
 

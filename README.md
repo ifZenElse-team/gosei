@@ -63,9 +63,9 @@ request or response type in Go shows up in the frontend's type check;
 
 | Module | Import path | Depends on |
 |--------|-------------|------------|
-| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/goseitest`) | standard library only |
+| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/goseitest`, `/archtest`) | standard library only |
 | web    | `github.com/ifzenelse-team/gosei/web` (+ `/web/webtest`) | Fiber v3, Huma v2, Prometheus client |
-| data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`) | pgx v5, goose v3 |
+| data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`, `/data/outbox`) | pgx v5, goose v3 |
 | gormdb | `github.com/ifzenelse-team/gosei/data/gormdb` | GORM |
 | CLI    | `github.com/ifzenelse-team/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
@@ -156,6 +156,26 @@ an `architecture_test.go` that checks all of it from the sources —
 See [docs/modules.md](docs/modules.md).
 
 Hooks that do not deserve a module: `app.OnStart`, `app.OnStop`, `app.Go`.
+
+## Events
+
+When something happens in a module and others react to it, the module
+publishes an **event** — a value type with a stable name in its `api.go` —
+and does not know who reacts. A module that reacts implements
+`events.Subscriber` and registers typed handlers:
+
+```go
+func (m *Module) Subscribe(s *events.Subscriptions) {
+	events.On(s, m.service.OrderCreated) // func(ctx context.Context, e orders.Created) error
+}
+```
+
+`main.go` chooses the publisher: `events.NewBus` delivers in the process,
+at most once; `outbox.New(db, cfg.Events)` stores the event in the
+transaction of the publisher and delivers it at least once — per
+subscriber, with retries and backoff, safe with several instances — so
+handlers are idempotent. `go run . events status | retry` shows and
+re-queues failed deliveries. See [docs/events.md](docs/events.md).
 
 ## Configuration
 
@@ -275,7 +295,8 @@ See [docs/data.md](docs/data.md).
 - [x] `gosei` CLI: project and module scaffolding, dev mode
 - [x] `data`: PostgreSQL with a choice of GORM or sqlc/pgx, migrations, transactions
 - [x] Module boundaries: a contract and a closed part per module, an architecture check
-- [ ] `auth`, event bus, outbox, background jobs
+- [x] Events between modules: an in-process bus and a transactional outbox
+- [ ] `auth`, a message broker adapter, background jobs
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
 - [x] Server-rendered pages: Go templates and htmx

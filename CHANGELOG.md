@@ -42,6 +42,39 @@ minor version may change the API.
   shape of a module, its contract, one module using another, the rules
   for tables and foreign keys and why, the architecture check, and how to
   move a flat module.
+- Events between modules (package `events`, core, standard library only).
+  An event is a value type with a stable `EventName()` in the contract of
+  the module that publishes it; a module that reacts implements
+  `events.Subscriber` and registers typed handlers with `events.On`; a
+  handler finds the event ID, the attempt and the subscription in
+  `events.DeliveryFrom(ctx)`. A module subscribing twice to one event, or
+  to a pointer type, fails the start. `events.Bus` is the in-process
+  publisher: asynchronous, at most once, bounded concurrency, `Stop` waits
+  for the handlers up to the shutdown deadline.
+- `outbox.New(db, cfg)` (package `data/outbox`): the transactional outbox.
+  `Publish` writes the event and one delivery per subscriber in the
+  transaction the context carries — of `db.Tx` or of gormdb's `Tx` — or in
+  one of its own; a relay delivers at least once, claiming deliveries with
+  `FOR UPDATE SKIP LOCKED` and a lease, woken by `LISTEN/NOTIFY`; a failing
+  subscriber is retried with exponential backoff and parked as failed after
+  `EVENTS__MAX_ATTEMPTS`, without affecting the others; delivered rows are
+  deleted after `EVENTS__RETENTION`. Its tables (`gosei_outbox_events`,
+  `gosei_outbox_deliveries`) ship with it as `data.Migrator` migrations.
+  The `events` command of the application binary — `events status`,
+  `events retry [subscriber|module]` — and `gosei events` in the CLI.
+  `Outbox.Wait` lets a test wait until everything is delivered.
+- `events/eventstest`: `Recorder`, a publisher that records what it is
+  given, `Published[E]`, and `Deliver`/`DeliverMessage`, which run a
+  subscriber's handler synchronously.
+- `data.DB.TxExecutor` and `WithTxExecutor`: the transaction a context
+  carries, for code writing on behalf of its caller (the outbox); gormdb's
+  `Tx` provides one. `data.DB.Connected` runs a function with the pool
+  open, for commands.
+- Generated projects: `AGENTS.md` and `README.md` describe when to call a
+  contract and when to publish an event, and the rules for events;
+  projects generated before keep their documents. The guide has a page on
+  events, and "Modules and their boundaries" a three-module example in
+  which `orders` publishes `orders.Created` and `notifications` reacts.
 
 ### Changed
 

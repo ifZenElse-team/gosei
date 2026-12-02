@@ -14,24 +14,56 @@ import (
 // guideExample reads the example of "Modules and their boundaries"
 // (docs/modules.md): the code blocks that follow a "<!-- file: path -->"
 // line are whole files, those that follow "<!-- excerpt: path -->" are
-// parts of files. The test below builds the example from them, so the guide
-// shows code that compiles and passes.
-func guideExample(t *testing.T) (files, excerpts map[string]string) {
+// parts of files. The example grows in two steps: the blocks before the line
+// "<!-- example: events -->" make the two modules, those after it add
+// events and the third module. The test below builds the example from
+// them, so the guide shows code that compiles and passes.
+func guideExample(t *testing.T) (steps [2]exampleStep) {
 	t.Helper()
 	guide := read(t, filepath.Join("..", "..", "docs", "modules.md"))
+	first, second, ok := strings.Cut(guide, "<!-- example: events -->")
+	if !ok {
+		t.Fatal("docs/modules.md has no <!-- example: events --> line")
+	}
 	block := regexp.MustCompile("(?s)<!-- (file|excerpt): (\\S+) -->\n```[a-z]*\n(.*?)```\n")
-	files, excerpts = map[string]string{}, map[string]string{}
-	for _, m := range block.FindAllStringSubmatch(guide, -1) {
-		if m[1] == "file" {
-			files[m[2]] = m[3]
-		} else {
-			excerpts[m[2]] = m[3]
+	for i, part := range []string{first, second} {
+		for _, m := range block.FindAllStringSubmatch(part, -1) {
+			if m[1] == "file" {
+				steps[i].files = append(steps[i].files, [2]string{m[2], m[3]})
+			} else {
+				steps[i].excerpts = append(steps[i].excerpts, [2]string{m[2], m[3]})
+			}
 		}
 	}
-	if len(files) != 4 || len(excerpts) != 4 {
-		t.Fatalf("the example of docs/modules.md: %d files, %d excerpts", len(files), len(excerpts))
+	if len(steps[0].files) != 4 || len(steps[0].excerpts) != 4 || len(steps[1].files) != 5 || len(steps[1].excerpts) != 8 {
+		t.Fatalf("the example of docs/modules.md: %d+%d files, %d+%d excerpts",
+			len(steps[0].files), len(steps[1].files), len(steps[0].excerpts), len(steps[1].excerpts))
 	}
-	return files, excerpts
+	return steps
+}
+
+// exampleStep is one step of the example: the files it writes and the
+// excerpts the project then holds, as path and content.
+type exampleStep struct {
+	files, excerpts [][2]string
+}
+
+// apply writes the files of the step.
+func (s exampleStep) apply(t *testing.T, root string) {
+	t.Helper()
+	for _, f := range s.files {
+		write(t, filepath.Join(root, f[0]), f[1])
+	}
+}
+
+// check fails the test when the project does not hold an excerpt.
+func (s exampleStep) check(t *testing.T, root string) {
+	t.Helper()
+	for _, e := range s.excerpts {
+		if content := read(t, filepath.Join(root, e[0])); !strings.Contains(content, e[1]) {
+			t.Errorf("%s does not hold what the guide shows:\n%s\n--- the file:\n%s", e[0], e[1], content)
+		}
+	}
 }
 
 // replace changes a generated file of the project, failing when the text
@@ -49,8 +81,10 @@ func replace(t *testing.T, root, file string, pairs ...string) {
 }
 
 // TestTwoModules builds the example of the guide for real: orders depends
-// on the contract of users and refers to its table. The project builds and
-// passes its tests, the architecture test included; then each way of
+// on the contract of users and refers to its table; then orders publishes
+// orders.Created in the transaction of the order, and a third module,
+// notifications, reacts to it. The project builds and passes its tests, the
+// architecture test and the tests of the events included; then each way of
 // breaking the boundaries fails with a message a person can act on.
 func TestTwoModules(t *testing.T) {
 	if testing.Short() {
@@ -77,11 +111,9 @@ func TestTwoModules(t *testing.T) {
 		}
 	}
 
-	// The example of the guide.
-	files, excerpts := guideExample(t)
-	for file, content := range files {
-		write(t, filepath.Join(root, file), content)
-	}
+	// The example of the guide, first step: orders uses users.
+	steps := guideExample(t)
+	steps[0].apply(t, root)
 	replace(t, root, "internal/users/module.go",
 		"type Module struct {\n\thandler *core.Handler\n}", "type Module struct {\n\tservice *core.Service\n\thandler *core.Handler\n}",
 		"\treturn &Module{handler: core.NewHandler(service)}", "\treturn &Module{service: service, handler: core.NewHandler(service)}")
@@ -95,11 +127,55 @@ func TestTwoModules(t *testing.T) {
 		"orders.New(db)", "orders.New(db, users.New(db))")
 	replace(t, root, "main.go",
 		"\tapp.Use(\n\t\tusers.New(db),\n\t\torders.New(db),\n", "\tusersModule := users.New(db)\n\tapp.Use(\n\t\tusersModule,\n\t\torders.New(db, usersModule),\n")
-	for file, excerpt := range excerpts {
-		if !strings.Contains(read(t, filepath.Join(root, file)), excerpt) {
-			t.Errorf("%s does not hold what the guide shows:\n%s\n--- the file:\n%s", file, excerpt, read(t, filepath.Join(root, file)))
-		}
+	steps[0].check(t, root)
+
+	// Second step: orders publishes orders.Created, notifications reacts.
+	if err := run(ctx, []string{"gen", "module", "notifications"}, project); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
+	steps[1].apply(t, root)
+	replace(t, root, "internal/orders/internal/core/service.go",
+		"type Service struct {\n\trepo  Repository\n\tusers Users\n}", "type Service struct {\n\trepo   Repository\n\tusers  Users\n\ttx     Transactor\n\tevents Events\n}",
+		"func NewService(repo Repository, users Users) *Service {\n\treturn &Service{repo: repo, users: users}\n}",
+		"func NewService(repo Repository, users Users, tx Transactor, events Events) *Service {\n\treturn &Service{repo: repo, users: users, tx: tx, events: events}\n}",
+		"// Create stores a new order.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\titem := &Order{Name: name}\n\tif err := s.repo.Create(ctx, item); err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}",
+		"// Create stores a new order and announces it, in one transaction.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\titem := &Order{Name: name}\n\terr := s.tx.Tx(ctx, func(ctx context.Context) error {\n\t\tif err := s.repo.Create(ctx, item); err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn s.events.OrderCreated(ctx, item)\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}")
+	replace(t, root, "internal/orders/module.go",
+		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/events\"\n",
+		"func New(db *data.DB, users core.Users) *Module {\n\tservice := core.NewService(core.NewRepository(db), users)",
+		"func New(db *data.DB, users core.Users, publisher events.Publisher) *Module {\n\tservice := core.NewService(core.NewRepository(db), users, db, announcer{publisher})")
+	replace(t, root, "internal/orders/internal/core/users_test.go",
+		"core.NewService(nil, stubUsers{})", "core.NewService(nil, stubUsers{}, nil, nil)")
+	replace(t, root, "internal/orders/internal/core/handler_test.go",
+		"\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n", "\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n\t\"github.com/ifzenelse-team/gosei/events/eventstest\"\n",
+		"orders.New(db, users.New(db))", "orders.New(db, users.New(db), &eventstest.Recorder{})")
+	replace(t, root, "internal/notifications/internal/core/service.go",
+		"\tCreate(ctx context.Context, item *Notification) error\n}",
+		"\tCreate(ctx context.Context, item *Notification) error\n\t// CreateOnce stores a notification of an event, once: a second call\n\t// with the same event ID does nothing.\n\tCreateOnce(ctx context.Context, eventID, name string) error\n}")
+	write(t, filepath.Join(root, "internal/notifications/internal/core/repository.go"),
+		read(t, filepath.Join(root, "internal/notifications/internal/core/repository.go"))+"\n"+
+			"func (r *repository) CreateOnce(ctx context.Context, eventID, name string) error {\n"+
+			"\t_, err := r.db.Conn(ctx).Exec(ctx,\n"+
+			"\t\t\"INSERT INTO notifications (name, event_id) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING\",\n"+
+			"\t\tname, eventID)\n\treturn err\n}\n")
+	replace(t, root, "internal/notifications/module.go",
+		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/events\"\n",
+		"type Module struct {\n\thandler *core.Handler\n}", "type Module struct {\n\tservice *core.Service\n\thandler *core.Handler\n}",
+		"\treturn &Module{handler: core.NewHandler(service)}", "\treturn &Module{service: service, handler: core.NewHandler(service)}")
+	write(t, filepath.Join(root, "internal/notifications/module.go"),
+		read(t, filepath.Join(root, "internal/notifications/module.go"))+"\n"+
+			"// Subscribe implements events.Subscriber: the handlers of the events of\n// other modules.\n"+
+			"func (m *Module) Subscribe(s *events.Subscriptions) {\n\tevents.On(s, m.service.OrderCreated)\n}\n")
+	replace(t, root, "main.go",
+		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/data/outbox\"\n",
+		"\tusersModule := users.New(db)\n\tapp.Use(\n\t\tusersModule,\n\t\torders.New(db, usersModule),\n",
+		"\tusersModule := users.New(db)\n\tbus := outbox.New(db, cfg.Events)\n\tapp.Use(\n\t\tusersModule,\n\t\torders.New(db, usersModule, bus),\n",
+		"\t)\n\n\t// The server goes last",
+		"\t)\n\n\t// The relay of events goes after the modules whose handlers it runs, so\n\t// that it stops before them.\n\tapp.Use(bus)\n\n\t// The server goes last")
+	replace(t, root, "config.go",
+		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/data/outbox\"\n",
+		"\tDatabase data.Config\n", "\tDatabase data.Config\n\tEvents   outbox.Config\n")
+	steps[1].check(t, root)
 
 	goCmd := func(args ...string) (string, error) {
 		cmd := exec.Command("go", args...)
@@ -121,7 +197,8 @@ func TestTwoModules(t *testing.T) {
 		t.Errorf("not gofmt-ed: %s", unformatted)
 	}
 	result := mustGo("test", "-count=1", "-v", "./...")
-	for _, want := range []string{"--- PASS: TestArchitecture", "--- PASS: TestBuyer", "--- PASS: TestCreateGetAndList"} {
+	for _, want := range []string{"--- PASS: TestArchitecture", "--- PASS: TestBuyer", "--- PASS: TestCreateGetAndList",
+		"--- PASS: TestAPlacedOrderIsNotified", "--- PASS: TestARolledBackOrderIsNotNotified"} {
 		if !strings.Contains(result, want) {
 			t.Errorf("the tests lack %q:\n%s", want, result)
 		}
@@ -136,7 +213,8 @@ func TestTwoModules(t *testing.T) {
 	if err := run(ctx, []string{"modules"}, project); err != nil {
 		t.Fatal(err)
 	}
-	want := "orders  (contract in api.go, the rest closed in internal/)\n  depends on  users\n  tables      orders\n\n" +
+	want := "notifications  (contract in api.go, the rest closed in internal/)\n  depends on  orders\n  tables      notifications\n\n" +
+		"orders  (contract in api.go, the rest closed in internal/)\n  depends on  users\n  tables      orders\n\n" +
 		"users  (contract in api.go, the rest closed in internal/)\n  depends on  —\n  tables      users\n\nNo violations of the module boundaries.\n"
 	if listing.String() != want {
 		t.Errorf("gosei modules:\n%s", listing.String())
@@ -175,9 +253,9 @@ func TestTwoModules(t *testing.T) {
 	write(t, migration, original)
 
 	// 2. A key against the dependency: users does not import orders.
-	reverse := filepath.Join(root, "migrations", "00004_add_last_order_to_users.sql")
+	reverse := filepath.Join(root, "migrations", "00006_add_last_order_to_users.sql")
 	write(t, reverse, "-- +goose Up\nALTER TABLE users ADD COLUMN last_order_id bigint REFERENCES orders (id);\n\n-- +goose Down\nALTER TABLE users DROP COLUMN last_order_id;\n")
-	architecture("migrations/00004_add_last_order_to_users.sql:2: foreign key users(last_order_id) → orders: users does not depend on orders",
+	architecture("migrations/00006_add_last_order_to_users.sql:2: foreign key users(last_order_id) → orders: users does not depend on orders",
 		"drop the key and keep the ID as a plain column")
 	if err := os.Remove(reverse); err != nil {
 		t.Fatal(err)
@@ -196,8 +274,18 @@ func TestTwoModules(t *testing.T) {
 		t.Errorf("the compiler must refuse the import: %v\n%s", err, output)
 	}
 	t.Logf("go build:\n%s", output)
+
+	// 5. The publisher importing its subscriber: an import cycle, which the
+	// compiler refuses.
+	write(t, peek, "package core\n\nimport _ \"example.com/shop/internal/notifications\"\n")
+	output, err = goCmd("build", "./...")
+	if err == nil || !strings.Contains(output, "import cycle not allowed") {
+		t.Errorf("the compiler must refuse the cycle: %v\n%s", err, output)
+	}
+	t.Logf("go build:\n%s", output)
 	if err := os.Remove(peek); err != nil {
 		t.Fatal(err)
 	}
+	mustGo("build", "./...")
 	mustGo("test", "-count=1", "-run", "TestArchitecture", ".")
 }

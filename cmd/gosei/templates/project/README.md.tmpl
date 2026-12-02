@@ -128,6 +128,11 @@ table belongs to the module it is named after, and a foreign key to another
 module's table needs that dependency and never cascades.<% end %> The
 architecture test (`go test ./...`, or `gosei modules --check`) checks it;
 see "Modules and their boundaries" in the gosei guide.
+<%- if .Events %>
+When other modules must react to what happens in a module, it publishes an
+event declared in its `api.go`, and they subscribe; see "Events" in the
+guide.
+<%- end %>
 <%- else -%>
 A module owns its routes, its logic and its data. Modules talk to each other
 through the interfaces they are given in `main.go`, never through each

@@ -5,12 +5,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -18,6 +20,8 @@ import (
 	"github.com/ifzenelse-team/gosei/data"
 	"github.com/ifzenelse-team/gosei/data/datatest"
 	"github.com/ifzenelse-team/gosei/data/gormdb"
+	"github.com/ifzenelse-team/gosei/data/outbox"
+	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/goseitest"
 )
 
@@ -255,5 +259,78 @@ DROP TABLE accounts;
 	var got Account
 	if err := orm.Conn(ctx).Where("email = ?", "c@example.com").First(&got).Error; err != nil || got.Balance != 5 {
 		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+// Deposited is an event published with a GORM change.
+type Deposited struct {
+	AccountID int64
+	Amount    int
+}
+
+func (Deposited) EventName() string { return "accounts.deposited" }
+
+// ledger records the deposits it is told about.
+type ledger struct {
+	mu  sync.Mutex
+	got []Deposited
+}
+
+func (l *ledger) Name() string { return "ledger" }
+func (l *ledger) Subscribe(s *events.Subscriptions) {
+	events.On(s, func(_ context.Context, e Deposited) error {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.got = append(l.got, e)
+		return nil
+	})
+}
+
+func TestEventsPublishedInATxAreWrittenInIt(t *testing.T) {
+	db := data.New(datatest.Config(t))
+	orm := gormdb.New(db)
+	box := outbox.New(db, outbox.Config{})
+	got := &ledger{}
+	app := goseitest.New()
+	app.Use(db, orm, schema{}, got, box)
+	goseitest.Run(t, app)
+	ctx := context.Background()
+
+	deposit := func(amount int, fail bool) error {
+		return orm.Tx(ctx, func(ctx context.Context) error {
+			if err := orm.Conn(ctx).Model(&Account{}).Where("id = 2").Update("balance", gorm.Expr("balance + ?", amount)).Error; err != nil {
+				return err
+			}
+			if err := box.Publish(ctx, Deposited{AccountID: 2, Amount: amount}); err != nil {
+				return err
+			}
+			var stored int64
+			if err := db.Pool().QueryRow(ctx, "SELECT count(*) FROM gosei_outbox_events WHERE payload->>'Amount' = $1", fmt.Sprint(amount)).Scan(&stored); err != nil {
+				return err
+			}
+			if stored != 0 {
+				t.Error("the event is visible outside the GORM transaction before it commits")
+			}
+			if fail {
+				return errors.New("limit exceeded")
+			}
+			return nil
+		})
+	}
+	if err := deposit(5, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := deposit(7, true); err == nil {
+		t.Fatal("the transaction did not fail")
+	}
+	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := box.Wait(wctx); err != nil {
+		t.Fatal(err)
+	}
+	got.mu.Lock()
+	defer got.mu.Unlock()
+	if len(got.got) != 1 || got.got[0].Amount != 5 {
+		t.Errorf("delivered %+v; want the committed deposit of 5 only", got.got)
 	}
 }

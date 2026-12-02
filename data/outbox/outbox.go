@@ -1,0 +1,340 @@
+// Package outbox is the transactional outbox of events: an
+// events.Publisher that writes every event into the database in the
+// transaction of the publisher, and a relay that delivers it to the
+// subscribing modules at least once.
+//
+//	db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
+//	app.Use(db)
+//	bus := outbox.New(db, cfg.Events)
+//	app.Use(orders.New(db, bus), notifications.New(db))
+//	app.Use(bus)
+//	app.Use(web.New(cfg.Web))
+//
+// What it guarantees:
+//
+//   - an event published inside db.Tx (or gormdb's Tx) is stored with the
+//     change of the publisher, or not at all when the transaction rolls
+//     back; outside a transaction it is stored in a transaction of its own;
+//   - every subscriber gets every stored event at least once, including
+//     across a crash: a delivery not recorded as done is delivered again;
+//   - delivery is tracked per subscriber: a failing handler is retried
+//     with exponential backoff and, after MaxAttempts, parked as failed
+//     with its last error, without holding back or re-running the other
+//     subscribers of the event;
+//   - several instances of the application share the work: a delivery is
+//     claimed by one relay at a time.
+//
+// What it does not guarantee: exactly once (a handler may run again for an
+// event it has handled — make it idempotent, with the event ID from
+// events.DeliveryFrom); a global order (per subscriber, events are claimed
+// in publication order, but handlers run concurrently and a retry comes
+// after the events published since).
+//
+// The tables (gosei_outbox_events, gosei_outbox_deliveries) belong to the
+// framework: the module ships their migrations (data.Migrator), applied
+// when the database starts.
+package outbox
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/events"
+	"github.com/ifzenelse-team/gosei/logger"
+)
+
+// Config is the configuration of the outbox. Embed it as a section of the
+// application config (EVENTS__WORKERS, …). The zero value is usable: every
+// field left at zero takes its default.
+type Config struct {
+	Workers      int           `default:"4" doc:"deliveries handled at once by one instance"`
+	PollInterval time.Duration `default:"10s" doc:"how often the relay looks for work when no notification wakes it"`
+	Timeout      time.Duration `default:"30s" doc:"time given to one handler; a claimed delivery is retried after twice this time if the instance dies"`
+	MaxAttempts  int           `default:"10" doc:"attempts of one delivery before it is parked as failed"`
+	MinBackoff   time.Duration `default:"1s" doc:"wait before the first retry; it doubles with every attempt"`
+	MaxBackoff   time.Duration `default:"10m" doc:"the longest wait between two attempts"`
+	Retention    time.Duration `default:"168h" doc:"delivered events are deleted after this time"`
+}
+
+func (c Config) withDefaults() Config {
+	if c.Workers <= 0 {
+		c.Workers = 4
+	}
+	if c.PollInterval <= 0 {
+		c.PollInterval = 10 * time.Second
+	}
+	if c.Timeout <= 0 {
+		c.Timeout = 30 * time.Second
+	}
+	if c.MaxAttempts <= 0 {
+		c.MaxAttempts = 10
+	}
+	if c.MinBackoff <= 0 {
+		c.MinBackoff = time.Second
+	}
+	if c.MaxBackoff <= 0 {
+		c.MaxBackoff = 10 * time.Minute
+	}
+	c.MaxBackoff = max(c.MaxBackoff, c.MinBackoff)
+	if c.Retention <= 0 {
+		c.Retention = 7 * 24 * time.Hour
+	}
+	return c
+}
+
+// lease is how long a claimed delivery belongs to the relay that claimed
+// it: after that, another relay takes it.
+func (c Config) lease() time.Duration { return 2 * c.Timeout }
+
+// backoff is the wait after the given failed attempt (1, 2, …).
+func (c Config) backoff(attempt int) time.Duration {
+	d := c.MinBackoff
+	for i := 1; i < attempt && d < c.MaxBackoff; i++ {
+		d *= 2
+	}
+	return min(d, c.MaxBackoff)
+}
+
+// Outbox is the module of the outbox: the Publisher and its relay.
+// Register it after the database and the modules that subscribe, and before
+// the HTTP server.
+type Outbox struct {
+	db  *data.DB
+	cfg Config
+	log *slog.Logger
+
+	subs   map[string]*events.Subscription // by subscription name; nil until Init
+	byName map[string][]*events.Subscription
+	names  []string // the subscription names, for queries
+
+	wake *signal
+
+	mu      sync.Mutex
+	stop    context.CancelFunc // ends the loops of the relay
+	cancel  context.CancelFunc // ends the handlers still running
+	running sync.WaitGroup
+}
+
+var (
+	_ events.Publisher      = (*Outbox)(nil)
+	_ data.Migrator         = (*Outbox)(nil)
+	_ gosei.CommandProvider = (*Outbox)(nil)
+)
+
+// New creates the outbox on the database module.
+func New(db *data.DB, cfg Config) *Outbox {
+	return &Outbox{db: db, cfg: cfg.withDefaults(), log: slog.New(slog.DiscardHandler), wake: newSignal()}
+}
+
+// Name implements gosei.Module.
+func (o *Outbox) Name() string { return "outbox" }
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+// Migrations implements data.Migrator: the tables of the outbox, recorded
+// in gosei_migrations_outbox.
+func (o *Outbox) Migrations() fs.FS {
+	sub, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		panic(err) // the directory is embedded above
+	}
+	return sub
+}
+
+// Init collects the subscriptions of the modules of the application. A
+// module subscribing twice to one event fails the start.
+func (o *Outbox) Init(app *gosei.App) error {
+	o.log = app.Logger()
+	subs, err := events.Collect(app.Modules()...)
+	if err != nil {
+		return err
+	}
+	o.subs = map[string]*events.Subscription{}
+	o.names = nil
+	for _, s := range subs {
+		o.subs[s.Name] = s
+		o.names = append(o.names, s.Name)
+	}
+	o.byName = events.ByEvent(subs)
+	return nil
+}
+
+const (
+	notifyChannel = "gosei_outbox"
+
+	insertEvent = `WITH event AS (
+	INSERT INTO gosei_outbox_events (id, name, payload, request_id, trace_id, user_id)
+	VALUES ($1::uuid, $2, $3::jsonb, $4, $5, $6)
+)
+INSERT INTO gosei_outbox_deliveries (event_id, subscriber)
+SELECT $1::uuid, s FROM jsonb_array_elements_text($7::jsonb) AS s`
+
+	notify = `SELECT pg_notify('` + notifyChannel + `', '')`
+)
+
+// Publish stores the events, one delivery for every subscriber of each, in
+// the transaction ctx carries — of db.Tx or of gormdb's Tx — so that they
+// are committed or rolled back with the change of the publisher. Without a
+// transaction in ctx it stores them in a transaction of its own. An event
+// nobody subscribes to is not stored. The relays are woken when the
+// transaction commits.
+//
+// Publish must not be called inside the transaction of another module: a
+// module publishes its own facts, in its own transaction.
+func (o *Outbox) Publish(ctx context.Context, evs ...events.Event) error {
+	if o.subs == nil {
+		return errors.New("outbox: the outbox is not part of the application; register it with app.Use")
+	}
+	type row struct {
+		msg  events.Message
+		subs []byte
+	}
+	var rows []row
+	for _, e := range evs {
+		msg, err := events.NewMessage(e)
+		if err != nil {
+			return err
+		}
+		var names []string
+		for _, s := range o.byName[msg.Name] {
+			names = append(names, s.Name)
+		}
+		o.log.DebugContext(ctx, "events.published", "event", msg.Name, "event_id", msg.ID, "subscribers", len(names))
+		if len(names) == 0 {
+			continue
+		}
+		subs, _ := json.Marshal(names)
+		rows = append(rows, row{msg, subs})
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	write := func(ctx context.Context, exec data.Executor) error {
+		for _, r := range rows {
+			if err := exec(ctx, insertEvent, r.msg.ID, r.msg.Name, string(r.msg.Payload),
+				logger.RequestID(ctx), logger.TraceID(ctx), logger.UserID(ctx), string(r.subs)); err != nil {
+				return wrap("store the event "+r.msg.Name, err)
+			}
+		}
+		// Delivered to the listeners when the transaction commits.
+		return wrap("notify the relays", exec(ctx, notify))
+	}
+	if exec, ok := o.db.TxExecutor(ctx); ok {
+		return write(ctx, exec)
+	}
+	return o.db.Tx(ctx, func(ctx context.Context) error {
+		exec, _ := o.db.TxExecutor(ctx)
+		return write(ctx, exec)
+	})
+}
+
+// wrap names what failed, and explains a missing table.
+func wrap(doing string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "42P01" {
+		return fmt.Errorf("outbox: %s: the tables of the outbox do not exist; they are created when the application starts "+
+			"with the outbox registered (or by the \"migrate up\" command): %w", doing, err)
+	}
+	return fmt.Errorf("outbox: %s: %w", doing, err)
+}
+
+// Start starts the relay: the workers that deliver, a listener that wakes
+// them when events are published, and the removal of old deliveries.
+func (o *Outbox) Start(context.Context) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	loops, stop := context.WithCancel(context.Background())
+	handlers, cancel := context.WithCancel(context.Background())
+	o.stop, o.cancel = stop, cancel
+
+	o.running.Go(func() { o.clean(loops) })
+	if len(o.names) == 0 {
+		return nil // nothing to deliver
+	}
+	o.running.Go(func() { o.listen(loops) })
+	for range o.cfg.Workers {
+		o.running.Go(func() { o.work(loops, handlers) })
+	}
+	return nil
+}
+
+// Stop stops claiming deliveries and waits for the handlers that are
+// running until ctx ends; then their context is cancelled. A delivery whose
+// handler did not finish is delivered again later.
+func (o *Outbox) Stop(ctx context.Context) error {
+	o.mu.Lock()
+	stop, cancel := o.stop, o.cancel
+	o.mu.Unlock()
+	if stop == nil {
+		return nil
+	}
+	stop()
+	done := make(chan struct{})
+	go func() { o.running.Wait(); close(done) }()
+	select {
+	case <-done:
+		cancel()
+		return nil
+	case <-ctx.Done():
+		cancel()
+		return errors.New("outbox: handlers were still running at the shutdown deadline and were cancelled; their deliveries will be retried")
+	}
+}
+
+// Wait returns when no delivery to a subscriber of the application is
+// pending — every one is delivered or parked as failed — or with an error
+// when ctx ends first. It is meant for tests: publish, Wait, then assert
+// what the subscribers did.
+func (o *Outbox) Wait(ctx context.Context) error {
+	for {
+		var pending int
+		err := o.db.Pool().QueryRow(ctx,
+			"SELECT count(*) FROM gosei_outbox_deliveries WHERE state = 'pending' AND subscriber = ANY($1)", o.names).Scan(&pending)
+		if err != nil {
+			return wrap("count the pending deliveries", err)
+		}
+		if pending == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("outbox: %d deliveries are still pending: %w", pending, ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// signal wakes every goroutine waiting on it.
+type signal struct {
+	mu sync.Mutex
+	ch chan struct{}
+}
+
+func newSignal() *signal { return &signal{ch: make(chan struct{})} }
+
+func (s *signal) wait() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ch
+}
+
+func (s *signal) broadcast() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.ch)
+	s.ch = make(chan struct{})
+}

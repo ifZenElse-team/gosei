@@ -17,9 +17,9 @@ The repository holds several Go modules, tied together by `go.work`.
 
 | Directory | Go module | Depends on |
 |-----------|-----------|-----------|
-| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
+| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
 | `web/` (+ `web/webtest`, `web/view`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
-| `data/` (+ `data/datatest`) | `…/gosei/data` | pgx v5, goose v3 |
+| `data/` (+ `data/datatest`, `data/outbox`) | `…/gosei/data` | pgx v5, goose v3 |
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
 | `cmd/gosei/` | `…/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
@@ -96,8 +96,22 @@ The repository holds several Go modules, tied together by `go.work`.
   CLIs of other versions: add to them, do not rename or remove. Generated
   projects run the check in `architecture_test.go`.
   `TestTwoModules` (`cmd/gosei`) builds the example of `docs/modules.md`
-  from its code blocks (`<!-- file: … -->`, `<!-- excerpt: … -->`) and
-  breaks it four ways; keep the guide and the test in step.
+  from its code blocks (`<!-- file: … -->`, `<!-- excerpt: … -->`) in two
+  steps — two modules, then events and a third module after the line
+  `<!-- example: events -->` — runs the tests of the generated project
+  (the outbox ones included) and breaks it five ways; keep the guide and
+  the test in step.
+- `events/` (core) is the model of events and the in-process bus;
+  `data/outbox` is the transactional outbox, which uses the core's
+  `events.Collect` and `Subscription.Deliver`, so both publishers dispatch
+  alike. The outbox owns its tables through its own migrations
+  (`data.Migrator`, `data/outbox/migrations`); never put them into a
+  project's `migrations/`. A change to its tables is a new migration
+  there, compatible with the relays of the previous version still running.
+  gormdb hands its transaction to the outbox with `data.DB.WithTxExecutor`.
+  The project `README.md` and `AGENTS.md` describe events behind
+  `.Events` (set with `.ModuleContracts`); `refreshDocs` recognises the
+  documents of a project generated before and keeps them without it.
 - `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
   by gosei v0.4.0. Never regenerate them with the current CLI: they are the
   proof that projects of the old layout keep working.
