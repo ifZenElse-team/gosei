@@ -39,3 +39,25 @@ func TestGenericSchemaName(t *testing.T) {
 		}
 	}
 }
+
+func TestPackageNameOfAClosedPart(t *testing.T) {
+	for pkgPath, want := range map[string]string{
+		"example.com/shop/internal/orders":                   "orders",
+		"example.com/shop/internal/orders/internal/core":     "orders",
+		"example.com/shop/internal/orders/internal/core/sub": "orders",
+		"example.com/shop/internal/orders/sub":               "sub",
+		"example.com/shop/internal/orders/internal":          "orders",
+		"github.com/gofiber/fiber/v3":                        "fiber",
+		"example.com/internal/a/internal/b/internal/c":       "a",
+		"example.com/shop/internal/orders/internal/core/v2":  "orders",
+		"example.com/shop/pkg/orders/internal/core":          "core",
+	} {
+		if got := packageName(pkgPath); got != want {
+			t.Errorf("packageName(%q) = %q, want %q", pkgPath, got, want)
+		}
+	}
+	// The generic arguments follow the same rule.
+	if got := genericSchemaName("Page[example.com/shop/internal/orders/internal/core.OrderResponse]"); got != "PageOrdersOrderResponse" {
+		t.Errorf("generic: %q", got)
+	}
+}
