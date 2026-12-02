@@ -7,6 +7,22 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Added
+
+- Frontend templates: `gosei new --frontend react|vue|svelte` (and a step in
+  the wizard) adds a Vite + TypeScript application in `frontend/`. Its start
+  page shows the gosei logo next to the framework's, the state of the API
+  and of the database, and calls the API of the first module.
+- `web.WithFrontend`: the HTTP server serves a built single-page application
+  embedded into the binary, with a fallback to `index.html` for client-side
+  routes.
+- `gosei dev` starts the database of the project (`docker compose up
+  --detach --wait`) when it does not answer, and runs the dev server of the
+  frontend next to the application.
+- `gosei db up | down | reset | psql | status`.
+- `gosei build`: the frontend, then one binary that embeds it.
+- A draft logo, `docs/assets/logo.svg`.
+
 ### Fixed
 
 - `gosei new` could fail with "module … found, but does not contain

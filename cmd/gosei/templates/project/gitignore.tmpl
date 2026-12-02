@@ -8,6 +8,13 @@
 /tmp/
 *.test
 *.out
+<%- if ne .Frontend "none" %>
+
+# Frontend: dependencies and the build embedded into the binary
+node_modules/
+/internal/frontend/dist/*
+!/internal/frontend/dist/.gitkeep
+<%- end %>
 
 # Editors and OS
 .idea/

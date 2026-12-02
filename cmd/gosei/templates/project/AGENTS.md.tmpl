@@ -24,6 +24,7 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 | `http.md` | add a route, an error, pagination, middleware |
 | `data.md` | write a query, a migration or a transaction |
 | `testing.md` | write a test |
+| `frontend.md` | work on the frontend, or on how it is served and built |
 | `cli.md` | use the `gosei` command |
 
 The API reference is the Go documentation, also offline:
@@ -43,10 +44,7 @@ https://github.com/ifzenelse-team/gosei/tree/main/docs
 ## Commands
 
 ```sh
-<%- if ne .DB "none" %>
-docker compose up -d      # PostgreSQL for local development and tests
-<%- end %>
-gosei dev                 # run; rebuilds and restarts on changes
+gosei dev                 # run everything; rebuilds and restarts on changes
 go test ./...             # tests
 go vet ./... && gofmt -l . # must be clean before a commit
 gosei routes              # list the API operations
@@ -54,8 +52,21 @@ gosei openapi             # print the OpenAPI document
 gosei gen module <name>   # add a module
 <%- if ne .DB "none" %>
 gosei migrate status      # migrations of every module and their state
+gosei db up               # start the development database (gosei dev does it too)
+gosei db psql             # open psql in it
+gosei db reset --yes      # delete it with its data and start an empty one
+<%- end %>
+<%- if ne .Frontend "none" %>
+gosei build               # the frontend, then one binary that embeds it
+(cd frontend && npm run check)   # type-check the frontend
 <%- end %>
 ```
+
+`gosei dev` runs <% if ne .DB "none" %>the database (started with Docker from `compose.yaml` when it
+does not answer), <% end %>the API on port <%.Port%><% if ne .Frontend "none" %> and the frontend dev server on
+http://localhost:5173<% end %>. It keeps running until interrupted, so start it in the
+background or in a separate terminal, and do not start a second one: the
+port would be taken.
 <% if ne .DB "none" %>
 Database tests need `GOSEI_TEST_DATABASE_URL` and are **skipped** without it
 — a green run may have tested nothing. Set it before running tests:
@@ -65,6 +76,10 @@ export GOSEI_TEST_DATABASE_URL='postgres://<%.DBName%>:<%.DBName%>@127.0.0.1:<%.
 ```
 <% end %>
 The API is at http://127.0.0.1:<%.Port%>, its documentation at `/docs`.
+<%- if ne .Frontend "none" %>
+In development open the frontend at http://localhost:5173, not on the API
+port: the API port serves pages only from a built frontend.
+<%- end %>
 
 ## Layout
 
@@ -82,6 +97,13 @@ internal/<name>  a module
   migrations/      SQL migrations of the tables this module owns
 <%- end %>
   handler_test.go  tests through the HTTP API
+<%- if ne .Frontend "none" %>
+frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript
+  src/api.ts       the client for the backend; every request goes through it
+  src/App.*        the start page
+  vite.config.ts   the dev proxy to the backend and the build output directory
+internal/frontend  embeds the built frontend (dist/) into the Go binary
+<%- end %>
 ```
 
 ## Rules
@@ -156,6 +178,28 @@ internal/<name>  a module
   `-- +goose Down`). Never edit a migration that has been applied anywhere.
 - Migrations are applied at startup. Keep each one compatible with the
   previous version of the code.
+<% end %>
+<%- if ne .Frontend "none" %>
+**Frontend**
+
+- The frontend talks to the backend only through `frontend/src/api.ts`, with
+  relative paths (`/v1/…`). Never hard-code a host or a port: in development
+  the Vite dev server proxies those paths to the backend, in production the
+  backend serves the built frontend itself — one origin either way, no CORS.
+- A new API path prefix (say `/v2`) must be added to the proxy list in
+  `frontend/vite.config.ts`, or requests to it reach the dev server instead
+  of the backend.
+- Errors of the backend arrive as `ApiError` carrying a `Problem`. Branch on
+  `problem.errorCode`, show `describeError(e)`; do not parse the text.
+- When an endpoint changes, change its types in `api.ts` in the same commit.
+  Run `npm run check` in `frontend/` — a frontend that does not type-check
+  is not finished.
+- `internal/frontend/dist` is build output: never edit it and never commit
+  it (only its `.gitkeep` is tracked). `frontend/go.mod` exists only to keep
+  the Go tools out of `node_modules`; leave it alone.
+- Client-side routes work in production without extra setup: a page
+  navigation to a path that is not a file gets `index.html`. API paths and
+  missing assets still answer 404.
 <% end %>
 **Configuration**
 

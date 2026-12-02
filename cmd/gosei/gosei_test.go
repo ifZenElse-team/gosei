@@ -229,7 +229,7 @@ func TestNewProjectBuildsAndPassesItsTests(t *testing.T) {
 	// "go doc". Both must work from the project directory.
 	guide := filepath.Join(strings.TrimSpace(goCmd("list", "-m", "-f", "{{.Dir}}", "github.com/ifzenelse-team/gosei")), "docs")
 	agents := read(t, filepath.Join(dir, "shop", "AGENTS.md"))
-	for _, page := range []string{"README.md", "application.md", "configuration.md", "http.md", "data.md", "testing.md", "cli.md"} {
+	for _, page := range []string{"README.md", "application.md", "configuration.md", "http.md", "data.md", "testing.md", "frontend.md", "cli.md"} {
 		if !strings.Contains(agents, "`"+page+"`") {
 			t.Errorf("AGENTS.md does not list %s", page)
 		}
@@ -405,7 +405,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "taken", "file.txt"), "x")
 	defaults := func() newOptions {
-		return newOptions{FirstModule: "hello", Port: 8080, DB: dbNone, DBPort: 5432, Git: true}
+		return newOptions{FirstModule: "hello", Port: 8080, DB: dbNone, DBPort: 5432, Frontend: feNone, Git: true}
 	}
 
 	// An invalid answer is asked again; an empty one keeps the suggestion.
@@ -414,6 +414,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		"example.com/acme/shop",
 		"7", "2", // database: there is no seventh option; the second is pgx
 		"0", "5544", // its port, asked because a database was chosen
+		"3",                // frontend: the third option is Vue
 		"Orders", "orders", // first module: the first one is not a package name
 		"99999", "9300", // HTTP port: the first one is out of range
 		"n", // git
@@ -423,18 +424,18 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	want := newOptions{Dir: "shop", Module: "example.com/acme/shop", FirstModule: "orders", Port: 9300, DB: dbPgx, DBPort: 5544, Git: false}
+	want := newOptions{Dir: "shop", Module: "example.com/acme/shop", FirstModule: "orders", Port: 9300, DB: dbPgx, DBPort: 5544, Frontend: feVue, Git: false}
 	if o != want {
 		t.Errorf("got  %+v\nwant %+v", o, want)
 	}
 	for _, shown := range []string{
 		"gosei", "new project",
 		// the questions, counted; a database adds one
-		"Project directory  (1/6)", "Go module path", "Database  (3/6)", "PostgreSQL with GORM",
-		"PostgreSQL port", "(4/7)", "First module", "(5/7)", "HTTP port", "git repository", "Create the project?",
+		"Project directory  (1/7)", "Go module path", "Database  (3/7)", "PostgreSQL with GORM",
+		"PostgreSQL port", "(4/8)", "Frontend  (5/8)", "Svelte", "First module", "(6/8)", "HTTP port", "git repository", "Create the project?",
 		// every answer stays on screen as a line
 		"✔ Directory      shop", "✔ Module path    example.com/acme/shop", "✔ Database       PostgreSQL · pgx",
-		"✔ Database port  5544", "✔ First module   orders", "✔ HTTP port      9300", "✔ Git            no",
+		"✔ Database port  5544", "✔ Frontend       Vue", "✔ First module   orders", "✔ HTTP port      9300", "✔ Git            no",
 		// invalid answers are explained
 		"not empty", "between 1 and 65535",
 	} {
@@ -445,8 +446,8 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 
 	// Empty answers keep what the flags suggested, and the plain prompts
 	// say what that is.
-	e, out = wizardEnv(dir, "", "", "", "", "", "", "", "")
-	o = newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, DBPort: 6000, Git: true}
+	e, out = wizardEnv(dir, "", "", "", "", "", "", "", "", "")
+	o = newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, DBPort: 6000, Frontend: feSvelte, Git: true}
 	kept := o
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatal(err)
@@ -462,31 +463,31 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 
 	// Without a database its port is not asked, and the module path is
 	// suggested from the directory.
-	e, out = wizardEnv(dir, "blog", "", "1", "", "", "", "")
+	e, out = wizardEnv(dir, "blog", "", "1", "", "", "", "", "")
 	o = defaults()
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatal(err)
 	}
-	if o.Module != "blog" || o.DB != dbNone || strings.Contains(out.String(), "PostgreSQL port") || !strings.Contains(out.String(), "Go module path [blog]") {
+	if o.Module != "blog" || o.DB != dbNone || o.Frontend != feNone || strings.Contains(out.String(), "PostgreSQL port") || !strings.Contains(out.String(), "Go module path [blog]") {
 		t.Errorf("got %+v\n%s", o, out)
 	}
 
 	// "Change the answers" goes through the questions again, keeping what
 	// was answered.
 	e, out = wizardEnv(dir,
-		"first", "", "1", "", "", "", "2", // …and the second option: change
-		"second", "", "", "", "", "", "", // only the directory is retyped
+		"first", "", "1", "2", "", "", "", "2", // React; then the second option: change
+		"second", "", "", "", "", "", "", "", // only the directory is retyped
 	)
 	o = defaults()
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if o.Dir != "second" || o.Module != "first" || strings.Count(out.String(), "Project directory") != 2 {
+	if o.Dir != "second" || o.Module != "first" || o.Frontend != feReact || strings.Count(out.String(), "Project directory") != 2 {
 		t.Errorf("got %+v\n%s", o, out)
 	}
 
 	// Cancelling at the last question creates nothing.
-	e, _ = wizardEnv(dir, "shop", "", "", "", "", "", "3")
+	e, _ = wizardEnv(dir, "shop", "", "", "", "", "", "", "3")
 	if err := run(context.Background(), []string{"new", "--no-tidy"}, e); err == nil || err.Error() != "cancelled" {
 		t.Errorf("got %v", err)
 	}
@@ -499,7 +500,7 @@ func TestNewFromWizardAndFromFlags(t *testing.T) {
 	dir := t.TempDir()
 
 	// Through the wizard, without an example module.
-	e, out := wizardEnv(dir, "blank", "example.com/blank", "", "-", "", "8123", "n", "")
+	e, out := wizardEnv(dir, "blank", "example.com/blank", "", "", "-", "", "8123", "n", "")
 	// "-" is not a module name: the wizard asks again, the empty line that
 	// follows then keeps the suggestion, which the flag set to none.
 	if err := run(context.Background(), []string{"new", "--no-tidy", "--first-module", ""}, e); err != nil {
@@ -589,10 +590,10 @@ func TestNewWithADatabase(t *testing.T) {
 			// The application name is not a valid identifier; the database name is.
 			contains(".env", []string{"DATABASE__PORT=5544", "DATABASE__NAME=my_shop", "DATABASE__USER=my_shop"})
 			contains("compose.yaml", []string{"image: postgres:18", "${DATABASE__PORT:-5544}:5432", "POSTGRES_DB: ${DATABASE__NAME:-my_shop}"})
-			contains("README.md", []string{"docker compose up -d", "GOSEI_TEST_DATABASE_URL", "gosei migrate status"})
-			contains("AGENTS.md", []string{"docker compose up -d", "migrations/", "Never edit a migration", constructorArg(db) + ".Conn(ctx)", constructorArg(db) + ".Tx(ctx"})
-			if !strings.Contains(out.String(), "docker compose up -d") {
-				t.Errorf("the summary must mention the database:\n%s", out)
+			contains("README.md", []string{"started with Docker from `compose.yaml`", "GOSEI_TEST_DATABASE_URL", "gosei migrate status", "gosei db psql"})
+			contains("AGENTS.md", []string{"gosei db", "migrations/", "Never edit a migration", constructorArg(db) + ".Conn(ctx)", constructorArg(db) + ".Tx(ctx"})
+			if !strings.Contains(out.String(), "start PostgreSQL, run the API; restart on changes") {
+				t.Errorf("the summary must say what gosei dev starts:\n%s", out)
 			}
 
 			// A module added later uses the storage of the project.
@@ -742,8 +743,7 @@ func TestNewReportsItsStepsInPlainText(t *testing.T) {
 		"✔ shop is ready",
 		"Next steps",
 		"cd shop",
-		"docker compose up -d   PostgreSQL for local development",
-		"gosei dev              run, and restart on changes",
+		"gosei dev   start PostgreSQL, run the API; restart on changes",
 		"API docs       http://127.0.0.1:9000/docs",
 		"For AI agents  AGENTS.md",
 	} {

@@ -11,7 +11,9 @@
 //   - request id, access log, panic recovery and Prometheus metrics;
 //   - /healthz, /readyz (fed by modules implementing gosei.HealthChecker)
 //     and /metrics;
-//   - the "openapi" and "routes" commands of the application binary.
+//   - the "openapi" and "routes" commands of the application binary;
+//   - optionally, a built single-page application served next to the API
+//     (see WithFrontend).
 //
 // A module exposes its API by implementing RouteProvider:
 //
@@ -32,6 +34,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -108,6 +111,7 @@ type Server struct {
 	version    string
 	servers    []string
 	middleware []fiber.Handler
+	frontend   fs.FS
 
 	log             *slog.Logger
 	app             *fiber.App
@@ -180,6 +184,13 @@ func (s *Server) Init(app *gosei.App) error {
 			}
 		})
 		p.Routes(&Router{api: group, fiber: s.app})
+	}
+
+	// Last, so that it sees only what no route has answered.
+	if hasFrontend(s.frontend) {
+		s.app.Use(s.frontendHandler(s.frontend))
+	} else if s.frontend != nil {
+		s.log.Info("web.frontend.not_built", "hint", "the frontend has no index.html and is not served")
 	}
 	return nil
 }

@@ -36,6 +36,13 @@ either by URL or by host, user and name; the URL wins.
 | `DATABASE__CONNECT_TIMEOUT` | `5s` | |
 | `DATABASE__MIGRATE` | `true` | apply migrations at startup |
 
+## In development
+
+A project created with a database has a `compose.yaml` that runs PostgreSQL
+with the settings of `.env`. `gosei dev` starts it when the database does
+not answer and leaves it running; `gosei db up | down | reset | psql |
+status` do the same by hand. See [CLI](cli.md#gosei-db).
+
 ## Lifecycle
 
 - **Start**: open the pool, check that the database answers, apply the

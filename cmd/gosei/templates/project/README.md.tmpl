@@ -3,20 +3,35 @@
 A [gosei](https://github.com/ifzenelse-team/gosei) application.
 
 ## Run
+
+```sh
+gosei dev
+```
+
+`gosei dev` runs everything the project needs and restarts the application
+when the code changes:
 <% if ne .DB "none" %>
+- **PostgreSQL** — started with Docker from `compose.yaml` when it does not
+  answer yet, and left running (`gosei db down` stops it);
+<%- end %>
+- **the API** at http://127.0.0.1:<%.Port%>, its documentation at
+  http://127.0.0.1:<%.Port%>/docs;
+<%- if ne .Frontend "none" %>
+- **the frontend** (<%.FrontendName%>, in `frontend/`) at http://localhost:5173, with the
+  API proxied to it.
+<%- end %>
+
+Configuration is read from the environment and from `.env`; see
+`.env.example`.
+<% if ne .Frontend "none" %>
+## Build
+
 ```sh
-docker compose up -d   # PostgreSQL for local development
-gosei dev              # run and restart on changes
+gosei build        # the frontend, then one binary that embeds it: bin/<%.App%>
 ```
-<% else %>
-```sh
-gosei dev          # run and restart on changes
-go run .           # run once
-```
-<% end %>
-The API is served at http://127.0.0.1:<%.Port%>, its documentation at
-http://127.0.0.1:<%.Port%>/docs. Configuration is read from the environment and
-from `.env`; see `.env.example`.
+
+The binary serves both the API and the pages; nothing else is deployed.
+<% end -%>
 
 ## Work on it
 
@@ -27,6 +42,8 @@ gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
 <%- if ne .DB "none" %>
 gosei migrate status      # list the migrations and their state
+gosei db psql             # open psql in the development database
+gosei db reset            # delete the development database and start an empty one
 <%- end %>
 ```
 <% if ne .DB "none" %>
@@ -44,6 +61,9 @@ go test ./...
 main.go          builds the application out of modules
 config.go        typed configuration
 internal/<name>  one module per directory
+<%- if ne .Frontend "none" %>
+frontend/        the single-page application (<%.FrontendName%>, Vite, TypeScript)
+<%- end %>
 ```
 
 A module owns its routes, its logic and its data. Modules talk to each other
