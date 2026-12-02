@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -272,5 +274,59 @@ func TestBusyPortFailsStartup(t *testing.T) {
 	err = app.Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "start web") {
 		t.Fatalf("want a startup error for port %s, got %v", strconv.Itoa(port), err)
+	}
+}
+
+// keeper stores what requests bring, the way an in-memory repository does.
+type keeper struct {
+	mu   sync.Mutex
+	kept []string
+}
+
+func (*keeper) Name() string { return "keeper" }
+
+func (k *keeper) Routes(r *web.Router) {
+	keep := func(value string) {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		k.kept = append(k.kept, value)
+	}
+	r.Fiber().Post("/form", func(c fiber.Ctx) error { keep(c.FormValue("name")); return nil })
+	r.Fiber().Get("/path/:name", func(c fiber.Ctx) error { keep(c.Params("name")); return nil })
+	r.Fiber().Get("/query", func(c fiber.Ctx) error { keep(c.Query("name")); return nil })
+	huma.Get(r.API(), "/typed/{name}", func(_ context.Context, in *struct {
+		Name string `path:"name"`
+		Tag  string `query:"tag"`
+	}) (*struct{}, error) {
+		keep(in.Name)
+		keep(in.Tag)
+		return nil, nil
+	})
+}
+
+func TestValuesOfARequestSurviveTheRequest(t *testing.T) {
+	k := &keeper{}
+	c := webtest.New(t, []gosei.Module{k})
+	form := c.With("Content-Type", "application/x-www-form-urlencoded")
+
+	// Each value is followed by a request that would overwrite the buffer
+	// it came in.
+	form.Post("/form", "name=first-value")
+	form.Post("/form", "name=SECOND")
+	c.Get("/path/first-value")
+	c.Get("/path/SECOND")
+	c.Get("/query?name=first-value")
+	c.Get("/query?name=SECOND")
+	c.Get("/typed/first-value?tag=first-tag")
+	c.Get("/typed/SECOND?tag=OTHER")
+	for range 20 {
+		c.Get("/query?name=XXXXXXXXXXXXXXXXXXXXXXXX")
+	}
+
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	want := []string{"first-value", "SECOND", "first-value", "SECOND", "first-value", "SECOND", "first-value", "first-tag", "SECOND", "OTHER"}
+	if got := k.kept[:len(want)]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("a value kept after its request was changed by a later one:\n got  %q\n want %q", got, want)
 	}
 }

@@ -103,6 +103,14 @@ func WithMiddleware(middleware ...fiber.Handler) Option {
 	return func(s *Server) { s.middleware = append(s.middleware, middleware...) }
 }
 
+// WithViews gives the server a template engine — the view package has one —
+// so that handlers render pages with c.Render. With it, errors are shown to
+// browsers as a page (the template named "error", when there is one) while
+// programs keep getting problem+json.
+func WithViews(views fiber.Views) Option {
+	return func(s *Server) { s.views = views }
+}
+
 // Server is the HTTP server module.
 type Server struct {
 	cfg        Config
@@ -111,6 +119,7 @@ type Server struct {
 	servers    []string
 	middleware []fiber.Handler
 	frontend   fs.FS
+	views      fiber.Views
 
 	log             *slog.Logger
 	app             *fiber.App
@@ -150,7 +159,14 @@ func (s *Server) Init(app *gosei.App) error {
 		WriteTimeout: s.cfg.WriteTimeout,
 		IdleTimeout:  s.cfg.IdleTimeout,
 		BodyLimit:    s.cfg.BodyLimit,
+		// Fiber hands out strings that point into the buffer of the request,
+		// and reuses the buffer for the next one: a value kept after the
+		// handler returns — a form field stored in a map, a path parameter
+		// passed to a goroutine — would silently change. Copies cost a
+		// little; a framework must not have this trap.
+		Immutable:    true,
 		ErrorHandler: s.errorHandler,
+		Views:        s.views,
 	})
 
 	// The order matters. The request id comes first so that every later log
