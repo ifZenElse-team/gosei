@@ -64,8 +64,8 @@ type templateData struct {
 	// main.go. Without it, as in projects generated before that layout,
 	// every module with a database ships its own.
 	ProjectMigrations bool
-	DBPort int    // PostgreSQL port for local development
-	DBName string // database, user and password for local development
+	DBPort            int    // PostgreSQL port for local development
+	DBName            string // database, user and password for local development
 	// ComposeName is the Compose project of the development database.
 	ComposeName string
 	Frontend    string // frontend: none, react, vue, svelte, astro or templates
