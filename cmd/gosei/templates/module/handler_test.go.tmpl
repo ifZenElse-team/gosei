@@ -41,7 +41,7 @@ func TestCreateGetAndList(t *testing.T) {
 	c := client(t)
 
 	var created <%.Name%>.<%.Entity%>Response
-	c.Post("/v1/<%.Name%>", map[string]any{"name": "first"}).
+	c.Post("/v1/<%.Name%>", <%.Name%>.Create<%.Entity%>Request{Name: "first"}).
 		RequireStatus(http.StatusCreated).
 		JSON(&created)
 	if created.ID == 0 || created.Name != "first" || created.CreatedAt.IsZero() {

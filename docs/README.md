@@ -35,7 +35,8 @@ main.go            builds the application out of modules, in dependency order
 config.go          the Config struct: one section per part of the application
 internal/orders/   a module
   module.go        its name, its routes, its dependencies
-  handler.go       HTTP: request and response types, error mapping
+  dto.go           the API contract: request and response types
+  handler.go       HTTP handlers, error mapping
   service.go       logic, and the Repository interface it needs
   repository.go    storage behind that interface
   migrations/      SQL migrations of the tables the module owns

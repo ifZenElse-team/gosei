@@ -3,7 +3,8 @@
 // Files:
 //
 //	module.go      the module: its name, its routes, its dependencies
-//	handler.go     the HTTP layer: request and response types, error mapping
+//	dto.go         the API contract: request and response types
+//	handler.go     the HTTP handlers and error mapping
 //	service.go     the logic, and the Repository interface it needs
 //	repository.go  the storage behind that interface
 <%- if ne .DB "none" %>

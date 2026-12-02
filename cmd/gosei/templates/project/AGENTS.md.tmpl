@@ -74,7 +74,8 @@ config.go        the Config struct; one section per part of the application
 .env.example     every configuration variable, with comments
 internal/<name>  a module
   module.go        its name, routes and dependencies
-  handler.go       HTTP: request/response types, error mapping
+  dto.go           the API contract: request and response types
+  handler.go       HTTP handlers, error mapping
   service.go       logic, and the Repository interface it needs
   repository.go    storage behind that interface
 <%- if ne .DB "none" %>
@@ -102,13 +103,17 @@ internal/<name>  a module
 
 **Layers inside a module**
 
-- `handler.go` knows HTTP and nothing about storage. It converts between API
-  types and domain types and maps errors with `mapErr`.
+- `dto.go` is the API contract: request bodies (`Create…Request`), responses
+  (`…Response`), the input and output structs of the operations, and the
+  conversions from domain types (`toResponse`). The OpenAPI document is
+  generated from it.
+- `handler.go` knows HTTP and nothing about storage. It calls the service,
+  converts with the functions of `dto.go` and maps errors with `mapErr`.
 - `service.go` knows neither HTTP nor SQL. It works with domain types and
   the `Repository` interface it declares.
 - `repository.go` does I/O only — no decisions.
-- API types (`…Response`, input structs) are separate from domain types.
-  Never return a domain struct from a handler.
+- API types live in `dto.go` and are separate from domain types. Never
+  return a domain struct from a handler, and never accept one as a body.
 
 **HTTP**
 
@@ -180,8 +185,8 @@ internal/<name>  a module
 
 ## Recipes
 
-**Add an endpoint**: input and output structs and the handler in
-`handler.go`; the logic in `service.go`; a method on `Repository` and its
+**Add an endpoint**: the request, response, input and output types in
+`dto.go`; the handler in `handler.go`; the logic in `service.go`; a method on `Repository` and its
 implementation if it needs data; register it in `Routes`; add its errors to
 `mapErr`; add a test. Check it with `gosei routes`.
 

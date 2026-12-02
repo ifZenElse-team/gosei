@@ -64,7 +64,7 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
-	for _, file := range []string{"module.go", "handler.go", "service.go", "handler_test.go"} {
+	for _, file := range []string{"module.go", "dto.go", "handler.go", "service.go", "repository.go", "handler_test.go"} {
 		if _, err := os.Stat(filepath.Join(dir, "internal", "orders", file)); err != nil {
 			t.Error(err)
 		}
@@ -75,6 +75,16 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 	}
 	if people := read(t, filepath.Join(dir, "internal", "people", "handler.go")); !strings.Contains(people, `web.NotFound("person_not_found"`) {
 		t.Errorf("-entity is not applied:\n%s", people)
+	}
+	// The API types live in dto.go, and only there.
+	dto := read(t, filepath.Join(dir, "internal", "orders", "dto.go"))
+	for _, want := range []string{"type OrderResponse struct", "type CreateOrderRequest struct", "func toResponse(", "type listInput struct", "Body CreateOrderRequest"} {
+		if !strings.Contains(dto, want) {
+			t.Errorf("dto.go lacks %q:\n%s", want, dto)
+		}
+	}
+	if handler := read(t, filepath.Join(dir, "internal", "orders", "handler.go")); strings.Contains(handler, "struct {") {
+		t.Errorf("handler.go must not declare types:\n%s", handler)
 	}
 	if test := read(t, filepath.Join(dir, "internal", "orders", "handler_test.go")); !strings.Contains(test, `"example.com/shop/internal/orders"`) {
 		t.Errorf("handler_test.go must import the module by the project path:\n%s", test)
