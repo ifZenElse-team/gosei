@@ -4,6 +4,8 @@
 //	gosei gen module <name>    add a module to the project
 //	gosei gen migration <name> add the next SQL migration to migrations/
 //	gosei add [frontend|db]    add a frontend or a database to the project
+//	gosei modules [--check]    the modules, their dependencies and tables;
+//	                           the check of the boundaries between them
 //	gosei list                 the projects created on this machine
 //	gosei remove <name>        delete a project and its development database
 //	gosei dev                  run the project and restart it on changes
@@ -136,6 +138,7 @@ func newRoot(e env) *cobra.Command {
 		newNewCommand(e),
 		newGenCommand(e),
 		newAddCommand(e),
+		newModulesCommand(e),
 		newListCommand(e),
 		newRemoveCommand(e),
 		newDevCommand(e),
