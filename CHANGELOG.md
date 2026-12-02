@@ -7,6 +7,8 @@ minor version may change the API.
 
 ## [Unreleased]
 
+## [v0.2.0] — 2026-12-02
+
 ### Added
 
 - Frontend templates: `gosei new --frontend react|vue|svelte` (and a step in
@@ -76,6 +78,7 @@ The first release.
 - The guide in `docs/` and `AGENTS.md` for AI agents, in the repository and
   in every generated project.
 
-[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.2.0...HEAD
+[v0.2.0]: https://github.com/ifZenElse-team/gosei/compare/v0.1.1...v0.2.0
 [v0.1.1]: https://github.com/ifZenElse-team/gosei/compare/v0.1.0...v0.1.1
 [v0.1.0]: https://github.com/ifZenElse-team/gosei/releases/tag/v0.1.0
