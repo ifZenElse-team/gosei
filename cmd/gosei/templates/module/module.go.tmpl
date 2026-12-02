@@ -70,9 +70,17 @@ func (m *Module) Name() string { return "<%.Name%>" }
 func (m *Module) Routes(r *web.Router) {
 	api := r.Group("/v1/<%.Name%>")
 
-	huma.Get(api, "", m.list)
-	huma.Get(api, "/{id}", m.get)
+	// The operation IDs name the operations in the OpenAPI document, and so
+	// in every client generated from it; the summaries title them in the
+	// API documentation, under the tag of the module.
+	huma.Get(api, "", m.list, func(op *huma.Operation) {
+		op.OperationID, op.Summary = "<%.Name%>-list", "List"
+	})
+	huma.Get(api, "/{id}", m.get, func(op *huma.Operation) {
+		op.OperationID, op.Summary = "<%.Name%>-get", "Get one by ID"
+	})
 	huma.Post(api, "", m.create, func(op *huma.Operation) {
+		op.OperationID, op.Summary = "<%.Name%>-create", "Create"
 		op.DefaultStatus = http.StatusCreated
 	})
 <%- if .Pages %>

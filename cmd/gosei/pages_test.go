@@ -34,7 +34,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	has(t, root, "internal/orders/module.go",
 		"//go:embed templates/*.html", "func (m *Module) Templates() fs.FS", "func (m *Module) Nav() []view.Link",
 		`r.Fiber().Get("/orders", m.page)`, `r.Fiber().Post("/orders", m.submit)`,
-		`huma.Get(api, "", m.list)`, // the API is still there
+		`huma.Get(api, "", m.list,`, // the API is still there
 		"//go:embed migrations/*.sql")
 	has(t, root, "internal/orders/pages.go", `view.Fragment(c, "orders/index", "panel")`, `c.FormValue("name")`, "fiber.StatusSeeOther", "m.service.Create")
 	page := has(t, root, "internal/orders/templates/index.html", `{{define "panel"}}`, `hx-post="/orders"`, `method="post" action="/orders"`, `hx-target="#orders-panel"`, "rows of the <code>orders</code> table")
