@@ -1,0 +1,528 @@
+package outbox_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/data/datatest"
+	"github.com/ifzenelse-team/gosei/data/outbox"
+	"github.com/ifzenelse-team/gosei/events"
+	"github.com/ifzenelse-team/gosei/goseitest"
+	"github.com/ifzenelse-team/gosei/logger"
+)
+
+// Created is the event of the tests.
+type Created struct {
+	ID   int64
+	Name string
+}
+
+func (Created) EventName() string { return "orders.created" }
+
+// subscriber is a module that handles Created with handle.
+type subscriber struct {
+	name   string
+	handle func(ctx context.Context, e Created) error
+}
+
+func (m *subscriber) Name() string { return m.name }
+func (m *subscriber) Subscribe(s *events.Subscriptions) {
+	events.On(s, m.handle)
+}
+
+// log records deliveries: event ID → the attempts that reached the handler.
+type log struct {
+	mu  sync.Mutex
+	got map[string][]events.Delivery
+	ids []int64
+}
+
+func newLog() *log { return &log{got: map[string][]events.Delivery{}} }
+
+func (l *log) handle(ctx context.Context, e Created) error {
+	d, _ := events.DeliveryFrom(ctx)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.got[d.ID] = append(l.got[d.ID], d)
+	l.ids = append(l.ids, e.ID)
+	return nil
+}
+
+func (l *log) orderIDs() []int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]int64(nil), l.ids...)
+}
+
+// fast is a configuration for tests: quick retries, a short lease.
+var fast = outbox.Config{PollInterval: 200 * time.Millisecond, MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond, MaxAttempts: 3}
+
+// start runs an application of the database cfg, the modules and an
+// outbox, and returns the database and the outbox.
+func start(t *testing.T, dbCfg data.Config, cfg outbox.Config, modules ...gosei.Module) (*data.DB, *outbox.Outbox) {
+	t.Helper()
+	db := data.New(dbCfg)
+	box := outbox.New(db, cfg)
+	app := goseitest.New()
+	app.Use(db).Use(modules...).Use(box)
+	goseitest.Run(t, app)
+	return db, box
+}
+
+func wait(t *testing.T, box *outbox.Outbox) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := box.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func count(t *testing.T, db *data.DB, sql string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := db.Pool().QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestCommittedEventsAreDeliveredRolledBackOnesAreNot(t *testing.T) {
+	got := newLog()
+	db, box := start(t, datatest.Config(t), fast, &subscriber{"mail", got.handle})
+	ctx := context.Background()
+	if _, err := db.Pool().Exec(ctx, "CREATE TABLE orders (id bigint PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+
+	place := func(id int64, fail bool) error {
+		return db.Tx(ctx, func(ctx context.Context) error {
+			if _, err := db.Conn(ctx).Exec(ctx, "INSERT INTO orders VALUES ($1)", id); err != nil {
+				return err
+			}
+			if err := box.Publish(ctx, Created{ID: id}); err != nil {
+				return err
+			}
+			if fail {
+				return errors.New("payment refused")
+			}
+			return nil
+		})
+	}
+	if err := place(1, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := place(2, true); err == nil {
+		t.Fatal("the transaction did not fail")
+	}
+	if err := place(3, false); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, box)
+
+	ids := got.orderIDs()
+	slices.Sort(ids)
+	if !slices.Equal(ids, []int64{1, 3}) {
+		t.Errorf("delivered orders %v; want 1 and 3, not the rolled back 2", ids)
+	}
+	if n := count(t, db, "SELECT count(*) FROM gosei_outbox_events"); n != 2 {
+		t.Errorf("%d events stored, want 2", n)
+	}
+}
+
+func TestPublishWithoutATransaction(t *testing.T) {
+	got := newLog()
+	_, box := start(t, datatest.Config(t), fast, &subscriber{"mail", got.handle})
+	if err := box.Publish(context.Background(), Created{ID: 1}, Created{ID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, box)
+	if ids := got.orderIDs(); len(ids) != 2 {
+		t.Errorf("delivered %v", ids)
+	}
+}
+
+func TestTheHandlerGetsTheEventIDAndTheRequestID(t *testing.T) {
+	type seen struct {
+		d         events.Delivery
+		requestID string
+		err       error
+	}
+	ch := make(chan seen, 1)
+	_, box := start(t, datatest.Config(t), fast, &subscriber{"mail", func(ctx context.Context, e Created) error {
+		d, _ := events.DeliveryFrom(ctx)
+		ch <- seen{d, logger.RequestID(ctx), ctx.Err()}
+		return nil
+	}})
+	ctx, cancel := context.WithCancel(logger.WithRequestID(context.Background(), "req-7"))
+	if err := box.Publish(ctx, Created{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	cancel() // the request ends before the delivery
+	s := <-ch
+	if s.d.ID == "" || s.d.Event != "orders.created" || s.d.Subscriber != "mail:orders.created" || s.d.Attempt != 1 || s.d.PublishedAt.IsZero() {
+		t.Errorf("delivery %+v", s.d)
+	}
+	if s.requestID != "req-7" || s.err != nil {
+		t.Errorf("request ID %q, context error %v", s.requestID, s.err)
+	}
+}
+
+func TestEventWithoutSubscribersIsNotStored(t *testing.T) {
+	db, box := start(t, datatest.Config(t), fast)
+	if err := box.Publish(context.Background(), Created{ID: 1}); err != nil {
+		t.Fatalf("an event nobody subscribes to: %v", err)
+	}
+	if n := count(t, db, "SELECT count(*) FROM gosei_outbox_events"); n != 0 {
+		t.Errorf("%d events stored", n)
+	}
+}
+
+func TestPublishRefusesAnInvalidEvent(t *testing.T) {
+	_, box := start(t, datatest.Config(t), fast, &subscriber{"mail", newLog().handle})
+	if err := box.Publish(context.Background(), badName{}); err == nil || !strings.Contains(err.Error(), "lower-case words") {
+		t.Errorf("Publish: %v", err)
+	}
+}
+
+type badName struct{}
+
+func (badName) EventName() string { return "" }
+
+// command runs the events command and returns its output.
+func command(t *testing.T, box *outbox.Outbox, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	err := box.Commands()[0].Run(context.Background(), &out, args)
+	return out.String(), err
+}
+
+func TestFailuresAreRetriedParkedAndRetriedOnRequest(t *testing.T) {
+	var broken atomic.Bool
+	broken.Store(true)
+	var attempts atomic.Int32
+	failing := &subscriber{"billing", func(ctx context.Context, e Created) error {
+		attempts.Add(1)
+		if broken.Load() {
+			return fmt.Errorf("the billing service is down\nsecond line")
+		}
+		return nil
+	}}
+	healthy := newLog()
+	db, box := start(t, datatest.Config(t), fast, failing, &subscriber{"mail", healthy.handle})
+
+	if err := box.Publish(context.Background(), Created{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, box) // returns when billing is parked
+
+	if n := attempts.Load(); n != 3 {
+		t.Errorf("%d attempts, want MaxAttempts = 3", n)
+	}
+	if ids := healthy.orderIDs(); len(ids) != 1 {
+		t.Errorf("the healthy subscriber got %v: a failing one must not hold it back or re-run it", ids)
+	}
+	var state, lastErr string
+	if err := db.Pool().QueryRow(context.Background(),
+		"SELECT state, last_error FROM gosei_outbox_deliveries WHERE subscriber = 'billing:orders.created'").Scan(&state, &lastErr); err != nil {
+		t.Fatal(err)
+	}
+	if state != "failed" || lastErr != "the billing service is down" {
+		t.Errorf("parked as %q with %q", state, lastErr)
+	}
+
+	out, err := command(t, box, "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"SUBSCRIBER              PENDING  RETRYING  FAILED  DELIVERED\nbilling:orders.created  0        0         1       0\nmail:orders.created     0        0         0       1\n",
+		"Deliveries with errors, newest first:",
+		"orders.created  billing:orders.created  failed  3         -             the billing service is down",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("events status lacks %q:\n%s", want, out)
+		}
+	}
+
+	// Still parked: nothing retries it until asked.
+	time.Sleep(100 * time.Millisecond)
+	if n := attempts.Load(); n != 3 {
+		t.Errorf("a parked delivery was retried: %d attempts", n)
+	}
+
+	broken.Store(false)
+	if _, err := command(t, box, "retry", "nobody"); err == nil || !strings.Contains(err.Error(), `no subscriber or module "nobody"`) {
+		t.Errorf("retry of an unknown subscriber: %v", err)
+	}
+	out, err = command(t, box, "retry", "billing")
+	if err != nil || out != "re-queued 1 failed delivery of billing\n" {
+		t.Fatalf("retry: %v %q", err, out)
+	}
+	wait(t, box)
+	if n := attempts.Load(); n != 4 {
+		t.Errorf("%d attempts after the retry, want 4", n)
+	}
+	out, err = command(t, box, "status")
+	if err != nil || !strings.Contains(out, "billing:orders.created  0        0         0       1\n") || strings.Contains(out, "with errors") {
+		t.Errorf("status after the retry: %v\n%s", err, out)
+	}
+	if ids := healthy.orderIDs(); len(ids) != 1 {
+		t.Errorf("the retry re-ran the healthy subscriber: %v", ids)
+	}
+}
+
+func TestAPanicIsAFailure(t *testing.T) {
+	db, box := start(t, datatest.Config(t), outbox.Config{MaxAttempts: 1},
+		&subscriber{"mail", func(context.Context, Created) error { panic("nil map") }})
+	if err := box.Publish(context.Background(), Created{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, box)
+	var lastErr string
+	if err := db.Pool().QueryRow(context.Background(), "SELECT last_error FROM gosei_outbox_deliveries WHERE state = 'failed'").Scan(&lastErr); err != nil {
+		t.Fatal(err)
+	}
+	if lastErr != "panic: nil map" {
+		t.Errorf("last error %q", lastErr)
+	}
+}
+
+func TestTheCommand(t *testing.T) {
+	_, box := start(t, datatest.Config(t), fast, &subscriber{"mail", newLog().handle})
+	if out, err := command(t, box); err == nil || !strings.Contains(out, "Usage: events <action>") {
+		t.Errorf("no action: %v\n%s", err, out)
+	}
+	if _, err := command(t, box, "replay"); err == nil || !strings.Contains(err.Error(), `unknown action "replay"`) {
+		t.Errorf("unknown action: %v", err)
+	}
+	out, err := command(t, box, "retry")
+	if err != nil || out != "re-queued 0 failed deliveries\n" {
+		t.Errorf("retry with nothing failed: %v %q", err, out)
+	}
+	out, err = command(t, box, "status")
+	if err != nil || out != "SUBSCRIBER           PENDING  RETRYING  FAILED  DELIVERED\nmail:orders.created  0        0         0       0\n" {
+		t.Errorf("status: %v\n%q", err, out)
+	}
+}
+
+func TestTheCommandRunsWithoutStart(t *testing.T) {
+	cfg := datatest.Config(t)
+	start(t, cfg, fast) // creates the tables
+
+	db := data.New(cfg)
+	box := outbox.New(db, outbox.Config{})
+	var out bytes.Buffer
+	app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(logger.Discard()), gosei.WithStdout(&out))
+	app.Use(db, &subscriber{"mail", newLog().handle}, box)
+	if err := app.Execute(context.Background(), []string{"events", "status"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "mail:orders.created  0") {
+		t.Errorf("events status:\n%s", out.String())
+	}
+}
+
+func TestDeliveriesToAnUnknownSubscriberDoNotWedgeTheRelay(t *testing.T) {
+	cfg := datatest.Config(t)
+	got := newLog()
+	// An earlier version had a second subscriber, since removed: its
+	// delivery is in the table. (Run as a command, the application stores
+	// the event without starting a relay that would deliver it.)
+	{
+		db := data.New(cfg)
+		box := outbox.New(db, fast)
+		app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(logger.Discard()), gosei.WithStdout(&bytes.Buffer{}))
+		app.Use(db, &subscriber{"audit", newLog().handle}, box)
+		if err := app.Execute(context.Background(), []string{"migrate", "up"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Connected(context.Background(), func(ctx context.Context) error {
+			return box.Publish(ctx, Created{ID: 1})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	db, box := start(t, cfg, fast, &subscriber{"mail", got.handle})
+	if err := box.Publish(context.Background(), Created{ID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, box)
+	if ids := got.orderIDs(); len(ids) != 1 || ids[0] != 2 {
+		t.Errorf("delivered %v", ids)
+	}
+	if n := count(t, db, "SELECT count(*) FROM gosei_outbox_deliveries WHERE subscriber = 'audit:orders.created' AND state = 'pending' AND attempts = 0"); n != 1 {
+		t.Errorf("the delivery of the removed subscriber was touched: %d", n)
+	}
+	out, err := command(t, box, "status")
+	if err != nil || !strings.Contains(out, "audit:orders.created (not subscribed in this application)  1") ||
+		!strings.Contains(out, "DELETE FROM gosei_outbox_deliveries WHERE subscriber = '<subscriber>'") {
+		t.Errorf("status: %v\n%s", err, out)
+	}
+}
+
+func TestDeliveredEventsAreDeletedAfterTheRetention(t *testing.T) {
+	cfg := fast
+	cfg.Retention = time.Millisecond
+	cfg.MaxAttempts = 1
+	db, box := start(t, datatest.Config(t), cfg,
+		&subscriber{"mail", newLog().handle},
+		&subscriber{"billing", func(ctx context.Context, e Created) error {
+			if e.ID == 2 {
+				return errors.New("refused")
+			}
+			return nil
+		}})
+	if err := box.Publish(context.Background(), Created{ID: 1}, Created{ID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, box)
+
+	// The relay prunes every second at this retention.
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		deliveries := count(t, db, "SELECT count(*) FROM gosei_outbox_deliveries")
+		evs := count(t, db, "SELECT count(*) FROM gosei_outbox_events")
+		if deliveries == 1 && evs == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after the retention: %d deliveries, %d events; want the failed one and its event", deliveries, evs)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := count(t, db, "SELECT count(*) FROM gosei_outbox_deliveries WHERE state = 'failed'"); n != 1 {
+		t.Error("a failed delivery was deleted")
+	}
+}
+
+// TestSeveralRelaysDeliverEachDeliveryOnce runs four instances of an
+// application on one database: without failures, every delivery reaches
+// the handler exactly once.
+func TestSeveralRelaysDeliverEachDeliveryOnce(t *testing.T) {
+	cfg := datatest.Config(t)
+	got := newLog()
+	var boxes []*outbox.Outbox
+	var by [4]atomic.Int32 // deliveries by instance
+	for i := range 4 {
+		_, box := start(t, cfg, outbox.Config{Workers: 4, PollInterval: 100 * time.Millisecond}, &subscriber{"mail", func(ctx context.Context, e Created) error {
+			by[i].Add(1)
+			return got.handle(ctx, e)
+		}})
+		boxes = append(boxes, box)
+	}
+	const n = 200
+	var publishers sync.WaitGroup
+	for i, box := range boxes {
+		publishers.Go(func() {
+			for j := range n / len(boxes) {
+				if err := box.Publish(context.Background(), Created{ID: int64(i*1000 + j)}); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	publishers.Wait()
+	wait(t, boxes[0])
+
+	got.mu.Lock()
+	defer got.mu.Unlock()
+	if len(got.got) != n {
+		t.Errorf("%d events delivered, want %d", len(got.got), n)
+	}
+	for id, ds := range got.got {
+		if len(ds) != 1 {
+			t.Errorf("event %s delivered %d times", id, len(ds))
+		}
+	}
+	working := 0
+	for i := range by {
+		if by[i].Load() > 0 {
+			working++
+		}
+	}
+	if working < 2 {
+		t.Errorf("one instance did all the work: %v %v %v %v", by[0].Load(), by[1].Load(), by[2].Load(), by[3].Load())
+	}
+}
+
+// TestADeliveryInterruptedByACrashIsDeliveredAgain kills a process in the
+// middle of a delivery, with SIGKILL: nothing of it is recorded, and the
+// next instance delivers the event once its lease runs out.
+func TestADeliveryInterruptedByACrashIsDeliveredAgain(t *testing.T) {
+	if url := os.Getenv("OUTBOX_CRASH_URL"); url != "" {
+		crashingInstance(url)
+		return
+	}
+	cfg := datatest.Config(t)
+	child := exec.Command(os.Args[0], "-test.run=^TestADeliveryInterruptedByACrashIsDeliveredAgain$")
+	child.Env = append(os.Environ(), "OUTBOX_CRASH_URL="+cfg.URL)
+	stdout, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child.Stderr = os.Stderr
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	lines := bufio.NewScanner(stdout)
+	var eventID string
+	for lines.Scan() {
+		if id, ok := strings.CutPrefix(lines.Text(), "handling "); ok {
+			eventID = id
+			break
+		}
+	}
+	if eventID == "" {
+		_ = child.Process.Kill()
+		t.Fatalf("the instance did not start the delivery: %v", lines.Err())
+	}
+	if err := child.Process.Kill(); err != nil { // SIGKILL: no shutdown at all
+		t.Fatal(err)
+	}
+	_ = child.Wait()
+
+	got := newLog()
+	_, box := start(t, cfg, outbox.Config{Timeout: 250 * time.Millisecond, PollInterval: 100 * time.Millisecond}, &subscriber{"mail", got.handle})
+	wait(t, box)
+	got.mu.Lock()
+	defer got.mu.Unlock()
+	ds := got.got[eventID]
+	if len(got.got) != 1 || len(ds) != 1 || ds[0].Attempt != 2 {
+		t.Errorf("after the crash: %+v", got.got)
+	}
+}
+
+// crashingInstance is the process killed by the test above: it publishes an
+// event and blocks in its handler.
+func crashingInstance(url string) {
+	db := data.New(data.Config{URL: url, Migrate: true})
+	box := outbox.New(db, outbox.Config{Workers: 1, Timeout: 250 * time.Millisecond, PollInterval: 100 * time.Millisecond})
+	app := gosei.New(gosei.Config{Name: "crashing"}, gosei.WithLogger(logger.Discard()))
+	app.Use(db, &subscriber{"mail", func(ctx context.Context, e Created) error {
+		d, _ := events.DeliveryFrom(ctx)
+		fmt.Printf("handling %s\n", d.ID)
+		select {} // until killed
+	}}, box)
+	app.OnStart("publish", func(ctx context.Context) error {
+		go func() { _ = box.Publish(context.Background(), Created{ID: 1}) }()
+		return nil
+	})
+	_ = app.Run(context.Background())
+	os.Exit(1)
+}

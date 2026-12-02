@@ -244,3 +244,50 @@ func (db *DB) InTx(ctx context.Context) bool {
 	_, ok := ctx.Value(txKey{db}).(pgx.Tx)
 	return ok
 }
+
+// Executor runs one statement in a transaction. See TxExecutor.
+type Executor func(ctx context.Context, sql string, args ...any) error
+
+// execKey identifies an Executor given with WithTxExecutor.
+type execKey struct{ db *DB }
+
+// WithTxExecutor returns a context that carries a transaction on this
+// database which is not one of Tx — the transaction of gormdb — so that
+// what writes on behalf of the caller, like the outbox of events, writes in
+// it. exec runs a statement in that transaction; arguments are those of
+// pgx ($1, $2, …). gormdb calls it in its Tx; an application does not.
+func (db *DB) WithTxExecutor(ctx context.Context, exec Executor) context.Context {
+	return context.WithValue(ctx, execKey{db}, exec)
+}
+
+// TxExecutor returns how to run a statement in the transaction ctx carries:
+// the transaction of Tx, or one given with WithTxExecutor. ok is false when
+// ctx carries no transaction on this database.
+func (db *DB) TxExecutor(ctx context.Context) (exec Executor, ok bool) {
+	if tx, ok := ctx.Value(txKey{db}).(pgx.Tx); ok {
+		return func(ctx context.Context, sql string, args ...any) error {
+			_, err := tx.Exec(ctx, sql, args...)
+			return err
+		}, true
+	}
+	exec, ok = ctx.Value(execKey{db}).(Executor)
+	return exec, ok
+}
+
+// Connected runs fn with the connection pool open. It is for commands of
+// the application binary, which run without the Start phase: when the
+// database is not started, Connected opens the pool, without applying
+// migrations, and closes it when fn returns.
+func (db *DB) Connected(ctx context.Context, fn func(ctx context.Context) error) error {
+	if db.pool != nil {
+		return fn(ctx)
+	}
+	if err := db.connect(ctx); err != nil {
+		return err
+	}
+	defer func() {
+		db.pool.Close()
+		db.pool = nil
+	}()
+	return fn(ctx)
+}
