@@ -7,6 +7,15 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Changed
+
+- `gosei new`: the interactive mode is one continuous flow. Answers stay on
+  screen, the suggested module path follows the directory, the database port
+  is asked only with a database, the last step offers to change the answers,
+  and the creation of the project reports its steps instead of printing the
+  output of `go mod tidy`. Non-interactive runs report the same steps as
+  plain text.
+
 ### Fixed
 
 - `gosei new` requires the framework modules at the version of the CLI
