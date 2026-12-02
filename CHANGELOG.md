@@ -7,6 +7,8 @@ minor version may change the API.
 
 ## [Unreleased]
 
+## [v0.3.0] — 2026-12-02
+
 ### Added
 
 - `gosei add`: a frontend or a database for a project created without one.
@@ -107,7 +109,8 @@ The first release.
 - The guide in `docs/` and `AGENTS.md` for AI agents, in the repository and
   in every generated project.
 
-[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.3.0...HEAD
+[v0.3.0]: https://github.com/ifZenElse-team/gosei/compare/v0.2.0...v0.3.0
 [v0.2.0]: https://github.com/ifZenElse-team/gosei/compare/v0.1.1...v0.2.0
 [v0.1.1]: https://github.com/ifZenElse-team/gosei/compare/v0.1.0...v0.1.1
 [v0.1.0]: https://github.com/ifZenElse-team/gosei/releases/tag/v0.1.0
