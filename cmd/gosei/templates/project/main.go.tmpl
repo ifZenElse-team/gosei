@@ -6,6 +6,12 @@ import (
 
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/config"
+<%- if ne .DB "none" %>
+	"github.com/ifzenelse-team/gosei/data"
+<%- end %>
+<%- if eq .DB "gorm" %>
+	"github.com/ifzenelse-team/gosei/data/gormdb"
+<%- end %>
 	"github.com/ifzenelse-team/gosei/web"
 )
 
@@ -17,7 +23,17 @@ func main() {
 	}
 
 	app := gosei.New(cfg.App)
-
+<% if ne .DB "none" %>
+	// The database goes first: it is started before the modules that use
+	// it and closed after them.
+	db := data.New(cfg.Database)
+	app.Use(db)
+<% end -%>
+<% if eq .DB "gorm" %>
+	// GORM runs on the connection pool of the database module.
+	orm := gormdb.New(db)
+	app.Use(orm)
+<% end %>
 	// Modules are registered in dependency order: what others rely on goes
 	// first and is stopped last.
 	app.Use(

@@ -3,7 +3,6 @@ package <%.Name%>
 import (
 	"context"
 	"errors"
-	"sync"
 	"time"
 )
 
@@ -17,54 +16,43 @@ type <%.Entity%> struct {
 	CreatedAt time.Time
 }
 
-// Service holds the logic of the module.
-//
-// The storage is an in-memory map, enough to run and test the module.
-// Replace it with a repository once the application has a database.
+// Repository is the storage the service needs. It is declared here, by its
+// consumer; repository.go implements it.
+type Repository interface {
+	// List returns one page, oldest first, and the total number of items.
+	List(ctx context.Context, limit, offset int) ([]*<%.Entity%>, int64, error)
+	// Get returns ErrNotFound when there is no such <%.EntityLower%>.
+	Get(ctx context.Context, id int64) (*<%.Entity%>, error)
+	// Create stores item and fills in its ID and CreatedAt.
+	Create(ctx context.Context, item *<%.Entity%>) error
+}
+
+// Service holds the logic of the module. It knows nothing about HTTP and
+// nothing about how the data is stored.
 type Service struct {
-	mu     sync.RWMutex
-	nextID int64
-	items  []*<%.Entity%>
+	repo Repository
 }
 
 // NewService creates the service.
-func NewService() *Service {
-	return &Service{}
+func NewService(repo Repository) *Service {
+	return &Service{repo: repo}
 }
 
 // List returns one page, oldest first, and the total number of items.
-func (s *Service) List(_ context.Context, limit, offset int) ([]*<%.Entity%>, int64, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	total := int64(len(s.items))
-	if offset >= len(s.items) {
-		return nil, total, nil
-	}
-	end := min(offset+limit, len(s.items))
-	return append([]*<%.Entity%>(nil), s.items[offset:end]...), total, nil
+func (s *Service) List(ctx context.Context, limit, offset int) ([]*<%.Entity%>, int64, error) {
+	return s.repo.List(ctx, limit, offset)
 }
 
 // Get returns the <%.EntityLower%> with the given id, or ErrNotFound.
-func (s *Service) Get(_ context.Context, id int64) (*<%.Entity%>, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	for _, item := range s.items {
-		if item.ID == id {
-			return item, nil
-		}
-	}
-	return nil, ErrNotFound
+func (s *Service) Get(ctx context.Context, id int64) (*<%.Entity%>, error) {
+	return s.repo.Get(ctx, id)
 }
 
 // Create stores a new <%.EntityLower%>.
-func (s *Service) Create(_ context.Context, name string) (*<%.Entity%>, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.nextID++
-	item := &<%.Entity%>{ID: s.nextID, Name: name, CreatedAt: time.Now().UTC()}
-	s.items = append(s.items, item)
+func (s *Service) Create(ctx context.Context, name string) (*<%.Entity%>, error) {
+	item := &<%.Entity%>{Name: name}
+	if err := s.repo.Create(ctx, item); err != nil {
+		return nil, err
+	}
 	return item, nil
 }

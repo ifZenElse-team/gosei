@@ -1,0 +1,16 @@
+# PostgreSQL for the tests of the data layer: `make db`, then `make test`.
+services:
+  postgres:
+    image: postgres:18
+    container_name: gosei-test-pg
+    environment:
+      POSTGRES_USER: gosei
+      POSTGRES_PASSWORD: gosei
+      POSTGRES_DB: gosei
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gosei -d gosei"]
+      interval: 2s
+      timeout: 3s
+      retries: 20

@@ -44,10 +44,17 @@ func isServe(args []string) bool {
 //	help, -h, --help        list the commands
 //	<name> [args]           run a command provided by a module
 //
-// Commands run after the Init phase and without the Start phase.
+// Commands run after the Init phase and without the Start phase. While a
+// command runs, the application log goes to the standard error, so that the
+// standard output carries only the result of the command.
 func (a *App) Execute(ctx context.Context, args []string) error {
 	if isServe(args) {
 		return a.Run(ctx)
+	}
+	// The standard output of a command is its result — an OpenAPI document,
+	// a table — and is often piped. The log moves out of its way.
+	if a.logOut != nil {
+		a.logOut.set(a.stderr)
 	}
 	if _, err := a.initialize(); err != nil {
 		return err

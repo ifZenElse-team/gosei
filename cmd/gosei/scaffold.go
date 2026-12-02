@@ -25,6 +25,13 @@ var templates embed.FS
 const (
 	corePath = "github.com/ifzenelse-team/gosei"
 	webPath  = corePath + "/web"
+	dataPath = corePath + "/data"
+	gormPath = dataPath + "/gormdb"
+
+	// Storage choices of a project.
+	dbNone = "none"
+	dbPgx  = "pgx"
+	dbGorm = "gorm"
 
 	// modulesMarker is the line of main.go new modules are inserted above.
 	modulesMarker = "// gosei:modules"
@@ -35,6 +42,9 @@ type templateData struct {
 	App         string // application name: shop
 	Module      string // Go module path: example.com/shop
 	Port        int    // HTTP port for local development
+	DB          string // storage: none, pgx or gorm
+	DBPort      int    // PostgreSQL port for local development
+	DBName      string // database, user and password for local development
 	Name        string // module (package) name: orders
 	Entity      string // main type of the module: Order
 	EntityLower string // order
@@ -52,7 +62,7 @@ func newGenCommand(e env) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	entity := ""
+	entity, db := "", ""
 	module := &cobra.Command{
 		Use:   "module <name>",
 		Short: "Add a module in internal/<name> and register it in main.go",
@@ -60,7 +70,13 @@ func newGenCommand(e env) *cobra.Command {
   gosei gen module people --entity Person`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			if err := generateModule(e, args[0], entity); err != nil {
+			if db == "" {
+				db = projectDB(e.dir)
+			}
+			if err := validateDB(db); err != nil {
+				return err
+			}
+			if err := generateModule(e, args[0], entity, db); err != nil {
 				return err
 			}
 			fmt.Fprintf(e.stdout, "Created internal/%s and registered the module in main.go.\n", args[0])
@@ -68,6 +84,7 @@ func newGenCommand(e env) *cobra.Command {
 		},
 	}
 	module.Flags().StringVar(&entity, "entity", "", "`name` of the main type of the module (default: the singular of the module name)")
+	module.Flags().StringVar(&db, "db", "", "storage of the module: none, pgx or gorm (default: what the project uses)")
 	gen.AddCommand(module)
 	return gen
 }
@@ -79,9 +96,44 @@ func validateModuleName(name string) error {
 	return nil
 }
 
+func validateDB(db string) error {
+	switch db {
+	case dbNone, dbPgx, dbGorm:
+		return nil
+	}
+	return fmt.Errorf("unknown database choice %q: want none, pgx or gorm", db)
+}
+
+// projectDB tells which storage the project at dir uses, by what its
+// main.go imports.
+func projectDB(dir string) string {
+	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
+	if err != nil {
+		return dbNone
+	}
+	switch {
+	case bytes.Contains(main, []byte(`"`+gormPath+`"`)):
+		return dbGorm
+	case bytes.Contains(main, []byte(`"`+dataPath+`"`)):
+		return dbPgx
+	}
+	return dbNone
+}
+
+// constructorArg is what main.go passes to the constructor of a module.
+func constructorArg(db string) string {
+	switch db {
+	case dbPgx:
+		return "db"
+	case dbGorm:
+		return "orm"
+	}
+	return ""
+}
+
 // generateModule writes internal/<name> into the project at e.dir and
 // registers the module in main.go.
-func generateModule(e env, name, entity string) error {
+func generateModule(e env, name, entity, db string) error {
 	if err := validateModuleName(name); err != nil {
 		return err
 	}
@@ -108,22 +160,24 @@ func generateModule(e env, name, entity string) error {
 		Name:        name,
 		Entity:      entity,
 		EntityLower: strings.ToLower(entity[:1]) + entity[1:],
+		DB:          db,
 	}
 	if err := render("templates/module", target, data); err != nil {
 		return err
 	}
 
+	arg := constructorArg(db)
 	mainFile := filepath.Join(e.dir, "main.go")
-	if err := registerModule(mainFile, modulePath+"/internal/"+name, name); err != nil {
-		fmt.Fprintf(e.stderr, "warning: main.go was not changed (%v).\nAdd the module by hand:\n\n\timport \"%s/internal/%s\"\n\n\tapp.Use(%s.New())\n\n",
-			err, modulePath, name, name)
+	if err := registerModule(mainFile, modulePath+"/internal/"+name, name, arg); err != nil {
+		fmt.Fprintf(e.stderr, "warning: main.go was not changed (%v).\nAdd the module by hand:\n\n\timport \"%s/internal/%s\"\n\n\tapp.Use(%s.New(%s))\n\n",
+			err, modulePath, name, name, arg)
 	}
 	return nil
 }
 
-// registerModule adds the import and the "name.New()," line above the
+// registerModule adds the import and the "name.New(arg)," line above the
 // marker in main.go.
-func registerModule(file, importPath, name string) error {
+func registerModule(file, importPath, name, arg string) error {
 	src, err := os.ReadFile(file)
 	if err != nil {
 		return err
@@ -150,6 +204,10 @@ func registerModule(file, importPath, name string) error {
 	if lastImport > marker {
 		return errors.New("the marker is above the imports")
 	}
+	// The constructor takes a variable main.go is expected to declare.
+	if arg != "" && !bytes.Contains(src[:marker], []byte(arg+" := ")) {
+		return fmt.Errorf("main.go declares no %q variable to pass to the module", arg)
+	}
 
 	// A separate import group for the project's own packages.
 	importLine := "\n\n\t\"" + importPath + "\""
@@ -161,7 +219,7 @@ func registerModule(file, importPath, name string) error {
 	out.Write(src[:lastImport])
 	out.WriteString(importLine)
 	out.Write(src[lastImport:marker])
-	out.WriteString(name + ".New(),\n")
+	out.WriteString(name + ".New(" + arg + "),\n")
 	out.Write(src[marker:])
 
 	formatted, err := format.Source(out.Bytes())
@@ -209,16 +267,22 @@ func singular(name string) string {
 
 // render writes every template of the embedded directory into target.
 // "x.tmpl" becomes "x"; gitignore and env.example get their leading dot
-// back (files starting with a dot are not embedded).
+// back (files starting with a dot are not embedded); NAME in a file name
+// stands for the module name. Files that only make sense with a database
+// are left out of a project without one.
 func render(dir, target string, data templateData) error {
 	return fs.WalkDir(templates, dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
 		rel := strings.TrimSuffix(strings.TrimPrefix(p, dir+"/"), ".tmpl")
+		if data.DB == dbNone && (rel == "compose.yaml" || strings.HasPrefix(rel, "migrations/")) {
+			return nil
+		}
 		if rel == "gitignore" || rel == "env.example" {
 			rel = "." + rel
 		}
+		rel = strings.ReplaceAll(rel, "NAME", data.Name)
 		raw, err := templates.ReadFile(p)
 		if err != nil {
 			return err

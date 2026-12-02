@@ -444,3 +444,38 @@ func TestExecuteHelpUnknownAndDuplicates(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// chatty logs from Init and from its command.
+type chatty struct{ app *gosei.App }
+
+func (c *chatty) Name() string { return "chatty" }
+
+func (c *chatty) Init(app *gosei.App) error {
+	c.app = app
+	app.Logger().Info("chatty.init")
+	return nil
+}
+
+func (c *chatty) Commands() []gosei.Command {
+	return []gosei.Command{{Name: "dump", Summary: "print a result", Run: func(_ context.Context, w io.Writer, _ []string) error {
+		c.app.Logger().Info("chatty.dump")
+		_, err := io.WriteString(w, "result\n")
+		return err
+	}}}
+}
+
+func TestCommandOutputIsNotMixedWithTheLog(t *testing.T) {
+	var stdout, stderr strings.Builder
+	app := gosei.New(gosei.Config{Name: "shop"}, gosei.WithStdout(&stdout), gosei.WithStderr(&stderr))
+	app.Use(&chatty{})
+
+	if err := app.Execute(context.Background(), []string{"dump"}); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.String() != "result\n" {
+		t.Errorf("the standard output must carry only the result, got %q", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "chatty.init") || !strings.Contains(stderr.String(), "chatty.dump") {
+		t.Errorf("the log must go to the standard error, got %q", stderr.String())
+	}
+}

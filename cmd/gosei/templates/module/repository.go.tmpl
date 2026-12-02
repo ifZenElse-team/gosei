@@ -1,0 +1,185 @@
+package <%.Name%>
+<% if eq .DB "pgx" %>
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ifzenelse-team/gosei/data"
+)
+
+// repository stores the module's data in PostgreSQL.
+//
+// Every query goes through db.Conn(ctx): it returns the transaction the
+// context carries, if the caller started one with db.Tx, and the pool
+// otherwise. The repository does I/O only; decisions belong to the service.
+//
+// The queries are written by hand here. To generate them with sqlc instead,
+// pass db.Conn(ctx) to the generated constructor: it satisfies sqlc's DBTX.
+type repository struct {
+	db *data.DB
+}
+
+const columns = "id, name, created_at"
+
+func (r *repository) List(ctx context.Context, limit, offset int) ([]*<%.Entity%>, int64, error) {
+	rows, err := r.db.Conn(ctx).Query(ctx,
+		"SELECT "+columns+" FROM <%.Name%> ORDER BY id LIMIT $1 OFFSET $2", limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	// Columns are mapped to the fields of <%.Entity%> by position.
+	items, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByPos[<%.Entity%>])
+	if err != nil {
+		return nil, 0, err
+	}
+
+	var total int64
+	if err := r.db.Conn(ctx).QueryRow(ctx, "SELECT count(*) FROM <%.Name%>").Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+func (r *repository) Get(ctx context.Context, id int64) (*<%.Entity%>, error) {
+	var item <%.Entity%>
+	err := r.db.Conn(ctx).
+		QueryRow(ctx, "SELECT "+columns+" FROM <%.Name%> WHERE id = $1", id).
+		Scan(&item.ID, &item.Name, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func (r *repository) Create(ctx context.Context, item *<%.Entity%>) error {
+	return r.db.Conn(ctx).
+		QueryRow(ctx, "INSERT INTO <%.Name%> (name) VALUES ($1) RETURNING id, created_at", item.Name).
+		Scan(&item.ID, &item.CreatedAt)
+}
+<% else if eq .DB "gorm" %>
+import (
+	"context"
+	"errors"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/ifzenelse-team/gosei/data/gormdb"
+)
+
+// repository stores the module's data in PostgreSQL through GORM.
+//
+// Every query goes through orm.Conn(ctx): it returns the transaction the
+// context carries, if the caller started one with orm.Tx, and a regular
+// session otherwise. The repository does I/O only; decisions belong to the
+// service.
+type repository struct {
+	orm *gormdb.DB
+}
+
+// row is how a <%.EntityLower%> is stored. It is separate from the domain model, so
+// that the table and the logic can change independently. The table itself is
+// created by the migrations of the module, not by AutoMigrate.
+type row struct {
+	ID        int64 `gorm:"primaryKey"`
+	Name      string
+	CreatedAt time.Time
+}
+
+func (row) TableName() string { return "<%.Name%>" }
+
+func (r row) toDomain() *<%.Entity%> {
+	return &<%.Entity%>{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt}
+}
+
+func (r *repository) List(ctx context.Context, limit, offset int) ([]*<%.Entity%>, int64, error) {
+	var rows []row
+	if err := r.orm.Conn(ctx).Order("id").Limit(limit).Offset(offset).Find(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	var total int64
+	if err := r.orm.Conn(ctx).Model(&row{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	items := make([]*<%.Entity%>, len(rows))
+	for i, rw := range rows {
+		items[i] = rw.toDomain()
+	}
+	return items, total, nil
+}
+
+func (r *repository) Get(ctx context.Context, id int64) (*<%.Entity%>, error) {
+	var rw row
+	err := r.orm.Conn(ctx).First(&rw, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rw.toDomain(), nil
+}
+
+func (r *repository) Create(ctx context.Context, item *<%.Entity%>) error {
+	rw := row{Name: item.Name}
+	if err := r.orm.Conn(ctx).Create(&rw).Error; err != nil {
+		return err
+	}
+	item.ID, item.CreatedAt = rw.ID, rw.CreatedAt
+	return nil
+}
+<% else %>
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+// repository keeps the module's data in memory: enough to run and test the
+// module, lost on restart. Replace it with a database-backed one when the
+// application gets a database; the service will not notice.
+type repository struct {
+	mu     sync.RWMutex
+	nextID int64
+	items  []*<%.Entity%>
+}
+
+func (r *repository) List(_ context.Context, limit, offset int) ([]*<%.Entity%>, int64, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	total := int64(len(r.items))
+	if offset >= len(r.items) {
+		return nil, total, nil
+	}
+	end := min(offset+limit, len(r.items))
+	return append([]*<%.Entity%>(nil), r.items[offset:end]...), total, nil
+}
+
+func (r *repository) Get(_ context.Context, id int64) (*<%.Entity%>, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	for _, item := range r.items {
+		if item.ID == id {
+			return item, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (r *repository) Create(_ context.Context, item *<%.Entity%>) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.nextID++
+	item.ID, item.CreatedAt = r.nextID, time.Now().UTC()
+	r.items = append(r.items, item)
+	return nil
+}
+<% end -%>

@@ -1,0 +1,177 @@
+// Package gormdb lets the modules of a gosei application use GORM.
+//
+// DB is a module that sits on top of the data module and shares its
+// connection pool: register it right after the database and pass it to the
+// modules that use GORM.
+//
+//	db := data.New(cfg.Database)
+//	orm := gormdb.New(db)
+//	app.Use(db, orm)
+//	app.Use(orders.New(orm))
+//
+// A repository asks for a connection with the context of the call:
+//
+//	func (r *Repository) Get(ctx context.Context, id int64) (*Order, error) {
+//		var o Order
+//		err := r.orm.Conn(ctx).First(&o, id).Error
+//		…
+//	}
+//
+// Conn returns the transaction the context carries when Tx is running up
+// the call stack, so a repository does not care whether it is called inside
+// a transaction.
+//
+// The schema is managed by SQL migrations of the data module, not by
+// AutoMigrate: a migration is reviewed, versioned and applied once, under a
+// lock.
+//
+// Transactions of gormdb and of data are separate: a data.DB.Tx does not
+// cover GORM calls and the other way round. A module uses one of the two.
+package gormdb
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5/stdlib"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/data"
+)
+
+// Option customises DB.
+type Option func(*DB)
+
+// WithConfig replaces the GORM configuration. The logger of the given
+// configuration is kept only if it is set; otherwise queries are logged
+// through the application logger.
+func WithConfig(cfg gorm.Config) Option {
+	return func(db *DB) { db.cfg = cfg }
+}
+
+// WithSlowThreshold sets the duration above which a query is logged as
+// slow. The default is 200ms.
+func WithSlowThreshold(d time.Duration) Option {
+	return func(db *DB) { db.slow = d }
+}
+
+// DB is the GORM module.
+type DB struct {
+	data *data.DB
+	cfg  gorm.Config
+	slow time.Duration
+
+	log   *slog.Logger
+	sqlDB *sql.DB
+	orm   *gorm.DB
+}
+
+// New creates the GORM module on top of the database module.
+func New(db *data.DB, opts ...Option) *DB {
+	g := &DB{
+		data: db,
+		slow: 200 * time.Millisecond,
+		log:  slog.New(slog.DiscardHandler),
+		// Unique violations and missing rows come back as gorm.ErrDuplicatedKey
+		// and friends instead of driver-specific errors.
+		cfg: gorm.Config{TranslateError: true},
+	}
+	for _, opt := range opts {
+		opt(g)
+	}
+	return g
+}
+
+// Name implements gosei.Module.
+func (g *DB) Name() string { return "gorm" }
+
+// Init takes the application logger.
+func (g *DB) Init(app *gosei.App) error {
+	g.log = app.Logger()
+	return nil
+}
+
+// Start opens GORM on the connection pool of the database module, which
+// must be registered — and therefore started — before this one.
+func (g *DB) Start(context.Context) error {
+	g.sqlDB = stdlib.OpenDBFromPool(g.data.Pool())
+
+	cfg := g.cfg
+	if cfg.Logger == nil {
+		// Errors and slow queries go to the application log; "record not
+		// found" is an ordinary outcome, not an error worth a log line.
+		cfg.Logger = logger.NewSlogLogger(g.log, logger.Config{
+			SlowThreshold:             g.slow,
+			LogLevel:                  logger.Warn,
+			IgnoreRecordNotFoundError: true,
+			ParameterizedQueries:      true, // keep values out of the log
+		})
+	}
+	orm, err := gorm.Open(postgres.New(postgres.Config{Conn: g.sqlDB}), &cfg)
+	if err != nil {
+		_ = g.sqlDB.Close()
+		return err
+	}
+	g.orm = orm
+	return nil
+}
+
+// Stop releases the database/sql wrapper. The pool itself belongs to the
+// database module.
+func (g *DB) Stop(context.Context) error {
+	if g.sqlDB != nil {
+		return g.sqlDB.Close()
+	}
+	return nil
+}
+
+var errNotStarted = errors.New("gormdb: GORM is not started; register gormdb after the database module and use it from Start or later")
+
+type txKey struct{ db *DB }
+
+// Conn returns the GORM handle to run queries on, bound to ctx: the
+// transaction ctx carries, if Tx is running up the call stack, and a
+// regular session otherwise.
+func (g *DB) Conn(ctx context.Context) *gorm.DB {
+	if tx, ok := ctx.Value(txKey{g}).(*gorm.DB); ok {
+		return tx.WithContext(ctx)
+	}
+	if g.orm == nil {
+		panic(errNotStarted.Error())
+	}
+	return g.orm.WithContext(ctx)
+}
+
+// Tx runs fn in a transaction. The context passed to fn carries the
+// transaction: every Conn called with it joins in. The transaction is
+// committed when fn returns nil and rolled back when it returns an error or
+// panics. A Tx called inside another Tx joins the outer transaction.
+func (g *DB) Tx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return g.TxWith(ctx, nil, fn)
+}
+
+// TxWith is Tx with explicit transaction options: isolation level,
+// read-only. The options apply only when a new transaction is started.
+func (g *DB) TxWith(ctx context.Context, opts *sql.TxOptions, fn func(ctx context.Context) error) error {
+	if _, ok := ctx.Value(txKey{g}).(*gorm.DB); ok {
+		return fn(ctx)
+	}
+	if g.orm == nil {
+		panic(errNotStarted.Error())
+	}
+	return g.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(context.WithValue(ctx, txKey{g}, tx))
+	}, opts)
+}
+
+// InTx reports whether ctx carries a transaction of this module.
+func (g *DB) InTx(ctx context.Context) bool {
+	_, ok := ctx.Value(txKey{g}).(*gorm.DB)
+	return ok
+}

@@ -33,6 +33,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -105,11 +106,19 @@ func WithStdout(w io.Writer) Option {
 	return func(a *App) { a.stdout = w }
 }
 
+// WithStderr replaces os.Stderr as the destination of the log while a
+// command runs (see Execute).
+func WithStderr(w io.Writer) Option {
+	return func(a *App) { a.stderr = w }
+}
+
 // App is an application: a set of modules sharing one lifecycle.
 type App struct {
 	cfg    Config
 	log    *slog.Logger
 	stdout io.Writer
+	stderr io.Writer
+	logOut *switchWriter // nil when the logger was supplied by WithLogger
 
 	mu          sync.Mutex
 	components  []*component
@@ -132,20 +141,33 @@ func New(cfg Config, opts ...Option) *App {
 	if cfg.ShutdownTimeout <= 0 {
 		cfg.ShutdownTimeout = DefaultShutdownTimeout
 	}
-	a := &App{cfg: cfg, stdout: os.Stdout}
+	a := &App{cfg: cfg, stdout: os.Stdout, stderr: os.Stderr}
 	for _, opt := range opts {
 		opt(a)
 	}
 	if a.log == nil {
+		a.logOut = &switchWriter{}
+		a.logOut.set(os.Stdout)
 		a.log = logger.New(logger.Config{
 			Service: cfg.Name,
 			Env:     cfg.Env,
 			Level:   cfg.LogLevel,
 			Format:  cfg.LogFormat,
+			Output:  a.logOut,
 		})
 	}
 	return a
 }
+
+// switchWriter is a writer whose destination can be changed while loggers
+// built on it are in use.
+type switchWriter struct {
+	w atomic.Pointer[io.Writer]
+}
+
+func (s *switchWriter) set(w io.Writer) { s.w.Store(&w) }
+
+func (s *switchWriter) Write(p []byte) (int, error) { return (*s.w.Load()).Write(p) }
 
 // Config returns the configuration the application was created with.
 func (a *App) Config() Config { return a.cfg }

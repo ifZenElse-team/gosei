@@ -3,5 +3,7 @@ go 1.27.0
 use (
 	.
 	./cmd/gosei
+	./data
+	./data/gormdb
 	./web
 )

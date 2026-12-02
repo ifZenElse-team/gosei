@@ -176,7 +176,13 @@ func TestNewProjectBuildsAndPassesItsTests(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, file := range []string{".env", ".env.example", ".gitignore", "README.md", "go.mod", "main.go", "config.go", "internal/hello/module.go"} {
+	if target, err := os.Readlink(filepath.Join(dir, "shop", "CLAUDE.md")); err != nil || target != "AGENTS.md" {
+		t.Errorf("CLAUDE.md must be a symlink to AGENTS.md: %q, %v", target, err)
+	}
+	if agents := read(t, filepath.Join(dir, "shop", "AGENTS.md")); strings.Contains(agents, "<%") || strings.Contains(agents, "migrations") || !strings.Contains(agents, "http://127.0.0.1:9191") {
+		t.Errorf("AGENTS.md of a project without a database:\n%s", agents)
+	}
+	for _, file := range []string{".env", ".env.example", ".gitignore", "README.md", "AGENTS.md", "GEMINI.md", "go.mod", "main.go", "config.go", "internal/hello/module.go"} {
 		if _, err := os.Stat(filepath.Join(dir, "shop", file)); err != nil {
 			t.Error(err)
 		}
@@ -377,20 +383,21 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	e, out := wizardEnv(dir,
 		"taken", "shop", // directory: the first one is not empty
 		"example.com/acme/shop", // module path
-		"Orders", "orders",      // first module: the first one is not a package name
+		"7", "2",                // database: there is no seventh option; the second is pgx
+		"Orders", "orders", // first module: the first one is not a package name
 		"99999", "9300", // port: the first one is out of range
 		"n", // git
 		"",  // create: the default is yes
 	)
-	o := newOptions{FirstModule: "hello", Port: 8080, Git: true}
+	o := newOptions{FirstModule: "hello", Port: 8080, DB: dbNone, Git: true}
 	if err := wizard(&o, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	want := newOptions{Dir: "shop", Module: "example.com/acme/shop", FirstModule: "orders", Port: 9300, Git: false}
+	want := newOptions{Dir: "shop", Module: "example.com/acme/shop", FirstModule: "orders", Port: 9300, DB: dbPgx, Git: false}
 	if o != want {
 		t.Errorf("got  %+v\nwant %+v", o, want)
 	}
-	for _, question := range []string{"Project directory", "Go module path", "First module", "HTTP port", "git repository", "Create the project?"} {
+	for _, question := range []string{"Project directory", "Go module path", "Database", "PostgreSQL with GORM", "First module", "HTTP port", "git repository", "Create the project?"} {
 		if !strings.Contains(out.String(), question) {
 			t.Errorf("the wizard did not ask %q:\n%s", question, out)
 		}
@@ -400,17 +407,17 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	}
 
 	// Empty answers keep what the flags suggested.
-	e, _ = wizardEnv(dir, "", "", "", "", "", "")
-	o = newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, Git: true}
+	e, _ = wizardEnv(dir, "", "", "", "", "", "", "")
+	o = newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, Git: true}
 	if err := wizard(&o, e); err != nil {
 		t.Fatal(err)
 	}
-	if o != (newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, Git: true}) {
+	if o != (newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, Git: true}) {
 		t.Errorf("suggestions were not kept: %+v", o)
 	}
 
 	// Declining the last question creates nothing.
-	e, _ = wizardEnv(dir, "shop", "", "", "", "", "n")
+	e, _ = wizardEnv(dir, "shop", "", "", "", "", "", "n")
 	if err := run(context.Background(), []string{"new", "--no-tidy"}, e); err == nil || err.Error() != "cancelled" {
 		t.Errorf("got %v", err)
 	}
@@ -423,7 +430,7 @@ func TestNewFromWizardAndFromFlags(t *testing.T) {
 	dir := t.TempDir()
 
 	// Through the wizard, without an example module.
-	e, out := wizardEnv(dir, "blank", "example.com/blank", "-", "", "8123", "n", "y")
+	e, out := wizardEnv(dir, "blank", "example.com/blank", "", "-", "", "8123", "n", "y")
 	// "-" is not a module name: the wizard asks again, the empty line that
 	// follows then keeps the suggestion, which the flag set to none.
 	if err := run(context.Background(), []string{"new", "--no-tidy", "--first-module", ""}, e); err != nil {
@@ -467,5 +474,165 @@ func TestNewFromWizardAndFromFlags(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "Project directory") {
 		t.Errorf("--yes must not ask:\n%s", out)
+	}
+}
+
+func TestNewWithADatabase(t *testing.T) {
+	for db, want := range map[string]struct{ main, repository, test []string }{
+		dbPgx: {
+			main:       []string{"db := data.New(cfg.Database)", "app.Use(db)", "hello.New(db),"},
+			repository: []string{`"github.com/jackc/pgx/v5"`, "r.db.Conn(ctx)", "FROM hello"},
+			test:       []string{"data.New(datatest.Config(t))", "hello.New(db)"},
+		},
+		dbGorm: {
+			main:       []string{"db := data.New(cfg.Database)", "orm := gormdb.New(db)", "app.Use(orm)", "hello.New(orm),"},
+			repository: []string{`"gorm.io/gorm"`, "r.orm.Conn(ctx)", `return "hello"`},
+			test:       []string{"gormdb.New(db)", "hello.New(orm)"},
+		},
+	} {
+		t.Run(db, func(t *testing.T) {
+			dir := t.TempDir()
+			e, out := testEnv(dir)
+			ctx := context.Background()
+			if err := run(ctx, []string{"new", "my-shop", "--db", db, "--db-port", "5544", "--no-tidy", "--git=false"}, e); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			root := filepath.Join(dir, "my-shop")
+
+			contains := func(file string, wants []string) {
+				t.Helper()
+				content := read(t, filepath.Join(root, file))
+				for _, w := range wants {
+					if !strings.Contains(content, w) {
+						t.Errorf("%s lacks %q:\n%s", file, w, content)
+					}
+				}
+				if strings.Contains(content, "<%") || strings.Contains(content, "%>") {
+					t.Errorf("%s has unrendered template markers", file)
+				}
+			}
+			contains("main.go", want.main)
+			contains("config.go", []string{"Database data.Config"})
+			contains("internal/hello/repository.go", want.repository)
+			contains("internal/hello/handler_test.go", want.test)
+			contains("internal/hello/module.go", []string{"//go:embed migrations/*.sql", "func (m *Module) Migrations() fs.FS"})
+			contains("internal/hello/migrations/00001_create_hello.sql", []string{"-- +goose Up", "CREATE TABLE hello", "-- +goose Down"})
+			// The application name is not a valid identifier; the database name is.
+			contains(".env", []string{"DATABASE__PORT=5544", "DATABASE__NAME=my_shop", "DATABASE__USER=my_shop"})
+			contains("compose.yaml", []string{"image: postgres:18", "${DATABASE__PORT:-5544}:5432", "POSTGRES_DB: ${DATABASE__NAME:-my_shop}"})
+			contains("README.md", []string{"docker compose up -d", "GOSEI_TEST_DATABASE_URL", "gosei migrate status"})
+			contains("AGENTS.md", []string{"docker compose up -d", "migrations/", "Never edit a migration", constructorArg(db) + ".Conn(ctx)", constructorArg(db) + ".Tx(ctx"})
+			if !strings.Contains(out.String(), "docker compose up -d") {
+				t.Errorf("the summary must mention the database:\n%s", out)
+			}
+
+			// A module added later uses the storage of the project.
+			project, _ := testEnv(root)
+			if err := run(ctx, []string{"gen", "module", "orders"}, project); err != nil {
+				t.Fatal(err)
+			}
+			contains("internal/orders/repository.go", want.repository[:2])
+			contains("internal/orders/migrations/00001_create_orders.sql", []string{"CREATE TABLE orders"})
+			contains("main.go", []string{"orders.New(" + constructorArg(db) + "),"})
+
+			// …unless told otherwise.
+			if err := run(ctx, []string{"gen", "module", "cache", "--db", "none"}, project); err != nil {
+				t.Fatal(err)
+			}
+			contains("internal/cache/repository.go", []string{"keeps the module's data in memory"})
+			contains("main.go", []string{"cache.New(),"})
+			if _, err := os.Stat(filepath.Join(root, "internal", "cache", "migrations")); err == nil {
+				t.Error("a module without a database has no migrations")
+			}
+		})
+	}
+
+	// Without a database there is nothing about one.
+	dir := t.TempDir()
+	e, _ := testEnv(dir)
+	if err := run(context.Background(), []string{"new", "plain", "--no-tidy", "--git=false"}, e); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"compose.yaml", "internal/hello/migrations"} {
+		if _, err := os.Stat(filepath.Join(dir, "plain", file)); err == nil {
+			t.Errorf("%s must not exist in a project without a database", file)
+		}
+	}
+	for _, file := range []string{"main.go", "config.go", ".env", "README.md", "internal/hello/module.go"} {
+		content := read(t, filepath.Join(dir, "plain", file))
+		if strings.Contains(strings.ToLower(content), "database") || strings.Contains(content, "gosei/data") {
+			t.Errorf("%s mentions a database:\n%s", file, content)
+		}
+	}
+
+	// A module with a database cannot be registered where main.go has none.
+	project, out := testEnv(filepath.Join(dir, "plain"))
+	if err := run(context.Background(), []string{"gen", "module", "orders", "--db", "pgx"}, project); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `declares no "db" variable`) || !strings.Contains(out.String(), "app.Use(orders.New(db))") {
+		t.Errorf("the user must be told what to add by hand:\n%s", out)
+	}
+	if err := run(context.Background(), []string{"new", "bad", "--db", "mysql", "--no-tidy"}, e); err == nil || !strings.Contains(err.Error(), "want none, pgx or gorm") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestDatabaseName(t *testing.T) {
+	for app, want := range map[string]string{
+		"shop": "shop", "my-shop": "my_shop", "My.Shop": "my_shop", "2fast": "app_2fast", "---": "app", "api_v2": "api_v2",
+	} {
+		if got := databaseName(app); got != want {
+			t.Errorf("databaseName(%q) = %q, want %q", app, got, want)
+		}
+	}
+}
+
+// TestNewProjectWithADatabasePassesItsTests is the end-to-end check of both
+// database variants against a real PostgreSQL.
+func TestNewProjectWithADatabasePassesItsTests(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds projects; skipped with -short")
+	}
+	if os.Getenv("GOSEI_TEST_DATABASE_URL") == "" {
+		t.Skip("GOSEI_TEST_DATABASE_URL is not set; skipping a test that needs PostgreSQL")
+	}
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []string{dbPgx, dbGorm} {
+		t.Run(db, func(t *testing.T) {
+			dir := t.TempDir()
+			e, out := testEnv(dir)
+			ctx := context.Background()
+			if err := run(ctx, []string{"new", "shop", "--db", db, "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			project, _ := testEnv(filepath.Join(dir, "shop"))
+			if err := run(ctx, []string{"gen", "module", "orders"}, project); err != nil {
+				t.Fatal(err)
+			}
+
+			goCmd := func(args ...string) string {
+				t.Helper()
+				cmd := exec.Command("go", args...)
+				cmd.Dir = filepath.Join(dir, "shop")
+				output, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, output)
+				}
+				return string(output)
+			}
+			goCmd("mod", "tidy") // the second module added imports
+			goCmd("vet", "./...")
+			if unformatted := strings.TrimSpace(goCmd("fmt", "./...")); unformatted != "" {
+				t.Errorf("generated files are not gofmt-ed: %s", unformatted)
+			}
+			// -v shows whether the tests ran or were skipped for lack of a database.
+			if result := goCmd("test", "-count=1", "-v", "./..."); strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS") < 4 {
+				t.Errorf("the tests of the generated project did not all run:\n%s", result)
+			}
+		})
 	}
 }
