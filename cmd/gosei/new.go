@@ -479,7 +479,16 @@ func resolveDependencies(ctx context.Context, project env, o newOptions) error {
 	} else if pins := frameworkPins(version(), o.DB); len(pins) > 0 {
 		// A released CLI creates projects on the framework version it was
 		// built for, instead of whatever the module proxy calls latest.
-		if err := goTool(ctx, project, append([]string{"get"}, pins...)...); err != nil {
+		//
+		// The modules are required by name. "go get" would take the same
+		// arguments as package paths and guess the module, and right after
+		// a release — before the proxy has fetched a nested module — it
+		// guesses the parent and fails.
+		args := []string{"mod", "edit"}
+		for _, pin := range pins {
+			args = append(args, "-require="+pin)
+		}
+		if err := goTool(ctx, project, args...); err != nil {
 			return err
 		}
 	}

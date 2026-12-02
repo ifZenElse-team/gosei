@@ -72,6 +72,27 @@ tag)
 	done
 	# shellcheck disable=SC2086
 	git push origin $tags
+
+	# Ask the module proxy for every module at the new version, so that the
+	# release is there when the first user comes: until a version has been
+	# requested once, the proxy does not know it exists.
+	probe=$(mktemp -d)
+	trap 'rm -rf "$probe"' EXIT
+	(cd "$probe" && go mod init probe >/dev/null 2>&1)
+	for dir in $DIRS; do
+		modpath=$MODULE
+		[ "$dir" = "." ] || modpath=$MODULE/$dir
+		attempt=0
+		until (cd "$probe" && GOWORK=off GOFLAGS=-mod=mod GOPROXY=https://proxy.golang.org go list -m "$modpath@$version" >/dev/null 2>&1); do
+			attempt=$((attempt + 1))
+			if [ "$attempt" -ge 12 ]; then
+				echo "release: the module proxy does not serve $modpath@$version; the tags are pushed, check the release by hand" >&2
+				exit 1
+			fi
+			sleep 5
+		done
+		echo "  the proxy serves $modpath@$version"
+	done
 	echo "Released:$tags"
 	;;
 *)

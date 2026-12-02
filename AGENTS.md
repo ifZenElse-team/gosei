@@ -141,7 +141,10 @@ Go module proxy keeps a published version forever.
    `scripts/release.sh tag vX.Y.Z` creates and pushes one tag per module —
    `vX.Y.Z`, `web/vX.Y.Z`, `data/vX.Y.Z`, `data/gormdb/vX.Y.Z`,
    `cmd/gosei/vX.Y.Z`. It refuses to run off `main`, on a dirty tree, or
-   when a module still requires another at a different version.
+   when a module still requires another at a different version. After
+   pushing, it asks the module proxy for every module at the new version
+   and waits until each is served: a version the proxy has never been asked
+   for does not exist for the first user.
 3. Verify from a clean directory, without `GOSEI_LOCAL` and outside the
    workspace: `go install github.com/ifzenelse-team/gosei/cmd/gosei@vX.Y.Z`,
    then `gosei new shop --db pgx --yes` must build and pass its tests.

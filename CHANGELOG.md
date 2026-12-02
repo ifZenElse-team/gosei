@@ -7,6 +7,12 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- `gosei new` could fail with "module … found, but does not contain
+  package" in the first minutes after a release. The framework modules are
+  now required by name instead of through `go get`.
+
 ## [v0.1.1] — 2026-12-02
 
 ### Changed
