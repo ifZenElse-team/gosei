@@ -35,13 +35,13 @@ The API reference is the Go documentation of each package
 ```
 main.go            builds the application out of modules, in dependency order
 config.go          the Config struct: one section per part of the application
+migrations/        SQL migrations of the whole project, one numbered sequence
 internal/orders/   a module
   module.go        its name, its routes, its dependencies
   dto.go           the API contract: request and response types
   handler.go       HTTP handlers, error mapping
   service.go       logic, and the Repository interface it needs
   repository.go    storage behind that interface
-  migrations/      SQL migrations of the tables the module owns
 ```
 
 ```go
@@ -51,7 +51,7 @@ func main() {
 
 	app := gosei.New(cfg.App)
 
-	db := data.New(cfg.Database)
+	db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 	app.Use(db)                          // started first, stopped last
 	app.Use(orders.New(db), users.New(db))
 	app.Use(web.New(cfg.Web))            // started last, stopped first

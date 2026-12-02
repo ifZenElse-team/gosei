@@ -1,7 +1,7 @@
 // Package view renders the pages of a gosei application on the server, with
 // html/template.
 //
-// Templates are owned the way routes and migrations are: a module ships its
+// Templates are owned the way routes are: a module ships its
 // pages, the application ships the shell around them — the layout, shared
 // partials, the pages that belong to no module (home, error) and the static
 // files.
