@@ -358,16 +358,21 @@ in the project:
 ```
 $ gosei events status
 SUBSCRIBER                    PENDING  RETRYING  FAILED  DELIVERED
-notifications:orders.created  0        0         1       3
+notifications:orders.created  0        0         1       1
 
 Deliveries with errors, newest first:
 EVENT ID                              EVENT           SUBSCRIBER                    STATE   ATTEMPTS  NEXT ATTEMPT  LAST ERROR
-0f6c3b8e-2a39-4d47-9b8e-5c0b2c41b1a7  orders.created  notifications:orders.created  failed  10        -             ERROR: relation "notifications" does not exist (SQLSTATE 42P01)
+7700cddf-a1cb-439b-82fc-23ee6f94d65e  orders.created  notifications:orders.created  failed  3         -             the mail server is down
+
+$ gosei events retry notifications
+re-queued 1 failed delivery of notifications
 ```
 
 - `PENDING` waits for its first attempt, `RETRYING` has failed at least
   once and will be tried again (its next attempt is listed), `FAILED` is
   parked, `DELIVERED` is delivered and not yet deleted by the retention.
+  `LAST ERROR` is the first line of the error, cut at 80 characters; the
+  log (`events.retry`, `events.parked`) has all of it.
 - `gosei events retry` puts every failed delivery back in the queue, from
   attempt 1, and wakes the relays. `gosei events retry notifications`
   limits it to the subscriptions of one module,
