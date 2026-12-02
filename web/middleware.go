@@ -1,0 +1,227 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"runtime/debug"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
+	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/ifzenelse-team/gosei/logger"
+)
+
+// requestID takes X-Request-Id from the client when it looks sane and
+// generates one otherwise. The id is put into the request context (the
+// logger picks it up), the request headers (a proxy forwards it upstream)
+// and the response headers (the client can quote it to support).
+func requestID() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		id := c.Get(HeaderRequestID)
+		if !validRequestID(id) {
+			id = uuid.NewString()
+		}
+		c.Request().Header.Set(HeaderRequestID, id)
+		c.Set(HeaderRequestID, id)
+		c.SetContext(logger.WithRequestID(c.Context(), id))
+		return c.Next()
+	}
+}
+
+func validRequestID(s string) bool {
+	if len(s) < 8 || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case ch >= '0' && ch <= '9', ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch == '-', ch == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// accessLog writes one record per served request.
+func (s *Server) accessLog() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if isBuiltinPath(c.Path()) {
+			return c.Next()
+		}
+		start := time.Now()
+		err := c.Next()
+		dur := time.Since(start)
+		status := responseStatus(c, err)
+
+		attrs := []slog.Attr{
+			slog.String("method", c.Method()),
+			slog.String("path", c.Path()),
+			slog.Int("status", status),
+			slog.Int64("latency_ms", dur.Milliseconds()),
+			slog.Int("bytes", len(c.Response().Body())),
+			slog.String("ip", s.clientIP(c)),
+			slog.String("user_agent", c.Get(fiber.HeaderUserAgent)),
+		}
+		if s.cfg.SlowThreshold > 0 && dur >= s.cfg.SlowThreshold {
+			attrs = append(attrs, slog.Bool("slow", true))
+		}
+		if err != nil {
+			attrs = append(attrs, slog.String("error", err.Error()))
+		}
+		// 4xx are the client's problem and normal under load; only 5xx are errors.
+		level := slog.LevelInfo
+		if status >= fiber.StatusInternalServerError {
+			level = slog.LevelError
+		}
+		s.log.LogAttrs(c.Context(), level, "http.request.completed", attrs...)
+		return err
+	}
+}
+
+// recovery turns a panic in a handler into a logged 500.
+func (s *Server) recovery() fiber.Handler {
+	return func(c fiber.Ctx) (err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				s.log.LogAttrs(c.Context(), slog.LevelError, "http.panic.recovered",
+					slog.String("panic", fmt.Sprint(r)),
+					slog.String("method", c.Method()),
+					slog.String("path", c.Path()),
+					slog.String("stack", string(debug.Stack())),
+				)
+				err = fiber.ErrInternalServerError
+			}
+		}()
+		return c.Next()
+	}
+}
+
+// clientIP is the address of the client. Forwarding headers can be written
+// by anyone, so they are honoured only when the server is configured as
+// running behind a trusted proxy.
+func (s *Server) clientIP(c fiber.Ctx) string {
+	if !s.cfg.TrustProxy {
+		return c.IP()
+	}
+	if ip := strings.TrimSpace(c.Get("X-Real-Ip")); ip != "" {
+		return ip
+	}
+	for _, hop := range strings.Split(c.Get(fiber.HeaderXForwardedFor), ",") {
+		if ip := strings.TrimSpace(hop); ip != "" {
+			return ip
+		}
+	}
+	return c.IP()
+}
+
+const statusClientClosedRequest = 499
+
+// responseStatus is the final status of a request as seen from a
+// middleware. Fiber writes the status of a returned error only after the
+// middleware chain unwinds, so the error takes precedence over the response.
+func responseStatus(c fiber.Ctx, err error) int {
+	if err == nil {
+		return c.Response().StatusCode()
+	}
+	var fe *fiber.Error
+	if errors.As(err, &fe) {
+		return fe.Code
+	}
+	if errors.Is(err, context.Canceled) {
+		return statusClientClosedRequest
+	}
+	return fiber.StatusInternalServerError
+}
+
+// routePattern is the pattern of the matched route ("/users/:id"), or
+// "unknown" when no route matched — so that scanners probing random URLs
+// do not blow up the cardinality of the metrics.
+func routePattern(c fiber.Ctx) string {
+	route := c.Route()
+	if !c.Matched() || route == nil || route.Path == "" {
+		return "unknown"
+	}
+	return route.Path
+}
+
+func isBuiltinPath(p string) bool {
+	return p == PathLive || p == PathReady || p == PathMetrics
+}
+
+type metrics struct {
+	registry        *prometheus.Registry
+	requestsTotal   *prometheus.CounterVec
+	requestDuration *prometheus.HistogramVec
+	inFlight        prometheus.Gauge
+}
+
+func newMetrics(service string) *metrics {
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+	)
+	labels := prometheus.Labels{}
+	if service != "" {
+		labels["service"] = service
+	}
+	m := &metrics{
+		registry: reg,
+		requestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Subsystem:   "http",
+			Name:        "requests_total",
+			Help:        "HTTP requests processed, by method, route pattern and status code.",
+			ConstLabels: labels,
+		}, []string{"method", "path", "status"}),
+		requestDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Subsystem:   "http",
+			Name:        "request_duration_seconds",
+			Help:        "HTTP request latency in seconds, by method and route pattern.",
+			Buckets:     prometheus.DefBuckets,
+			ConstLabels: labels,
+		}, []string{"method", "path"}),
+		inFlight: prometheus.NewGauge(prometheus.GaugeOpts{
+			Subsystem:   "http",
+			Name:        "requests_in_flight",
+			Help:        "HTTP requests currently being served.",
+			ConstLabels: labels,
+		}),
+	}
+	reg.MustRegister(m.requestsTotal, m.requestDuration, m.inFlight)
+	return m
+}
+
+func (m *metrics) middleware() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if isBuiltinPath(c.Path()) {
+			return c.Next()
+		}
+		m.inFlight.Inc()
+		defer m.inFlight.Dec()
+
+		start := time.Now()
+		err := c.Next()
+
+		method, path := c.Method(), routePattern(c)
+		m.requestsTotal.WithLabelValues(method, path, strconv.Itoa(responseStatus(c, err))).Inc()
+		m.requestDuration.WithLabelValues(method, path).Observe(time.Since(start).Seconds())
+		return err
+	}
+}
+
+func (m *metrics) handler() fiber.Handler {
+	return adaptor.HTTPHandler(promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{
+		Registry:          m.registry,
+		EnableOpenMetrics: true,
+	}))
+}

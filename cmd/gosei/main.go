@@ -1,0 +1,119 @@
+// Command gosei is the command-line tool of the gosei framework.
+//
+//	gosei new [dir]            create a project, asking what to set up
+//	gosei gen module <name>    add a module to the project
+//	gosei dev                  run the project and restart it on changes
+//	gosei openapi | routes     run a command of the project binary
+//
+// Install it with:
+//
+//	go install github.com/ifzenelse-team/gosei/cmd/gosei@latest
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime/debug"
+	"syscall"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	e := env{
+		dir:    ".",
+		stdin:  os.Stdin,
+		stdout: os.Stdout,
+		stderr: os.Stderr,
+		// Questions are asked only when a person is there to answer them.
+		interactive: term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())),
+		// Plain line-by-line prompts for screen readers and dumb terminals.
+		accessible: os.Getenv("ACCESSIBLE") != "" || os.Getenv("TERM") == "dumb",
+	}
+	err := run(ctx, os.Args[1:], e)
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gosei:", err)
+		os.Exit(1)
+	}
+}
+
+// env is what a command acts on; tests substitute it.
+type env struct {
+	dir         string // working directory
+	stdin       io.Reader
+	stdout      io.Writer
+	stderr      io.Writer
+	interactive bool
+	accessible  bool
+}
+
+func run(ctx context.Context, args []string, e env) error {
+	root := newRoot(e)
+	root.SetArgs(args)
+	root.SetIn(e.stdin)
+	root.SetOut(e.stdout)
+	root.SetErr(e.stderr)
+	return root.ExecuteContext(ctx)
+}
+
+func newRoot(e env) *cobra.Command {
+	root := &cobra.Command{
+		Use:     "gosei",
+		Short:   "A full-stack Go framework for modular monoliths",
+		Version: version(),
+		// Errors are printed once, by main; usage is not repeated on every
+		// failure.
+		SilenceErrors: true,
+		SilenceUsage:  true,
+	}
+	root.AddCommand(
+		newNewCommand(e),
+		newGenCommand(e),
+		newDevCommand(e),
+		passThrough(e, "openapi", "Print the OpenAPI document of the project (-o file, -json)"),
+		passThrough(e, "routes", "List the API operations of the project"),
+	)
+	return root
+}
+
+// passThrough is a command of the application binary itself: "gosei routes"
+// is "go run . routes" in the project directory.
+func passThrough(e env, name, short string) *cobra.Command {
+	return &cobra.Command{
+		Use:                name,
+		Short:              short,
+		DisableFlagParsing: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if _, err := projectModulePath(e.dir); err != nil {
+				return err
+			}
+			return goTool(cmd.Context(), e, append([]string{"run", ".", name}, args...)...)
+		},
+	}
+}
+
+func version() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "(devel)"
+}
+
+// goTool runs the go command in the working directory of e.
+func goTool(ctx context.Context, e env, args ...string) error {
+	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd.Dir = e.dir
+	cmd.Stdout = e.stdout
+	cmd.Stderr = e.stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("go %s: %w", args[0], err)
+	}
+	return nil
+}

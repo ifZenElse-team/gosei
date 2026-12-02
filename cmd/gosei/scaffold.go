@@ -1,0 +1,246 @@
+package main
+
+import (
+	"bytes"
+	"embed"
+	"errors"
+	"fmt"
+	"go/format"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"text/template"
+
+	"github.com/spf13/cobra"
+)
+
+//go:embed templates
+var templates embed.FS
+
+const (
+	corePath = "github.com/ifzenelse-team/gosei"
+	webPath  = corePath + "/web"
+
+	// modulesMarker is the line of main.go new modules are inserted above.
+	modulesMarker = "// gosei:modules"
+)
+
+// templateData is what the templates can refer to.
+type templateData struct {
+	App         string // application name: shop
+	Module      string // Go module path: example.com/shop
+	Port        int    // HTTP port for local development
+	Name        string // module (package) name: orders
+	Entity      string // main type of the module: Order
+	EntityLower string // order
+}
+
+var identifier = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
+
+func newGenCommand(e env) *cobra.Command {
+	gen := &cobra.Command{
+		Use:     "gen",
+		Aliases: []string{"generate", "g"},
+		Short:   "Generate code in the project",
+		// Without these a mistyped subcommand would print the help and
+		// report success.
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	}
+	entity := ""
+	module := &cobra.Command{
+		Use:   "module <name>",
+		Short: "Add a module in internal/<name> and register it in main.go",
+		Example: `  gosei gen module orders
+  gosei gen module people --entity Person`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			if err := generateModule(e, args[0], entity); err != nil {
+				return err
+			}
+			fmt.Fprintf(e.stdout, "Created internal/%s and registered the module in main.go.\n", args[0])
+			return nil
+		},
+	}
+	module.Flags().StringVar(&entity, "entity", "", "`name` of the main type of the module (default: the singular of the module name)")
+	gen.AddCommand(module)
+	return gen
+}
+
+func validateModuleName(name string) error {
+	if !identifier.MatchString(name) || token.IsKeyword(name) {
+		return fmt.Errorf("module name %q must be a lower-case Go package name: letters and digits, starting with a letter", name)
+	}
+	return nil
+}
+
+// generateModule writes internal/<name> into the project at e.dir and
+// registers the module in main.go.
+func generateModule(e env, name, entity string) error {
+	if err := validateModuleName(name); err != nil {
+		return err
+	}
+	if entity == "" {
+		entity = singular(name)
+	}
+	entity = strings.ToUpper(entity[:1]) + entity[1:]
+	if !token.IsExported(entity) || !token.IsIdentifier(entity) {
+		return fmt.Errorf("entity name %q must be an exported Go identifier", entity)
+	}
+
+	modulePath, err := projectModulePath(e.dir)
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(e.dir, "internal", name)
+	if _, err := os.Stat(target); err == nil {
+		return fmt.Errorf("internal/%s already exists", name)
+	}
+
+	data := templateData{
+		App:         path.Base(modulePath),
+		Module:      modulePath,
+		Name:        name,
+		Entity:      entity,
+		EntityLower: strings.ToLower(entity[:1]) + entity[1:],
+	}
+	if err := render("templates/module", target, data); err != nil {
+		return err
+	}
+
+	mainFile := filepath.Join(e.dir, "main.go")
+	if err := registerModule(mainFile, modulePath+"/internal/"+name, name); err != nil {
+		fmt.Fprintf(e.stderr, "warning: main.go was not changed (%v).\nAdd the module by hand:\n\n\timport \"%s/internal/%s\"\n\n\tapp.Use(%s.New())\n\n",
+			err, modulePath, name, name)
+	}
+	return nil
+}
+
+// registerModule adds the import and the "name.New()," line above the
+// marker in main.go.
+func registerModule(file, importPath, name string) error {
+	src, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	marker := bytes.Index(src, []byte(modulesMarker))
+	if marker < 0 {
+		return fmt.Errorf("no %q marker", modulesMarker)
+	}
+
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, file, src, parser.ImportsOnly)
+	if err != nil {
+		return err
+	}
+	if len(parsed.Imports) == 0 {
+		return errors.New("no import block")
+	}
+	for _, imp := range parsed.Imports {
+		if imp.Path.Value == `"`+importPath+`"` {
+			return errors.New("the module is already imported")
+		}
+	}
+	lastImport := fset.Position(parsed.Imports[len(parsed.Imports)-1].End()).Offset
+	if lastImport > marker {
+		return errors.New("the marker is above the imports")
+	}
+
+	// A separate import group for the project's own packages.
+	importLine := "\n\n\t\"" + importPath + "\""
+	if strings.Contains(string(src[:lastImport]), projectPrefix(importPath)) {
+		importLine = "\n\t\"" + importPath + "\""
+	}
+
+	var out bytes.Buffer
+	out.Write(src[:lastImport])
+	out.WriteString(importLine)
+	out.Write(src[lastImport:marker])
+	out.WriteString(name + ".New(),\n")
+	out.Write(src[marker:])
+
+	formatted, err := format.Source(out.Bytes())
+	if err != nil {
+		return fmt.Errorf("the result does not parse: %w", err)
+	}
+	return os.WriteFile(file, formatted, 0o644)
+}
+
+// projectPrefix is the quoted prefix shared by the imports of the project's
+// own modules: "example.com/shop/internal/
+func projectPrefix(importPath string) string {
+	return `"` + importPath[:strings.LastIndex(importPath, "/")+1]
+}
+
+// projectModulePath reads the module path from go.mod in dir.
+func projectModulePath(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return "", fmt.Errorf("not a Go project (run the command in the directory with go.mod): %w", err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+			if p := strings.Trim(strings.TrimSpace(rest), `"`); p != "" {
+				return p, nil
+			}
+		}
+	}
+	return "", errors.New("go.mod has no module line")
+}
+
+// singular makes a type name out of a plural module name: orders → Order,
+// categories → Category. It is a guess; -entity overrides it.
+func singular(name string) string {
+	switch {
+	case strings.HasSuffix(name, "ies") && len(name) > 3:
+		return name[:len(name)-3] + "y"
+	case strings.HasSuffix(name, "sses") || strings.HasSuffix(name, "xes") || strings.HasSuffix(name, "ches") || strings.HasSuffix(name, "shes"):
+		return name[:len(name)-2]
+	case strings.HasSuffix(name, "s") && !strings.HasSuffix(name, "ss") && len(name) > 1:
+		return name[:len(name)-1]
+	}
+	return name
+}
+
+// render writes every template of the embedded directory into target.
+// "x.tmpl" becomes "x"; gitignore and env.example get their leading dot
+// back (files starting with a dot are not embedded).
+func render(dir, target string, data templateData) error {
+	return fs.WalkDir(templates, dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel := strings.TrimSuffix(strings.TrimPrefix(p, dir+"/"), ".tmpl")
+		if rel == "gitignore" || rel == "env.example" {
+			rel = "." + rel
+		}
+		raw, err := templates.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		tmpl, err := template.New(p).Delims("<%", "%>").Option("missingkey=error").Parse(string(raw))
+		if err != nil {
+			return err
+		}
+		var buf bytes.Buffer
+		if err := tmpl.Execute(&buf, data); err != nil {
+			return err
+		}
+		content := buf.Bytes()
+		if strings.HasSuffix(rel, ".go") {
+			if content, err = format.Source(content); err != nil {
+				return fmt.Errorf("%s: %w", p, err)
+			}
+		}
+		out := filepath.Join(target, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(out, content, 0o644)
+	})
+}

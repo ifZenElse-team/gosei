@@ -1,0 +1,40 @@
+// Package <%.Name%> is the <%.Name%> module.
+//
+// Files:
+//
+//	module.go   the module: its name, its routes, its dependencies
+//	handler.go  the HTTP layer: request and response types, error mapping
+//	service.go  the logic and the storage behind it
+package <%.Name%>
+
+import (
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/ifzenelse-team/gosei/web"
+)
+
+// Module is the <%.Name%> module. Give it its dependencies through New.
+type Module struct {
+	service *Service
+}
+
+// New creates the module.
+func New() *Module {
+	return &Module{service: NewService()}
+}
+
+// Name implements gosei.Module.
+func (m *Module) Name() string { return "<%.Name%>" }
+
+// Routes implements web.RouteProvider.
+func (m *Module) Routes(r *web.Router) {
+	api := r.Group("/v1/<%.Name%>")
+
+	huma.Get(api, "", m.list)
+	huma.Get(api, "/{id}", m.get)
+	huma.Post(api, "", m.create, func(op *huma.Operation) {
+		op.DefaultStatus = http.StatusCreated
+	})
+}

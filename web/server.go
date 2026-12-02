@@ -1,0 +1,318 @@
+// Package web is the HTTP layer of a gosei application: a server module
+// built on Fiber v3 and Huma.
+//
+// What an application gets by adding the server to its modules:
+//
+//   - typed operations: requests are validated against, and responses are
+//     serialized from, the same Go structs the OpenAPI 3.1 document is
+//     generated from — the document cannot drift from the code;
+//   - one error shape for the whole API: RFC 9457 problem details with a
+//     machine-readable errorCode and the requestId (see Problem);
+//   - request id, access log, panic recovery and Prometheus metrics;
+//   - /healthz, /readyz (fed by modules implementing gosei.HealthChecker)
+//     and /metrics;
+//   - the "openapi" and "routes" commands of the application binary.
+//
+// A module exposes its API by implementing RouteProvider:
+//
+//	func (m *Module) Routes(r *web.Router) {
+//		api := r.Group("/v1/users")
+//		huma.Get(api, "/{id}", m.get)
+//		huma.Post(api, "", m.create)
+//	}
+//
+// The server discovers such modules itself; register it after them or before
+// them, the order does not matter for routing. It does matter for shutdown:
+// register the server last, so that it stops accepting requests first.
+package web
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"sort"
+	"strconv"
+	"sync/atomic"
+	"text/tabwriter"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humafiber"
+	"github.com/gofiber/fiber/v3"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/ifzenelse-team/gosei"
+)
+
+// RouteProvider is implemented by modules that have HTTP routes.
+type RouteProvider interface {
+	Routes(r *Router)
+}
+
+// Router is what a module registers its routes on.
+type Router struct {
+	api   huma.API
+	fiber fiber.Router
+}
+
+// API returns the Huma API of the application. Operations registered
+// through it are tagged with the module name unless they set their own tags.
+func (r *Router) API() huma.API { return r.api }
+
+// Group returns the API with a path prefix: every operation registered on
+// the result is served under prefix.
+func (r *Router) Group(prefix string) huma.API {
+	return huma.NewGroup(r.api, prefix)
+}
+
+// Fiber returns the underlying Fiber router, for what is not an API
+// operation: static files, websockets, server-rendered pages. Routes
+// registered here are not part of the OpenAPI document.
+func (r *Router) Fiber() fiber.Router { return r.fiber }
+
+// Option customises a Server.
+type Option func(*Server)
+
+// WithTitle sets the title of the OpenAPI document. It defaults to the
+// application name.
+func WithTitle(title string) Option {
+	return func(s *Server) { s.title = title }
+}
+
+// WithVersion sets the API version in the OpenAPI document.
+func WithVersion(version string) Option {
+	return func(s *Server) { s.version = version }
+}
+
+// WithServers lists the public URLs of the API in the OpenAPI document.
+func WithServers(urls ...string) Option {
+	return func(s *Server) { s.servers = append(s.servers, urls...) }
+}
+
+// WithMiddleware adds Fiber middleware. It runs after the built-in chain
+// (request id, access log, recovery, metrics) and does not apply to
+// /healthz, /readyz and /metrics.
+func WithMiddleware(middleware ...fiber.Handler) Option {
+	return func(s *Server) { s.middleware = append(s.middleware, middleware...) }
+}
+
+// Server is the HTTP server module.
+type Server struct {
+	cfg        Config
+	title      string
+	version    string
+	servers    []string
+	middleware []fiber.Handler
+
+	log             *slog.Logger
+	app             *fiber.App
+	api             huma.API
+	metrics         *metrics
+	shutdownTimeout time.Duration
+
+	ln      net.Listener
+	serving atomic.Bool
+}
+
+// New creates the server module.
+func New(cfg Config, opts ...Option) *Server {
+	s := &Server{cfg: cfg, version: "0.0.0"}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
+}
+
+// Name implements gosei.Module.
+func (s *Server) Name() string { return "web" }
+
+// Init builds the Fiber application and collects the routes of all modules.
+func (s *Server) Init(app *gosei.App) error {
+	name := app.Config().Name
+	if s.title == "" {
+		s.title = name
+	}
+	s.log = app.Logger()
+	s.shutdownTimeout = app.Config().ShutdownTimeout
+	s.metrics = newMetrics(name)
+
+	s.app = fiber.New(fiber.Config{
+		AppName:      name,
+		ReadTimeout:  s.cfg.ReadTimeout,
+		WriteTimeout: s.cfg.WriteTimeout,
+		IdleTimeout:  s.cfg.IdleTimeout,
+		BodyLimit:    s.cfg.BodyLimit,
+		ErrorHandler: s.errorHandler,
+	})
+
+	// The order matters. The request id comes first so that every later log
+	// record carries it. The access log wraps recovery so that it sees the
+	// 500 of a recovered panic. Metrics come after recovery so that a panic
+	// cannot leave the in-flight gauge incremented.
+	s.app.Use(requestID(), s.accessLog(), s.recovery(), s.metrics.middleware())
+
+	// Probes and metrics are registered ahead of application middleware:
+	// the orchestrator and the scraper come without credentials.
+	s.app.Get(PathLive, live)
+	s.app.Get(PathReady, s.ready(healthChecks(app)))
+	s.app.Get(PathMetrics, s.metrics.handler())
+
+	for _, mw := range s.middleware {
+		s.app.Use(mw)
+	}
+
+	s.api = humafiber.New(s.app, s.humaConfig())
+	for _, m := range app.Modules() {
+		p, ok := m.(RouteProvider)
+		if !ok {
+			continue
+		}
+		tag := m.Name()
+		group := huma.NewGroup(s.api)
+		group.UseSimpleModifier(func(op *huma.Operation) {
+			if len(op.Tags) == 0 {
+				op.Tags = []string{tag}
+			}
+		})
+		p.Routes(&Router{api: group, fiber: s.app})
+	}
+	return nil
+}
+
+// Start binds the listening socket, so that a busy port fails the startup
+// of the application rather than surfacing later.
+func (s *Server) Start(ctx context.Context) error {
+	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	s.ln = ln
+	s.log.InfoContext(ctx, "web.listening", "address", ln.Addr().String(), "docs", s.cfg.Docs)
+	return nil
+}
+
+// Run serves requests until ctx is cancelled, then waits for the requests in
+// flight for as long as the shutdown timeout of the application allows.
+func (s *Server) Run(ctx context.Context) error {
+	s.serving.Store(true)
+	served := make(chan error, 1)
+	go func() {
+		served <- s.app.Listener(s.ln, fiber.ListenConfig{DisableStartupMessage: true})
+	}()
+
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+
+	if err := s.app.ShutdownWithTimeout(s.shutdownTimeout); err != nil {
+		return fmt.Errorf("shutdown: %w", err)
+	}
+	return <-served
+}
+
+// Stop releases the socket if the application failed between Start and Run.
+func (s *Server) Stop(context.Context) error {
+	if s.ln != nil && !s.serving.Load() {
+		return s.ln.Close()
+	}
+	return nil
+}
+
+// Addr returns the address the server listens on, or "" before Start. With
+// port 0 in the config this is how to learn the port the system chose.
+func (s *Server) Addr() string {
+	if s.ln == nil {
+		return ""
+	}
+	return s.ln.Addr().String()
+}
+
+// Fiber returns the Fiber application. It is nil before Init.
+func (s *Server) Fiber() *fiber.App { return s.app }
+
+// API returns the Huma API. It is nil before Init.
+func (s *Server) API() huma.API { return s.api }
+
+// Registerer returns the Prometheus registry served at /metrics, for modules
+// to add their own collectors. It is nil before Init.
+func (s *Server) Registerer() prometheus.Registerer {
+	if s.metrics == nil {
+		return nil
+	}
+	return s.metrics.registry
+}
+
+// Commands implements gosei.CommandProvider.
+func (s *Server) Commands() []gosei.Command {
+	return []gosei.Command{
+		{Name: "openapi", Summary: "print the OpenAPI document (-o file, -json)", Run: s.openapiCommand},
+		{Name: "routes", Summary: "list the API operations", Run: s.routesCommand},
+	}
+}
+
+func (s *Server) openapiCommand(_ context.Context, out io.Writer, args []string) error {
+	fs := flag.NewFlagSet("openapi", flag.ContinueOnError)
+	fs.SetOutput(out)
+	file := fs.String("o", "", "write to `file` instead of the standard output")
+	asJSON := fs.Bool("json", false, "print JSON instead of YAML")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+
+	var (
+		data []byte
+		err  error
+	)
+	if *asJSON {
+		data, err = s.api.OpenAPI().MarshalJSON()
+	} else {
+		data, err = s.api.OpenAPI().YAML()
+	}
+	if err != nil {
+		return err
+	}
+	if *file != "" {
+		return os.WriteFile(*file, data, 0o644)
+	}
+	_, err = out.Write(data)
+	return err
+}
+
+func (s *Server) routesCommand(_ context.Context, out io.Writer, _ []string) error {
+	type row struct{ method, path, id, tags string }
+	var rows []row
+	for path, item := range s.api.OpenAPI().Paths {
+		for method, op := range map[string]*huma.Operation{
+			"GET": item.Get, "POST": item.Post, "PUT": item.Put, "PATCH": item.Patch,
+			"DELETE": item.Delete, "HEAD": item.Head, "OPTIONS": item.Options,
+		} {
+			if op != nil {
+				rows = append(rows, row{method, path, op.OperationID, fmt.Sprint(op.Tags)})
+			}
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].path != rows[j].path {
+			return rows[i].path < rows[j].path
+		}
+		return rows[i].method < rows[j].method
+	})
+
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "METHOD\tPATH\tOPERATION\tTAGS")
+	for _, r := range rows {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.method, r.path, r.id, r.tags)
+	}
+	return w.Flush()
+}

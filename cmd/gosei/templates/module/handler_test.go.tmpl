@@ -1,0 +1,47 @@
+package <%.Name%>_test
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/web"
+	"github.com/ifzenelse-team/gosei/web/webtest"
+
+	"<%.Module%>/internal/<%.Name%>"
+)
+
+func TestCreateGetAndList(t *testing.T) {
+	c := webtest.New(t, []gosei.Module{<%.Name%>.New()})
+
+	var created <%.Name%>.<%.Entity%>Response
+	c.Post("/v1/<%.Name%>", map[string]any{"name": "first"}).
+		RequireStatus(http.StatusCreated).
+		JSON(&created)
+	if created.ID == 0 || created.Name != "first" {
+		t.Fatalf("created: %+v", created)
+	}
+
+	var got <%.Name%>.<%.Entity%>Response
+	c.Get("/v1/<%.Name%>/1").RequireStatus(http.StatusOK).JSON(&got)
+	if got != created {
+		t.Fatalf("got %+v, want %+v", got, created)
+	}
+
+	var page web.Page[<%.Name%>.<%.Entity%>Response]
+	c.Get("/v1/<%.Name%>").RequireStatus(http.StatusOK).JSON(&page)
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0] != created {
+		t.Fatalf("page: %+v", page)
+	}
+}
+
+func TestErrors(t *testing.T) {
+	c := webtest.New(t, []gosei.Module{<%.Name%>.New()})
+
+	p := c.Get("/v1/<%.Name%>/42").RequireStatus(http.StatusNotFound).Problem()
+	if p.Code != "<%.EntityLower%>_not_found" {
+		t.Fatalf("errorCode = %q", p.Code)
+	}
+
+	c.Post("/v1/<%.Name%>", map[string]any{"name": ""}).RequireStatus(http.StatusUnprocessableEntity)
+}

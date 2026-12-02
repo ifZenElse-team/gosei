@@ -1,0 +1,84 @@
+package <%.Name%>
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/ifzenelse-team/gosei/web"
+)
+
+// <%.Entity%>Response is how a <%.EntityLower%> looks in the API. It is separate from
+// the domain model on purpose: the API is a contract and changes on its own
+// schedule.
+type <%.Entity%>Response struct {
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func toResponse(item *<%.Entity%>) <%.Entity%>Response {
+	return <%.Entity%>Response{ID: item.ID, Name: item.Name, CreatedAt: item.CreatedAt}
+}
+
+type listInput struct {
+	web.PageQuery
+}
+
+type listOutput struct {
+	Body web.Page[<%.Entity%>Response]
+}
+
+func (m *Module) list(ctx context.Context, in *listInput) (*listOutput, error) {
+	items, total, err := m.service.List(ctx, in.Limit(), in.Offset())
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]<%.Entity%>Response, len(items))
+	for i, item := range items {
+		out[i] = toResponse(item)
+	}
+	return &listOutput{Body: web.NewPage(out, total, in.PageQuery)}, nil
+}
+
+type getInput struct {
+	ID int64 `path:"id" minimum:"1"`
+}
+
+type itemOutput struct {
+	Body <%.Entity%>Response
+}
+
+func (m *Module) get(ctx context.Context, in *getInput) (*itemOutput, error) {
+	item, err := m.service.Get(ctx, in.ID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &itemOutput{Body: toResponse(item)}, nil
+}
+
+type createInput struct {
+	Body struct {
+		Name string `json:"name" minLength:"1" maxLength:"200"`
+	}
+}
+
+func (m *Module) create(ctx context.Context, in *createInput) (*itemOutput, error) {
+	item, err := m.service.Create(ctx, in.Body.Name)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &itemOutput{Body: toResponse(item)}, nil
+}
+
+// mapErr turns the errors of the service into API errors. Anything not
+// listed here is reported as an internal error and its text stays in the
+// logs.
+func mapErr(err error) error {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return web.NotFound("<%.EntityLower%>_not_found", "no such <%.EntityLower%>")
+	default:
+		return err
+	}
+}
