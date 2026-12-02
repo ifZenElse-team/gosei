@@ -7,6 +7,13 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- `web`: a path parameter reaches an operation percent-decoded (`a%20b` is
+  `"a b"`), as with Huma's other adapters; it was handed over as sent.
+  Routes are still matched before decoding, so `%2F` cannot reach another
+  route, and a malformed escape is answered with 400 `bad_request`.
+
 ## [v0.5.0] — 2026-12-03
 
 ### Added

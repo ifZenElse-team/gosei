@@ -290,6 +290,24 @@ a page while programs keep getting the problem. The engine and everything
 around it — templates owned by modules, the layout, htmx fragments, static
 files — are in [Server-rendered pages](pages.md).
 
+## Path parameters
+
+An operation receives its path parameters percent-decoded:
+`GET /v1/files/by-name/a%20b` gives the handler `"a b"`, and `%2F` gives
+`/`. Routes are matched on the path as it was sent, before anything is
+decoded, so an encoded slash stays inside its segment:
+`/by-slug/a%2Fb/notes` is the route `/by-slug/{slug}/notes` with `slug`
+`"a/b"`, never another route. A segment that is not valid
+percent-encoding (`%zz`) is answered with 400 `bad_request` before the
+handler runs.
+
+Paths match case-insensitively and with or without a trailing slash —
+`/V1/Orders/7/` is `/v1/orders/{id}` — and a value keeps its case.
+
+A plain route of `r.Fiber()` is Fiber's: `c.Params("name")` is the
+segment as it was sent; decode it with `url.PathUnescape` when it may hold
+an escape.
+
 ## Values of a request
 
 A string taken from a request — a path or query parameter, a header, a form
