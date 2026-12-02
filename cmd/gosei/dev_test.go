@@ -94,17 +94,16 @@ func TestAnnouncementHoldsTheBannerUntilTheAddress(t *testing.T) {
 }
 
 func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
-	project := func(env string, compose bool) string {
+	project := func(compose bool) string {
 		dir := t.TempDir()
-		write(t, filepath.Join(dir, ".env"), env)
 		if compose {
 			write(t, filepath.Join(dir, composeFile), "services: {}\n")
 		}
 		return dir
 	}
-	banner := func(dir string, state projectState, frontendURL string) string {
+	banner := func(dir string, state projectState, frontendURL string, l listening) string {
 		e, out := testEnv(dir)
-		devBanner(newUI(e), dir, state, frontendURL)
+		devBanner(newUI(e), dir, state, frontendURL, l)
 		return out.String()
 	}
 	check := func(got string, want, unwanted []string) {
@@ -122,11 +121,12 @@ func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
 	}
 
 	// Everything: a frontend, documentation, a database run by compose.
-	dir := project("WEB__HOST=0.0.0.0\nWEB__PORT=9000\nWEB__DOCS=true\nDATABASE__HOST=127.0.0.1\nDATABASE__PORT=5544\nDATABASE__USER=shop\nDATABASE__NAME=shop_db\n", true)
-	check(banner(dir, projectState{app: "shop", db: dbPgx, frontend: feVue}, "http://localhost:5174"),
+	dir := project(true)
+	check(banner(dir, projectState{app: "shop", db: dbPgx, frontend: feVue}, "http://localhost:5174",
+		listening{api: "http://127.0.0.1:9000", docs: true, db: "127.0.0.1:5544/shop_db"}),
 		[]string{
 			"Frontend       http://localhost:5174", "open this one in the browser; the page is frontend/src/App.vue",
-			"API            http://127.0.0.1:9000", // 0.0.0.0 is not an address to open
+			"API            http://127.0.0.1:9000",
 			"API docs       http://127.0.0.1:9000/docs",
 			"Database       PostgreSQL · 127.0.0.1:5544/shop_db", "gosei db psql opens it",
 			"In another terminal",
@@ -139,28 +139,125 @@ func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
 	)
 
 	// Astro: the page to edit is the start page of the site.
-	dir = project("WEB__PORT=9000\n", false)
-	check(banner(dir, projectState{app: "site", db: dbNone, frontend: feAstro}, "http://localhost:4321"),
+	dir = project(false)
+	check(banner(dir, projectState{app: "site", db: dbNone, frontend: feAstro}, "http://localhost:4321", listening{api: "http://127.0.0.1:9000"}),
 		[]string{"Frontend       http://localhost:4321", "open this one in the browser; the page is frontend/src/pages/index.astro", "one binary with the frontend inside"},
 		[]string{"5173", "App."},
 	)
 
 	// Feature-Sliced Design: the start page is the page slice home.
-	dir = project("WEB__PORT=9000\n", false)
-	check(banner(dir, projectState{app: "shop", db: dbNone, frontend: feSvelte, fsd: true}, "http://localhost:5173"),
+	dir = project(false)
+	check(banner(dir, projectState{app: "shop", db: dbNone, frontend: feSvelte, fsd: true}, "http://localhost:5173", listening{api: "http://127.0.0.1:9000"}),
 		[]string{"the page is frontend/src/pages/home/ui/HomePage.svelte"},
 		[]string{"App."},
 	)
 
 	// The bare minimum: an API only, documentation off.
-	dir = project("WEB__PORT=8080\n", false)
-	check(banner(dir, projectState{app: "api", db: dbNone, frontend: feNone}, ""),
+	dir = project(false)
+	check(banner(dir, projectState{app: "api", db: dbNone, frontend: feNone}, "", listening{api: "http://127.0.0.1:8080"}),
 		[]string{"API            http://127.0.0.1:8080", "gosei add", "add a database or a frontend", "Ctrl+C stops it all."},
 		[]string{"Frontend ", "API docs", "Database ", "migrate", "gosei build", "updates in place", "keeps running"},
 	)
 
 	// A database nobody starts for us: nothing is promised about it.
-	dir = project("WEB__PORT=8080\nDATABASE__URL=postgres://u:p@db.internal:6432/shop\n", false)
-	got := banner(dir, projectState{app: "api", db: dbGorm, frontend: feNone}, "")
-	check(got, []string{"Database       PostgreSQL · db.internal:6432", "gosei add", "add a frontend", "Ctrl+C stops it all."}, []string{"gosei db psql", "keeps running", "p@db"})
+	dir = project(false)
+	got := banner(dir, projectState{app: "api", db: dbGorm, frontend: feNone}, "", listening{api: "http://127.0.0.1:8080", db: "db.internal:6432/shop"})
+	check(got, []string{"Database       PostgreSQL · db.internal:6432/shop", "gosei add", "add a frontend", "Ctrl+C stops it all."}, []string{"gosei db psql", "keeps running"})
+
+	// An application that has not said where it listens: no address is
+	// guessed.
+	got = banner(project(false), projectState{app: "api", db: dbNone, frontend: feNone}, "", listening{})
+	check(got, []string{"has not logged web.listening", "In another terminal"}, []string{"API            ", "127.0.0.1", "8080"})
+}
+
+// The banner names the addresses the application logged, whatever its
+// configuration calls the port: here the sections are HTTP and DB, and .env
+// knows nothing of WEB__PORT.
+func TestDevBannerTakesTheAddressesFromTheApplicationLog(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lines []string
+	}{
+		{"text", []string{
+			"time=2026-12-03T10:00:00.000+01:00 level=INFO msg=db.connected service=shop host=127.0.0.1 port=55433 database=shop max_conns=4\n",
+			"time=2026-12-03T10:00:00.001+01:00 level=INFO msg=web.listening service=shop address=[::]:18090 docs=true\n",
+		}},
+		{"json", []string{
+			`{"time":"2026-12-03T10:00:00.000+01:00","level":"INFO","msg":"db.connected","host":"127.0.0.1","port":55433,"database":"shop","max_conns":4}` + "\n",
+			`{"time":"2026-12-03T10:00:00.001+01:00","level":"INFO","msg":"web.listening","address":"0.0.0.0:18090","docs":true}` + "\n",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, ".env"), "HTTP__PORT=18090\nDB__PORT=55433\n")
+			e, out := testEnv(dir)
+			u := newUI(e)
+			log := newAppLog(func(l listening) { devBanner(u, dir, projectState{app: "shop", db: dbPgx, frontend: feNone}, "", l) })
+			stdout := log.writer(out)
+
+			// The first record arrives in two pieces; nothing is shown yet.
+			first := tc.lines[0]
+			_, _ = stdout.Write([]byte(first[:20]))
+			_, _ = stdout.Write([]byte(first[20:]))
+			if out.Len() != 0 {
+				t.Fatalf("the log must wait for the banner, got:\n%s", out)
+			}
+			_, _ = stdout.Write([]byte(tc.lines[1]))
+			select {
+			case <-log.found:
+			default:
+				t.Fatal("web.listening was not found")
+			}
+			got := out.String()
+			for _, want := range []string{
+				"API            http://127.0.0.1:18090",
+				"API docs       http://127.0.0.1:18090/docs",
+				"Database       PostgreSQL · 127.0.0.1:55433/shop",
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("the banner lacks %q:\n%s", want, got)
+				}
+			}
+			if strings.Contains(got, "8080") {
+				t.Errorf("no port is guessed:\n%s", got)
+			}
+			// The banner comes first, then the log, whole and in order.
+			rule := strings.Index(got, "── log ──")
+			if rule < 0 || strings.Index(got, "db.connected") < rule || !strings.HasSuffix(got, tc.lines[0]+tc.lines[1]) {
+				t.Errorf("the log must follow the banner:\n%s", got)
+			}
+			_, _ = stdout.Write([]byte("later\n"))
+			if !strings.HasSuffix(out.String(), "later\n") || strings.Count(out.String(), "── log ──") != 1 {
+				t.Errorf("after the banner the log passes through:\n%s", out)
+			}
+		})
+	}
+
+	// An application that fails before it listens: what it printed is shown
+	// at once; the banner waits for a start that listens.
+	dir := t.TempDir()
+	e, out := testEnv(dir)
+	u := newUI(e)
+	log := newAppLog(func(l listening) { devBanner(u, dir, projectState{app: "shop", db: dbNone, frontend: feNone}, "", l) })
+	stdout := log.writer(out)
+	_, _ = stdout.Write([]byte("level=ERROR msg=app.failed error=\"config: HTTP__PORT: not a number\"\n"))
+	log.release()
+	if !strings.Contains(out.String(), "HTTP__PORT: not a number") || strings.Contains(out.String(), "── log ──") {
+		t.Errorf("got:\n%s", out)
+	}
+	_, _ = stdout.Write([]byte("level=INFO msg=web.listening address=127.0.0.1:18090 docs=false\n"))
+	if !strings.Contains(out.String(), "API            http://127.0.0.1:18090") || strings.Contains(out.String(), "API docs") {
+		t.Errorf("got:\n%s", out)
+	}
+
+	// One that runs without saying where: after the wait, the banner without
+	// an address, then the log.
+	out.Reset()
+	log = newAppLog(func(l listening) { devBanner(u, dir, projectState{app: "shop", db: dbNone, frontend: feNone}, "", l) })
+	stdout = log.writer(out)
+	_, _ = stdout.Write([]byte("level=WARN msg=something\n"))
+	log.giveUp()
+	if got := out.String(); !strings.Contains(got, "has not logged web.listening") || !strings.HasSuffix(got, "level=WARN msg=something\n") {
+		t.Errorf("got:\n%s", got)
+	}
 }

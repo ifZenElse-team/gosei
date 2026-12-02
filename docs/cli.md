@@ -494,11 +494,37 @@ then the log of the application follows:
   ── log ─────────────────────────────────────────────────────────
 ```
 
-The block lists only what the project has. The address of the frontend is
-the one its dev server reports — it takes another port when its usual one
-(5173 for Vite, 4321 for Astro) is busy.
+The block lists only what the project has. Every address in it is one the
+running program reported, not one read from a file: the frontend's is the one
+its dev server prints — it takes another port when its usual one (5173 for
+Vite, 4321 for Astro) is busy — and those of the API and the database are
+the ones the application logs, `web.listening` and `db.connected`. So the
+block is right whatever the configuration of the application calls its
+sections (`HTTP__PORT` instead of `WEB__PORT`, say). The log of the
+application is held back until it logs `web.listening`, then follows the
+block in full. An application that stops before it listens has its output
+shown at once, and the block waits for a start that listens; one that runs
+for 15 seconds without logging `web.listening` — with a log level above
+`info` it never does — gets the block without the addresses of the API.
 If the first build fails, the compiler errors are shown and the application
 starts as soon as a save makes it compile.
+
+**Names the CLI still reads.** What happens before the application runs, or
+without it, cannot be learnt from its log, and is read from `.env` under
+gosei's default names:
+
+- whether the database answers before the application starts, and
+  `gosei db psql`: `DATABASE__HOST`, `DATABASE__PORT`, `DATABASE__USER`,
+  `DATABASE__NAME` (or `DATABASE__URL`) — the names `compose.yaml` passes
+  to the container, so they stay right as long as the two agree;
+- the proxy of the frontend dev server: `WEB__PORT` in `../.env`
+  (`vite.config.ts`, `astro.config.mjs`), with the port the project was
+  generated with as the fallback. An application whose section is named
+  otherwise changes the prefix and the name in that file — it is the
+  project's file;
+- `gosei add`: the ports it writes into new files (the proxy above,
+  `compose.yaml`) are `WEB__PORT` and `DATABASE__PORT` of `.env` or
+  `.env.example`, 8080 and 5432 without them.
 
 **The database.** When the project has a `compose.yaml` and the database
 configured in `.env` does not answer, `gosei dev` runs

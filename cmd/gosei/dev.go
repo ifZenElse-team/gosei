@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -86,6 +86,12 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 		binary += ".exe"
 	}
 
+	// The banner waits for the application to say where it listens; its
+	// output is held back until then (appLog).
+	log := newAppLog(func(l listening) { devBanner(u, e.dir, state, frontendURL, l) })
+	app := e
+	app.stdout, app.stderr = log.writer(e.stdout), log.writer(e.stderr)
+
 	var proc *process
 	defer func() { proc.stop() }()
 
@@ -96,9 +102,11 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 			fmt.Fprintln(e.stderr, "gosei:", err)
 			return
 		}
-		if proc, err = start(binary, args, e); err != nil {
+		if proc, err = start(binary, args, app); err != nil {
 			fmt.Fprintln(e.stderr, "gosei:", err)
+			return
 		}
+		go awaitListening(ctx, u, log, proc)
 	}
 
 	// The first build is a step of the startup: what it prints is shown
@@ -116,7 +124,6 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 	// The API types of the frontend follow every build of the application.
 	types := &devAPITypes{e: e}
 
-	devBanner(u, e.dir, state, frontendURL)
 	if built != nil {
 		fmt.Fprintf(e.stderr, "%s\n\ngosei: the build failed; fix it and save — the application starts as soon as it compiles\n", strings.TrimSpace(buildOutput.String()))
 	} else {
@@ -135,6 +142,32 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 		run()
 		types.refresh(ctx, binary)
 	})
+}
+
+// listenTimeout is how long the output of a started application is held
+// back while it has not logged where it listens.
+const listenTimeout = 15 * time.Second
+
+// awaitListening waits until the application p has logged where it listens,
+// and lets its output through when it does not: when it exits first — what
+// it printed is the explanation — or keeps running without saying so.
+func awaitListening(ctx context.Context, u *ui, log *appLog, p *process) {
+	timer := time.NewTimer(listenTimeout)
+	defer timer.Stop()
+	select {
+	case <-log.found:
+	case <-p.done:
+		if p.stopping.Load() {
+			// Replaced by a new build, which is awaited in turn.
+			return
+		}
+		log.release()
+		if ctx.Err() == nil {
+			u.note("The application stopped before it listened; fix it and save — it restarts on every change.")
+		}
+	case <-timer.C:
+		log.giveUp()
+	}
 }
 
 // watch calls onChange — with the path of a changed file relative to dir —
@@ -381,18 +414,11 @@ func (a *announcement) release() {
 }
 
 // devBanner says where everything is and what to do next, once, before the
-// log of the application takes over the terminal.
-func devBanner(u *ui, dir string, state projectState, frontendURL string) {
-	get := projectEnv(dir)
-	host := get("WEB__HOST")
-	if host == "" || host == "0.0.0.0" || host == "::" {
-		host = "127.0.0.1"
-	}
-	port := get("WEB__PORT")
-	if port == "" {
-		port = "8080"
-	}
-	api := "http://" + net.JoinHostPort(host, port)
+// log of the application takes over the terminal. The addresses of the API
+// and of the database are the ones the application logged (l), so they hold
+// whatever its configuration calls them.
+func devBanner(u *ui, dir string, state projectState, frontendURL string, l listening) {
+	api := l.api
 
 	var where [][3]string
 	if frontendURL != "" {
@@ -403,25 +429,23 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string) {
 		}
 		where = append(where, [3]string{"Frontend", frontendURL, hint})
 	}
-	if state.frontend == feTemplates {
+	switch {
+	case api == "":
+	case state.frontend == feTemplates:
 		where = append(where, [3]string{"Site", api, "open this one in the browser; pages are in internal/*/templates"})
 		where = append(where, [3]string{"API", api + "/v1/…", ""})
-	} else {
+	default:
 		where = append(where, [3]string{"API", api, ""})
 	}
-	if get("WEB__DOCS") == "true" {
+	if api != "" && l.docs {
 		where = append(where, [3]string{"API docs", api + "/docs", "try the operations from the browser"})
 	}
-	if addr := databaseAddr(dir); addr != "" && state.db != dbNone {
-		name := get("DATABASE__NAME")
-		if name != "" {
-			addr += "/" + name
-		}
+	if l.db != "" {
 		hint := ""
 		if exists(filepath.Join(dir, composeFile)) {
 			hint = "gosei db psql opens it"
 		}
-		where = append(where, [3]string{"Database", "PostgreSQL · " + addr, hint})
+		where = append(where, [3]string{"Database", "PostgreSQL · " + l.db, hint})
 	}
 
 	next := []string{"gosei gen module <name>  # add a module: routes, handlers, service, tests", "gosei routes  # list the API operations"}
@@ -453,7 +477,13 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string) {
 		stopping = "Ctrl+C stops it all except the database, which keeps running (gosei db down)."
 	}
 
-	u.places(where)
+	if len(where) > 0 {
+		u.places(where)
+	}
+	if api == "" {
+		u.note("The application has not logged web.listening within " + listenTimeout.String() + ", so its address is not known;")
+		u.note("with a log level above info it never does. The log below says the rest.")
+	}
 	u.commands("In another terminal", next)
 	u.note(saving)
 	u.note(stopping)
@@ -474,6 +504,8 @@ func missingParts(state projectState) []string {
 type process struct {
 	cmd  *exec.Cmd
 	done chan struct{}
+	// stopping is set when stop is called: the process ends on purpose.
+	stopping atomic.Bool
 }
 
 // start runs binary in the background, in the working directory of e and
@@ -502,6 +534,7 @@ func (p *process) stop() {
 	if p == nil {
 		return
 	}
+	p.stopping.Store(true)
 	select {
 	case <-p.done:
 		return
