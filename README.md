@@ -48,7 +48,11 @@ gosei migrate status      # list the database migrations
 ```
 
 `gosei dev` rebuilds and restarts the application when a `.go` or `.env`
-file changes. A build that fails leaves the previous process running.
+file changes. A build that fails leaves the previous process running. In a
+project with a JavaScript frontend it also regenerates the TypeScript types
+of the API from the OpenAPI document after every build, so a change of a
+request or response type in Go shows up in the frontend's type check;
+`gosei gen api --check` tells CI whether the committed types are current.
 `gosei completion <shell>` prints the shell completion script.
 
 ## Packages
@@ -251,7 +255,8 @@ See [docs/data.md](docs/data.md).
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
 - [x] Server-rendered pages: Go templates and htmx
-- [ ] SPA frontends: types generated from OpenAPI, FSD as an option
+- [x] JavaScript frontends: API types and a typed client generated from OpenAPI
+- [ ] JavaScript frontends: Feature-Sliced Design as an option
 
 ## Development
 

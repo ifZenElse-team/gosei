@@ -10,6 +10,7 @@ The CLI creates and runs projects. Applications never import it.
 |---------|--------------|
 | `gosei new [dir]` | create a project (alias: `gosei init`) |
 | `gosei gen module <name>` | add a module to the project |
+| `gosei gen api [--check]` | generate the TypeScript types of the API for the frontend |
 | `gosei add [frontend\|db]` | add a frontend or a database to a project created without one |
 | `gosei list` | the projects created on this machine |
 | `gosei remove <name>` | delete a project and its development database |
@@ -201,6 +202,47 @@ module in `main.go`: adds the import and a line above the
   module needs, the files are still created and the command prints what to
   add by hand.
 - An existing `internal/<name>` is never overwritten.
+- In a project with a JavaScript frontend the module also gets its calls
+  for the frontend, `frontend/src/api/<name>.ts`, and
+  `frontend/src/api/schema.d.ts` is regenerated so that they type-check (see
+  `gosei gen api`). Neither fails the command: when the types cannot be
+  generated — the frontend's dependencies are not installed, the
+  application does not compile — it says why and to run `gosei gen api`
+  once that is fixed. A module named `client` or `schema` gets no calls
+  file: those names are taken in `src/api/`.
+
+```
+Created internal/payments and registered the module in main.go.
+  ✔ Wrote the calls of the module for the frontend · frontend/src/api/payments.ts
+  ✔ Generated the API types · frontend/src/api/schema.d.ts · 2.1s
+```
+
+## gosei gen api
+
+```sh
+gosei gen api            # regenerate frontend/src/api/schema.d.ts
+gosei gen api --check    # write nothing; fail when it is out of date
+```
+
+Generates the TypeScript types of every request and response of the API,
+`frontend/src/api/schema.d.ts`, from the OpenAPI document of the
+application: it runs `go run . openapi -json` and gives the document to
+`openapi-typescript` from the frontend's own `node_modules`, through the
+package manager of the frontend (`npm exec --no`, `pnpm exec`, `yarn run`,
+`bun run`) — nothing is downloaded. The file is written only when its
+content changes.
+
+`--check` writes nothing and fails, naming the file, when the file is not
+what the backend produces now — or does not exist. Run it in CI next to
+`npm run check`. See [Frontend](frontend.md#keeping-the-types-current).
+
+The command fails with an explanation when the project has no JavaScript
+frontend, when the package manager is not installed, when the dependencies
+of the frontend are not installed, or when the application does not
+compile (the compiler output is shown).
+
+`gosei dev` runs the same generation after every build, `gosei gen module`
+and `gosei add frontend` after they change the project.
 
 ## gosei add
 
@@ -239,7 +281,13 @@ variant.
 appends the frontend lines to `.gitignore` and installs the dependencies
 (`--no-install` skips that). The start page calls the API of the first
 module registered in `main.go` that still has the generated list-and-create
-API; when there is none, it shows the state of the backend only.
+API, through `frontend/src/api/<module>.ts`; when there is none, it shows
+the state of the backend only. Last, it generates
+`frontend/src/api/schema.d.ts` from the API of the project — all its
+modules (see `gosei gen api`). When that cannot run (`--no-install`, no
+Node.js, the application does not compile) the command says so and leaves
+no `schema.d.ts` behind rather than one that might not match the project;
+`gosei gen api`, or `gosei dev`, writes it later.
 
 **`add frontend templates`** makes the project render pages on the server:
 it writes the site module (`internal/site`: layout, start page, static
@@ -334,6 +382,20 @@ in `frontend/`) runs next to the application; the dependencies are installed
 first if `node_modules` is missing. It is started with
 `ASTRO_DEV_BACKGROUND=0`, so that Astro, when it detects an AI agent, does
 not detach its dev server from `gosei dev`. See [Frontend](frontend.md).
+
+**The API types.** In a project whose frontend generates them (it has
+`openapi-typescript` among its dependencies), every successful build of the
+application is followed by the generation of `gosei gen api`, from the
+binary just built — `<binary> openapi -json`, no second compile. The file
+is written only when it changed, and then the log says so:
+
+```
+gosei: internal/orders/dto.go changed; restarting
+gosei: the API changed; regenerated frontend/src/api/schema.d.ts
+```
+
+A failure to generate does not stop anything: it is reported once, and
+again only after the generation has worked in between.
 
 - The application is stopped with an interrupt, so it shuts down gracefully.
 - **A build that fails leaves the previous process running.** The compiler
