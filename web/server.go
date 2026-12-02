@@ -191,6 +191,7 @@ func (s *Server) Init(app *gosei.App) error {
 		s.app.Use(s.frontendHandler(s.frontend))
 	} else if s.frontend != nil {
 		s.log.Info("web.frontend.not_built", "hint", "the frontend has no index.html and is not served")
+		s.app.Use(frontendNotBuilt)
 	}
 	return nil
 }
