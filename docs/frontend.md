@@ -195,9 +195,6 @@ So the frontend calls the API with relative paths, exactly as it will in
 production, and there is no CORS to configure.
 
 When you add an API under a new prefix, add the prefix to that proxy list.
-When the configuration of the application names its web section otherwise
-(`HTTP__PORT` instead of `WEB__PORT`), change the prefix and the name the
-config file reads; the port written after `||` is the fallback.
 
 The package manager is chosen by the lock file in `frontend/` (`bun.lock`,
 `pnpm-lock.yaml`, `yarn.lock`), npm otherwise.

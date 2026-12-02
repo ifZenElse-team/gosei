@@ -170,9 +170,8 @@ func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
 	check(got, []string{"has not logged web.listening", "In another terminal"}, []string{"API            ", "127.0.0.1", "8080"})
 }
 
-// The banner names the addresses the application logged, whatever its
-// configuration calls the port: here the sections are HTTP and DB, and .env
-// knows nothing of WEB__PORT.
+// The banner names the addresses the application logged, not those of
+// .env: here the environment gave the application other ports.
 func TestDevBannerTakesTheAddressesFromTheApplicationLog(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -189,7 +188,7 @@ func TestDevBannerTakesTheAddressesFromTheApplicationLog(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			write(t, filepath.Join(dir, ".env"), "HTTP__PORT=18090\nDB__PORT=55433\n")
+			write(t, filepath.Join(dir, ".env"), "WEB__PORT=8080\nDATABASE__PORT=5432\n")
 			e, out := testEnv(dir)
 			u := newUI(e)
 			log := newAppLog(func(l listening) { devBanner(u, dir, projectState{app: "shop", db: dbPgx, frontend: feNone}, "", l) })
@@ -240,9 +239,9 @@ func TestDevBannerTakesTheAddressesFromTheApplicationLog(t *testing.T) {
 	u := newUI(e)
 	log := newAppLog(func(l listening) { devBanner(u, dir, projectState{app: "shop", db: dbNone, frontend: feNone}, "", l) })
 	stdout := log.writer(out)
-	_, _ = stdout.Write([]byte("level=ERROR msg=app.failed error=\"config: HTTP__PORT: not a number\"\n"))
+	_, _ = stdout.Write([]byte("level=ERROR msg=app.failed error=\"config: WEB__PORT: not a number\"\n"))
 	log.release()
-	if !strings.Contains(out.String(), "HTTP__PORT: not a number") || strings.Contains(out.String(), "── log ──") {
+	if !strings.Contains(out.String(), "WEB__PORT: not a number") || strings.Contains(out.String(), "── log ──") {
 		t.Errorf("got:\n%s", out)
 	}
 	_, _ = stdout.Write([]byte("level=INFO msg=web.listening address=127.0.0.1:18090 docs=false\n"))

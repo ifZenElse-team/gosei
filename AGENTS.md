@@ -112,15 +112,6 @@ The repository holds several Go modules, tied together by `go.work`.
   The project `README.md` and `AGENTS.md` describe events behind
   `.Events` (set with `.ModuleContracts`); `refreshDocs` recognises the
   documents of a project generated before and keeps them without it.
-- Two flags of the project templates only describe older renderings, so
-  that `refreshDocs` recognises them, and are never set for a new
-  document: `.GofmtList` (the bare `gofmt -l .` of v0.4.0) and
-  `.NoExistingContract` (`AGENTS.md` without the part on applications that
-  keep an existing HTTP contract, v0.5.0 and before). A document recognised
-  with one of them is regenerated without it. A change to the text of
-  `README.md` or `AGENTS.md` that a project should receive needs such a
-  flag, with the older text behind it byte for byte, and its place in the
-  list of older renderings in `refreshDocs`.
 - `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
   by gosei v0.4.0. Never regenerate them with the current CLI: they are the
   proof that projects of the old layout keep working.

@@ -11,18 +11,14 @@ minor version may change the API.
 
 - `gosei dev` names the addresses of the API and the database the
   application logged (`web.listening`, `db.connected`) instead of reading
-  `WEB__*` and `DATABASE__*` from `.env`: the block is right whatever the
-  configuration calls its sections. The log of the application is held back
+  `WEB__*` and `DATABASE__*` from `.env`: the block names where the
+  application really listens. The log of the application is held back
   until it listens, and follows the block.
 - `gosei new --git` commits the generated project as `Initial commit`, under
   the `user.name` and `user.email` git is configured with. Without them
   there is no commit and a note says how to make it.
 - The web middleware runs in the order request id, access log, metrics,
   recovery; the access log answers an error a handler returns itself.
-- The project `AGENTS.md` has a part on what is allowed when an application
-  keeps an existing HTTP contract; `docs/http.md` has the section "Keeping
-  an existing contract". `gosei add` brings it into the `AGENTS.md` of a
-  project generated before, while that file is as generated.
 
 ### Fixed
 

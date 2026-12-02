@@ -306,75 +306,62 @@ func TestAccessLogLeavesAStreamAlone(t *testing.T) {
 	}
 }
 
-// legacy is a module whose plain routes keep the error shape of an existing
-// API: {"error": "…"}.
-type legacy struct{}
+// limited is a module with a route that a middleware may answer instead.
+type limited struct{}
 
-func (legacy) Name() string { return "legacy" }
+func (limited) Name() string { return "limited" }
 
-func (legacy) Routes(r *web.Router) {
-	r.Fiber().Get("/feedback/:id", func(c fiber.Ctx) error {
-		return fiber.NewError(http.StatusNotFound, "feedback not found")
-	})
+func (limited) Routes(r *web.Router) {
+	r.Fiber().Get("/limited", func(c fiber.Ctx) error { return c.SendString("served") })
 }
 
-// legacyErrors answers every error in the shape of the existing API. It runs
-// inside the access log and the metrics, so both record what it writes.
-func legacyErrors(c fiber.Ctx) error {
-	err := c.Next()
-	if err == nil {
-		return nil
+// rateLimit answers every request to /limited itself, the way a rate
+// limiter does, without calling the handler.
+func rateLimit(c fiber.Ctx) error {
+	if c.Path() != "/limited" {
+		return c.Next()
 	}
-	status, message := http.StatusInternalServerError, "Internal Server Error"
-	var fe *fiber.Error
-	if errors.As(err, &fe) {
-		status, message = fe.Code, fe.Message
-	}
-	return c.Status(status).JSON(fiber.Map{"error": message})
+	return c.Status(http.StatusTooManyRequests).JSON(fiber.Map{"retryAfter": 1})
 }
 
-// TestAMiddlewareKeepsAnErrorShapeOfItsOwn guards what docs/http.md promises
-// to an application that keeps an existing contract: a middleware of
-// web.WithMiddleware answers the errors of plain routes, of unknown routes
-// and of wrong methods in its own shape, and the access log and the metrics
-// record the response it wrote.
-func TestAMiddlewareKeepsAnErrorShapeOfItsOwn(t *testing.T) {
+// TestAccessLogAndMetricsRecordWhatAMiddlewareWrote guards that a response
+// written by a middleware of web.WithMiddleware, not by a handler or the
+// error handler, is logged and counted with the status and size it wrote.
+func TestAccessLogAndMetricsRecordWhatAMiddlewareWrote(t *testing.T) {
 	logs := &records{}
-	server := web.New(web.Config{Host: "127.0.0.1"}, web.WithMiddleware(legacyErrors))
+	server := web.New(web.Config{Host: "127.0.0.1"}, web.WithMiddleware(rateLimit))
 	app := gosei.New(gosei.Config{Name: "test", Env: "test", ShutdownTimeout: 5 * time.Second},
 		gosei.WithLogger(slog.New(logs)))
-	app.Use(legacy{}).Use(server)
+	app.Use(limited{}).Use(server)
 	goseitest.Run(t, app)
 	base := "http://" + server.Addr()
 
-	for _, tc := range []struct {
-		method, path string
-		status       int
-		body         string
-	}{
-		{http.MethodGet, "/feedback/7", http.StatusNotFound, `{"error":"feedback not found"}`},
-		{http.MethodGet, "/nope", http.StatusNotFound, `{"error":"Not Found"}`},
-		{http.MethodPost, web.PathLive, http.StatusMethodNotAllowed, `{"error":"Method Not Allowed"}`},
-	} {
-		req, _ := http.NewRequestWithContext(context.Background(), tc.method, base+tc.path, nil)
+	get := func(path string) (int, []byte) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, base+path, nil)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		body, _ := io.ReadAll(res.Body)
 		_ = res.Body.Close()
-		if res.StatusCode != tc.status || string(body) != tc.body {
-			t.Errorf("%s %s: %d %s, want %d %s", tc.method, tc.path, res.StatusCode, body, tc.status, tc.body)
-		}
-		if tc.path == web.PathLive {
-			continue // the paths of the probes are left out of the access log
-		}
-		rec := logs.accessRecord(t, tc.path)
-		if got := attrInt(rec, "status"); got != int64(tc.status) {
-			t.Errorf("%s: access log status=%d", tc.path, got)
-		}
-		if got := attrInt(rec, "bytes"); got != int64(len(body)) {
-			t.Errorf("%s: access log bytes=%d, the client got %d", tc.path, got, len(body))
-		}
+		return res.StatusCode, body
+	}
+
+	status, body := get("/limited")
+	if status != http.StatusTooManyRequests || string(body) != `{"retryAfter":1}` {
+		t.Fatalf("got %d %s", status, body)
+	}
+	rec := logs.accessRecord(t, "/limited")
+	if got := attrInt(rec, "status"); got != http.StatusTooManyRequests {
+		t.Errorf("access log status=%d", got)
+	}
+	if got := attrInt(rec, "bytes"); got != int64(len(body)) {
+		t.Errorf("access log bytes=%d, the client got %d", got, len(body))
+	}
+	// The middleware answered before a route matched: the route is unknown.
+	_, metrics := get(web.PathMetrics)
+	if want := `http_requests_total{method="GET",path="unknown",service="test",status="429"} 1`; !strings.Contains(string(metrics), want) {
+		t.Errorf("metrics lack %s", want)
 	}
 }
