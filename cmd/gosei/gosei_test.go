@@ -181,8 +181,8 @@ func TestGenModuleRefusals(t *testing.T) {
 	}
 
 	write(t, filepath.Join(dir, "go.mod"), "module example.com/shop\n")
-	for _, name := range []string{"Orders", "my-module", "1st", "func", "a b"} {
-		if err := run(ctx, []string{"gen", "module", name}, e); err == nil || !strings.Contains(err.Error(), "must be a lower-case Go package name") {
+	for _, name := range []string{"Orders", "my-module", "1st", "func", "a b", "order_lines", "_orders"} {
+		if err := run(ctx, []string{"gen", "module", name}, e); err == nil || !strings.Contains(err.Error(), "must be lower-case letters and digits, starting with a letter, without underscores") {
 			t.Errorf("name %q: %v", name, err)
 		}
 	}

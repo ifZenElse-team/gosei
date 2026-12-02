@@ -221,7 +221,9 @@ Created internal/payments and registered the module in main.go.
 Created migrations/00004_create_payments.sql, the migration of its table.
 ```
 
-- The name must be a lower-case Go package name.
+- The name is lower-case letters and digits, starting with a letter, with
+  no underscores: `formtypes`, not `form_types` (see
+  [the name of a module](modules.md#the-name-of-a-module)).
 - The main type is the singular of the name (`orders` → `Order`,
   `categories` → `Category`); `--entity` overrides the guess. An entity of
   several words keeps its case in identifiers (`FormTypeResponse`) and is

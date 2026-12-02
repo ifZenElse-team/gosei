@@ -53,6 +53,19 @@ The OpenAPI document names the schemas of `core` after the module —
 `OrdersCreateOrderRequest`, as when the types were in `package orders` —
 so that every module may call its closed part `core`.
 
+### The name of a module
+
+A module name is lower-case letters and digits, starting with a letter:
+`orders`, `formtypes`, `billing2`. Several words are written together. The
+name is the directory and the Go package (`package orders` — Go package
+names have no underscores), the path of the module's API (`/v1/orders`),
+the tag of its operations, and the prefix of its tables (see
+[Data](#data)). An underscore is not allowed because it would make the
+owner of a table ambiguous: with modules `order` and `order_lines`, the
+table `order_lines` could belong to either. `gosei gen module` refuses such
+a name, and the architecture check reports a module whose directory has
+one (`module-name`).
+
 ## The contract
 
 A fresh module has an `api.go` that declares nothing — nobody depends on
@@ -261,11 +274,12 @@ Every module owns its tables, and the rules below keep the ownership
 real in the database too.
 
 **A table belongs to the module it is named after**: `orders`, or
-`orders_<anything>` (`orders_lines`, `orders_audit`). When several module
-names fit, the longest wins: with modules `order` and `order_lines`, the
-table `order_lines_notes` is `order_lines`'. A table that belongs to no
-module fails the check. Migrations all live in `migrations/` at the root
-(see [Data](data.md#migrations)); each one changes the tables of one
+`orders_<anything>` (`orders_lines`, `orders_audit`): the part of its name
+before the first underscore names the module, so a table has one owner at
+most. With modules `order` and `orderlines`, the table `order_lines` is
+`order`'s and `orderlines_notes` is `orderlines`'. A table that belongs
+to no module fails the check. Migrations all live in `migrations/` at the
+root (see [Data](data.md#migrations)); each one changes the tables of one
 module.
 
 **A module reads and writes only its own tables.** No query and no join on
@@ -674,6 +688,7 @@ and let orders handle it in its own code.
 
 | Rule | Violation |
 |------|-----------|
+| `module-name` | a module whose name is not lower-case letters and digits |
 | `table-owner` | a table that belongs to no module |
 | `foreign-key-direction` | a foreign key from module A to module B where A does not depend on B |
 | `foreign-key-action` | a foreign key between modules with `CASCADE`, `SET NULL` or `SET DEFAULT` |

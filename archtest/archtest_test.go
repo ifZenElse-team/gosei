@@ -79,6 +79,7 @@ func TestViolations(t *testing.T) {
 	}{
 		// Unowned: orders (no module of that name: order is not a prefix
 		// followed by "_"), audit, and helpers (a package, not a module).
+		// order_lines is order's, not orderlines'.
 		{"ownership", []string{
 			"table-owner migrations/00001_init.sql:6",
 			"table-owner migrations/00001_init.sql:7",
@@ -93,6 +94,12 @@ func TestViolations(t *testing.T) {
 			"foreign-key-action migrations/00002_orders.sql:13",
 			"foreign-key-action migrations/00002_orders.sql:15",
 			"foreign-key-action migrations/00002_orders.sql:16",
+		}},
+		// An underscore and an upper-case letter; billing3 passes. The tables
+		// of order_lines are its own and not reported again.
+		{"module_names", []string{
+			"module-name internal/Billing2/module.go:5",
+			"module-name internal/order_lines/module.go:5",
 		}},
 		{"direction", []string{"foreign-key-direction migrations/00001_init.sql:2"}},
 		// Only the key renamed and then dropped by its old name is left.
@@ -138,8 +145,8 @@ func TestViolations(t *testing.T) {
 func TestDescription(t *testing.T) {
 	p := describe(t, "ownership")
 	want := []archtest.Module{
-		{Name: "order", Path: "example.com/shop/internal/order", Shape: archtest.Flat, DependsOn: []string{}, Tables: []string{"order", "order_x"}},
-		{Name: "order_lines", Path: "example.com/shop/internal/order_lines", Shape: archtest.Flat, DependsOn: []string{}, Tables: []string{"order_lines", "order_lines_notes"}},
+		{Name: "order", Path: "example.com/shop/internal/order", Shape: archtest.Flat, DependsOn: []string{}, Tables: []string{"order", "order_lines"}},
+		{Name: "orderlines", Path: "example.com/shop/internal/orderlines", Shape: archtest.Flat, DependsOn: []string{}, Tables: []string{"orderlines", "orderlines_notes"}},
 	}
 	if !reflect.DeepEqual(p.Modules, want) {
 		t.Errorf("modules: %+v", p.Modules)
@@ -194,7 +201,7 @@ func TestDescription(t *testing.T) {
 // The messages say where, which modules, which rule and what to do.
 func TestMessages(t *testing.T) {
 	messages := map[archtest.Rule]string{}
-	for _, name := range []string{"ownership", "foreign_keys", "direction", "queries", "imports", "cannot_tell"} {
+	for _, name := range []string{"ownership", "module_names", "foreign_keys", "direction", "queries", "imports", "cannot_tell"} {
 		for _, v := range describe(t, name).Violations {
 			if _, ok := messages[v.Rule]; !ok {
 				messages[v.Rule] = v.String()
@@ -202,7 +209,8 @@ func TestMessages(t *testing.T) {
 		}
 	}
 	for rule, wants := range map[archtest.Rule][]string{
-		archtest.RuleTableOwner:          {"migrations/00001_init.sql:6:", `table "orders" belongs to no module`, "the modules are order, order_lines", "RENAME TO"},
+		archtest.RuleModuleName:          {"internal/Billing2/module.go:5:", `module "Billing2"`, "lower-case letters and digits", "Rename internal/Billing2 (to billing2, say)"},
+		archtest.RuleTableOwner:          {"migrations/00001_init.sql:6:", `table "orders" belongs to no module`, "the modules are order, orderlines", "RENAME TO"},
 		archtest.RuleForeignKeyAction:    {"migrations/00002_orders.sql:6:", "orders(seller_id) → users has ON DELETE CASCADE", "RESTRICT or NO ACTION", "Write ON DELETE RESTRICT"},
 		archtest.RuleForeignKeyDirection: {"migrations/00001_init.sql:2:", "users(last_order_id) → orders: users does not depend on orders", "take the contract of orders", "plain column"},
 		archtest.RuleForeignTable:        {"orders names the table \"users\" (after JOIN), which belongs to users", "internal/users/api.go", "archtest:allow"},

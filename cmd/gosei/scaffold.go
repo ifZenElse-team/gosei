@@ -179,7 +179,8 @@ func moduleForFrontend(ctx context.Context, e env, u *ui, name, entity string) {
 
 func validateModuleName(name string) error {
 	if !identifier.MatchString(name) || token.IsKeyword(name) {
-		return fmt.Errorf("module name %q must be a lower-case Go package name: letters and digits, starting with a letter", name)
+		return fmt.Errorf("module name %q must be lower-case letters and digits, starting with a letter, without underscores (formtypes, not form_types): "+
+			"it is the Go package, the path /v1/<name> and the prefix of the module's tables, and an underscore would make the owner of a table ambiguous", name)
 	}
 	return nil
 }

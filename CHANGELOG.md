@@ -32,6 +32,12 @@ minor version may change the API.
 
 ### Fixed
 
+- Module names have one rule: lower-case letters and digits, starting with
+  a letter, no underscores — an underscore would make the owner of a table
+  ambiguous (`order_lines`: module `order_lines`, or a table of `order`?).
+  `archtest` reports a module named otherwise (rule `module-name`), the
+  message of `gosei gen module` says why, and `docs/modules.md` no longer
+  explains ownership with a module name the CLI refuses.
 - `gosei gen module` with an entity of several words wrote a camelCase
   error code (`--entity FormType` → `formType_not_found`); codes are lower
   snake_case: `form_type_not_found`. Comments and messages of the module

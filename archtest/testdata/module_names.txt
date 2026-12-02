@@ -1,0 +1,38 @@
+A module name is lower-case letters and digits: with an underscore the
+owner of a table would be ambiguous. The tables of such a module are not
+reported a second time.
+
+-- go.mod --
+module example.com/shop
+-- internal/order/module.go --
+package order
+
+type Module struct{}
+
+func (m *Module) Name() string { return "order" }
+-- internal/order_lines/module.go --
+package order_lines
+
+type Module struct{}
+
+func (m *Module) Name() string { return "order_lines" }
+-- internal/Billing2/module.go --
+package billing2
+
+type Module struct{}
+
+func (m *Module) Name() string { return "billing2" }
+-- internal/billing3/module.go --
+package billing3
+
+type Module struct{}
+
+func (m *Module) Name() string { return "billing3" }
+-- migrations/00001_init.sql --
+-- +goose Up
+CREATE TABLE "order" (id bigserial PRIMARY KEY);
+CREATE TABLE order_lines (id bigserial PRIMARY KEY);
+CREATE TABLE order_lines_notes (id bigserial PRIMARY KEY);
+
+-- +goose Down
+DROP TABLE order_lines_notes;
