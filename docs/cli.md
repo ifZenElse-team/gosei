@@ -63,8 +63,8 @@ main.go  config.go  go.mod
 .env  .env.example  .gitignore
 README.md  AGENTS.md  (CLAUDE.md, GEMINI.md → AGENTS.md)
 compose.yaml                  with a database
-internal/<first-module>/      module.go handler.go service.go repository.go
-                              handler_test.go migrations/
+internal/<first-module>/      module.go dto.go handler.go service.go
+                              repository.go handler_test.go migrations/
 ```
 
 `.env` is a working copy of `.env.example`, so the project runs right away;
@@ -78,7 +78,8 @@ gosei gen module people --entity Person
 gosei gen module cache --db none
 ```
 
-Creates `internal/<name>` — routes for list, get and create, a service, a
+Creates `internal/<name>` — routes for list, get and create (`module.go`),
+the API types (`dto.go`), the handlers (`handler.go`), a service, a
 repository, tests, and with a database a first migration — and registers the
 module in `main.go`: adds the import and a line above the
 `// gosei:modules` marker.

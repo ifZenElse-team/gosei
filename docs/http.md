@@ -91,9 +91,12 @@ JSON body. Validation tags (`minLength`, `maximum`, `enum`, `format`,
 `pattern`, `required`, …) are Huma's — see its documentation. Unknown body
 fields are rejected.
 
-Keep API types separate from domain types: a `…Response` struct and a
-`toResponse` function per entity. The API is a contract and changes on its
-own schedule.
+Keep API types separate from domain types, and keep them together: by
+convention a module has a `dto.go` with its request bodies
+(`CreateOrderRequest`), its responses (`OrderResponse`), the input and
+output structs of its operations and the conversions from domain types
+(`toResponse`). The API is a contract and changes on its own schedule;
+`handler.go` then holds only the handlers and `mapErr`.
 
 ## Errors
 
