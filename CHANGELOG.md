@@ -7,6 +7,44 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Changed
+
+- `gosei dev` names the addresses of the API and the database the
+  application logged (`web.listening`, `db.connected`) instead of reading
+  `WEB__*` and `DATABASE__*` from `.env`: the block is right whatever the
+  configuration calls its sections. The log of the application is held back
+  until it listens, and follows the block.
+- `gosei new --git` commits the generated project as `Initial commit`, under
+  the `user.name` and `user.email` git is configured with. Without them
+  there is no commit and a note says how to make it.
+- The web middleware runs in the order request id, access log, metrics,
+  recovery; the access log answers an error a handler returns itself.
+- The project `AGENTS.md` has a part on what is allowed when an application
+  keeps an existing HTTP contract; `docs/http.md` has the section "Keeping
+  an existing contract". `gosei add` brings it into the `AGENTS.md` of a
+  project generated before, while that file is as generated.
+
+### Fixed
+
+- The access log reported `bytes=0` for every response written by the error
+  handler — a problem, an error page, the 500 of a panic. It reports the
+  size of the body the client gets.
+- The access log no longer reads a streamed body to learn its size, which
+  held the stream back until it ended; it reports its `Content-Length`, or
+  `-1`.
+- A panic in a handler was not counted in `http_requests_total` and
+  `http_request_duration_seconds`; it is counted as the 500 it is answered
+  with.
+- `config.Load` reported the problem of a section embedded in another one —
+  `data.Config` with settings next to it — twice: its `Validate` ran once
+  for the section and again, promoted, for the struct embedding it.
+- The docs of `web.WithMiddleware` and of the probes: the middleware does
+  not run for `GET`/`HEAD` of `/healthz`, `/readyz`, `/metrics`, but does
+  for other methods on those paths.
+- `docs/data.md` said every migration runs in a transaction; one marked
+  `-- +goose NO TRANSACTION` does not (`CREATE INDEX CONCURRENTLY`), and
+  the page says what that means when it fails.
+
 ## [v0.5.0] — 2026-12-03
 
 ### Added
