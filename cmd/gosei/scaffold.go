@@ -27,6 +27,7 @@ const (
 	webPath  = corePath + "/web"
 	dataPath = corePath + "/data"
 	gormPath = dataPath + "/gormdb"
+	viewPath = webPath + "/view"
 
 	// Storage choices of a project.
 	dbNone = "none"
@@ -38,6 +39,9 @@ const (
 	feReact  = "react"
 	feVue    = "vue"
 	feSvelte = "svelte"
+	// feTemplates is not a single-page application: the pages are rendered
+	// by the application itself, with html/template and htmx.
+	feTemplates = "templates"
 
 	// frontendDir holds the sources of the frontend in a project.
 	frontendDir = "frontend"
@@ -124,10 +128,10 @@ func validateDB(db string) error {
 
 func validateFrontend(frontend string) error {
 	switch frontend {
-	case feNone, feReact, feVue, feSvelte:
+	case feNone, feReact, feVue, feSvelte, feTemplates:
 		return nil
 	}
-	return fmt.Errorf("unknown frontend choice %q: want none, react, vue or svelte", frontend)
+	return fmt.Errorf("unknown frontend choice %q: want none, react, vue, svelte or templates", frontend)
 }
 
 func frontendLabel(frontend string) string {
@@ -138,9 +142,24 @@ func frontendLabel(frontend string) string {
 		return "Vue"
 	case feSvelte:
 		return "Svelte"
+	case feTemplates:
+		return "Go templates + htmx"
 	}
 	return ""
 }
+
+// isSPA reports whether the frontend choice is a single-page application in
+// frontend/, built with Vite.
+func isSPA(frontend string) bool {
+	return frontend == feReact || frontend == feVue || frontend == feSvelte
+}
+
+// SPA tells the templates that the project has a single-page application.
+func (d templateData) SPA() bool { return isSPA(d.Frontend) }
+
+// Pages tells the templates that the pages of the project are rendered on
+// the server, so a module has pages of its own.
+func (d templateData) Pages() bool { return d.Frontend == feTemplates }
 
 // renderFrontend writes the frontend of the chosen framework into
 // frontend/ of the project: the files all frameworks share, then its own.
@@ -175,6 +194,13 @@ func projectDB(dir string) string {
 		return dbPgx
 	}
 	return dbNone
+}
+
+// rendersPages reports whether the project at dir renders its pages on the
+// server: its main.go imports the view engine.
+func rendersPages(dir string) bool {
+	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
+	return err == nil && bytes.Contains(main, []byte(`"`+viewPath+`"`))
 }
 
 // constructorArg is what main.go passes to the constructor of a module.
@@ -216,6 +242,10 @@ func generateModule(e env, name, entity, db string) error {
 		EntityLower: strings.ToLower(entity[:1]) + entity[1:],
 		DB:          db,
 		Frontend:    feNone,
+	}
+	if rendersPages(e.dir) {
+		data.Frontend = feTemplates
+		data.DemoInMemory = db == dbNone
 	}
 	if err := render("templates/module", target, data); err != nil {
 		return err
@@ -362,7 +392,12 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 		if data.DB == dbNone && (rel == "compose.yaml" || strings.HasPrefix(rel, "migrations/")) {
 			return nil
 		}
-		if data.Frontend == feNone && strings.HasPrefix(rel, "internal/frontend/") {
+		if !data.SPA() && strings.HasPrefix(rel, "internal/frontend/") {
+			return nil
+		}
+		// The pages of a module exist only where pages are rendered on the
+		// server.
+		if !data.Pages() && (rel == "pages.go" || rel == "pages_test.go" || strings.HasPrefix(rel, "templates/")) {
 			return nil
 		}
 		if rel == "gitignore" || rel == "env.example" {

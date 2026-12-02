@@ -234,7 +234,7 @@ func TestNewProjectBuildsAndPassesItsTests(t *testing.T) {
 	// "go doc". Both must work from the project directory.
 	guide := filepath.Join(strings.TrimSpace(goCmd("list", "-m", "-f", "{{.Dir}}", "github.com/ifzenelse-team/gosei")), "docs")
 	agents := read(t, filepath.Join(dir, "shop", "AGENTS.md"))
-	for _, page := range []string{"README.md", "application.md", "configuration.md", "http.md", "data.md", "testing.md", "frontend.md", "cli.md"} {
+	for _, page := range []string{"README.md", "application.md", "configuration.md", "http.md", "data.md", "testing.md", "frontend.md", "pages.md", "cli.md"} {
 		if !strings.Contains(agents, "`"+page+"`") {
 			t.Errorf("AGENTS.md does not list %s", page)
 		}

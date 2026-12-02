@@ -1,5 +1,9 @@
 # Frontend
 
+This page is about a single-page frontend. Pages rendered by the
+application itself, with Go templates and htmx, are in
+[Server-rendered pages](pages.md).
+
 A gosei project can carry a single-page application — React, Vue or Svelte,
 built with Vite and written in TypeScript. It is developed with its own dev
 server and shipped inside the Go binary: one process and one artifact serve

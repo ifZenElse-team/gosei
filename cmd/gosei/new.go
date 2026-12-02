@@ -75,7 +75,7 @@ nothing is asked: the flags and their defaults are used as they are.`,
 	f.IntVar(&o.Port, "port", 8080, "HTTP port for local development")
 	f.StringVar(&o.DB, "db", dbNone, "database: none, pgx (PostgreSQL with plain SQL, sqlc-ready) or gorm (PostgreSQL with GORM)")
 	f.IntVar(&o.DBPort, "db-port", 5432, "PostgreSQL port for local development")
-	f.StringVar(&o.Frontend, "frontend", feNone, "frontend: none, react, vue or svelte (a Vite application in frontend/)")
+	f.StringVar(&o.Frontend, "frontend", feNone, "frontend: none; react, vue or svelte (a Vite application in frontend/); or templates (pages rendered by the application with Go templates and htmx)")
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
 	f.BoolVar(&o.Git, "git", true, "initialize a git repository")
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
@@ -231,13 +231,14 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	// 5. The frontend.
 	err = ask(e, huh.NewSelect[string]().
 		Title(title("Frontend", "")).
-		Description("A single-page application in frontend/, built with Vite and TypeScript.\nIts start page calls the API. In production the Go binary serves it.").
+		Description("React, Vue, Svelte: a single-page application in frontend/, built with Vite\nand served by the Go binary. Go templates: pages rendered by the application\nitself, made interactive with htmx; no Node.js at all.").
 		Filtering(false).
 		Options(
 			huh.NewOption("None — the API only", feNone),
 			huh.NewOption("React", feReact),
 			huh.NewOption("Vue", feVue),
 			huh.NewOption("Svelte", feSvelte),
+			huh.NewOption("Go templates + htmx", feTemplates),
 		).
 		Value(&o.Frontend))
 	if err != nil {
@@ -418,7 +419,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		}
 	}
 
-	if o.Frontend != feNone {
+	if isSPA(o.Frontend) {
 		frontend := project
 		frontend.dir = filepath.Join(target, frontendDir)
 		manager := packageManager(frontend.dir)
@@ -455,8 +456,11 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	commands = append(commands, "gosei dev  # "+devSummary(o))
 
 	facts := [][2]string{}
-	if o.Frontend != feNone {
+	if isSPA(o.Frontend) {
 		facts = append(facts, [2]string{"Frontend", "http://localhost:5173  (" + frontendLabel(o.Frontend) + ", in " + frontendDir + "/)"})
+	}
+	if o.Frontend == feTemplates {
+		facts = append(facts, [2]string{"Site", fmt.Sprintf("http://127.0.0.1:%d  (Go templates + htmx, in internal/*/templates)", o.Port)})
 	}
 	u.outro(app+" is ready", commands, append(facts, [][2]string{
 		{"API", fmt.Sprintf("http://127.0.0.1:%d", o.Port)},
@@ -478,13 +482,19 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 	if err := render("templates/project", target, data); err != nil {
 		return "", err
 	}
-	if o.Frontend != feNone {
+	if isSPA(o.Frontend) {
 		// The start page of the frontend calls the API of the first module.
 		if o.FirstModule != "" {
 			data.Entity = entityName(o.FirstModule, "")
 			data.DemoInMemory = o.DB == dbNone
 		}
 		if err := renderFrontend(target, data); err != nil {
+			return "", err
+		}
+	}
+	if o.Frontend == feTemplates {
+		// The shell of the site: layout, start page, static files.
+		if err := render("templates/site", target, data); err != nil {
 			return "", err
 		}
 	}
@@ -565,8 +575,12 @@ func devSummary(o newOptions) string {
 	if o.DB != dbNone {
 		parts = append(parts, "start PostgreSQL")
 	}
-	parts = append(parts, "run the API")
-	if o.Frontend != feNone {
+	if o.Frontend == feTemplates {
+		parts = append(parts, "run the site")
+	} else {
+		parts = append(parts, "run the API")
+	}
+	if isSPA(o.Frontend) {
 		parts = append(parts, "run the frontend")
 	}
 	return strings.Join(parts, ", ") + "; restart on changes"

@@ -47,7 +47,7 @@ The questions:
 2. the Go module path — suggested from the directory;
 3. the database — none, PostgreSQL with pgx, or PostgreSQL with GORM;
 4. the PostgreSQL port for local development — only with a database;
-5. the frontend — none, React, Vue or Svelte;
+5. the frontend — none; React, Vue or Svelte; or Go templates with htmx;
 6. the first module — a working example; empty means none;
 7. the HTTP port for local development;
 8. whether to initialize a git repository.
@@ -85,7 +85,7 @@ animation. `NO_COLOR` turns the colours off in a terminal too.
 | `--module path` | directory name | Go module path |
 | `--db none\|pgx\|gorm` | `none` | storage of the modules |
 | `--db-port n` | `5432` | PostgreSQL port for local development |
-| `--frontend none\|react\|vue\|svelte` | `none` | a Vite application in `frontend/`, see [Frontend](frontend.md) |
+| `--frontend none\|react\|vue\|svelte\|templates` | `none` | `react`, `vue`, `svelte`: a Vite application in `frontend/`, see [Frontend](frontend.md); `templates`: pages rendered by the application with Go templates and htmx, see [Server-rendered pages](pages.md) |
 | `--no-install` | | do not install the dependencies of the frontend |
 | `--first-module name` | `hello` | example module; `""` for none |
 | `--port n` | `8080` | HTTP port for local development |
@@ -111,7 +111,8 @@ main.go  config.go  go.mod
 .env  .env.example  .gitignore
 README.md  AGENTS.md  (CLAUDE.md, GEMINI.md → AGENTS.md)
 compose.yaml                  with a database
-frontend/  internal/frontend/ with a frontend
+frontend/  internal/frontend/ with a single-page frontend
+internal/site/                with server-rendered pages
 internal/<first-module>/      module.go dto.go handler.go service.go
                               repository.go handler_test.go migrations/
 ```
@@ -193,6 +194,9 @@ module in `main.go`: adds the import and a line above the
   `categories` → `Category`); `--entity` overrides the guess.
 - The storage is what the project uses, detected from the imports of
   `main.go`; `--db` overrides it.
+- In a project with server-rendered pages the module also gets `pages.go`,
+  `templates/index.html` and `pages_test.go`, and puts itself into the
+  navigation of the site.
 - If `main.go` has no marker, or declares no `db` / `orm` variable the
   module needs, the files are still created and the command prints what to
   add by hand.
@@ -205,7 +209,7 @@ Adds to an existing project what it was created without.
 ```sh
 gosei add                    # look at the project, offer what it lacks
 gosei add frontend           # ask which framework
-gosei add frontend svelte    # react, vue or svelte
+gosei add frontend svelte    # react, vue, svelte or templates
 gosei add db pgx             # pgx or gorm
 ```
 
@@ -236,6 +240,14 @@ appends the frontend lines to `.gitignore` and installs the dependencies
 (`--no-install` skips that). The start page calls the API of the first
 module registered in `main.go` that still has the generated list-and-create
 API; when there is none, it shows the state of the backend only.
+
+**`add frontend templates`** makes the project render pages on the server:
+it writes the site module (`internal/site`: layout, start page, static
+files with htmx), adds the view engine, the site module and
+`web.WithViews` to `main.go`, the `View` section to `config.go` and the
+setting to `.env`. Existing modules get no pages — the command lists them,
+and [Server-rendered pages](pages.md#giving-a-module-pages) says how to give
+one pages; modules created afterwards have them.
 
 **`add db`** adds the `Database` section to `config.go`, the database module
 — and GORM, for `gorm` — to `main.go` right after `gosei.New`, the
@@ -310,8 +322,11 @@ connections. A database that already answers is left alone — whether it was
 started earlier or is not run by Docker at all. Without Docker the command
 says so and carries on. `--no-services` skips this step.
 
-**The application.** Built and run; when a `.go` file, `go.mod`, `go.sum`
-or a `.env` file changes, rebuilt and restarted.
+**The application.** Built and run; when a `.go` file, `go.mod`, `go.sum`,
+a `.env` file — or a template, a static file or a migration (`.html`,
+`.css`, `.js`, `.svg`, `.sql`), which are embedded into the binary — changes,
+rebuilt and restarted. With server-rendered pages the page in the browser
+then reloads itself.
 
 **The frontend.** When the project has one, its dev server (`npm run dev`
 in `frontend/`) runs next to the application; the dependencies are installed
@@ -321,8 +336,9 @@ first if `node_modules` is missing. See [Frontend](frontend.md).
 - **A build that fails leaves the previous process running.** The compiler
   errors are printed and the command waits for the next change.
 - Test files, `.env.example`, editor temporary files and the directories
-  `node_modules`, `vendor`, `dist`, `bin`, `tmp`, `testdata` and anything
-  starting with `.` or `_` are ignored.
+  `frontend` (its dev server watches it), `node_modules`, `vendor`, `dist`,
+  `bin`, `tmp`, `testdata` and anything starting with `.` or `_` are
+  ignored.
 - Arguments after `--` are passed to the application.
 
 ## gosei build

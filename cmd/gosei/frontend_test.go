@@ -153,7 +153,7 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 		t.Errorf("README.md:\n%s", readme)
 	}
 
-	if err := run(ctx, []string{"new", "bad", "--frontend", "angular", "--no-tidy"}, e); err == nil || !strings.Contains(err.Error(), "want none, react, vue or svelte") {
+	if err := run(ctx, []string{"new", "bad", "--frontend", "angular", "--no-tidy"}, e); err == nil || !strings.Contains(err.Error(), "want none, react, vue, svelte or templates") {
 		t.Errorf("got %v", err)
 	}
 }

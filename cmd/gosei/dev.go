@@ -217,7 +217,10 @@ func addDirs(w *fsnotify.Watcher, root string) error {
 
 func skippedDir(name string) bool {
 	switch name {
-	case "node_modules", "vendor", "dist", "bin", "tmp", "testdata":
+	case "node_modules", "vendor", "dist", "bin", "tmp", "testdata",
+		// The sources of a single-page frontend: its dev server watches
+		// them itself, and nothing there is part of the Go build.
+		frontendDir:
 		return true
 	}
 	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
@@ -235,6 +238,12 @@ func watched(name string) bool {
 	case strings.HasSuffix(name, "_test.go"):
 		return false
 	case strings.HasSuffix(name, ".go"), name == "go.mod", name == "go.sum":
+		return true
+	}
+	// Templates and static files are embedded into the binary, so a change
+	// of one needs a rebuild like a change of the code does.
+	switch filepath.Ext(name) {
+	case ".html", ".css", ".js", ".svg", ".sql":
 		return true
 	}
 	return false
@@ -381,7 +390,12 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string) {
 		}
 		where = append(where, [3]string{"Frontend", frontendURL, hint})
 	}
-	where = append(where, [3]string{"API", api, ""})
+	if state.frontend == feTemplates {
+		where = append(where, [3]string{"Site", api, "open this one in the browser; pages are in internal/*/templates"})
+		where = append(where, [3]string{"API", api + "/v1/…", ""})
+	} else {
+		where = append(where, [3]string{"API", api, ""})
+	}
 	if get("WEB__DOCS") == "true" {
 		where = append(where, [3]string{"API docs", api + "/docs", "try the operations from the browser"})
 	}
@@ -404,13 +418,19 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string) {
 	if state.db == dbNone || state.frontend == feNone {
 		next = append(next, "gosei add  # add "+strings.Join(missingParts(state), " or "))
 	}
-	if state.frontend != feNone {
+	switch {
+	case state.frontend == feTemplates:
+		next = append(next, "gosei build  # one binary with the pages and static files inside")
+	case state.frontend != feNone:
 		next = append(next, "gosei build  # one binary with the frontend inside")
 	}
 
 	saving := "Saving a .go or .env file rebuilds and restarts the API."
 	if frontendURL != "" {
 		saving += " The frontend updates in place."
+	}
+	if state.frontend == feTemplates {
+		saving = "Saving a .go, .html, .css or .env file rebuilds and restarts the application; the page in the browser reloads."
 	}
 	stopping := "Ctrl+C stops it all."
 	if state.db != dbNone && exists(filepath.Join(dir, composeFile)) {

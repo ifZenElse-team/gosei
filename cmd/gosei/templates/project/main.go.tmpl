@@ -13,7 +13,11 @@ import (
 	"github.com/ifzenelse-team/gosei/data/gormdb"
 <%- end %>
 	"github.com/ifzenelse-team/gosei/web"
-<%- if ne .Frontend "none" %>
+<%- if eq .Frontend "templates" %>
+	"github.com/ifzenelse-team/gosei/web/view"
+
+	"<%.Module%>/internal/site"
+<%- else if ne .Frontend "none" %>
 
 	"<%.Module%>/internal/frontend"
 <%- end %>
@@ -38,15 +42,32 @@ func main() {
 	orm := gormdb.New(db)
 	app.Use(orm)
 <% end %>
+<%- if eq .Frontend "templates" %>
+	// Pages are rendered on the server. The view engine collects the
+	// templates of the modules; the site module is the shell around them.
+	pages := view.New(cfg.View, site.Files())
+	app.Use(pages)
+
+<% end %>
 	// Modules are registered in dependency order: what others rely on goes
 	// first and is stopped last.
 	app.Use(
+<%- if eq .Frontend "templates" %>
+		site.New(),
+<%- end %>
 	// gosei:modules — `gosei gen module` adds new modules above this line
 	)
 
 	// The server goes last: on shutdown it stops accepting requests before
 	// the modules it serves are stopped.
-<%- if ne .Frontend "none" %>
+<%- if eq .Frontend "templates" %>
+	app.Use(web.New(cfg.Web,
+		web.WithVersion("0.1.0"),
+		// Handlers render pages with c.Render; errors are shown to a
+		// browser as a page.
+		web.WithViews(pages),
+	))
+<%- else if ne .Frontend "none" %>
 	app.Use(web.New(cfg.Web,
 		web.WithVersion("0.1.0"),
 		// The built frontend is embedded into the binary and served next to

@@ -1,0 +1,86 @@
+package <%.Name%>
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/ifzenelse-team/gosei/web/view"
+)
+
+// The pages of the module: what a person sees in the browser. They are
+// rendered on the server from templates/, call the same service as the API
+// handlers, and hold no logic of their own.
+
+// pageData is what templates/index.html is rendered with.
+type pageData struct {
+	Items []*<%.Entity%> // the newest, newest first
+	Total int64
+
+	Name  string // what was typed into the form, kept when it is refused
+	Error string
+}
+
+const shown = 5
+
+func (m *Module) pageData(ctx context.Context) (pageData, error) {
+	// The list is ordered oldest first; the newest are at its end.
+	_, total, err := m.service.List(ctx, 1, 0)
+	if err != nil {
+		return pageData{}, err
+	}
+	items, _, err := m.service.List(ctx, shown, int(max(total-shown, 0)))
+	if err != nil {
+		return pageData{}, err
+	}
+	slices.Reverse(items)
+	return pageData{Items: items, Total: total}, nil
+}
+
+// page shows the page — or, when htmx asks, only its panel.
+func (m *Module) page(c fiber.Ctx) error {
+	data, err := m.pageData(c.Context())
+	if err != nil {
+		return err
+	}
+	return c.Render(view.Fragment(c, "<%.Name%>/index", "panel"), data)
+}
+
+// submit handles the form. With htmx it answers with the panel, which htmx
+// swaps in place; without JavaScript it redirects back to the page, so that
+// a reload does not send the form again.
+func (m *Module) submit(c fiber.Ctx) error {
+	name := strings.TrimSpace(c.FormValue("name"))
+
+	refused := ""
+	switch {
+	case name == "":
+		refused = "Enter a name."
+	case utf8.RuneCountInString(name) > 200:
+		refused = "The name must not be longer than 200 characters."
+	default:
+		if _, err := m.service.Create(c.Context(), name); err != nil {
+			return err
+		}
+	}
+	if refused == "" && !view.IsHTMX(c) {
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/<%.Name%>")
+	}
+
+	data, err := m.pageData(c.Context())
+	if err != nil {
+		return err
+	}
+	if refused != "" {
+		data.Name, data.Error = name, refused
+		if !view.IsHTMX(c) {
+			// htmx swaps only successful responses, so it gets a 200 with
+			// the message inside; a plain form gets the honest status.
+			c.Status(fiber.StatusUnprocessableEntity)
+		}
+	}
+	return c.Render(view.Fragment(c, "<%.Name%>/index", "panel"), data)
+}

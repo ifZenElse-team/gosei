@@ -7,6 +7,29 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Added
+
+- Server-rendered pages. `web/view` is a view engine on `html/template`:
+  templates are owned by modules, rendered inside the layout of the
+  application, or one block at a time for htmx (`"orders/index#list"`);
+  static files are served with content-versioned URLs; a browser sees an
+  error as a page. `web.WithViews` gives the engine to the server.
+- `gosei new --frontend templates` (and a choice in the wizard): a site
+  module with the layout, the start page and htmx, and pages for the first
+  module. `gosei gen module` generates pages in such a project;
+  `gosei add frontend templates` adds them to an existing one.
+- `gosei dev` restarts the application when a template, a static file or a
+  migration is saved, and the page in the browser reloads itself.
+
+### Fixed
+
+- A value taken from a request — a form field, a path or query parameter,
+  also in a typed operation — could change after the handler returned,
+  because it pointed into a buffer Fiber reuses for the next request. The
+  server now runs Fiber in its immutable mode.
+- A plain handler that returned `web.NotFound(…)` and the like was answered
+  with status 500; the status and the code of the problem are now used.
+
 ## [v0.3.0] — 2026-12-02
 
 ### Added

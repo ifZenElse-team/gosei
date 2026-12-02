@@ -42,7 +42,7 @@ func TestAddOffersWhatTheProjectLacks(t *testing.T) {
 	// Without a terminal: say what there is, and how to ask for the rest.
 	e, out := r.env(root)
 	err := run(ctx, []string{"add"}, e)
-	if err == nil || !strings.Contains(err.Error(), `"gosei add frontend react|vue|svelte" or "gosei add db pgx|gorm"`) {
+	if err == nil || !strings.Contains(err.Error(), `"gosei add frontend react|vue|svelte|templates" or "gosei add db pgx|gorm"`) {
 		t.Fatalf("got %v", err)
 	}
 	for _, want := range []string{"add to shop", "· Database       none", "· Frontend       none"} {
@@ -143,10 +143,10 @@ func TestAddFrontend(t *testing.T) {
 	// A variant is required without a terminal, and must be a known one.
 	root, r = plainProject(t)
 	e, _ = r.env(root)
-	if err := run(ctx, []string{"add", "frontend"}, e); err == nil || !strings.Contains(err.Error(), "gosei add frontend react|vue|svelte") {
+	if err := run(ctx, []string{"add", "frontend"}, e); err == nil || !strings.Contains(err.Error(), "gosei add frontend react|vue|svelte|templates") {
 		t.Errorf("got %v", err)
 	}
-	if err := run(ctx, []string{"add", "frontend", "angular"}, e); err == nil || !strings.Contains(err.Error(), "want react, vue, svelte") {
+	if err := run(ctx, []string{"add", "frontend", "angular"}, e); err == nil || !strings.Contains(err.Error(), "want react, vue, svelte, templates") {
 		t.Errorf("got %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "frontend")); err == nil {

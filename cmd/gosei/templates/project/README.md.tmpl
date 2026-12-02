@@ -14,16 +14,20 @@ when the code changes:
 - **PostgreSQL** — started with Docker from `compose.yaml` when it does not
   answer yet, and left running (`gosei db down` stops it);
 <%- end %>
-- **the API** at http://127.0.0.1:<%.Port%>, its documentation at
+<%- if .Pages %>
+- **the site** at http://127.0.0.1:<%.Port%> — pages rendered by the application
+  with Go templates and htmx; saving a template reloads the page;
+<%- end %>
+- **the API** at http://127.0.0.1:<%.Port%><% if .Pages %>/v1/…<% end %>, its documentation at
   http://127.0.0.1:<%.Port%>/docs;
-<%- if ne .Frontend "none" %>
+<%- if .SPA %>
 - **the frontend** (<%.FrontendName%>, in `frontend/`) at http://localhost:5173, with the
   API proxied to it.
 <%- end %>
 
 Configuration is read from the environment and from `.env`; see
 `.env.example`.
-<% if ne .Frontend "none" %>
+<% if .SPA %>
 ## Build
 
 ```sh
@@ -64,7 +68,10 @@ go test ./...
 main.go          builds the application out of modules
 config.go        typed configuration
 internal/<name>  one module per directory
-<%- if ne .Frontend "none" %>
+<%- if .Pages %>
+internal/site    the shell of the site: layout, start page, static files
+<%- end %>
+<%- if .SPA %>
 frontend/        the single-page application (<%.FrontendName%>, Vite, TypeScript)
 <%- end %>
 ```

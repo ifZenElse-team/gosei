@@ -115,6 +115,9 @@ func inspectProject(dir string) (projectState, error) {
 // projectFrontend tells which frontend framework the project uses, by the
 // dependencies of frontend/package.json.
 func projectFrontend(dir string) string {
+	if rendersPages(dir) {
+		return feTemplates
+	}
 	pkg, err := os.ReadFile(filepath.Join(dir, frontendDir, "package.json"))
 	if err != nil {
 		return feNone
@@ -203,12 +206,15 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 
 	if o.Kind == addFrontend {
 		if err := chooseVariant(e, &o.Variant, "Frontend",
-			"A single-page application in frontend/, built with Vite and TypeScript.\nIn production the Go binary serves it.",
-			[]string{feReact, feVue, feSvelte}, frontendLabel, "gosei add frontend react|vue|svelte"); err != nil {
+			"React, Vue, Svelte: a single-page application in frontend/, built with Vite\nand served by the Go binary. Go templates: pages rendered by the application\nitself, made interactive with htmx.",
+			[]string{feReact, feVue, feSvelte, feTemplates}, frontendLabel, "gosei add frontend react|vue|svelte|templates"); err != nil {
 			return err
 		}
 		u.answered("Frontend", frontendLabel(o.Variant))
 		fmt.Fprintln(u.out)
+		if o.Variant == feTemplates {
+			return addPagesTo(e, u, state, o)
+		}
 		return addFrontendTo(ctx, e, u, state, o)
 	}
 
@@ -229,7 +235,7 @@ func addHints(missing []string) []string {
 	hints := make([]string, len(missing))
 	for i, m := range missing {
 		if m == addFrontend {
-			hints[i] = `"gosei add frontend react|vue|svelte"`
+			hints[i] = `"gosei add frontend react|vue|svelte|templates"`
 		} else {
 			hints[i] = `"gosei add db pgx|gorm"`
 		}
@@ -380,6 +386,141 @@ func demoModule(dir string) (module, entity string) {
 		}
 	}
 	return "", ""
+}
+
+// --- server-rendered pages ---------------------------------------------------
+
+// addPagesTo makes the project render pages on the server: it writes the
+// site module — layout, start page, static files — and wires the view
+// engine into main.go and config.go. Existing modules get no pages; the
+// ones created afterwards do.
+func addPagesTo(e env, u *ui, state projectState, o addOptions) error {
+	if exists(filepath.Join(e.dir, "internal", "site")) {
+		return errors.New("internal/site/ already exists; move it away or remove it first")
+	}
+	before := state.data()
+	after := before
+	after.Frontend, after.FrontendName = feTemplates, frontendLabel(feTemplates)
+
+	err := u.step("Writing the site", "Wrote the site · internal/site/", func() (string, error) {
+		if err := render("templates/site", e.dir, after); err != nil {
+			return "", err
+		}
+		for _, name := range []string{".env.example", ".env"} {
+			if !exists(filepath.Join(e.dir, name)) {
+				continue
+			}
+			if err := appendSection(e.dir, name, "VIEW__", "# The page in the browser reloads", after); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
+	})
+	if err != nil {
+		return err
+	}
+
+	wired := wirePages(e.dir, state.module)
+	if wired == nil {
+		u.done("Wired it into main.go and config.go")
+	} else {
+		u.manual("main.go and config.go were not changed ("+wired.Error()+"). Add by hand:",
+			"// config.go, in the Config struct:",
+			"View view.Config",
+			"",
+			"// main.go, right after gosei.New:",
+			"pages := view.New(cfg.View, site.Files())",
+			"app.Use(pages)",
+			"app.Use(site.New())",
+			"",
+			"// main.go, in the web.New call:",
+			"web.WithViews(pages)",
+		)
+	}
+
+	refreshDocs(e.dir, u, before, after)
+	remember(e, e.dir)
+
+	facts := [][2]string{
+		{"Site", fmt.Sprintf("http://127.0.0.1:%d  (Go templates + htmx)", state.port)},
+		{"Shell", "internal/site: layout, start page, static files"},
+		{"New modules", "gosei gen module <name> creates them with pages"},
+	}
+	if existing := modulesWithoutPages(e.dir); len(existing) > 0 {
+		facts = append(facts, [2]string{"Without pages", strings.Join(existing, ", ") + " — existing modules are not rewritten; see \"Giving a module pages\" in the pages guide"})
+	}
+	u.outro("Server-rendered pages are added", []string{"gosei dev  # run; the page reloads when a template is saved"}, facts)
+	return nil
+}
+
+// wirePages adds the View section to config.go and, to main.go, the view
+// engine, the site module and the option that gives the engine to the HTTP
+// server. Both files are changed, or neither.
+func wirePages(dir, module string) error {
+	mainFile, configFile := filepath.Join(dir, "main.go"), filepath.Join(dir, "config.go")
+	main, err := os.ReadFile(mainFile)
+	if err != nil {
+		return err
+	}
+	config, err := os.ReadFile(configFile)
+	if err != nil {
+		return err
+	}
+	if declares(main, "pages") {
+		return errors.New(`main.go already declares a variable named "pages"`)
+	}
+
+	statements := "\n\t// Pages are rendered on the server. The view engine collects the\n" +
+		"\t// templates of the modules; the site module is the shell around them.\n" +
+		"\tpages := view.New(cfg.View, site.Files())\n\tapp.Use(pages)\n\tapp.Use(site.New())\n"
+
+	if main, err = addImport(main, viewPath, corePath); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if main, err = addImport(main, module+"/internal/site", module+"/"); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if main, err = addAfterAssignment(main, "gosei", "New", statements); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if main, err = addCallArgument(main, "web", "New", "web.WithViews(pages)"); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if main, err = formatted(main); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+
+	if config, err = addImport(config, viewPath, corePath); err != nil {
+		return fmt.Errorf("config.go: %w", err)
+	}
+	if config, err = addStructField(config, "Config", "\tView view.Config"); err != nil {
+		return fmt.Errorf("config.go: %w", err)
+	}
+	if config, err = formatted(config); err != nil {
+		return fmt.Errorf("config.go: %w", err)
+	}
+
+	if err := os.WriteFile(configFile, config, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(mainFile, main, 0o644)
+}
+
+// modulesWithoutPages lists the modules of the project that have an API
+// but no pages.
+func modulesWithoutPages(dir string) []string {
+	entries, err := os.ReadDir(filepath.Join(dir, "internal"))
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		module := filepath.Join(dir, "internal", entry.Name())
+		if exists(filepath.Join(module, "module.go")) && !exists(filepath.Join(module, "pages.go")) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
 }
 
 // --- database ---------------------------------------------------------------

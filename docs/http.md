@@ -252,6 +252,21 @@ API: files of the build as they are, `index.html` for page navigations to
 client-side routes, and the usual 404 for everything else. API routes and
 the probes always win. See [Frontend](frontend.md).
 
+## Rendering pages
+
+`web.WithViews(engine)` gives the server a template engine, so that plain
+handlers render pages with `c.Render`, and errors are shown to a browser as
+a page while programs keep getting the problem. The engine and everything
+around it — templates owned by modules, the layout, htmx fragments, static
+files — are in [Server-rendered pages](pages.md).
+
+## Values of a request
+
+A string taken from a request — a path or query parameter, a header, a form
+value — can be kept after the handler returns: stored, or passed to a
+goroutine. Fiber by default hands out strings that point into a buffer it
+reuses for the next request; gosei turns that off (`Immutable`).
+
 ## Client address
 
 With `WEB__TRUST_PROXY=false` the client address is the address of the

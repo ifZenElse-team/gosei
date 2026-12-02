@@ -18,7 +18,7 @@ The repository holds several Go modules, tied together by `go.work`.
 | Directory | Go module | Depends on |
 |-----------|-----------|-----------|
 | `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `goseitest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
-| `web/` (+ `web/webtest`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
+| `web/` (+ `web/webtest`, `web/view`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
 | `data/` (+ `data/datatest`) | `…/gosei/data` | pgx v5, goose v3 |
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
 | `cmd/gosei/` | `…/gosei/cmd/gosei` | Cobra, huh, fsnotify |
@@ -26,9 +26,11 @@ The repository holds several Go modules, tied together by `go.work`.
 - `cmd/gosei/templates/` — templates of generated projects, modules and
   frontends (`text/template` with `<% %>` delimiters, because `{{ }}` and
   `[[ ]]` collide with Go code). `templates/frontend/common` is shared by
-  the three frameworks; `react`, `vue` and `svelte` hold what differs. A
-  file named `dot_x` is written as `.x`: files starting with a dot are not
-  embedded.
+  the three frameworks; `react`, `vue` and `svelte` hold what differs.
+  `templates/site` is the shell of a site with server-rendered pages; its
+  `.html` files are Go templates of the *generated project* (`{{ }}`), which
+  is exactly why the generator uses other delimiters. A file named `dot_x`
+  is written as `.x`: files starting with a dot are not embedded.
 - `docs/` — the guide. `examples/` — runnable examples of the core.
 
 ## Commands
@@ -119,7 +121,12 @@ messages, issues — is in English.
   the framework (configs, versions). When updating them, generate a fresh
   reference and compare; do not edit versions from memory.
 - A page of a frontend template is judged in a browser, not only by the
-  type checker: run `gosei dev` in a generated project and look.
+  type checker: run `gosei dev` in a generated project and look. The same
+  goes for the server-rendered pages: check the form with JavaScript and
+  without it.
+- Run the generated project's tests with every kind of storage. The
+  in-memory one catches what a database hides: it was the in-memory
+  repository that showed a form value changing after its request.
 
 **Documentation — part of the change, not a follow-up**
 
@@ -203,6 +210,11 @@ of a leftover database — states what it is about to delete, asks, requires
 nothing and that somebody else's files at the same path survive.
 
 ## Pitfalls
+
+- Fiber reuses the buffers of a request. The server runs it with
+  `Immutable: true`, so strings taken from a request are safe to keep; do
+  not turn that off, and do not hold `[]byte` values or the `fiber.Ctx`
+  itself past the handler.
 
 - `go test ./...` in the root covers only the core module. Use `make test`.
 - A command (`openapi`, `migrate`, …) runs after `Init` and **without**
