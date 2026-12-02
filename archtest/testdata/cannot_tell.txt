@@ -1,0 +1,31 @@
+Statements the check does not read are reported, unless accepted.
+
+-- go.mod --
+module example.com/shop
+-- internal/users/module.go --
+package users
+
+type Module struct{}
+
+func (m *Module) Name() string { return "users" }
+-- migrations/00001_init.sql --
+-- +goose Up
+CREATE TABLE users (id bigserial PRIMARY KEY);
+DO $$
+BEGIN
+    EXECUTE 'CREATE TABLE users_archive (id bigint)';
+    CREATE TABLE users_log (id bigint);
+END
+$$;
+CREATE TABLE audit.users_log (id bigint);
+-- archtest:allow the function only fills users_stats, which this module owns
+-- +goose StatementBegin
+CREATE FUNCTION users_stats() RETURNS void AS $body$
+BEGIN
+    CREATE TABLE IF NOT EXISTS users_stats (n bigint);
+END;
+$body$ LANGUAGE plpgsql;
+-- +goose StatementEnd
+CREATE FUNCTION users_touch() RETURNS trigger AS $$ BEGIN NEW.at = now(); RETURN NEW; END $$ LANGUAGE plpgsql;
+SELECT * INTO users_copy FROM users;
+ALTER TABLE users SET SCHEMA archive;

@@ -1,0 +1,27 @@
+A foreign key against the dependency; a dependency only through a test or a
+subpackage does not count.
+
+-- go.mod --
+module example.com/shop
+-- internal/users/module.go --
+package users
+
+type Module struct{}
+
+func (m *Module) Name() string { return "users" }
+-- internal/users/users_test.go --
+package users_test
+
+import _ "example.com/shop/internal/orders"
+-- internal/orders/module.go --
+package orders
+
+import "example.com/shop/internal/users"
+
+type Module struct{ users *users.Module }
+
+func (m *Module) Name() string { return "orders" }
+-- migrations/00001_init.sql --
+-- +goose Up
+CREATE TABLE users (id bigserial PRIMARY KEY, last_order_id bigint REFERENCES orders (id));
+CREATE TABLE orders (id bigserial PRIMARY KEY, user_id bigint REFERENCES users (id));

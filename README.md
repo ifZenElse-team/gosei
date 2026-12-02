@@ -41,7 +41,8 @@ gosei dev      # starts PostgreSQL, the API and the frontend dev server
 The API is at http://127.0.0.1:8080, its documentation at `/docs`. Then:
 
 ```sh
-gosei gen module orders   # internal/orders: routes, handlers, service, repository, tests; its migration in migrations/
+gosei gen module orders   # internal/orders: its contract (api.go), routes; handlers, service, repository, tests in internal/orders/internal/core; its migration in migrations/
+gosei modules --check     # the modules, their dependencies and tables; the check of their boundaries
 gosei gen migration add_status_to_orders   # the next SQL migration in migrations/
 gosei add                 # add a database or a frontend to a project created without one
 go test ./...
@@ -139,6 +140,21 @@ Dependencies between modules are plain Go: build modules in `main` and pass
 what they need to their constructors. For open-ended extension points use
 `gosei.Find[T](app)`, which returns every module implementing `T`.
 
+## Module boundaries
+
+A generated module is its root package — `module.go` (the assembly) and
+`api.go`, its **contract** — and a closed part, `internal/<name>/internal/core`,
+that the Go compiler keeps every other module out of. A module that needs
+another imports that module's root package and takes its contract in the
+constructor; the imports are the dependency graph, and Go refuses cycles.
+
+A table belongs to the module it is named after (`orders`, `orders_lines`);
+a module queries only its own tables; a foreign key to another module's
+table needs that dependency and never cascades. Every generated project has
+an `architecture_test.go` that checks all of it from the sources —
+`archtest.Verify(t, ".")` — and `gosei modules --check` prints the same.
+See [docs/modules.md](docs/modules.md).
+
 Hooks that do not deserve a module: `app.OnStart`, `app.OnStop`, `app.Go`.
 
 ## Configuration
@@ -218,7 +234,8 @@ func (m *Module) get(ctx context.Context, in *getInput) (*orderOutput, error) {
   without starting: `go run . openapi`. Modules add their own commands by
   implementing `gosei.CommandProvider`.
 - **Tests.** `webtest.New(t, modules)` runs the application on a free port
-  and returns a client; see the generated `handler_test.go`.
+  and returns a client; see the generated
+  `internal/<name>/internal/core/handler_test.go`.
 
 ## Data
 
@@ -257,6 +274,7 @@ See [docs/data.md](docs/data.md).
 - [x] `web`: HTTP on Fiber v3 with typed operations, OpenAPI 3.1 and RFC 9457 errors
 - [x] `gosei` CLI: project and module scaffolding, dev mode
 - [x] `data`: PostgreSQL with a choice of GORM or sqlc/pgx, migrations, transactions
+- [x] Module boundaries: a contract and a closed part per module, an architecture check
 - [ ] `auth`, event bus, outbox, background jobs
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary

@@ -234,7 +234,7 @@ func TestAddLeavesReworkedFilesAlone(t *testing.T) {
 	}
 	write(t, filepath.Join(root, "main.go"), reworked)
 	write(t, filepath.Join(root, "README.md"), "# Our shop\n")
-	write(t, filepath.Join(root, "internal/hello/dto.go"), "package hello\n")
+	write(t, filepath.Join(root, "internal/hello/internal/core/dto.go"), "package core\n")
 
 	e, out := r.env(root)
 	if err := run(ctx, []string{"add", "frontend", "vue", "--no-install"}, e); err != nil {
@@ -327,7 +327,7 @@ func TestAddDatabase(t *testing.T) {
 			}
 
 			// The existing module is not rewritten; a new one uses the database.
-			has(t, root, "internal/hello/repository.go", "keeps the module's data in memory")
+			has(t, root, "internal/hello/internal/core/repository.go", "keeps the module's data in memory")
 			has(t, root, "main.go", "hello.New(),")
 			e, _ = r.env(root)
 			if err := run(ctx, []string{"gen", "module", "orders"}, e); err != nil {
@@ -339,7 +339,7 @@ func TestAddDatabase(t *testing.T) {
 			if exists(filepath.Join(root, "internal", "orders", "migrations")) {
 				t.Error("after add db the modules carry no migrations of their own")
 			}
-			has(t, root, "internal/orders/handler_test.go", "datatest.DB(t, migrations.Files())")
+			has(t, root, "internal/orders/internal/core/handler_test.go", "datatest.DB(t, migrations.Files())")
 		})
 	}
 

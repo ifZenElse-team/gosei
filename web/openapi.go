@@ -3,6 +3,7 @@ package web
 import (
 	"path"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -60,6 +61,11 @@ func documentProblem(doc *huma.OpenAPI) {
 // name, unless it already starts with it: orders.CreateRequest becomes
 // OrdersCreateRequest, while template.TemplateResponse stays as it is.
 //
+// A package in the closed part of a module — an import path of the form
+// …/internal/orders/internal/core — is named after the module, orders: every
+// module's closed part may be called core, and the module is what tells
+// their types apart.
+//
 // Type arguments of generics are named by the same rule, so Page[a.Ref] and
 // Page[b.Ref] are different schemas. Types of Huma and of this package keep
 // their bare names.
@@ -82,9 +88,37 @@ func schemaName(t reflect.Type, hint string) string {
 	return withPackage(packageName(pkgPath), name)
 }
 
-// packageName is the last element of an import path, skipping a major
-// version suffix: "github.com/gofiber/fiber/v3" → "fiber".
+// packageName is the name a schema of the package is prefixed with: the
+// module for a package in its closed part (…/internal/orders/internal/core
+// is orders), otherwise the last element of the import path, skipping a
+// major version suffix ("github.com/gofiber/fiber/v3" → "fiber").
 func packageName(pkgPath string) string {
+	if module := closedModule(pkgPath); module != "" {
+		return module
+	}
+	return lastElement(pkgPath)
+}
+
+// closedModule is the module whose closed part holds the package: the
+// element after the first "internal" of the import path, when another
+// "internal" follows it; "" otherwise.
+func closedModule(pkgPath string) string {
+	parts := strings.Split(pkgPath, "/")
+	for i, part := range parts {
+		if part != "internal" {
+			continue
+		}
+		if i+2 < len(parts) && slices.Contains(parts[i+2:], "internal") {
+			return parts[i+1]
+		}
+		return ""
+	}
+	return ""
+}
+
+// lastElement is the last element of an import path, skipping a major
+// version suffix: "github.com/gofiber/fiber/v3" → "fiber".
+func lastElement(pkgPath string) string {
 	base := path.Base(pkgPath)
 	if isMajorVersion(base) {
 		if dir := path.Dir(pkgPath); dir != "." && dir != "/" {

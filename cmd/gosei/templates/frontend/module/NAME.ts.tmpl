@@ -1,6 +1,6 @@
 // The calls of the <%.Name%> module. Paths, parameters, bodies and responses
 // are all typed by schema.d.ts, generated from the API types of the module
-// (internal/<%.Name%>/dto.go): when the backend changes, whatever here no
+// (dto.go in internal/<%.Name%>): when the backend changes, whatever here no
 // longer matches it fails the type check.
 import type { MethodResponse } from 'openapi-fetch'
 <%- if .FSD %>

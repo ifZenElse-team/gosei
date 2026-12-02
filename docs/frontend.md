@@ -209,9 +209,12 @@ The frontend never declares the shape of a request or a response itself: it
 takes it from the backend. The chain is
 
 ```
-internal/<module>/dto.go  →  OpenAPI document  →  frontend/src/api/schema.d.ts
-   (Go types)                (gosei openapi)       (openapi-typescript)
+internal/<module>/internal/core/dto.go  →  OpenAPI document  →  frontend/src/api/schema.d.ts
+   (Go types)                             (gosei openapi)       (openapi-typescript)
 ```
+
+(`internal/<module>/dto.go` in a flat module, generated before modules had
+a closed part; see [Modules and their boundaries](modules.md).)
 
 The backend generates its OpenAPI document from the Go types of the modules
 (see [HTTP](http.md#openapi)), so the document cannot drift from
@@ -310,7 +313,8 @@ when its content changes.
 You rarely run it by hand: **`gosei dev` regenerates `schema.d.ts` after
 every build of the application**, from the binary it has just built (no
 second compile), and writes the file only when it changed. Change a
-`dto.go`, save, and the types of the frontend follow; the dev server
+`dto.go` (`internal/<module>/internal/core/dto.go`), save, and the types of
+the frontend follow; the dev server
 reports in the browser or in the editor what no longer type-checks. When
 the types cannot be generated — say, the dependencies are not installed —
 `gosei dev` says why once and carries on.

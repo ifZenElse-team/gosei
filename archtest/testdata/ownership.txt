@@ -1,0 +1,34 @@
+Tables belong to the module they are named after; the longest name wins.
+
+-- go.mod --
+module example.com/shop
+-- internal/order/module.go --
+package order
+
+type Module struct{}
+
+func (m *Module) Name() string { return "order" }
+-- internal/order_lines/module.go --
+package order_lines
+
+type Module struct{}
+
+func (m *Module) Name() string { return "order_lines" }
+-- internal/helpers/helpers.go --
+package helpers
+
+// Not a module: no Name method.
+func Help() {}
+-- migrations/00001_init.sql --
+-- +goose Up
+CREATE TABLE "order" (id bigserial PRIMARY KEY);
+CREATE TABLE order_x (id bigserial PRIMARY KEY);
+CREATE TABLE order_lines (id bigserial PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS order_lines_notes (id bigserial PRIMARY KEY);
+CREATE TABLE orders (id bigserial PRIMARY KEY);
+CREATE TABLE audit (id bigserial PRIMARY KEY);
+CREATE TABLE helpers (id bigserial PRIMARY KEY);
+CREATE UNIQUE INDEX audit_id ON audit (id);
+
+-- +goose Down
+DROP TABLE audit;

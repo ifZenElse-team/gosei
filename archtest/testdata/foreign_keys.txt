@@ -1,0 +1,43 @@
+Every form of a foreign key, every action; orders depends on users.
+
+-- go.mod --
+module example.com/shop
+-- internal/users/module.go --
+package users
+
+type Module struct{}
+
+func (m *Module) Name() string { return "users" }
+-- internal/orders/module.go --
+package orders
+
+import "example.com/shop/internal/users"
+
+type Module struct{ users *users.Module }
+
+func (m *Module) Name() string { return "orders" }
+-- migrations/00001_users.sql --
+-- +goose Up
+CREATE TABLE users (id bigserial PRIMARY KEY);
+-- +goose Down
+DROP TABLE users;
+-- migrations/00002_orders.sql --
+-- +goose Up
+CREATE TABLE orders (
+    id          bigserial PRIMARY KEY,
+    user_id     bigint NOT NULL REFERENCES users (id),
+    buyer_id    bigint REFERENCES users ON DELETE RESTRICT ON UPDATE NO ACTION,
+    seller_id   bigint CONSTRAINT orders_seller REFERENCES users(id) ON DELETE CASCADE,
+    amount      numeric(10, 2) NOT NULL DEFAULT 0,
+    payer_id    bigint,
+    courier_id  bigint,
+    x_id        bigint,
+    parent_id   bigint REFERENCES orders (id) ON DELETE CASCADE,
+    CONSTRAINT orders_payer FOREIGN KEY (payer_id) REFERENCES users (id) ON DELETE SET NULL,
+    FOREIGN KEY (courier_id) REFERENCES public.users (id) MATCH SIMPLE ON UPDATE CASCADE
+);
+ALTER TABLE orders ADD CONSTRAINT orders_x FOREIGN KEY (x_id) REFERENCES users (id) ON DELETE SET DEFAULT;
+ALTER TABLE orders ADD COLUMN y_id bigint REFERENCES users (id) ON DELETE SET NULL (y_id);
+ALTER TABLE IF EXISTS ONLY orders ADD COLUMN IF NOT EXISTS z_id bigint REFERENCES "users" (id) ON DELETE NO ACTION;
+-- +goose Down
+DROP TABLE orders;

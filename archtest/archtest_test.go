@@ -1,0 +1,255 @@
+package archtest_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ifzenelse-team/gosei/archtest"
+)
+
+// project writes the files of a txtar-like archive in testdata — a comment,
+// then "-- name --" lines each followed by the content of the file — into
+// a temporary directory and returns it.
+func project(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", name+".txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	var (
+		file    string
+		content strings.Builder
+	)
+	flush := func() {
+		if file == "" {
+			return
+		}
+		p := filepath.Join(dir, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, line := range strings.SplitAfter(string(data), "\n") {
+		trimmed := strings.TrimRight(line, "\n")
+		if strings.HasPrefix(trimmed, "-- ") && strings.HasSuffix(trimmed, " --") && len(trimmed) > 6 {
+			flush()
+			file = strings.TrimSuffix(strings.TrimPrefix(trimmed, "-- "), " --")
+			content.Reset()
+			continue
+		}
+		if file != "" {
+			content.WriteString(line)
+		}
+	}
+	flush()
+	return dir
+}
+
+func describe(t *testing.T, name string) *archtest.Project {
+	t.Helper()
+	p, err := archtest.Describe(project(t, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// found lists the violations as "rule file:line".
+func found(p *archtest.Project) []string {
+	out := []string{}
+	for _, v := range p.Violations {
+		out = append(out, fmt.Sprintf("%s %s:%d", v.Rule, v.File, v.Line))
+	}
+	return out
+}
+
+func TestViolations(t *testing.T) {
+	for _, tc := range []struct {
+		project string
+		want    []string
+	}{
+		// Unowned: orders (no module of that name: order is not a prefix
+		// followed by "_"), audit, and helpers (a package, not a module).
+		{"ownership", []string{
+			"table-owner migrations/00001_init.sql:6",
+			"table-owner migrations/00001_init.sql:7",
+			"table-owner migrations/00001_init.sql:8",
+		}},
+		// CASCADE on a column, SET NULL on a table constraint, ON UPDATE
+		// CASCADE, SET DEFAULT and SET NULL (columns) added by ALTER TABLE.
+		// RESTRICT, NO ACTION, the default and a key inside orders pass.
+		{"foreign_keys", []string{
+			"foreign-key-action migrations/00002_orders.sql:6",
+			"foreign-key-action migrations/00002_orders.sql:12",
+			"foreign-key-action migrations/00002_orders.sql:13",
+			"foreign-key-action migrations/00002_orders.sql:15",
+			"foreign-key-action migrations/00002_orders.sql:16",
+		}},
+		{"direction", []string{"foreign-key-direction migrations/00001_init.sql:2"}},
+		// Only the key renamed and then dropped by its old name is left.
+		{"history", []string{"foreign-key-action migrations/00003_rename_constraint.sql:2"}},
+		{"queries", []string{
+			"foreign-table internal/orders/internal/core/queries/orders.sql:6",
+			"foreign-table internal/orders/internal/core/repository.go:13",
+			"foreign-table internal/orders/internal/core/repository.go:16",
+			"foreign-table internal/orders/internal/core/repository.go:17",
+			"foreign-table internal/orders/internal/core/repository.go:18",
+			"foreign-table internal/orders/internal/core/repository.go:19",
+			"foreign-table internal/orders/internal/core/repository.go:20",
+			"foreign-table internal/orders/internal/core/repository.go:21",
+			"foreign-table internal/orders/internal/core/repository.go:23",
+			"directive internal/orders/internal/core/repository.go:38",
+			"foreign-table internal/orders/internal/core/repository.go:38",
+			"foreign-table internal/orders/internal/core/row.go:5",
+		}},
+		{"old_layout", []string{
+			"foreign-key-direction internal/orders/migrations/00001_create_orders.sql:2",
+			"foreign-table internal/orders/repository.go:3",
+		}},
+		{"imports", []string{
+			"import internal/orders/internal/core/core.go:3",
+			"import internal/orders/module.go:7",
+		}},
+		{"cannot_tell", []string{
+			"cannot-tell migrations/00001_init.sql:3",
+			"cannot-tell migrations/00001_init.sql:9",
+			"cannot-tell migrations/00001_init.sql:19",
+			"cannot-tell migrations/00001_init.sql:20",
+		}},
+	} {
+		t.Run(tc.project, func(t *testing.T) {
+			got := found(describe(t, tc.project))
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("violations:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
+			}
+		})
+	}
+}
+
+func TestDescription(t *testing.T) {
+	p := describe(t, "ownership")
+	want := []archtest.Module{
+		{Name: "order", Path: "example.com/shop/internal/order", Shape: archtest.Flat, DependsOn: []string{}, Tables: []string{"order", "order_x"}},
+		{Name: "order_lines", Path: "example.com/shop/internal/order_lines", Shape: archtest.Flat, DependsOn: []string{}, Tables: []string{"order_lines", "order_lines_notes"}},
+	}
+	if !reflect.DeepEqual(p.Modules, want) {
+		t.Errorf("modules: %+v", p.Modules)
+	}
+	if p.Module != "example.com/shop" {
+		t.Errorf("module path: %q", p.Module)
+	}
+	var unowned []string
+	for _, tb := range p.Tables {
+		if tb.Owner == "" {
+			unowned = append(unowned, tb.Name)
+		}
+	}
+	if !slices.Equal(unowned, []string{"audit", "helpers", "orders"}) {
+		t.Errorf("tables of no module: %v", unowned)
+	}
+
+	// Shapes and dependencies; a test importing a module is no dependency.
+	p = describe(t, "imports")
+	shapes := map[string]archtest.Shape{}
+	for _, m := range p.Modules {
+		shapes[m.Name] = m.Shape
+		if m.Name == "orders" && !slices.Equal(m.DependsOn, []string{"catalog", "users"}) {
+			t.Errorf("orders depends on %v", m.DependsOn)
+		}
+	}
+	if shapes["users"] != archtest.Closed || shapes["orders"] != archtest.Closed || shapes["catalog"] != archtest.Flat {
+		t.Errorf("shapes: %v", shapes)
+	}
+	if len(p.Tables) != 0 {
+		t.Errorf("a project without migrations has no tables: %v", p.Tables)
+	}
+	// Imports of a flat module are information, not violations.
+	if len(p.Notes) != 2 || !strings.Contains(p.Notes[0].Message, "catalog, a flat module") || !strings.Contains(p.Notes[1].Message, "catalog/price") {
+		t.Errorf("notes: %v", p.Notes)
+	}
+	for _, m := range describe(t, "direction").Modules {
+		if m.Name == "users" && len(m.DependsOn) != 0 {
+			t.Errorf("a test import made users depend on %v", m.DependsOn)
+		}
+	}
+
+	// The tables a module carries the migrations of are its own, whatever
+	// their names.
+	for _, m := range describe(t, "old_layout").Modules {
+		if m.Name == "users" && !slices.Equal(m.Tables, []string{"accounts", "users"}) {
+			t.Errorf("users owns %v", m.Tables)
+		}
+	}
+}
+
+// The messages say where, which modules, which rule and what to do.
+func TestMessages(t *testing.T) {
+	messages := map[archtest.Rule]string{}
+	for _, name := range []string{"ownership", "foreign_keys", "direction", "queries", "imports", "cannot_tell"} {
+		for _, v := range describe(t, name).Violations {
+			if _, ok := messages[v.Rule]; !ok {
+				messages[v.Rule] = v.String()
+			}
+		}
+	}
+	for rule, wants := range map[archtest.Rule][]string{
+		archtest.RuleTableOwner:          {"migrations/00001_init.sql:6:", `table "orders" belongs to no module`, "the modules are order, order_lines", "RENAME TO"},
+		archtest.RuleForeignKeyAction:    {"migrations/00002_orders.sql:6:", "orders(seller_id) → users has ON DELETE CASCADE", "RESTRICT or NO ACTION", "Write ON DELETE RESTRICT"},
+		archtest.RuleForeignKeyDirection: {"migrations/00001_init.sql:2:", "users(last_order_id) → orders: users does not depend on orders", "take the contract of orders", "plain column"},
+		archtest.RuleForeignTable:        {"orders names the table \"users\" (after JOIN), which belongs to users", "internal/users/api.go", "archtest:allow"},
+		archtest.RuleImport:              {"orders imports example.com/shop/internal/users/internal/core, which is not the root package of users", "api.go"},
+		archtest.RuleCannotTell:          {"cannot tell", "DO block", "-- archtest:allow <reason>"},
+		archtest.RuleDirective:           {"without a reason"},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(messages[rule], want) {
+				t.Errorf("%s: %q lacks %q", rule, messages[rule], want)
+			}
+		}
+	}
+}
+
+func TestNotAProject(t *testing.T) {
+	if _, err := archtest.Describe(t.TempDir()); err == nil || !strings.Contains(err.Error(), "go.mod") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// recordingTB stands in for a test to catch what Verify reports.
+type recordingTB struct {
+	testing.TB
+	errors, logs []string
+}
+
+func (r *recordingTB) Helper()           {}
+func (r *recordingTB) Error(args ...any) { r.errors = append(r.errors, fmt.Sprint(args...)) }
+func (r *recordingTB) Log(args ...any)   { r.logs = append(r.logs, fmt.Sprint(args...)) }
+func (r *recordingTB) Fatalf(f string, args ...any) {
+	r.errors = append(r.errors, fmt.Sprintf(f, args...))
+}
+
+func TestVerify(t *testing.T) {
+	r := &recordingTB{TB: t}
+	archtest.Verify(r, project(t, "direction"))
+	if len(r.errors) != 1 || !strings.HasPrefix(r.errors[0], "migrations/00001_init.sql:2: foreign key") {
+		t.Errorf("errors: %q", r.errors)
+	}
+	if len(r.logs) != 1 || !strings.Contains(r.logs[0], "flat module") {
+		t.Errorf("notes are logged: %q", r.logs)
+	}
+
+	r = &recordingTB{TB: t}
+	archtest.Verify(r, t.TempDir())
+	if len(r.errors) != 1 || !strings.Contains(r.errors[0], "architecture check:") {
+		t.Errorf("errors: %q", r.errors)
+	}
+}

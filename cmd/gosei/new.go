@@ -517,6 +517,7 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		DB: o.DB, DBPort: o.DBPort, DBName: databaseName(app), ComposeName: newComposeProject(app),
 		Frontend: o.Frontend, FrontendName: frontendLabel(o.Frontend), FSD: o.FSD, FirstModule: o.FirstModule,
 		ProjectMigrations: o.DB != dbNone,
+		ModuleContracts:   true,
 	}
 	if err := render("templates/project", target, data); err != nil {
 		return "", err

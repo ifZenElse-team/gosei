@@ -72,9 +72,14 @@ Register what others depend on first:
 
 ```go
 app.Use(db)                     // closed last
-app.Use(orders.New(db))
+people := users.New(db)
+app.Use(people, orders.New(db, people)) // orders takes the contract of users
 app.Use(web.New(cfg.Web))       // stops accepting requests first
 ```
+
+How one module uses another — the contract in its `api.go`, the closed
+`internal/` part, the rules for tables — is in [Modules and their
+boundaries](modules.md).
 
 ### Hooks without a module
 
@@ -91,7 +96,8 @@ panic.
 
 ## Extension points
 
-Modules get their dependencies through constructors. For the open-ended
+Modules get their dependencies through constructors (see [Modules and
+their boundaries](modules.md)). For the open-ended
 case — "every module that has routes", "every module that has migrations" —
 a module declares an interface and looks for the modules implementing it:
 

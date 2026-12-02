@@ -1,0 +1,63 @@
+package core
+
+import (
+	"context"
+	"errors"
+
+	"github.com/ifzenelse-team/gosei/web"
+)
+
+// Handler serves the module over HTTP<% if .Pages %>: its API, and its pages (pages.go)<% end %>.
+// It translates between the API types (dto.go) and the service and holds no
+// logic of its own. module.go registers its methods as routes.
+type Handler struct {
+	service *Service
+}
+
+// NewHandler creates the handler of the service.
+func NewHandler(service *Service) *Handler {
+	return &Handler{service: service}
+}
+
+// List returns one page of <%.EntityLower%>s.
+func (h *Handler) List(ctx context.Context, in *ListInput) (*ListOutput, error) {
+	items, total, err := h.service.List(ctx, in.Limit(), in.Offset())
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]<%.Entity%>Response, len(items))
+	for i, item := range items {
+		out[i] = toResponse(item)
+	}
+	return &ListOutput{Body: web.NewPage(out, total, in.PageQuery)}, nil
+}
+
+// Get returns one <%.EntityLower%>.
+func (h *Handler) Get(ctx context.Context, in *GetInput) (*ItemOutput, error) {
+	item, err := h.service.Get(ctx, in.ID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &ItemOutput{Body: toResponse(item)}, nil
+}
+
+// Create creates a <%.EntityLower%>.
+func (h *Handler) Create(ctx context.Context, in *CreateInput) (*ItemOutput, error) {
+	item, err := h.service.Create(ctx, in.Body.Name)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &ItemOutput{Body: toResponse(item)}, nil
+}
+
+// mapErr turns the errors of the service into API errors. Anything not
+// listed here is reported as an internal error and its text stays in the
+// logs.
+func mapErr(err error) error {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return web.NotFound("<%.EntityLower%>_not_found", "no such <%.EntityLower%>")
+	default:
+		return err
+	}
+}

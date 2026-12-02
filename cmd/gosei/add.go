@@ -161,6 +161,8 @@ func (p projectState) data() templateData {
 		DB: p.db, DBPort: p.dbPort, DBName: databaseName(p.app),
 		Frontend: frontend, FrontendName: frontendLabel(frontend), FSD: p.fsd && usesVite(frontend),
 		ProjectMigrations: p.db != dbNone && p.migrations,
+		// Which documents a project has is told by refreshDocs.
+		ModuleContracts: true,
 	}
 }
 
@@ -436,7 +438,7 @@ func demoModule(dir string, fsd bool) (module, entity string) {
 		if !fsd && reservedAPIFiles[name] {
 			continue // its calls cannot have a file of their own in src/api
 		}
-		dto, err := os.ReadFile(filepath.Join(dir, "internal", name, "dto.go"))
+		dto, err := os.ReadFile(moduleFile(dir, name, "dto.go"))
 		if err != nil {
 			continue
 		}
@@ -578,7 +580,7 @@ func modulesWithoutPages(dir string) []string {
 	var names []string
 	for _, entry := range entries {
 		module := filepath.Join(dir, "internal", entry.Name())
-		if exists(filepath.Join(module, "module.go")) && !exists(filepath.Join(module, "pages.go")) {
+		if exists(filepath.Join(module, "module.go")) && !exists(moduleFile(dir, entry.Name(), "pages.go")) {
 			names = append(names, entry.Name())
 		}
 	}
@@ -773,11 +775,27 @@ func inMemory(dir, module string) bool {
 	if module == "" {
 		return false
 	}
-	repo, err := os.ReadFile(filepath.Join(dir, "internal", module, "repository.go"))
+	repo, err := os.ReadFile(moduleFile(dir, module, "repository.go"))
 	return err == nil && bytes.Contains(repo, []byte("keeps the module's data in memory"))
 }
 
 // --- shared -----------------------------------------------------------------
+
+// coreDir is where a module of the current shape keeps everything but its
+// contract and its assembly, relative to the module.
+const coreDir = "internal/core"
+
+// moduleFile is the path of a file of a module of the project: in its
+// closed part (internal/<module>/internal/core) when it is there, otherwise
+// in the module directory itself, as in a flat module. The shape is never
+// stored; it is read from each module.
+func moduleFile(dir, module, name string) string {
+	closed := filepath.Join(dir, "internal", module, filepath.FromSlash(coreDir), name)
+	if exists(closed) {
+		return closed
+	}
+	return filepath.Join(dir, "internal", module, name)
+}
 
 // editFile applies an edit to a Go file and writes the result, formatted.
 // When the edit fails the file is left untouched.
@@ -846,13 +864,24 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 		if err != nil {
 			continue
 		}
-		original, err := renderFile("templates/project", name, before)
-		if err != nil || !bytes.Equal(current, original) {
+		// A project generated before modules had a contract has the
+		// documents of flat modules, and keeps them.
+		generated := false
+		fresh := after
+		for _, contracts := range []bool{true, false} {
+			b := before
+			b.ModuleContracts = contracts
+			if original, err := renderFile("templates/project", name, b); err == nil && bytes.Equal(current, original) {
+				generated, fresh.ModuleContracts = true, contracts
+				break
+			}
+		}
+		if !generated {
 			kept = append(kept, name)
 			continue
 		}
-		fresh, err := renderFile("templates/project", name, after)
-		if err != nil || os.WriteFile(file, fresh, 0o644) != nil {
+		content, err := renderFile("templates/project", name, fresh)
+		if err != nil || os.WriteFile(file, content, 0o644) != nil {
 			kept = append(kept, name)
 			continue
 		}

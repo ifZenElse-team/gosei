@@ -102,7 +102,7 @@ func TestGenModuleNumbersItsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	has(t, root, "migrations/00008_create_people.sql", "CREATE TABLE people")
-	has(t, root, "internal/people/handler_test.go", "datatest.DB(t, migrations.Files())")
+	has(t, root, "internal/people/internal/core/handler_test.go", "datatest.DB(t, migrations.Files())")
 	if exists(filepath.Join(root, "internal", "people", "migrations")) {
 		t.Error("the module must carry no migrations of its own")
 	}
@@ -175,7 +175,7 @@ func TestProjectsWhoseModulesCarryTheirMigrations(t *testing.T) {
 			}
 			has(t, root, "internal/customers/migrations/00001_create_customers.sql", "CREATE TABLE customers")
 			has(t, root, "internal/customers/module.go", "//go:embed migrations/*.sql", "func (m *Module) Migrations() fs.FS")
-			has(t, root, "internal/customers/handler_test.go", "data.New(datatest.Config(t))")
+			has(t, root, "internal/customers/internal/core/handler_test.go", "data.New(datatest.Config(t))")
 			if exists(filepath.Join(root, migrationsDir)) {
 				t.Error("an old-layout project must not get migrations/")
 			}

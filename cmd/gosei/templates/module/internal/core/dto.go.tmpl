@@ -1,4 +1,4 @@
-package <%.Name%>
+package core
 
 import (
 	"time"
@@ -6,12 +6,14 @@ import (
 	"github.com/ifzenelse-team/gosei/web"
 )
 
-// This file is the API contract of the module: what a request may contain
-// and what a response looks like. The OpenAPI document is generated from
-// these types, and requests are validated against their tags.
+// This file is the HTTP API of the module: what a request may contain and
+// what a response looks like. The OpenAPI document is generated from these
+// types, and requests are validated against their tags.
 //
 // API types are separate from the domain model (service.go) on purpose: the
-// API is a contract with clients and changes on its own schedule.
+// API is a contract with clients and changes on its own schedule. It is not
+// the contract with other modules of the application: that one is api.go of
+// the module, next to module.go.
 
 // <%.Entity%>Response is how a <%.EntityLower%> looks in the API.
 type <%.Entity%>Response struct {
@@ -33,22 +35,27 @@ type Create<%.Entity%>Request struct {
 // request by tag (path, query, header) and its JSON body as Body; an output
 // carries the response body.
 
-type listInput struct {
+// ListInput is the input of the list operation: a page.
+type ListInput struct {
 	web.PageQuery
 }
 
-type listOutput struct {
+// ListOutput is a page of <%.EntityLower%>s.
+type ListOutput struct {
 	Body web.Page[<%.Entity%>Response]
 }
 
-type getInput struct {
+// GetInput is the input of the operation that gets one <%.EntityLower%>.
+type GetInput struct {
 	ID int64 `path:"id" minimum:"1"`
 }
 
-type createInput struct {
+// CreateInput is the input of the operation that creates a <%.EntityLower%>.
+type CreateInput struct {
 	Body Create<%.Entity%>Request
 }
 
-type itemOutput struct {
+// ItemOutput is one <%.EntityLower%>.
+type ItemOutput struct {
 	Body <%.Entity%>Response
 }

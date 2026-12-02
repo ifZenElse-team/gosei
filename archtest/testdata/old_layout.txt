@@ -1,0 +1,28 @@
+A project of gosei v0.4.0: every module carries its migrations, and owns
+what they create.
+
+-- go.mod --
+module shop
+-- internal/users/module.go --
+package users
+
+type Module struct{}
+
+func (m *Module) Name() string { return "users" }
+-- internal/users/migrations/00001_create_users.sql --
+-- +goose Up
+CREATE TABLE users (id bigserial PRIMARY KEY);
+CREATE TABLE accounts (id bigserial PRIMARY KEY);
+-- internal/orders/module.go --
+package orders
+
+type Module struct{}
+
+func (m *Module) Name() string { return "orders" }
+-- internal/orders/repository.go --
+package orders
+
+const q = "SELECT * FROM accounts"
+-- internal/orders/migrations/00001_create_orders.sql --
+-- +goose Up
+CREATE TABLE orders (id bigserial PRIMARY KEY, account_id bigint REFERENCES accounts (id));

@@ -1,0 +1,38 @@
+package <%.Name%>
+
+// This file is the contract of the <%.Name%> module: what other modules may
+// use. It is empty because no module depends on <%.Name%> yet. Everything in
+// internal/core — the service, the domain model, the API types — stays
+// closed to other modules; the Go compiler refuses their imports of it.
+//
+// When another module needs something from <%.Name%>, declare it here: the
+// types it sees and methods of Module that return them, mapping from the
+// service so that only what is declared here is exposed. For instance:
+//
+//	// <%.Entity%> is a <%.EntityLower%> as other modules see it.
+//	type <%.Entity%> struct {
+//		ID   int64
+//		Name string
+//	}
+//
+//	// ErrNotFound is returned when there is no <%.EntityLower%> with the ID.
+//	var ErrNotFound = core.ErrNotFound
+//
+//	// <%.Entity%> returns the <%.EntityLower%> with the ID, or ErrNotFound.
+//	func (m *Module) <%.Entity%>(ctx context.Context, id int64) (<%.Entity%>, error) {
+//		item, err := m.service.Get(ctx, id)
+//		if err != nil {
+//			return <%.Entity%>{}, err
+//		}
+//		return <%.Entity%>{ID: item.ID, Name: item.Name}, nil
+//	}
+//
+// (Module then keeps the service: add a service field and set it in New.)
+// The other module takes the contract in its constructor, through an
+// interface of its own with only what it uses, and main.go passes this
+// module to it:
+//
+//	<%.EntityLower%>Module := <%.Name%>.New(…)
+//	app.Use(<%.EntityLower%>Module, other.New(…, <%.EntityLower%>Module))
+//
+// See "Modules and their boundaries" in the guide (docs/modules.md).

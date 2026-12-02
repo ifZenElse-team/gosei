@@ -13,6 +13,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei gen migration <name>` | add the next SQL migration to `migrations/` |
 | `gosei gen api [--check]` | generate the TypeScript types of the API for the frontend |
 | `gosei add [frontend\|db]` | add a frontend or a database to a project created without one |
+| `gosei modules [--check]` | the modules, what each depends on, their tables; the check of their boundaries |
 | `gosei list` | the projects created on this machine |
 | `gosei remove <name>` | delete a project and its development database |
 | `gosei dev` | run the project — database, application, frontend — and restart on changes |
@@ -127,8 +128,10 @@ migrations/                   with a database: migrations.go, and with a first
                               module 00001_create_<first-module>.sql
 frontend/  internal/frontend/ with a JavaScript frontend
 internal/site/                with server-rendered pages
-internal/<first-module>/      module.go dto.go handler.go service.go
-                              repository.go handler_test.go
+internal/<first-module>/      module.go api.go, and internal/core/: dto.go
+                              handler.go service.go repository.go
+                              handler_test.go
+architecture_test.go          the check of the boundaries between modules
 ```
 
 With a database the project keeps its migrations in `migrations/`, one
@@ -202,10 +205,14 @@ gosei gen module people --entity Person
 gosei gen module cache --db none
 ```
 
-Creates `internal/<name>` — routes for list, get and create (`module.go`),
-the API types (`dto.go`), the handlers (`handler.go`), a service, a
-repository and tests — and registers the module in `main.go`: adds the
-import and a line above the `// gosei:modules` marker. With a database the
+Creates `internal/<name>` — `module.go` with `New` and the routes for list,
+get and create, an `api.go` for the contract with other modules, and in
+`internal/<name>/internal/core/`, closed to other modules, the API types
+(`dto.go`), the handlers (`handler.go`), a service, a repository and tests
+(see [Modules and their boundaries](modules.md)) — and registers the module
+in `main.go`: adds the import and a line above the `// gosei:modules`
+marker. The module always has this shape, also in a project whose other
+modules are flat. With a database the
 migration of the module's table goes to `migrations/` of the project as the
 next number, `migrations/00004_create_<name>.sql`:
 
@@ -219,8 +226,9 @@ Created migrations/00004_create_payments.sql, the migration of its table.
   `categories` → `Category`); `--entity` overrides the guess.
 - The storage is what the project uses, detected from the imports of
   `main.go`; `--db` overrides it.
-- In a project with server-rendered pages the module also gets `pages.go`,
-  `templates/index.html` and `pages_test.go`, and puts itself into the
+- In a project with server-rendered pages the module also gets
+  `internal/core/pages.go`, `internal/core/pages_test.go` and
+  `templates/index.html` next to `module.go`, and puts itself into the
   navigation of the site.
 - If `main.go` has no marker, or declares no `db` / `orm` variable the
   module needs, the files are still created and the command prints what to
@@ -421,6 +429,38 @@ What the command guarantees:
 Replacing one variant with another — pgx with GORM, React with Vue — is not
 something the command does.
 
+## gosei modules
+
+```sh
+gosei modules            # each module: its shape, what it depends on, its tables
+gosei modules --check    # the violations of the module boundaries; fails on any
+gosei modules --json     # the description as data
+```
+
+```
+orders  (contract in api.go, the rest closed in internal/)
+  depends on  users
+  tables      orders, orders_lines
+
+users  (contract in api.go, the rest closed in internal/)
+  depends on  —
+  tables      users
+
+No violations of the module boundaries.
+```
+
+A module depends on another when it imports its root package; it owns the
+tables named after it. `--check` lists every violation with its file and
+line, the rule and what to do, and exits with an error when there is any —
+the same check as the project's `architecture_test.go`. [Modules and their
+boundaries](modules.md) explains the rules.
+
+The analysis is the package `archtest` of the core module, at the version
+the project requires: the command runs
+`go run github.com/ifzenelse-team/gosei/archtest/cmd/archtest` in the
+project (the CLI does not import the framework). In a project whose gosei
+has no `archtest` yet, it says so and how to upgrade.
+
 ## gosei dev
 
 Runs everything the project needs in development, and stops it all on
@@ -486,7 +526,7 @@ binary just built — `<binary> openapi -json`, no second compile. The file
 is written only when it changed, and then the log says so:
 
 ```
-gosei: internal/orders/dto.go changed; restarting
+gosei: internal/orders/internal/core/dto.go changed; restarting
 gosei: the API changed; regenerated frontend/src/api/schema.d.ts
 ```
 

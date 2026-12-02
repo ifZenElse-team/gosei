@@ -1,0 +1,90 @@
+Tables of another module named in the queries of a module, and what is not
+a query.
+
+-- go.mod --
+module example.com/shop
+-- internal/users/module.go --
+package users
+
+type Module struct{}
+
+func (m *Module) Name() string { return "users" }
+-- internal/orders/module.go --
+package orders
+
+import "example.com/shop/internal/users"
+
+type Module struct{ users *users.Module }
+
+func (m *Module) Name() string { return "orders" }
+-- internal/orders/internal/core/repository.go --
+package core
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+)
+
+const columns = "id, name"
+
+var (
+	ownTable = "SELECT " + columns + " FROM orders WHERE id = $1"
+	joined   = "SELECT o.id FROM orders o JOIN users u ON u.id = o.user_id"
+	multi    = `SELECT o.id
+FROM orders o
+WHERE o.user_id IN (SELECT id FROM users WHERE name = 'x')`
+	listed   = "SELECT 1 FROM orders o, users u"
+	inserted = "INSERT INTO users (name) VALUES ($1)"
+	updated  = "UPDATE users SET name = $1"
+	deleted  = "DELETE FROM users WHERE id = $1"
+	joinOnly = "LEFT JOIN users ON users.id = orders.user_id"
+	concat   = "SELECT " + columns +
+		" FROM users"
+
+	// Not queries, or not naming a table of users:
+	column    = "SELECT users FROM orders"
+	commented = "SELECT id FROM orders -- FROM users"
+	quoted    = "SELECT 'FROM users' FROM orders"
+	extract   = "SELECT EXTRACT(YEAR FROM users) FROM orders"
+	cte       = "WITH users AS (SELECT 1) SELECT * FROM users"
+	function  = "SELECT * FROM users_count($1)"
+	prose     = "update users when the order changes"
+	locked    = "SELECT id FROM orders FOR UPDATE"
+	unknown   = "SELECT id FROM customers"
+	allowed   = "SELECT count(*) FROM users" // archtest:allow the report counts every user, read-only
+	// archtest:allow a test fixture
+	above     = "SELECT 1 FROM users"
+	noReason  = "SELECT 2 FROM users" // archtest:allow
+	prose2    = "select from users failed"
+	distinct  = "SELECT 1 FROM orders WHERE a IS DISTINCT FROM users"
+)
+
+func log(l *slog.Logger) error {
+	l.Info("select from users failed")
+	_ = fmt.Errorf("select from users: %w", errors.New("delete from users failed"))
+	return errors.New("SELECT * FROM users")
+}
+-- internal/orders/internal/core/repository_test.go --
+package core
+
+const fixture = "INSERT INTO users (name) VALUES ('test')"
+-- internal/orders/internal/core/row.go --
+package core
+
+type userRow struct{}
+
+func (userRow) TableName() string { return "users" }
+-- internal/orders/internal/core/queries/orders.sql --
+-- name: ListOrders :many
+SELECT * FROM orders;
+
+-- name: UserOrders :many
+SELECT o.* FROM orders o
+JOIN users u ON u.id = o.user_id;
+-- internal/orders/migrations/README.sql --
+SELECT * FROM users;
+-- migrations/00001_init.sql --
+-- +goose Up
+CREATE TABLE users (id bigserial PRIMARY KEY, name text);
+CREATE TABLE orders (id bigserial PRIMARY KEY, name text, user_id bigint);
