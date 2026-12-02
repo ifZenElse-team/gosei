@@ -13,10 +13,13 @@ to run on every save.
 ## A module through HTTP
 
 ```go
+// internal/orders/internal/core/handler_test.go
+package core_test
+
 func TestCreateOrder(t *testing.T) {
 	c := webtest.New(t, []gosei.Module{orders.New()})
 
-	var created orders.OrderResponse
+	var created core.OrderResponse
 	c.Post("/v1/orders", map[string]any{"name": "first"}).
 		RequireStatus(http.StatusCreated).
 		JSON(&created)
@@ -27,6 +30,11 @@ func TestCreateOrder(t *testing.T) {
 	}
 }
 ```
+
+The test of a generated module lives in its closed part, next to the
+handlers, in the package `core_test`: it builds the module with `New` of
+the root package (`internal/orders`), as `main.go` does, and uses the API
+types of `core`. A test package may import both; no cycle arises.
 
 `webtest.New(t, modules, options...)` builds an application from the given
 modules plus a server on a free local port, starts it, and stops it when the
@@ -121,7 +129,26 @@ goseitest.Run(t, app)           // returns when every module has started
 
 The service of a module depends on a `Repository` interface it declares
 itself. Test its logic with a hand-written in-memory fake of that interface;
-no framework is involved and no mocking library is needed.
+no framework is involved and no mocking library is needed. What it needs
+from another module is an interface of its own too, and a test passes a
+stub of it — see [Modules and their boundaries](modules.md#using-another-module).
+
+## The architecture test
+
+A generated project has `architecture_test.go` at its root:
+
+```go
+func TestArchitecture(t *testing.T) {
+	archtest.Verify(t, ".")
+}
+```
+
+It reads the sources — no database — and fails on what breaks the
+boundaries between the modules: a table of no module, a foreign key
+between modules against the dependency or with `CASCADE`, an import past a
+contract, a query on another module's table. [Modules and their
+boundaries](modules.md#the-architecture-check) lists what it checks and
+what it cannot see.
 
 ## Conventions
 

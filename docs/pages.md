@@ -25,13 +25,20 @@ internal/site/              the shell of the site — what belongs to no module
   templates/partials/         templates shared by all pages
   static/                     app.css, htmx.min.js, images — served at /static
 internal/orders/            a module
-  pages.go                    its pages: handlers that render templates
+  module.go                   embeds templates/ and registers the page routes
   templates/index.html        the page "orders/index"
-  pages_test.go
+  internal/core/pages.go      its pages: handlers that render templates
+  internal/core/pages_test.go
 ```
 
 Pages are owned the way routes are: **a module ships its
 pages, the application ships the shell around them.**
+
+The templates of a module stay next to its `module.go`, not in its closed
+part (`internal/core`, see [Modules and their boundaries](modules.md)):
+templates are edited all the time, and they are in the same place in every
+module and in `internal/site`. The closed part holds the Go code — the page
+handlers render a template by its name and never need the files.
 
 ## Wiring
 
@@ -74,16 +81,17 @@ registers plain routes for them, next to its API routes:
 ```go
 func (m *Module) Routes(r *web.Router) {
 	…
-	r.Fiber().Get("/orders", m.page)
-	r.Fiber().Post("/orders", m.submit)
+	r.Fiber().Get("/orders", m.handler.Page)
+	r.Fiber().Post("/orders", m.handler.Submit)
 }
 ```
 
 and renders by name:
 
 ```go
-func (m *Module) page(c fiber.Ctx) error {
-	data, err := m.pageData(c.Context())
+// internal/orders/internal/core/pages.go
+func (h *Handler) Page(c fiber.Ctx) error {
+	data, err := h.pageData(c.Context())
 	if err != nil {
 		return err
 	}
@@ -258,7 +266,10 @@ Production needs nothing special: `gosei build`, or `go build`.
 ## Testing
 
 A page test runs the module with the view engine and the shell, as `main.go`
-does, and reads HTML:
+does, and reads HTML. It lives next to the page handlers, in
+`internal/core/pages_test.go` (package `core_test`), and builds the module
+with its `New` from the root package — which hands the templates to the
+engine, so the test needs no path to them:
 
 ```go
 func pages(t *testing.T) *webtest.Client {
@@ -284,9 +295,12 @@ A module created before the project had pages has only an API. To give it
 pages:
 
 1. Generate a reference: `gosei gen module scratch` creates a module with
-   `pages.go`, `templates/index.html` and `pages_test.go`.
-2. Copy those three into your module and rename `scratch` to its name; make
-   `pageData` and the template show your entity.
+   `internal/core/pages.go`, `templates/index.html` and
+   `internal/core/pages_test.go`.
+2. Copy those three to the same places in your module and rename `scratch`
+   to its name; make `pageData` and the template show your entity. (In a
+   flat module, put `pages.go` and `pages_test.go` next to `module.go`, as
+   methods of `Module`.)
 3. In `module.go`: embed `templates/*.html` and add `Templates()`, `Nav()`
    and the two page routes, as `internal/scratch/module.go` does.
 4. Remove `internal/scratch` and its line in `main.go`.

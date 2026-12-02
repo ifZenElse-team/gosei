@@ -40,13 +40,18 @@ A module exposes its API by implementing `web.RouteProvider`:
 func (m *Module) Routes(r *web.Router) {
 	api := r.Group("/v1/orders")
 
-	huma.Get(api, "", m.list)
-	huma.Get(api, "/{id}", m.get)
-	huma.Post(api, "", m.create, func(op *huma.Operation) {
+	huma.Get(api, "", m.handler.List)
+	huma.Get(api, "/{id}", m.handler.Get)
+	huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
 		op.DefaultStatus = http.StatusCreated
 	})
 }
 ```
+
+In a generated module `Routes` is in `module.go` and the handlers are
+methods of `core.Handler`, in the closed part of the module
+(`internal/orders/internal/core/handler.go`; see [Modules and their
+boundaries](modules.md)).
 
 - `r.Group(prefix)` — the API under a path prefix. `r.API()` — without one.
 - Operations are tagged with the module name unless they set `Tags`.
@@ -77,8 +82,8 @@ type orderOutput struct {
 	Body OrderResponse
 }
 
-func (m *Module) get(ctx context.Context, in *getInput) (*orderOutput, error) {
-	order, err := m.service.Get(ctx, in.ID)
+func (h *Handler) Get(ctx context.Context, in *getInput) (*orderOutput, error) {
+	order, err := h.service.Get(ctx, in.ID)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -92,11 +97,13 @@ JSON body. Validation tags (`minLength`, `maximum`, `enum`, `format`,
 fields are rejected.
 
 Keep API types separate from domain types, and keep them together: by
-convention a module has a `dto.go` with its request bodies
-(`CreateOrderRequest`), its responses (`OrderResponse`), the input and
-output structs of its operations and the conversions from domain types
-(`toResponse`). The API is a contract and changes on its own schedule;
-`handler.go` then holds only the handlers and `mapErr`.
+convention a module has a `dto.go` (in `internal/core/`) with its request
+bodies (`CreateOrderRequest`), its responses (`OrderResponse`), the input
+and output structs of its operations and the conversions from domain types
+(`toResponse`). The API is a contract with clients and changes on its own
+schedule; `handler.go` then holds only the handlers and `mapErr`. The
+contract with the other modules of the application is a different one, the
+module's `api.go`.
 
 ## Errors
 
@@ -207,8 +214,10 @@ are safe in CI.
 Schema names are prefixed with the package name — `orders.CreateRequest`
 becomes `OrdersCreateRequest` — because every module of a monolith has its
 own `CreateRequest`, and the document needs them distinct. A name that
-already starts with the package name is kept as it is. `uuid.UUID` is a
-string in the document.
+already starts with the package name is kept as it is. A package in the
+closed part of a module — `…/internal/orders/internal/core` — is named
+after the module, `orders`: `core.CreateRequest` there is
+`OrdersCreateRequest` too. `uuid.UUID` is a string in the document.
 
 The error body is always in the document: the schema `Problem`, referenced
 by the reusable response `#/components/responses/Problem` — also when no

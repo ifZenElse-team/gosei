@@ -6,6 +6,7 @@ one configuration, and modules that keep their boundaries.
 | Page | What it covers |
 |------|----------------|
 | [Application and modules](application.md) | `gosei.App`, the module lifecycle, hooks, extension points, health checks, commands of the application binary, logging |
+| [Modules and their boundaries](modules.md) | the shape of a module, its contract, one module using another, who owns which table, foreign keys between modules, the architecture check |
 | [Configuration](configuration.md) | typed configuration from the environment and `.env` files |
 | [HTTP](http.md) | routes, typed operations, OpenAPI, errors, pagination, middleware, probes and metrics |
 | [Data](data.md) | PostgreSQL: connection, migrations, transactions, pgx/sqlc and GORM |
@@ -36,12 +37,15 @@ The API reference is the Go documentation of each package
 main.go            builds the application out of modules, in dependency order
 config.go          the Config struct: one section per part of the application
 migrations/        SQL migrations of the whole project, one numbered sequence
+architecture_test.go  checks the boundaries between the modules
 internal/orders/   a module
-  module.go        its name, its routes, its dependencies
-  dto.go           the API contract: request and response types
-  handler.go       HTTP handlers, error mapping
-  service.go       logic, and the Repository interface it needs
-  repository.go    storage behind that interface
+  module.go        its name, its routes, its dependencies: the assembly
+  api.go           its contract: what other modules may use
+  internal/core/   the rest, closed to other modules by the Go compiler
+    dto.go         the HTTP API: request and response types
+    handler.go     HTTP handlers, error mapping
+    service.go     logic, and the Repository interface it needs
+    repository.go  storage behind that interface
 ```
 
 ```go
@@ -53,7 +57,8 @@ func main() {
 
 	db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 	app.Use(db)                          // started first, stopped last
-	app.Use(orders.New(db), users.New(db))
+	people := users.New(db)
+	app.Use(people, orders.New(db, people)) // orders uses the contract of users
 	app.Use(web.New(cfg.Web))            // started last, stopped first
 
 	app.Main()
@@ -66,5 +71,7 @@ Three rules hold the structure together:
    container and no global state; `main.go` is the whole wiring.
 2. **Registration order is dependency order.** Modules start in the order
    they are registered and stop in reverse.
-3. **A module owns its data.** Other modules reach it through the interface
-   it was built to offer, never through its tables.
+3. **A module owns its data.** Other modules reach it through its contract,
+   never through its internals or its tables. [Modules and their
+   boundaries](modules.md) describes the contract, the rules for tables and
+   foreign keys, and the architecture test that checks them.

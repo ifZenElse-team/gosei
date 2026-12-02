@@ -21,9 +21,45 @@ minor version may change the API.
   database): a test database with the project's migrations applied.
 - `gosei gen migration <name>` creates the next numbered migration in
   `migrations/` with an empty goose skeleton and prints its path.
+- Module boundaries. `archtest` (core module, standard library only)
+  checks the boundaries between the modules of a project from its sources:
+  every table belongs to the module it is named after (`orders`,
+  `orders_<anything>`, the longest module name wins); a foreign key from
+  one module's table to another's is allowed only when the first module
+  depends on the second (imports its root package) and only with
+  `RESTRICT` / `NO ACTION`; no module imports anything of another but its
+  root package; no module's queries (Go string constants, sqlc `.sql`
+  files, GORM `TableName`) name another module's table. Migrations are read
+  in order, up parts only, following drops and renames; what the check
+  cannot read is reported as `cannot-tell`. `archtest:allow <reason>` on
+  the line accepts a finding. `archtest.Verify(t, dir)` for a test,
+  `archtest.Describe(dir)` for the data.
+- `gosei modules` lists the modules of a project — shape, dependencies,
+  tables — and `gosei modules --check` lists the violations of their
+  boundaries and fails on any; `--json` prints the description. It runs the
+  `archtest` of the gosei version the project requires.
+- The guide page "Modules and their boundaries" (`docs/modules.md`): the
+  shape of a module, its contract, one module using another, the rules
+  for tables and foreign keys and why, the architecture check, and how to
+  move a flat module.
 
 ### Changed
 
+- A generated module has a contract and a closed part:
+  `internal/<name>/module.go` (`New`, `Name`, `Routes`) and `api.go` (the
+  contract with other modules, empty until one needs it) in the root
+  package; `dto.go`, `handler.go`, `service.go`, `repository.go`,
+  `pages.go` and the tests in `internal/<name>/internal/core`, which the Go
+  compiler closes to every other module. The templates of the pages stay
+  in `internal/<name>/templates/`. `gosei new` and `gosei gen module`
+  generate this shape (also in a project with flat modules, which keep
+  working as they are), and every new project has `architecture_test.go`.
+  `gosei add` finds the files of a module in either shape; the README.md
+  and AGENTS.md of a project generated before keep describing flat modules
+  when they are regenerated.
+- `web` names the OpenAPI schemas of a package in the closed part of a
+  module (`…/internal/orders/internal/core`) after the module (`orders`),
+  so the schemas keep their names when a module is moved to the new shape.
 - Generated projects keep their migrations in one directory, `migrations/`
   at the root, embedded by `migrations/migrations.go` and handed to the
   database in `main.go`: `gosei new` and `gosei add db` write it,

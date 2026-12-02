@@ -55,20 +55,23 @@ directory; it does not rewrite the modules the project already has.
 ### Moving a module to the database
 
 A module generated without a database keeps its data in an in-memory
-`repository.go`. Its service depends only on the `Repository` interface, so
+`internal/core/repository.go` (`repository.go` next to `module.go` in a
+flat module). Its service depends only on the `Repository` interface, so
 moving it is a change of that one file, plus a migration:
 
 1. Generate a reference: `gosei gen module scratch` creates a module with a
    database-backed repository, and the migration of its table in
    `migrations/`, `…_create_scratch.sql`.
-2. Copy `internal/scratch/repository.go` over the repository of your module;
-   rename the table and the types to yours.
+2. Copy `internal/scratch/internal/core/repository.go` over the repository
+   of your module; rename the table and the types to yours.
 3. `gosei gen migration create_orders` and write the table of your entity
    into it, the way `…_create_scratch.sql` does.
 4. In `module.go`: make `New` take the database — `New(db *data.DB)`, or
-   `New(orm *gormdb.DB)` with GORM — and pass it to the repository.
+   `New(orm *gormdb.DB)` with GORM — and pass it to the repository:
+   `core.NewRepository(db)`.
 5. In `main.go`: `orders.New(db)` (or `orm`).
-6. In the tests: give the module a database, as `internal/scratch/handler_test.go` does.
+6. In the tests: give the module a database, as
+   `internal/scratch/internal/core/handler_test.go` does.
 7. Remove `internal/scratch`, its line in `main.go` and its migration.
 
 The handlers, the DTOs and the service do not change.
@@ -175,13 +178,20 @@ One sequence makes the order deterministic: a migration of one module that
 needs a table of another comes after it. Modules still refer to each other's
 rows by ID and never query each other's tables.
 
+A table belongs to the module it is named after — `orders` or
+`orders_<anything>` — and a foreign key to another module's table is
+allowed only when the module depends on that one, and only with
+`ON DELETE RESTRICT` / `NO ACTION`. The architecture test of the project
+reads the migrations and checks both; [Modules and their
+boundaries](modules.md#data) explains the rules and why.
+
 Rules for writing them:
 
 - **Never edit a migration that has been applied anywhere.** Add a new one.
 - Keep a migration compatible with the previous version of the code: during
   a rolling deploy both run against the same schema. Add a column first,
   start using it in the next release, drop the old one in the release after.
-- A migration changes the tables of one module.
+- A migration changes the tables of one module, named after it.
 
 ### When the numbers collide
 
@@ -414,16 +424,18 @@ version: "2"
 sql:
   - engine: postgresql
     schema: migrations
-    queries: internal/orders/queries.sql
+    queries: internal/orders/internal/core/queries.sql
     gen:
       go:
         package: sqlcgen
-        out: internal/orders/sqlcgen
+        out: internal/orders/internal/core/sqlcgen
         sql_package: pgx/v5
 ```
 
 sqlc reads the goose migrations as the schema, so the tables are described
-once.
+once. The queries and the generated code stay in the closed part of the
+module, and the architecture test reads `queries.sql`: a query on another
+module's table fails it (see [Modules and their boundaries](modules.md)).
 
 ## Queries with GORM
 
@@ -493,7 +505,8 @@ func (s *Service) Pay(ctx context.Context, orderID int64) error {
 **The transactions of `data.DB` and of `gormdb.DB` are separate.** A
 `db.Tx` does not cover GORM calls and the other way round. A module uses one
 of the two; an operation that must be atomic stays within one of them — and,
-in a modular monolith, within one module.
+in a modular monolith, within one module (see [Modules and their
+boundaries](modules.md#data)).
 
 To hand a service the ability to open transactions without the rest of the
 database, declare what it needs:

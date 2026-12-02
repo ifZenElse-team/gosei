@@ -17,7 +17,7 @@ The repository holds several Go modules, tied together by `go.work`.
 
 | Directory | Go module | Depends on |
 |-----------|-----------|-----------|
-| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `goseitest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
+| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
 | `web/` (+ `web/webtest`, `web/view`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
 | `data/` (+ `data/datatest`) | `…/gosei/data` | pgx v5, goose v3 |
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
@@ -61,6 +61,43 @@ The repository holds several Go modules, tied together by `go.work`.
   `migrations/` and implement `data.Migrator`. The layout is never stored:
   `projectMigrations` (`cmd/gosei/migrations.go`) reads it from `main.go`
   and the directory, and refuses a project that has half of each.
+- `cmd/gosei/templates/module` is a module of the current shape: the root
+  package (`module.go`, the assembly; `api.go`, the contract, which starts
+  as comments only; `templates/` of the pages; `migrations/` in the old
+  layout of migrations) and the closed part `internal/core/` (`dto.go`,
+  `handler.go` with the exported `Handler`, `pages.go`, `service.go`,
+  `repository.go` with `NewRepository`, and the tests, package
+  `core_test`, which build the module by its `New`). The root imports
+  `core`, never the other way round. The templates of the pages stay at
+  the root on purpose: they are edited all the time and are found in the
+  same place in every module and in `internal/site`. A project generated
+  before this shape has flat modules; the CLI never stores the shape and
+  reads it per module — `moduleFile` in `add.go` finds `dto.go`,
+  `repository.go`, `pages.go` in `internal/core/` or at the root.
+  `.ModuleContracts` in the project templates is the shape of the
+  project's `README.md` and `AGENTS.md`: every new project has it;
+  `refreshDocs` recognises both shapes of those files and keeps the one a
+  project has, so the false branch must render byte for byte what it
+  rendered before (`TestDocumentsOfFlatModulesAreKept`, and the v0.4.0
+  fixtures). `web` names the schemas of a closed part after the module
+  (`schemaName`), so the OpenAPI document, and `schema.d.ts.tmpl`, did not
+  change with the move.
+- `archtest/` (core module) is the architecture check of a project: the
+  modules, their dependencies (imports), the tables of the migrations and
+  their foreign keys, the tables named in queries. It reads SQL with a
+  small recogniser (`archtest/sql.go`), not a parser: what it cannot follow
+  in a migration is reported as `cannot-tell`, what it cannot follow in a
+  query is ignored — a false alarm is worse than a miss. Its test projects
+  are txtar-like archives in `archtest/testdata`. `archtest/cmd/archtest`
+  prints the analysis; `gosei modules` runs it with
+  `go run github.com/ifzenelse-team/gosei/archtest/cmd/archtest` in the
+  project, because the CLI must not import the core module (below). The
+  text it prints and the JSON of `archtest.Project` are therefore read by
+  CLIs of other versions: add to them, do not rename or remove. Generated
+  projects run the check in `architecture_test.go`.
+  `TestTwoModules` (`cmd/gosei`) builds the example of `docs/modules.md`
+  from its code blocks (`<!-- file: … -->`, `<!-- excerpt: … -->`) and
+  breaks it four ways; keep the guide and the test in step.
 - `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
   by gosei v0.4.0. Never regenerate them with the current CLI: they are the
   proof that projects of the old layout keep working.
@@ -119,7 +156,10 @@ messages, issues — is in English.
   both. A `replace` in a dependency is ignored by whoever depends on it, so
   users are not affected. The CLI module depends on no other gosei module
   and must stay without `replace`: `go install …@version` refuses a module
-  that has one.
+  that has one. What the CLI needs of the framework it runs in the project,
+  at the project's version of it (`go run . <command>`, or
+  `go run github.com/ifzenelse-team/gosei/archtest/cmd/archtest` for
+  `gosei modules`) — never a copy of the framework's code in the CLI.
 
 **API design**
 
