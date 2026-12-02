@@ -293,7 +293,10 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 // the type checker and the bundler of every framework, with and without a
 // database and a first module: the combinations differ in what is imported,
 // and an unused import is a type error. Then it builds the Go binary with
-// the frontend embedded.
+// the frontend embedded. The single-page frameworks are built in both
+// layouts; laid out by Feature-Sliced Design they must also pass the
+// linter of its rules, before and after a module is added, and the linter
+// must catch an import that breaks them.
 func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 	if testing.Short() {
 		t.Skip("installs npm packages; skipped with -short")
@@ -306,23 +309,38 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, tc := range []struct{ frontend, db, module string }{
-		{feReact, dbPgx, "orders"},
-		{feReact, dbNone, ""},
-		{feVue, dbGorm, "orders"},
-		{feVue, dbNone, ""},
-		{feSvelte, dbPgx, "orders"},
-		{feSvelte, dbNone, ""},
-		{feAstro, dbPgx, "orders"},
-		{feAstro, dbNone, ""},
+	for _, tc := range []struct {
+		frontend, db, module string
+		fsd                  bool
+	}{
+		{feReact, dbPgx, "orders", false},
+		{feReact, dbNone, "", false},
+		{feVue, dbGorm, "orders", false},
+		{feVue, dbNone, "", false},
+		{feSvelte, dbPgx, "orders", false},
+		{feSvelte, dbNone, "", false},
+		{feAstro, dbPgx, "orders", false},
+		{feAstro, dbNone, "", false},
+		{feReact, dbPgx, "orders", true},
+		{feReact, dbNone, "", true},
+		{feVue, dbGorm, "orders", true},
+		{feVue, dbNone, "", true},
+		{feSvelte, dbPgx, "orders", true},
+		{feSvelte, dbNone, "", true},
 	} {
 		name := tc.frontend + "/db=" + tc.db + "/module=" + tc.module
+		if tc.fsd {
+			name += "/fsd"
+		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			e, out := testEnv(dir)
 			ctx := context.Background()
 			args := []string{"new", "shop", "--frontend", tc.frontend, "--db", tc.db, "--first-module", tc.module, "--module", "example.com/acme/shop", "--local", repo, "--git=false"}
+			if tc.fsd {
+				args = append(args, "--fsd")
+			}
 			if err := run(ctx, args, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
@@ -339,6 +357,9 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 			}
 
 			tool("frontend", "npm", "run", "check")
+			if tc.fsd {
+				tool("frontend", "npm", "run", "lint:fsd")
+			}
 
 			// The whole product in one binary.
 			project, buildOut := testEnv(root)
@@ -375,7 +396,48 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 			if err := genAPI("--check"); err != nil {
 				t.Fatalf("a new project must pass gen api --check: %v", err)
 			}
-			types := filepath.Join(root, apiTypesPath(false))
+			types := filepath.Join(root, apiTypesPath(tc.fsd))
+
+			if tc.fsd {
+				// A module added later is an entity slice of its own, and
+				// the frontend still type-checks, keeps the rules of its
+				// layout and builds.
+				project, out := testEnv(root)
+				if err := run(ctx, []string{"gen", "module", "items"}, project); err != nil {
+					t.Fatalf("%v\n%s", err, out)
+				}
+				if !strings.Contains(read(t, types), `"/v1/items/{id}"`) {
+					t.Errorf("gen module must regenerate the types:\n%s", out)
+				}
+				read(t, filepath.Join(root, "frontend/src/entities/item/index.ts"))
+				if err := genAPI("--check"); err != nil {
+					t.Errorf("after gen module: %v", err)
+				}
+				tool("frontend", "npm", "run", "check")
+				tool("frontend", "npm", "run", "lint:fsd")
+				project, buildOut := testEnv(root)
+				if err := run(ctx, []string{"build"}, project); err != nil {
+					t.Fatalf("after gen module: %v\n%s", err, buildOut)
+				}
+
+				// The linter earns its place: shared importing an entity
+				// breaks the import rule of the layers, and lint:fsd fails.
+				violation := filepath.Join(root, "frontend/src/shared/api/violation.ts")
+				write(t, violation, "import { latestItems } from '@/entities/item'\n\nexport const latest = latestItems\n")
+				cmd := exec.Command("npm", "run", "lint:fsd")
+				cmd.Dir = filepath.Join(root, "frontend")
+				output, err := cmd.CombinedOutput()
+				if err == nil || !strings.Contains(string(output), "fsd/forbidden-imports") || !strings.Contains(string(output), "violation.ts") {
+					t.Errorf("lint:fsd must fail on shared importing from entities: %v\n%s", err, output)
+				}
+				if err := os.Remove(violation); err != nil {
+					t.Fatal(err)
+				}
+				tool("frontend", "npm", "run", "lint:fsd")
+				if tc.module == "" {
+					return
+				}
+			}
 
 			if tc.module == "" {
 				// A module added later brings its calls and its types along,
