@@ -1,0 +1,440 @@
+# Events
+
+A module calls another through its contract when it needs an answer now:
+`orders` asks `users` for the buyer before it places an order. When the
+work goes the other way — something happened in a module, and other modules
+react to it — the module publishes an **event**: `orders` publishes
+`orders.Created`, and `notifications` records a notification. The publisher
+does not know who reacts, and a reaction that fails does not undo what
+happened.
+
+Package `github.com/ifzenelse-team/gosei/events` (the core) holds the model
+and an in-process bus; package `github.com/ifzenelse-team/gosei/data/outbox`
+holds the transactional outbox on PostgreSQL. [Modules and their
+boundaries](modules.md#reacting-to-another-module-events) builds a complete
+example with three modules.
+
+## Contract or event?
+
+| | Call the contract | Publish an event |
+|---|---|---|
+| You need | an answer, now | others to react, later |
+| The caller knows | the module it calls | nobody: the subscribers know the publisher |
+| A failure | fails the caller | is retried for the subscriber alone |
+| Transactions | the callee runs in the caller's request | every handler runs in its own transaction |
+| Dependency | caller → callee | subscriber → publisher |
+
+## Declaring an event
+
+An event is a Go value type in the contract of the module that publishes
+it, `api.go`, with a stable name:
+
+```go
+// Created is published when an order is placed, in the transaction that
+// stores it.
+type Created struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// EventName implements events.Event. The name is stored with the event:
+// never change it.
+func (Created) EventName() string { return "orders.created" }
+```
+
+- **A fact in the past tense**: `orders.created`, `payments.refunded` — not
+  a command (`send_email`).
+- **The name is what counts**, not the Go type: it is stored with the
+  event and matched against the subscriptions. Rename the type freely;
+  never rename the event. A name is lower-case words separated by dots,
+  the module first.
+- **It carries IDs and the data a subscriber needs**, so that most
+  subscribers do not have to call back. It is encoded to JSON: plain fields,
+  no channels, no functions.
+- **It only ever gains fields.** A stored event is decoded by the code of a
+  later version, and a field that disappears or changes its meaning breaks
+  the subscribers that rely on it. A new field is simply zero in older
+  events. To change an event in another way, publish a new one.
+
+## Subscribing
+
+A module that reacts implements `events.Subscriber` and registers a typed
+handler for each event with `events.On`:
+
+```go
+// Subscribe implements events.Subscriber.
+func (m *Module) Subscribe(s *events.Subscriptions) {
+	events.On(s, m.service.OrderCreated) // func(ctx context.Context, e orders.Created) error
+}
+```
+
+The handler names the event type of the publisher, so the subscriber
+imports the root package of the publisher: the dependency subscriber →
+publisher is in the code, the compiler refuses a cycle, and `gosei modules`
+shows it. The publisher never names its subscribers.
+
+- A subscription is named `<module>:<event>` — `notifications:orders.created`.
+  The name is stored with every delivery; it changes when the module or the
+  event is renamed.
+- A module subscribes to an event at most once. A second `On` for the same
+  event, an `On` with a pointer type, or two modules with the same name
+  fail the start of the application with an error that says which.
+- An event without subscribers is not an error: it is simply not delivered.
+
+## Publishing
+
+A module takes an `events.Publisher` in its constructor, like any other
+dependency, and publishes:
+
+```go
+err := publisher.Publish(ctx, orders.Created{ID: order.ID, Name: order.Name})
+```
+
+`Publish` returns once the event is handed over — queued or stored — not
+when it is handled. It checks every event first: an invalid name or a value
+that does not encode to JSON is an error, and nothing of the call is
+published.
+
+The service of a module lives in `internal/core`, which cannot import the
+root package where the event type is (the root imports `core`). So the
+service declares what it announces, and the root package maps it to the
+event — the same adapter as for the contract:
+
+```go
+// internal/orders/internal/core
+type Events interface {
+	OrderCreated(ctx context.Context, o *Order) error
+}
+
+// internal/orders/api.go
+type announcer struct{ events events.Publisher }
+
+func (a announcer) OrderCreated(ctx context.Context, o *core.Order) error {
+	return a.events.Publish(ctx, Created{ID: o.ID, Name: o.Name})
+}
+```
+
+## Two publishers
+
+`main.go` chooses the implementation; a module cannot tell which it has.
+
+| | `events.Bus` (core) | `outbox.Outbox` (data) |
+|---|---|---|
+| Needs | nothing | PostgreSQL |
+| Stored | in memory | in `gosei_outbox_events`, in the transaction of the publisher |
+| Rolled back with the publisher's transaction | **no**: queued at once | yes |
+| Delivery | at most once: lost when the process dies, not retried | **at least once**: retried, survives a crash |
+| A failing handler | logged (`events.failed`) | retried with backoff, then parked as failed |
+| Several instances | each delivers what it published | the instances share the deliveries |
+| Order | none | per subscriber, roughly the order of publication |
+| For | applications without a database, tests | everything that must not be lost |
+
+The bus is a convenience; the outbox is what keeps the promise that an
+event is delivered when, and only when, the change of the publisher is
+committed.
+
+## Wiring
+
+With the outbox:
+
+```go
+db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
+app.Use(db)
+
+bus := outbox.New(db, cfg.Events)
+usersModule := users.New(db)
+app.Use(
+	usersModule,
+	orders.New(db, usersModule, bus),
+	notifications.New(db),
+	// gosei:modules — `gosei gen module` adds new modules above this line
+)
+
+// The relay of events goes after the modules whose handlers it runs, so
+// that it stops before them.
+app.Use(bus)
+
+app.Use(web.New(cfg.Web, web.WithVersion("0.1.0")))
+```
+
+and a section in `config.go`:
+
+```go
+type Config struct {
+	App      gosei.Config
+	Web      web.Config
+	Database data.Config
+	Events   outbox.Config // EVENTS__WORKERS, EVENTS__MAX_ATTEMPTS, …
+}
+```
+
+With the bus, `bus := events.NewBus(cfg.Events)` and
+`Events events.BusConfig`; the rest is the same.
+
+The publisher is registered after the modules and before the HTTP server.
+On shutdown the server stops first, so no request publishes any more; then
+the publisher waits for the handlers that are running, up to
+`APP__SHUTDOWN_TIMEOUT`; then the modules stop. The outbox is registered
+after the database too: its tables are created by its own migrations
+(`data.Migrator`) when the database starts, recorded in
+`gosei_migrations_outbox`, not in the project's `migrations/`.
+
+### Configuration
+
+| Variable (section `Events`) | Default | |
+|---|---|---|
+| **Outbox** | | |
+| `EVENTS__WORKERS` | `4` | deliveries handled at once by one instance |
+| `EVENTS__TIMEOUT` | `30s` | time given to one handler; its context is cancelled after it |
+| `EVENTS__MAX_ATTEMPTS` | `10` | attempts before a delivery is parked as failed |
+| `EVENTS__MIN_BACKOFF` | `1s` | wait before the first retry; doubles with every attempt |
+| `EVENTS__MAX_BACKOFF` | `10m` | the longest wait between two attempts |
+| `EVENTS__POLL_INTERVAL` | `10s` | how often the relay looks for work when nothing wakes it |
+| `EVENTS__RETENTION` | `168h` | delivered events are deleted after this time |
+| **Bus** | | |
+| `EVENTS__WORKERS` | `8` | handlers running at once |
+| `EVENTS__QUEUE` | `1024` | deliveries waiting for a worker; `Publish` waits when it is full |
+| `EVENTS__TIMEOUT` | `30s` | time given to one handler |
+
+The zero value of both configurations takes these defaults, so a test can
+pass `outbox.Config{}`.
+
+## Transactions
+
+**Publish in the transaction of the change.** With the outbox, `Publish`
+writes into the transaction the context carries — of `db.Tx`, or of
+`orm.Tx` in a GORM project — so the event is committed or rolled back with
+the change:
+
+```go
+func (s *Service) Create(ctx context.Context, name string) (*Order, error) {
+	item := &Order{Name: name}
+	err := s.tx.Tx(ctx, func(ctx context.Context) error {
+		if err := s.repo.Create(ctx, item); err != nil {
+			return err
+		}
+		return s.events.OrderCreated(ctx, item)
+	})
+	…
+}
+```
+
+Without a transaction in the context, `Publish` stores the event in a
+transaction of its own. That is right for an event that follows no change
+of the database; after a change made outside a transaction, a crash between
+the two loses the event.
+
+**A handler's work is its own transaction.** The handler runs later, with
+a context that carries no transaction; it opens its own (`db.Tx`) if it
+needs one. This is what replaces a transaction across modules: `orders`
+commits the order and the event; `notifications` commits the notification,
+separately, and is retried until it does.
+
+**Never publish from inside another module's transaction.** A module
+publishes its own facts, in its own transaction. A handler that publishes
+an event of its own module does so in its own transaction.
+
+## Handlers
+
+The context of a handler is not the context of the publisher — that may be
+the context of a request that has ended. It carries:
+
+- the request, trace and user IDs of the publisher, so that the log
+  records of the handler (`log.InfoContext(ctx, …)`) can be traced to the
+  request that published the event;
+- the delivery: `events.DeliveryFrom(ctx)` returns the event ID, the event
+  name, the subscription name, the attempt (1, 2, …) and when the event was
+  published;
+- a deadline: `EVENTS__TIMEOUT`.
+
+A handler that returns an error, or panics, has failed. The bus logs it;
+the outbox retries it.
+
+### Idempotency
+
+With the outbox a handler runs **at least once**: after a crash, a lost
+connection or a handler that outlived its timeout, an event it has already
+handled is delivered again. Handlers must be idempotent — handling an event
+twice must have the effect of handling it once.
+
+The event ID, the same in every delivery of an event, is the key. Store it
+with the effect, under a unique constraint, in the same statement or
+transaction:
+
+```sql
+-- migrations/00005_add_event_to_notifications.sql
+ALTER TABLE notifications ADD COLUMN event_id uuid UNIQUE;
+```
+
+```go
+func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
+	d, _ := events.DeliveryFrom(ctx)
+	return s.repo.CreateOnce(ctx, d.ID, fmt.Sprintf("order %d placed: %s", e.ID, e.Name))
+}
+
+func (r *repository) CreateOnce(ctx context.Context, eventID, name string) error {
+	_, err := r.db.Conn(ctx).Exec(ctx,
+		"INSERT INTO notifications (name, event_id) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING",
+		name, eventID)
+	return err
+}
+```
+
+When the effect is not a row of your own — an e-mail, a call to another
+system — record the event ID in a table of the module (`notifications_handled`)
+in the transaction that decides to act, and pass it to the other system as
+an idempotency key when it accepts one.
+
+## How the outbox delivers
+
+`Publish` writes one row into `gosei_outbox_events` and one row per
+subscriber into `gosei_outbox_deliveries`, in the transaction of the
+publisher, and sends a PostgreSQL notification that is delivered when the
+transaction commits.
+
+The relay of every instance listens for that notification (`LISTEN`) and
+looks for work every `EVENTS__POLL_INTERVAL` besides, or earlier when a
+retry falls due. Its workers claim one due delivery at a time with
+`FOR UPDATE SKIP LOCKED`: relays of several instances never take the same
+delivery and never wait for each other. The claim counts the attempt and
+leases the delivery for twice `EVENTS__TIMEOUT`; the handler runs outside
+any transaction of the relay; the outcome is recorded afterwards. If the
+instance dies in between, nothing is recorded, the lease runs out, and
+another relay delivers the event again.
+
+Delivery is tracked **per subscriber**: each has its own row, state,
+attempts and error. A failing subscriber does not hold back or re-run the
+others. A failed attempt is retried after `EVENTS__MIN_BACKOFF`, doubling
+up to `EVENTS__MAX_BACKOFF`; after `EVENTS__MAX_ATTEMPTS` the delivery is
+**parked** as failed with its last error, and stays so until
+`events retry`. An attempt that never finished — the instance died — counts
+too, so an event that crashes the process every time is parked like any
+other failure.
+
+The deliveries of an event are written when it is published, for the
+subscribers of the publishing instance. A subscriber added later gets only
+the events published after an instance with it published them; during a
+rolling deployment, events published by an instance of the old version do
+not reach a subscriber that only the new version has. A delivery whose
+subscriber is not in the application — removed, or only in another
+version — is left alone: no relay of this application claims it, and
+`events status` lists it.
+
+Delivered rows are deleted after `EVENTS__RETENTION`, together with the
+events left without deliveries. Failed deliveries are kept until they are
+retried and delivered.
+
+### What is not guaranteed
+
+- **Exactly once.** At least once, with the outbox; at most once, with the
+  bus.
+- **A global order.** Per subscriber, deliveries are claimed in the order
+  of publication, but up to `EVENTS__WORKERS` handlers of one instance, and
+  those of other instances, run at the same time; and a retry comes after
+  the events published since the first attempt. A handler that needs an
+  order must check it — say, by a version number in the event.
+- **Delivery to subscribers added after publication**, see above.
+- **Delivery with the bus.** What is queued when the process stops after
+  the shutdown deadline, or dies, is lost.
+
+## Failures and the `events` command
+
+The outbox logs every step, with the event name, the event ID, the
+subscriber and the attempt, never the payload:
+
+| Record | Level | |
+|---|---|---|
+| `events.published` | debug | an event was stored, with the number of subscribers |
+| `events.delivered` | info | a handler succeeded, with its duration |
+| `events.retry` | warn | a handler failed and will be retried, with the error and the wait |
+| `events.parked` | error | a handler failed for the last time; the delivery waits for `events retry` |
+| `events.relay.failed` | warn | the relay could not reach the database; it tries again |
+
+The bus logs `events.published`, `events.delivered` and `events.failed`.
+
+The application binary has the `events` command, and `gosei events` runs it
+in the project:
+
+```
+$ gosei events status
+SUBSCRIBER                    PENDING  RETRYING  FAILED  DELIVERED
+notifications:orders.created  0        0         1       3
+
+Deliveries with errors, newest first:
+EVENT ID                              EVENT           SUBSCRIBER                    STATE   ATTEMPTS  NEXT ATTEMPT  LAST ERROR
+0f6c3b8e-2a39-4d47-9b8e-5c0b2c41b1a7  orders.created  notifications:orders.created  failed  10        -             ERROR: relation "notifications" does not exist (SQLSTATE 42P01)
+```
+
+- `PENDING` waits for its first attempt, `RETRYING` has failed at least
+  once and will be tried again (its next attempt is listed), `FAILED` is
+  parked, `DELIVERED` is delivered and not yet deleted by the retention.
+- `gosei events retry` puts every failed delivery back in the queue, from
+  attempt 1, and wakes the relays. `gosei events retry notifications`
+  limits it to the subscriptions of one module,
+  `gosei events retry notifications:orders.created` to one subscription.
+  Fix the cause first.
+- A delivery to a subscriber the application no longer has is listed as
+  `(not subscribed in this application)`. If the subscription was removed
+  for good, delete its deliveries:
+  `DELETE FROM gosei_outbox_deliveries WHERE subscriber = 'audit:orders.created'`.
+
+The command, like `migrate`, connects to the database itself; it works
+while the application runs.
+
+There is no health check of the outbox: parked deliveries do not make an
+instance unable to serve, and taking it out of the load balancer would not
+deliver them. Watch `events.parked` in the logs, or `events status`.
+
+## Testing
+
+**A publisher**: give it an `eventstest.Recorder` and assert what it
+published:
+
+```go
+rec := &eventstest.Recorder{}
+c := webtest.New(t, []gosei.Module{db, orders.New(db, users.New(db), rec)})
+c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated)
+
+created := eventstest.Published[orders.Created](rec)
+if len(created) != 1 || created[0].Name != "Lamp" { … }
+```
+
+The recorder checks every event as a real publisher does — a valid name,
+an encoding to JSON — and delivers nothing.
+
+**A subscriber**: run its handler synchronously, as a publisher would,
+with `eventstest.Deliver`; to show it is idempotent, deliver one message
+twice with `eventstest.DeliverMessage`:
+
+```go
+msg, _ := events.NewMessage(orders.Created{ID: 7, Name: "Lamp"})
+for attempt := 1; attempt <= 2; attempt++ {
+	if err := eventstest.DeliverMessage(ctx, notifications.New(db), msg, attempt); err != nil {
+		t.Fatal(err)
+	}
+}
+// one notification, not two
+```
+
+**Both, through the outbox**: run the application with the real outbox and
+wait until it has delivered everything with `Wait` — no sleeping:
+
+```go
+db := datatest.DB(t, migrations.Files())
+bus := outbox.New(db, outbox.Config{})
+people := users.New(db)
+c := webtest.New(t, []gosei.Module{db, people, orders.New(db, people, bus), notifications.New(db), bus})
+
+c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated)
+ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+if err := bus.Wait(ctx); err != nil {
+	t.Fatal(err)
+}
+// assert what notifications did
+```
+
+`Wait` returns when no delivery to a subscriber of the application is
+pending: each is delivered or parked. A test of failures sets
+`outbox.Config{MaxAttempts: 2, MinBackoff: time.Millisecond}` so that it
+does not wait for the real backoff.

@@ -81,6 +81,12 @@ How one module uses another — the contract in its `api.go`, the closed
 `internal/` part, the rules for tables — is in [Modules and their
 boundaries](modules.md).
 
+A publisher of [events](events.md) (`events.NewBus`, `outbox.New`) is
+created before the modules that publish, so that they can take it, and
+registered after the modules and before the HTTP server: it stops after the
+server, so no request publishes any more, and before the modules, so no
+handler runs on a stopped module.
+
 ### Hooks without a module
 
 ```go
@@ -138,6 +144,7 @@ shop help            list the commands
 shop openapi         print the OpenAPI document      (from the web module)
 shop routes          list the API operations         (from the web module)
 shop migrate status  list the database migrations    (from the data module)
+shop events status   list the deliveries of events   (from the outbox of events)
 ```
 
 A module adds commands by implementing `CommandProvider`:

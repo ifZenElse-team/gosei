@@ -316,10 +316,337 @@ the user has orders — decide it in the code, where the knowledge is:
 
 **A transaction stays inside one module.** `db.Tx` / `orm.Tx` wrap the
 work of one module's service. A transaction that spans two modules ties
-their tables together in exactly the way the boundary is meant to prevent;
-when two modules must change together, one of them owns the change and the
-other is told through its contract. The check does not look at
-transactions; this rule is for you and your reviewers.
+their tables together in exactly the way the boundary is meant to prevent.
+When a change in one module must lead to a change in another, the first
+commits its change and publishes an event in the same transaction; the
+other reacts in a transaction of its own (next section). The check does not
+look at transactions; this rule is for you and your reviewers.
+
+## Reacting to another module: events
+
+A call through the contract is for when a module needs an answer now. When
+something happens in a module and others react to it — a placed order
+becomes a notification, a line in a report, an e-mail — the module
+publishes an **event** and does not know who reacts. [Events](events.md)
+describes the model, the two publishers and their guarantees; this section
+adds a third module to the example.
+
+<!-- example: events -->
+
+`orders` declares the event in its contract and publishes it when an order
+is placed. The event type is in the root package, which `core` cannot
+import, so `api.go` also holds the small adapter that maps what the
+service announces to the event:
+
+<!-- file: internal/orders/api.go -->
+```go
+package orders
+
+import (
+	"context"
+
+	"github.com/ifzenelse-team/gosei/events"
+
+	"example.com/shop/internal/orders/internal/core"
+)
+
+// Created is published when an order is placed, in the transaction that
+// stores it.
+type Created struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// EventName implements events.Event. The name is stored with the event:
+// never change it.
+func (Created) EventName() string { return "orders.created" }
+
+// announcer publishes the events of the contract for the service.
+type announcer struct{ events events.Publisher }
+
+func (a announcer) OrderCreated(ctx context.Context, o *core.Order) error {
+	return a.events.Publish(ctx, Created{ID: o.ID, Name: o.Name})
+}
+```
+
+The service declares what it announces and what it needs to open a
+transaction — `*data.DB` satisfies it:
+
+<!-- file: internal/orders/internal/core/events.go -->
+```go
+package core
+
+import "context"
+
+// Events is what the service announces. The module maps it to the events
+// of its contract (api.go), which this package cannot import.
+type Events interface {
+	OrderCreated(ctx context.Context, o *Order) error
+}
+
+// Transactor runs a function in a transaction.
+type Transactor interface {
+	Tx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+```
+
+and stores the order and publishes the event in one transaction: with the
+outbox, the event is committed with the order or not at all.
+
+<!-- excerpt: internal/orders/internal/core/service.go -->
+```go
+type Service struct {
+	repo   Repository
+	users  Users
+	tx     Transactor
+	events Events
+}
+
+// NewService creates the service.
+func NewService(repo Repository, users Users, tx Transactor, events Events) *Service {
+	return &Service{repo: repo, users: users, tx: tx, events: events}
+}
+```
+
+<!-- excerpt: internal/orders/internal/core/service.go -->
+```go
+// Create stores a new order and announces it, in one transaction.
+func (s *Service) Create(ctx context.Context, name string) (*Order, error) {
+	item := &Order{Name: name}
+	err := s.tx.Tx(ctx, func(ctx context.Context) error {
+		if err := s.repo.Create(ctx, item); err != nil {
+			return err
+		}
+		return s.events.OrderCreated(ctx, item)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+```
+
+`New` takes the publisher, like any dependency:
+
+<!-- excerpt: internal/orders/module.go -->
+```go
+func New(db *data.DB, users core.Users, publisher events.Publisher) *Module {
+	service := core.NewService(core.NewRepository(db), users, db, announcer{publisher})
+	return &Module{handler: core.NewHandler(service)}
+}
+```
+
+`TestBuyer` passes `nil` for the two new arguments, and the HTTP test of
+`orders` passes an `eventstest.Recorder`, which records what is published
+and delivers nothing:
+`orders.New(db, users.New(db), &eventstest.Recorder{})`.
+
+`gosei gen module notifications` adds the module that reacts. It records a
+notification for every order, once — a handler may run more than once for
+one event, and the ID of the event makes the second time a no-op:
+
+<!-- file: migrations/00005_add_event_to_notifications.sql -->
+```sql
+-- +goose Up
+ALTER TABLE notifications ADD COLUMN event_id uuid UNIQUE;
+
+-- +goose Down
+ALTER TABLE notifications DROP COLUMN event_id;
+```
+
+<!-- file: internal/notifications/internal/core/orders.go -->
+```go
+package core
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/ifzenelse-team/gosei/events"
+
+	"example.com/shop/internal/orders"
+)
+
+// OrderCreated records a notification of a placed order. It may run more
+// than once for one order: the ID of the event makes it record one.
+func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
+	d, _ := events.DeliveryFrom(ctx)
+	return s.repo.CreateOnce(ctx, d.ID, fmt.Sprintf("order %d placed: %s", e.ID, e.Name))
+}
+```
+
+<!-- excerpt: internal/notifications/internal/core/service.go -->
+```go
+	// CreateOnce stores a notification of an event, once: a second call
+	// with the same event ID does nothing.
+	CreateOnce(ctx context.Context, eventID, name string) error
+```
+
+<!-- excerpt: internal/notifications/internal/core/repository.go -->
+```go
+func (r *repository) CreateOnce(ctx context.Context, eventID, name string) error {
+	_, err := r.db.Conn(ctx).Exec(ctx,
+		"INSERT INTO notifications (name, event_id) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING",
+		name, eventID)
+	return err
+}
+```
+
+The module subscribes — it keeps its service, as `users` does:
+
+<!-- excerpt: internal/notifications/module.go -->
+```go
+// Subscribe implements events.Subscriber: the handlers of the events of
+// other modules.
+func (m *Module) Subscribe(s *events.Subscriptions) {
+	events.On(s, m.service.OrderCreated)
+}
+```
+
+The handler names `orders.Created`, so `notifications` imports the root
+package of `orders`: the dependency goes from the subscriber to the
+publisher, and `orders` knows nothing of `notifications`. The other way
+round — `orders` importing `notifications` — is an import cycle, and does
+not build:
+
+```
+package example.com/shop
+	imports example.com/shop/internal/notifications from main.go
+	imports example.com/shop/internal/notifications/internal/core from module.go
+	imports example.com/shop/internal/orders from orders.go
+	imports example.com/shop/internal/orders/internal/core from api.go
+	imports example.com/shop/internal/notifications from peek.go: import cycle not allowed
+```
+
+`main.go` creates the outbox and gives it to the publisher; the outbox is
+registered after the modules, so that it stops before them:
+
+<!-- excerpt: main.go -->
+```go
+	usersModule := users.New(db)
+	bus := outbox.New(db, cfg.Events)
+	app.Use(
+		usersModule,
+		orders.New(db, usersModule, bus),
+		notifications.New(db),
+		// gosei:modules — `gosei gen module` adds new modules above this line
+	)
+
+	// The relay of events goes after the modules whose handlers it runs, so
+	// that it stops before them.
+	app.Use(bus)
+```
+
+<!-- excerpt: config.go -->
+```go
+type Config struct {
+	App      gosei.Config
+	Web      web.Config
+	Database data.Config
+	Events   outbox.Config
+}
+```
+
+A test of `orders` proves that an order becomes a notification, and that
+an order whose transaction rolls back does not. It runs the real outbox
+and waits with `Wait` until everything is delivered:
+
+<!-- file: internal/orders/internal/core/events_test.go -->
+```go
+package core_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/data/datatest"
+	"github.com/ifzenelse-team/gosei/data/outbox"
+	"github.com/ifzenelse-team/gosei/events"
+	"github.com/ifzenelse-team/gosei/web"
+	"github.com/ifzenelse-team/gosei/web/webtest"
+
+	"example.com/shop/internal/notifications"
+	"example.com/shop/internal/orders"
+	"example.com/shop/internal/orders/internal/core"
+	"example.com/shop/internal/users"
+	"example.com/shop/migrations"
+)
+
+type notification struct {
+	Name string `json:"name"`
+}
+
+// run starts the application with the outbox and returns the database,
+// the outbox and a client.
+func run(t *testing.T) (*data.DB, *outbox.Outbox, *webtest.Client) {
+	t.Helper()
+	db := datatest.DB(t, migrations.Files())
+	bus := outbox.New(db, outbox.Config{})
+	people := users.New(db)
+	c := webtest.New(t, []gosei.Module{db, people, orders.New(db, people, bus), notifications.New(db), bus})
+	return db, bus, c
+}
+
+func notified(t *testing.T, bus *outbox.Outbox, c *webtest.Client) []string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := bus.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var page web.Page[notification]
+	c.Get("/v1/notifications").RequireStatus(http.StatusOK).JSON(&page)
+	var names []string
+	for _, n := range page.Items {
+		names = append(names, n.Name)
+	}
+	return names
+}
+
+func TestAPlacedOrderIsNotified(t *testing.T) {
+	_, bus, c := run(t)
+	c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated)
+	if got := notified(t, bus, c); len(got) != 1 || got[0] != "order 1 placed: Lamp" {
+		t.Fatalf("notifications: %q", got)
+	}
+}
+
+// announce maps what the service announces to the event, as the module does.
+type announce struct{ events events.Publisher }
+
+func (a announce) OrderCreated(ctx context.Context, o *core.Order) error {
+	return a.events.Publish(ctx, orders.Created{ID: o.ID, Name: o.Name})
+}
+
+func TestARolledBackOrderIsNotNotified(t *testing.T) {
+	db, bus, c := run(t)
+	service := core.NewService(core.NewRepository(db), nil, db, announce{bus})
+	refused := errors.New("payment refused")
+	err := db.Tx(context.Background(), func(ctx context.Context) error {
+		if _, err := service.Create(ctx, "Chair"); err != nil {
+			return err
+		}
+		return refused // after the order and its event were written
+	})
+	if !errors.Is(err, refused) {
+		t.Fatal(err)
+	}
+	if _, err := service.Create(context.Background(), "Lamp"); err != nil {
+		t.Fatal(err)
+	}
+	if got := notified(t, bus, c); len(got) != 1 || got[0] != "order 2 placed: Lamp" {
+		t.Fatalf("notifications: %q; want only the committed order", got)
+	}
+}
+```
+
+`gosei modules` shows the new dependency, and `gosei events status` the
+deliveries of the running application; see [Events](events.md#failures-and-the-events-command).
 
 ## The architecture check
 
@@ -361,6 +688,10 @@ violations and fails when there is any:
 
 ```
 $ gosei modules
+notifications  (contract in api.go, the rest closed in internal/)
+  depends on  orders
+  tables      notifications
+
 orders  (contract in api.go, the rest closed in internal/)
   depends on  users
   tables      orders

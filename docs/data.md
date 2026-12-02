@@ -506,7 +506,9 @@ func (s *Service) Pay(ctx context.Context, orderID int64) error {
 `db.Tx` does not cover GORM calls and the other way round. A module uses one
 of the two; an operation that must be atomic stays within one of them — and,
 in a modular monolith, within one module (see [Modules and their
-boundaries](modules.md#data)).
+boundaries](modules.md#data)). The one exception is the outbox of events
+(below): an event published inside `orm.Tx` is written in the GORM
+transaction.
 
 To hand a service the ability to open transactions without the rest of the
 database, declare what it needs:
@@ -519,3 +521,37 @@ type Transactor interface {
 
 Both `*data.DB` and `*gormdb.DB` satisfy it, and a test can pass a fake
 that just calls `fn`.
+
+## The outbox of events
+
+`outbox.New(db, cfg.Events)` (package
+`github.com/ifzenelse-team/gosei/data/outbox`) is the publisher of
+[events](events.md) that keeps them in the database. `Publish` writes into
+the transaction the context carries — of `db.Tx`, or of `orm.Tx` in a GORM
+project — and, without one, into a transaction of its own; a relay started
+with the application delivers what is committed.
+
+The outbox brings its own tables, created by its migrations when the
+database starts (it implements `data.Migrator`, recorded in
+`gosei_migrations_outbox`), not by files in `migrations/`:
+
+| Table | Rows |
+|-------|------|
+| `gosei_outbox_events` | one per published event that has subscribers: ID, name, JSON payload, the request, trace and user IDs of the publisher, when it was published |
+| `gosei_outbox_deliveries` | one per event and subscriber: state (`pending`, `delivered`, `failed`), attempts, next attempt, last error |
+
+They belong to the framework: the architecture test of a project does not
+see them (they are in no migration of the project), and no module queries
+them. Look at them with `gosei events status`, not with SQL, except to
+delete the deliveries of a subscriber that was removed.
+
+Delivered rows are deleted after `EVENTS__RETENTION` (default `168h`), with
+the events left without deliveries; failed deliveries stay until they are
+retried. The other settings — workers, timeout, attempts, backoff, poll
+interval — are in [Events](events.md#configuration).
+
+For commands, which run without the `Start` phase, `db.Connected(ctx, fn)`
+runs `fn` with the pool open; the `events` command uses it. For code that
+writes on behalf of its caller, like the outbox, `db.TxExecutor(ctx)`
+returns how to run a statement in the transaction the context carries,
+whether it is one of `db.Tx` or of `orm.Tx`.
