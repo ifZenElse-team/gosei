@@ -25,8 +25,11 @@ gosei new
 
 `gosei new` (or `gosei init`) walks through the setup step by step: the
 directory, the Go module path, the database (none, PostgreSQL with pgx, or
-PostgreSQL with GORM), the frontend (none, React, Vue or Svelte), an example
-module, the HTTP port, a git repository.
+PostgreSQL with GORM), the frontend (none; React, Vue or Svelte; an Astro
+site; or pages rendered by the application with Go templates and htmx), for
+React, Vue and Svelte the layout of the frontend (flat, or
+[Feature-Sliced Design](https://feature-sliced.design) checked by its
+linter Steiger), an example module, the HTTP port, a git repository.
 Flags set the suggested answers; `--yes` skips the questions:
 
 ```sh
@@ -47,7 +50,11 @@ gosei migrate status      # list the database migrations
 ```
 
 `gosei dev` rebuilds and restarts the application when a `.go` or `.env`
-file changes. A build that fails leaves the previous process running.
+file changes. A build that fails leaves the previous process running. In a
+project with a JavaScript frontend it also regenerates the TypeScript types
+of the API from the OpenAPI document after every build, so a change of a
+request or response type in Go shows up in the frontend's type check;
+`gosei gen api --check` tells CI whether the committed types are current.
 `gosei completion <shell>` prints the shell completion script.
 
 ## Packages
@@ -248,8 +255,10 @@ See [docs/data.md](docs/data.md).
 - [x] `data`: PostgreSQL with a choice of GORM or sqlc/pgx, migrations, transactions
 - [ ] `auth`, event bus, outbox, background jobs
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
-- [x] Frontend templates: React, Vue, Svelte, embedded into the binary
-- [ ] Go templates (server-rendered pages)
+- [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
+- [x] Server-rendered pages: Go templates and htmx
+- [x] JavaScript frontends: API types and a typed client generated from OpenAPI
+- [x] JavaScript frontends: Feature-Sliced Design as an option
 
 ## Development
 

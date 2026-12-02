@@ -1,0 +1,105 @@
+// Package site is the shell of the site: what belongs to no module.
+//
+//	templates/layout.html   the layout every page is rendered in
+//	templates/home.html     the start page
+//	templates/error.html    how an error looks to a visitor
+//	templates/partials/     templates shared by all pages
+//	static/                 styles, scripts, images — served at /static
+//
+// Pages of a module live in the module, in its templates/ directory.
+package site
+
+import (
+	"context"
+	"embed"
+	"io/fs"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/web"
+)
+
+//go:embed templates static
+var files embed.FS
+
+// Files returns the templates and the static files of the shell, for the
+// view engine.
+func Files() fs.FS { return files }
+
+// Module serves the start page.
+type Module struct {
+	checks []check
+}
+
+// check is a module that reports its health: the database, for one.
+type check struct {
+	name  string
+	check func(context.Context) error
+}
+
+// New creates the module.
+func New() *Module { return &Module{} }
+
+// Name implements gosei.Module.
+func (m *Module) Name() string { return "site" }
+
+// Init finds the modules that report their health, to show it on the start
+// page: the same checks /readyz runs.
+func (m *Module) Init(app *gosei.App) error {
+	for _, mod := range app.Modules() {
+		if hc, ok := mod.(gosei.HealthChecker); ok {
+			m.checks = append(m.checks, check{name: mod.Name(), check: hc.CheckHealth})
+		}
+	}
+	return nil
+}
+
+// Routes implements web.RouteProvider.
+func (m *Module) Routes(r *web.Router) {
+	r.Fiber().Get("/", m.home)
+	// The status block refreshes itself: htmx asks for it every few seconds.
+	r.Fiber().Get("/status", func(c fiber.Ctx) error {
+		return c.Render("home#status", m.homeData(c.Context()))
+	})
+}
+
+type homeData struct {
+	Checks []checkResult
+}
+
+type checkResult struct {
+	Label     string
+	Up        bool
+	Error     string
+	LatencyMs int64
+}
+
+func (m *Module) home(c fiber.Ctx) error {
+	return c.Render("home", m.homeData(c.Context()))
+}
+
+func (m *Module) homeData(ctx context.Context) homeData {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	data := homeData{}
+	for _, ch := range m.checks {
+		start := time.Now()
+		err := ch.check(ctx)
+		result := checkResult{Label: label(ch.name), Up: err == nil, LatencyMs: time.Since(start).Milliseconds()}
+		if err != nil {
+			result.Error = err.Error()
+		}
+		data.Checks = append(data.Checks, result)
+	}
+	return data
+}
+
+func label(module string) string {
+	if module == "db" {
+		return "Database"
+	}
+	return module
+}

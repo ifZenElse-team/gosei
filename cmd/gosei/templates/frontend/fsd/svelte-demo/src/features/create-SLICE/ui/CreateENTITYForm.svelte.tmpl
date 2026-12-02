@@ -1,0 +1,35 @@
+<script lang="ts">
+  // Creates one <%.EntityLower%> from a name. The backend validates the request;
+  // when it refuses, its answer is shown under the form as it is.
+  import { create<%.Entity%> } from '@/entities/<%.EntitySlice%>'
+  import { describeError } from '@/shared/api'
+
+  let { oncreated }: { oncreated: () => void } = $props()
+
+  let name = $state('')
+  let error = $state('')
+  let busy = $state(false)
+
+  async function submit(event: SubmitEvent) {
+    event.preventDefault()
+    busy = true
+    try {
+      await create<%.Entity%>(name)
+      name = ''
+      error = ''
+      oncreated()
+    } catch (e) {
+      error = describeError(e)
+    } finally {
+      busy = false
+    }
+  }
+</script>
+
+<form onsubmit={submit}>
+  <input bind:value={name} placeholder="Name" aria-label="Name" />
+  <button type="submit" disabled={busy}>Add</button>
+</form>
+{#if error}
+  <p class="error">{error}</p>
+{/if}

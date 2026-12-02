@@ -10,10 +10,14 @@
 <%- if ne .DB "none" %>
 //	migrations/    the SQL migrations of the tables the module owns
 <%- end %>
+<%- if .Pages %>
+//	pages.go       the pages of the module, rendered on the server
+//	templates/     their templates
+<%- end %>
 package <%.Name%>
 
 import (
-<%- if ne .DB "none" %>
+<%- if or (ne .DB "none") .Pages %>
 	"embed"
 	"io/fs"
 <%- end %>
@@ -27,10 +31,17 @@ import (
 	"github.com/ifzenelse-team/gosei/data/gormdb"
 <%- end %>
 	"github.com/ifzenelse-team/gosei/web"
+<%- if .Pages %>
+	"github.com/ifzenelse-team/gosei/web/view"
+<%- end %>
 )
 <% if ne .DB "none" %>
 //go:embed migrations/*.sql
 var migrations embed.FS
+<% end -%>
+<% if .Pages %>
+//go:embed templates/*.html
+var templates embed.FS
 <% end %>
 // Module is the <%.Name%> module. Give it its dependencies through New.
 type Module struct {
@@ -59,12 +70,44 @@ func (m *Module) Name() string { return "<%.Name%>" }
 func (m *Module) Routes(r *web.Router) {
 	api := r.Group("/v1/<%.Name%>")
 
-	huma.Get(api, "", m.list)
-	huma.Get(api, "/{id}", m.get)
+	// The operation IDs name the operations in the OpenAPI document, and so
+	// in every client generated from it; the summaries title them in the
+	// API documentation, under the tag of the module.
+	huma.Get(api, "", m.list, func(op *huma.Operation) {
+		op.OperationID, op.Summary = "<%.Name%>-list", "List"
+	})
+	huma.Get(api, "/{id}", m.get, func(op *huma.Operation) {
+		op.OperationID, op.Summary = "<%.Name%>-get", "Get one by ID"
+	})
 	huma.Post(api, "", m.create, func(op *huma.Operation) {
+		op.OperationID, op.Summary = "<%.Name%>-create", "Create"
 		op.DefaultStatus = http.StatusCreated
 	})
+<%- if .Pages %>
+
+	// The pages: plain routes, rendered on the server. See pages.go.
+	r.Fiber().Get("/<%.Name%>", m.page)
+	r.Fiber().Post("/<%.Name%>", m.submit)
+<%- end %>
 }
+<%- if .Pages %>
+
+// Templates implements view.TemplateProvider: the module ships its pages.
+// templates/index.html is the page "<%.Name%>/index".
+func (m *Module) Templates() fs.FS {
+	sub, err := fs.Sub(templates, "templates")
+	if err != nil {
+		panic(err) // the directory is embedded above
+	}
+	return sub
+}
+
+// Nav implements view.NavProvider: the module puts its page into the
+// navigation of the site.
+func (m *Module) Nav() []view.Link {
+	return []view.Link{{Title: "<%.Name%>", Path: "/<%.Name%>"}}
+}
+<%- end %>
 <% if ne .DB "none" %>
 // Migrations implements data.Migrator: the module ships the migrations of
 // its own tables, and they are applied when the application starts.

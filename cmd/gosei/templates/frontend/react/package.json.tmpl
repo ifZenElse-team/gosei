@@ -7,18 +7,34 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "check": "tsc -b",
+<%- if .FSD %>
+    "lint:fsd": "steiger ./src",
+<%- end %>
     "preview": "vite preview"
   },
   "dependencies": {
+    "openapi-fetch": "^0.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+<%- if .FSD %>
+    "@feature-sliced/steiger-plugin": "^0.8.2",
+<%- end %>
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "typescript": "~7.0.2",
+    "openapi-typescript": "7.13.0",
+<%- if .FSD %>
+    "steiger": "^0.10.0",
+<%- end %>
+    "typescript": "~6.0.3",
     "vite": "^8.4.0"
+  },
+  "overrides": {
+    "openapi-typescript": {
+      "typescript": "$typescript"
+    }
   }
 }

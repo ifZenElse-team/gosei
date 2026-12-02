@@ -7,15 +7,33 @@
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
+<%- if .FSD %>
+    "lint:fsd": "steiger ./src",
+<%- end %>
     "preview": "vite preview"
   },
+  "dependencies": {
+    "openapi-fetch": "^0.17.0"
+  },
   "devDependencies": {
+<%- if .FSD %>
+    "@feature-sliced/steiger-plugin": "^0.8.2",
+<%- end %>
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@tsconfig/svelte": "^5.0.9",
     "@types/node": "^26.6.6",
+    "openapi-typescript": "7.13.0",
+<%- if .FSD %>
+    "steiger": "^0.10.0",
+<%- end %>
     "svelte": "^5.59.1",
     "svelte-check": "^4.7.8",
     "typescript": "~6.0.3",
     "vite": "^8.4.0"
+  },
+  "overrides": {
+    "openapi-typescript": {
+      "typescript": "$typescript"
+    }
   }
 }

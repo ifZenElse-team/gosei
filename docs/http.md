@@ -210,6 +210,25 @@ own `CreateRequest`, and the document needs them distinct. A name that
 already starts with the package name is kept as it is. `uuid.UUID` is a
 string in the document.
 
+The error body is always in the document: the schema `Problem`, referenced
+by the reusable response `#/components/responses/Problem` — also when no
+operation is registered yet, because every error of the server is a
+`Problem`. A client generated from the document gets its error type from it
+(a JavaScript frontend does, see [Frontend](frontend.md#talking-to-the-backend)).
+The probes and `/metrics` are plain routes and are not in the document.
+
+Huma names an operation after its method and path (`get-v1-orders-by-id`)
+unless it is given an ID. The modules `gosei gen module` writes give theirs
+— `orders-list`, `orders-get`, `orders-create` — with short summaries; the
+document, and every client generated from it, then does not change when a
+path does:
+
+```go
+huma.Get(api, "/{id}", m.get, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "orders-get", "Get one by ID"
+})
+```
+
 With `WEB__DOCS=true` the server also serves the document at `/openapi.yaml`
 and `/openapi.json` and an interactive page at `/docs`. Keep it off in
 production unless the API is public.
@@ -247,10 +266,27 @@ to add their own collectors.
 
 ## Serving a frontend
 
-`web.WithFrontend(fsys)` serves a built single-page application next to the
-API: files of the build as they are, `index.html` for page navigations to
-client-side routes, and the usual 404 for everything else. API routes and
-the probes always win. See [Frontend](frontend.md).
+`web.WithFrontend(fsys)` serves a built frontend next to the API — a
+single-page application or a multi-page static site: files of the build as
+they are, `<path>/index.html` for a page, and for a page navigation to
+anything else the build's `404.html` with status 404 or, without one,
+`index.html` for client-side routes; the usual 404 for everything else. API
+routes and the probes always win. See [Frontend](frontend.md).
+
+## Rendering pages
+
+`web.WithViews(engine)` gives the server a template engine, so that plain
+handlers render pages with `c.Render`, and errors are shown to a browser as
+a page while programs keep getting the problem. The engine and everything
+around it — templates owned by modules, the layout, htmx fragments, static
+files — are in [Server-rendered pages](pages.md).
+
+## Values of a request
+
+A string taken from a request — a path or query parameter, a header, a form
+value — can be kept after the handler returns: stored, or passed to a
+goroutine. Fiber by default hands out strings that point into a buffer it
+reuses for the next request; gosei turns that off (`Immutable`).
 
 ## Client address
 

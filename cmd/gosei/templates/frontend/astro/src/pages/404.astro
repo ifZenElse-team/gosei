@@ -1,0 +1,16 @@
+---
+// The page for a path that is not a page. The backend serves it with the
+// status 404 to a browser that asks for such a path.
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Page not found">
+  <header>
+    <h1>Page not found</h1>
+    <p class="lead">There is no page at this address.</p>
+  </header>
+  <footer>
+    <a href="/">Start page</a>
+    <a href="/docs">API documentation</a>
+  </footer>
+</Layout>

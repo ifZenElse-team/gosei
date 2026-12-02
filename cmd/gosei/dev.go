@@ -41,7 +41,9 @@ func newDevCommand(e env) *cobra.Command {
     .env file changes — rebuilt and restarted. A build that fails leaves the
     previous process running, so a typo does not take the application down;
   - the frontend: when the project has one, its dev server runs next to the
-    application, with the API proxied to it.
+    application, with the API proxied to it; after every build of the
+    application the TypeScript types of the API are regenerated
+    (frontend/src/api/schema.d.ts), the file written only when it changes.
 
 Arguments after "--" are passed to the application.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -111,11 +113,15 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 		return nil
 	}
 
+	// The API types of the frontend follow every build of the application.
+	types := &devAPITypes{e: e}
+
 	devBanner(u, e.dir, state, frontendURL)
 	if built != nil {
 		fmt.Fprintf(e.stderr, "%s\n\ngosei: the build failed; fix it and save — the application starts as soon as it compiles\n", strings.TrimSpace(buildOutput.String()))
 	} else {
 		run()
+		types.refresh(ctx, binary)
 	}
 
 	return watch(ctx, e.dir, func(file string) {
@@ -127,6 +133,7 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 			return
 		}
 		run()
+		types.refresh(ctx, binary)
 	})
 }
 
@@ -217,7 +224,10 @@ func addDirs(w *fsnotify.Watcher, root string) error {
 
 func skippedDir(name string) bool {
 	switch name {
-	case "node_modules", "vendor", "dist", "bin", "tmp", "testdata":
+	case "node_modules", "vendor", "dist", "bin", "tmp", "testdata",
+		// The sources of a JavaScript frontend: its dev server watches
+		// them itself, and nothing there is part of the Go build.
+		frontendDir:
 		return true
 	}
 	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
@@ -235,6 +245,12 @@ func watched(name string) bool {
 	case strings.HasSuffix(name, "_test.go"):
 		return false
 	case strings.HasSuffix(name, ".go"), name == "go.mod", name == "go.sum":
+		return true
+	}
+	// Templates and static files are embedded into the binary, so a change
+	// of one needs a rebuild like a change of the code does.
+	switch filepath.Ext(name) {
+	case ".html", ".css", ".js", ".svg", ".sql":
 		return true
 	}
 	return false
@@ -278,7 +294,11 @@ func startFrontend(ctx context.Context, e env, u *ui) (*process, string, error) 
 
 	var proc *process
 	err = u.step("Starting the frontend dev server", "Started the frontend dev server", func() (string, error) {
-		if proc, err = start(path, []string{"run", "dev"}, frontend); err != nil {
+		// Astro runs its dev server in the background, detached, when it
+		// thinks an AI agent started it. Here this command owns the dev
+		// server and stops it with itself; 0 is Astro's documented opt-out.
+		// Other dev servers ignore the variable.
+		if proc, err = start(path, []string{"run", "dev"}, frontend, "ASTRO_DEV_BACKGROUND=0"); err != nil {
 			return "", err
 		}
 		select {
@@ -322,8 +342,10 @@ func newAnnouncement(out io.Writer) *announcement {
 }
 
 var (
-	ansi     = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
-	localURL = regexp.MustCompile(`Local:\s+(https?://[^\s/]+)`)
+	ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+	// localURL finds the address in the banner of a dev server: Vite says
+	// "➜  Local:   http://localhost:5173/", Astro "┃ Local    http://localhost:4321/".
+	localURL = regexp.MustCompile(`\bLocal:?\s+(https?://[^\s/]+)`)
 )
 
 func (a *announcement) Write(p []byte) (int, error) {
@@ -374,14 +396,19 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string) {
 
 	var where [][3]string
 	if frontendURL != "" {
-		entry := map[string]string{feReact: "src/App.tsx", feVue: "src/App.vue", feSvelte: "src/App.svelte"}[state.frontend]
+		entry := frontendEntry(state.frontend, state.fsd)
 		hint := "open this one in the browser"
 		if entry != "" {
 			hint += "; the page is " + frontendDir + "/" + entry
 		}
 		where = append(where, [3]string{"Frontend", frontendURL, hint})
 	}
-	where = append(where, [3]string{"API", api, ""})
+	if state.frontend == feTemplates {
+		where = append(where, [3]string{"Site", api, "open this one in the browser; pages are in internal/*/templates"})
+		where = append(where, [3]string{"API", api + "/v1/…", ""})
+	} else {
+		where = append(where, [3]string{"API", api, ""})
+	}
 	if get("WEB__DOCS") == "true" {
 		where = append(where, [3]string{"API docs", api + "/docs", "try the operations from the browser"})
 	}
@@ -404,13 +431,19 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string) {
 	if state.db == dbNone || state.frontend == feNone {
 		next = append(next, "gosei add  # add "+strings.Join(missingParts(state), " or "))
 	}
-	if state.frontend != feNone {
+	switch {
+	case state.frontend == feTemplates:
+		next = append(next, "gosei build  # one binary with the pages and static files inside")
+	case state.frontend != feNone:
 		next = append(next, "gosei build  # one binary with the frontend inside")
 	}
 
 	saving := "Saving a .go or .env file rebuilds and restarts the API."
 	if frontendURL != "" {
 		saving += " The frontend updates in place."
+	}
+	if state.frontend == feTemplates {
+		saving = "Saving a .go, .html, .css or .env file rebuilds and restarts the application; the page in the browser reloads."
 	}
 	stopping := "Ctrl+C stops it all."
 	if state.db != dbNone && exists(filepath.Join(dir, composeFile)) {
@@ -440,9 +473,14 @@ type process struct {
 	done chan struct{}
 }
 
-func start(binary string, args []string, e env) (*process, error) {
+// start runs binary in the background, in the working directory of e and
+// with its output, adding environ to the environment it inherits.
+func start(binary string, args []string, e env, environ ...string) (*process, error) {
 	cmd := exec.Command(binary, args...)
 	cmd.Dir = e.dir
+	if len(environ) > 0 {
+		cmd.Env = append(os.Environ(), environ...)
+	}
 	cmd.Stdout = e.stdout
 	cmd.Stderr = e.stderr
 	if err := cmd.Start(); err != nil {

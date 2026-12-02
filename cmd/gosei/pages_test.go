@@ -1,0 +1,228 @@
+package main
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestNewWithServerRenderedPages(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	r := &recorder{}
+	e, out := r.env(dir)
+	if err := run(ctx, []string{"new", "shop", "--frontend", "templates", "--db", "pgx", "--first-module", "orders", "--port", "9400", "--git=false"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	root := filepath.Join(dir, "shop")
+
+	// The shell of the site.
+	has(t, root, "internal/site/site.go", "//go:embed templates static", "func Files() fs.FS", `r.Fiber().Get("/", m.home)`, "gosei.HealthChecker")
+	has(t, root, "internal/site/templates/layout.html", `{{asset "htmx.min.js"}}`, `{{block "content" .}}`, "{{range nav}}", "{{liveReload}}")
+	has(t, root, "internal/site/templates/home.html", `{{asset "gosei.svg"}}`, "gosei logo", `hx-get="/status"`, "{{range .Checks}}", `hx-trigger="load"`)
+	has(t, root, "internal/site/templates/error.html", "{{.Status}}", "{{.Detail}}")
+	for _, file := range []string{"internal/site/static/htmx.min.js", "internal/site/static/app.css", "internal/site/static/gosei.svg", "internal/site/static/favicon.svg"} {
+		if info, err := os.Stat(filepath.Join(root, file)); err != nil || info.Size() == 0 {
+			t.Errorf("%s: %v", file, err)
+		}
+	}
+
+	// The pages of the module, next to its API.
+	has(t, root, "internal/orders/module.go",
+		"//go:embed templates/*.html", "func (m *Module) Templates() fs.FS", "func (m *Module) Nav() []view.Link",
+		`r.Fiber().Get("/orders", m.page)`, `r.Fiber().Post("/orders", m.submit)`,
+		`huma.Get(api, "", m.list,`, // the API is still there
+		"//go:embed migrations/*.sql")
+	has(t, root, "internal/orders/pages.go", `view.Fragment(c, "orders/index", "panel")`, `c.FormValue("name")`, "fiber.StatusSeeOther", "m.service.Create")
+	page := has(t, root, "internal/orders/templates/index.html", `{{define "panel"}}`, `hx-post="/orders"`, `method="post" action="/orders"`, `hx-target="#orders-panel"`, "rows of the <code>orders</code> table")
+	if strings.Contains(page, "kept in memory") || strings.Contains(page, "<%") {
+		t.Errorf("the page of a module with a database:\n%s", page)
+	}
+	has(t, root, "internal/orders/pages_test.go", "view.New(view.Config{}, site.Files())", "web.WithViews(engine)", "datatest.Config(t)")
+
+	// The wiring.
+	main := has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/web/view"`, `"shop/internal/site"`,
+		"pages := view.New(cfg.View, site.Files())", "app.Use(pages)", "site.New(),", "orders.New(db),", "web.WithViews(pages),")
+	if strings.Contains(main, "WithFrontend") {
+		t.Errorf("server-rendered pages are not a single-page frontend:\n%s", main)
+	}
+	has(t, root, "config.go", "view.Config")
+	has(t, root, ".env", "VIEW__LIVE_RELOAD=true")
+	has(t, root, "README.md", "Go templates and htmx", "internal/site")
+	has(t, root, "AGENTS.md", "**Pages**", "Every form works without JavaScript", `c.Render(view.Fragment(c, "orders/index", "panel"), data)`, "`pages.md`", "internal/site")
+
+	// No Node.js anywhere.
+	for _, file := range []string{"frontend", "internal/frontend"} {
+		if _, err := os.Stat(filepath.Join(root, file)); err == nil {
+			t.Errorf("%s must not exist with server-rendered pages", file)
+		}
+	}
+	if ignore := read(t, filepath.Join(root, ".gitignore")); strings.Contains(ignore, "node_modules") {
+		t.Errorf(".gitignore:\n%s", ignore)
+	}
+	r.ran(t, "[shop] go mod tidy")
+	for _, want := range []string{"Site           http://127.0.0.1:9400  (Go templates + htmx", "start PostgreSQL, run the site; restart on changes"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+
+	// A module added later has pages too; in a project without a database
+	// its page says where the data lives.
+	project, _ := r.env(root)
+	if err := run(ctx, []string{"gen", "module", "notes", "--db", "none"}, project); err != nil {
+		t.Fatal(err)
+	}
+	has(t, root, "internal/notes/templates/index.html", `hx-post="/notes"`, "kept in memory")
+	has(t, root, "internal/notes/pages.go", `"notes/index"`)
+	has(t, root, "main.go", "notes.New(),")
+
+	// A project without pages gets none in its modules.
+	e, _ = r.env(dir)
+	if err := run(ctx, []string{"new", "api", "--no-tidy", "--git=false"}, e); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"internal/site", "internal/hello/pages.go", "internal/hello/pages_test.go", "internal/hello/templates"} {
+		if _, err := os.Stat(filepath.Join(dir, "api", file)); err == nil {
+			t.Errorf("%s must not exist in a project without pages", file)
+		}
+	}
+	if module := read(t, filepath.Join(dir, "api", "internal/hello/module.go")); strings.Contains(module, "view") || strings.Contains(module, "embed") {
+		t.Errorf("module.go of a project without pages and a database:\n%s", module)
+	}
+}
+
+func TestAddServerRenderedPages(t *testing.T) {
+	ctx := context.Background()
+	root, r := plainProject(t)
+	e, out := r.env(root)
+	if err := run(ctx, []string{"add", "frontend", "templates"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	has(t, root, "internal/site/site.go", "func Files() fs.FS")
+	has(t, root, "internal/site/static/htmx.min.js")
+	has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/web/view"`, `"example.com/acme/shop/internal/site"`,
+		"pages := view.New(cfg.View, site.Files())", "app.Use(pages)", "app.Use(site.New())",
+		`web.New(cfg.Web, web.WithVersion("0.1.0"), web.WithViews(pages))`)
+	has(t, root, "config.go", "view.Config")
+	for _, file := range []string{".env", ".env.example"} {
+		if env := has(t, root, file, "VIEW__LIVE_RELOAD=true"); strings.Count(env, "VIEW__LIVE_RELOAD") != 1 {
+			t.Errorf("%s: the setting must be added once:\n%s", file, env)
+		}
+	}
+	has(t, root, "AGENTS.md", "**Pages**")
+	r.ran(t)
+	for _, want := range []string{"✔ Wrote the site", "✔ Wired it into main.go and config.go", "Without pages  hello — existing modules are not rewritten", "creates them with pages"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+
+	// The project now has a frontend, of this kind; modules created from
+	// now on have pages.
+	if got := projectFrontend(root); got != feTemplates {
+		t.Errorf("projectFrontend = %q", got)
+	}
+	if err := run(ctx, []string{"add", "frontend", "react"}, e); err == nil || !strings.Contains(err.Error(), "already has a frontend (Go templates + htmx") {
+		t.Errorf("got %v", err)
+	}
+	if err := run(ctx, []string{"gen", "module", "orders"}, e); err != nil {
+		t.Fatal(err)
+	}
+	has(t, root, "internal/orders/pages.go", `"orders/index"`)
+	if _, err := os.Stat(filepath.Join(root, "internal/hello/pages.go")); err == nil {
+		t.Error("an existing module must not be rewritten")
+	}
+
+	// A main.go the command does not recognise is left alone, with both files.
+	root, r = plainProject(t)
+	main := read(t, filepath.Join(root, "main.go"))
+	taken := strings.Replace(main, "app := gosei.New(cfg.App)", "app := gosei.New(cfg.App)\n\tpages := 1\n\t_ = pages", 1)
+	write(t, filepath.Join(root, "main.go"), taken)
+	config := read(t, filepath.Join(root, "config.go"))
+	e, out = r.env(root)
+	if err := run(ctx, []string{"add", "frontend", "templates"}, e); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, filepath.Join(root, "main.go")) != taken || read(t, filepath.Join(root, "config.go")) != config {
+		t.Error("both files must be left untouched")
+	}
+	if !strings.Contains(out.String(), `already declares a variable named "pages"`) || !strings.Contains(out.String(), "web.WithViews(pages)") {
+		t.Errorf("got:\n%s", out)
+	}
+}
+
+func TestTemplatesAndStaticFilesRestartTheApplication(t *testing.T) {
+	for name, want := range map[string]bool{
+		"layout.html":   true,
+		"app.css":       true,
+		"htmx.min.js":   true,
+		"logo.svg":      true,
+		"00002_add.sql": true,
+		"notes.md":      false,
+		"photo.png":     false,
+	} {
+		if got := watched(name); got != want {
+			t.Errorf("watched(%q) = %v", name, got)
+		}
+	}
+	// The sources of a single-page frontend are its dev server's business.
+	if !skippedDir("frontend") || skippedDir("internal") || skippedDir("templates") || skippedDir("static") {
+		t.Error("skippedDir")
+	}
+}
+
+// TestServerRenderedProjectPassesItsTests creates projects with pages — with
+// each kind of storage — and runs their own tests, which render real pages
+// through a real server.
+func TestServerRenderedProjectPassesItsTests(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds projects; skipped with -short")
+	}
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []string{dbNone, dbPgx, dbGorm} {
+		t.Run("db="+db, func(t *testing.T) {
+			if db != dbNone && os.Getenv("GOSEI_TEST_DATABASE_URL") == "" {
+				t.Skip("GOSEI_TEST_DATABASE_URL is not set; skipping a test that needs PostgreSQL")
+			}
+			t.Parallel()
+			dir := t.TempDir()
+			ctx := context.Background()
+			e, out := testEnv(dir)
+			if err := run(ctx, []string{"new", "shop", "--frontend", "templates", "--db", db, "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			project, _ := testEnv(filepath.Join(dir, "shop"))
+			if err := run(ctx, []string{"gen", "module", "orders"}, project); err != nil {
+				t.Fatal(err)
+			}
+			tool := func(args ...string) string {
+				t.Helper()
+				cmd := exec.Command("go", args...)
+				cmd.Dir = filepath.Join(dir, "shop")
+				output, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, output)
+				}
+				return string(output)
+			}
+			tool("mod", "tidy")
+			tool("vet", "./...")
+			if unformatted := strings.TrimSpace(tool("fmt", "./...")); unformatted != "" {
+				t.Errorf("generated files are not gofmt-ed: %s", unformatted)
+			}
+			// The tests of the pages of both modules must have run.
+			result := tool("test", "-count=1", "-v", "./...")
+			if strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS: TestPage") < 4 {
+				t.Errorf("the page tests of the generated project did not all run:\n%s", result)
+			}
+		})
+	}
+}

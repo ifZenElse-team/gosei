@@ -26,6 +26,11 @@ type addOptions struct {
 	Kind    string // frontend or db; empty means "offer what is missing"
 	Variant string // react, vue, svelte / pgx, gorm; empty means "ask"
 
+	// FSD lays a single-page frontend out by Feature-Sliced Design.
+	FSD bool
+	// fsdSet tells that --fsd was given, so the layout is not asked.
+	fsdSet bool
+
 	DBPort    int
 	Local     string
 	NoTidy    bool
@@ -42,7 +47,8 @@ func newAddCommand(e env) *cobra.Command {
 Without arguments the command looks at the project, says what it has and
 offers what it lacks. With arguments it adds one thing directly:
 
-  gosei add frontend react     react, vue or svelte
+  gosei add frontend react     react, vue, svelte, astro or templates
+  gosei add frontend react --fsd   laid out by Feature-Sliced Design
   gosei add db pgx             pgx or gorm
 
 Existing code is extended, never rewritten: the frontend or the database is
@@ -61,6 +67,7 @@ recognised, the command leaves it alone and prints what to add by hand.`,
 			if len(args) > 1 {
 				o.Variant = args[1]
 			}
+			o.fsdSet = cmd.Flags().Changed("fsd")
 			return add(cmd.Context(), e, newUI(e), o)
 		},
 	}
@@ -69,6 +76,7 @@ recognised, the command leaves it alone and prints what to add by hand.`,
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
 	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
+	f.BoolVar(&o.FSD, "fsd", false, "lay the frontend (react, vue or svelte) out by Feature-Sliced Design — layers app, pages, features, entities, shared — instead of one App component")
 	return cmd
 }
 
@@ -78,7 +86,8 @@ type projectState struct {
 	module   string // Go module path
 	app      string
 	db       string // none, pgx or gorm
-	frontend string // none, react, vue or svelte
+	frontend string // none, react, vue, svelte, astro, templates or other
+	fsd      bool   // the frontend is laid out by Feature-Sliced Design
 	port     int    // HTTP port of local development
 	dbPort   int
 }
@@ -107,6 +116,7 @@ func inspectProject(dir string) (projectState, error) {
 		app:      path.Base(module),
 		db:       projectDB(dir),
 		frontend: projectFrontend(dir),
+		fsd:      projectFSD(dir),
 		port:     number("WEB__PORT", 8080),
 		dbPort:   number("DATABASE__PORT", 5432),
 	}, nil
@@ -115,11 +125,16 @@ func inspectProject(dir string) (projectState, error) {
 // projectFrontend tells which frontend framework the project uses, by the
 // dependencies of frontend/package.json.
 func projectFrontend(dir string) string {
+	if rendersPages(dir) {
+		return feTemplates
+	}
 	pkg, err := os.ReadFile(filepath.Join(dir, frontendDir, "package.json"))
 	if err != nil {
 		return feNone
 	}
-	for _, fw := range []string{feSvelte, feVue, feReact} {
+	// Astro comes first: an Astro site may carry React, Vue or Svelte
+	// components, while none of those depends on Astro.
+	for _, fw := range []string{feAstro, feSvelte, feVue, feReact} {
 		if bytes.Contains(pkg, []byte(`"`+fw+`"`)) {
 			return fw
 		}
@@ -137,7 +152,7 @@ func (p projectState) data() templateData {
 	return templateData{
 		App: p.app, Module: p.module, Port: p.port,
 		DB: p.db, DBPort: p.dbPort, DBName: databaseName(p.app),
-		Frontend: frontend, FrontendName: frontendLabel(frontend),
+		Frontend: frontend, FrontendName: frontendLabel(frontend), FSD: p.fsd && usesVite(frontend),
 	}
 }
 
@@ -149,7 +164,7 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 
 	u.intro("add to " + state.app)
 	u.fact("Database", databaseShort(state.db))
-	u.fact("Frontend", frontendLabel(state.frontend))
+	u.fact("Frontend", frontendSummary(state.frontend, state.fsd))
 	fmt.Fprintln(u.out)
 
 	var missing []string
@@ -176,7 +191,7 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 				Title("What to add?").
 				Filtering(false).
 				Options(
-					huh.NewOption("A frontend — React, Vue or Svelte", addFrontend),
+					huh.NewOption("A frontend — React, Vue, Svelte, Astro or Go templates", addFrontend),
 					huh.NewOption("A database — PostgreSQL", addDatabase),
 				).
 				Value(&o.Kind))
@@ -202,16 +217,44 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 	}
 
 	if o.Kind == addFrontend {
+		asked := o.Variant == ""
 		if err := chooseVariant(e, &o.Variant, "Frontend",
-			"A single-page application in frontend/, built with Vite and TypeScript.\nIn production the Go binary serves it.",
-			[]string{feReact, feVue, feSvelte}, frontendLabel, "gosei add frontend react|vue|svelte"); err != nil {
+			"React, Vue, Svelte: a single-page application in frontend/, built with Vite\nand served by the Go binary. Astro: a static site with a page per route, in\nfrontend/, served the same way. Go templates: pages rendered by the\napplication itself, made interactive with htmx.",
+			[]string{feReact, feVue, feSvelte, feAstro, feTemplates}, frontendLabel, "gosei add frontend react|vue|svelte|astro|templates"); err != nil {
+			return err
+		}
+		if err := validateFSD(o.Variant, o.FSD); err != nil {
 			return err
 		}
 		u.answered("Frontend", frontendLabel(o.Variant))
+		// The layout is asked along with the framework, unless --fsd said it.
+		if asked && !o.fsdSet && usesVite(o.Variant) {
+			err := ask(e, huh.NewSelect[bool]().
+				Title("Frontend layout").
+				Description("Flat: the start page is one App component, and you organise the rest.\nFeature-Sliced Design: the code is split into layers, each importing only\nfrom the layers below it, checked by the Steiger linter (npm run lint:fsd).").
+				Filtering(false).
+				Options(
+					huh.NewOption("Flat — one App component", false),
+					huh.NewOption("Feature-Sliced Design — layers: app, pages, features, entities, shared", true),
+				).
+				Value(&o.FSD))
+			if err != nil {
+				return err
+			}
+		}
+		if usesVite(o.Variant) {
+			u.answered("Layout", layoutLabel(o.FSD))
+		}
 		fmt.Fprintln(u.out)
+		if o.Variant == feTemplates {
+			return addPagesTo(e, u, state, o)
+		}
 		return addFrontendTo(ctx, e, u, state, o)
 	}
 
+	if o.FSD {
+		return errors.New("--fsd lays out a frontend; a database has no layout")
+	}
 	if err := chooseVariant(e, &o.Variant, "Database",
 		"PostgreSQL with migrations, transactions and a compose.yaml for local development.",
 		[]string{dbPgx, dbGorm}, databaseLabel, "gosei add db pgx|gorm"); err != nil {
@@ -229,7 +272,7 @@ func addHints(missing []string) []string {
 	hints := make([]string, len(missing))
 	for i, m := range missing {
 		if m == addFrontend {
-			hints[i] = `"gosei add frontend react|vue|svelte"`
+			hints[i] = `"gosei add frontend react|vue|svelte|astro|templates"`
 		} else {
 			hints[i] = `"gosei add db pgx|gorm"`
 		}
@@ -276,10 +319,10 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 
 	before := state.data()
 	after := before
-	after.Frontend, after.FrontendName = o.Variant, frontendLabel(o.Variant)
+	after.Frontend, after.FrontendName, after.FSD = o.Variant, frontendLabel(o.Variant), o.FSD
 	// The start page calls the API of a module, when the project has one
 	// that still looks the way the generator wrote it.
-	after.FirstModule, after.Entity = demoModule(e.dir)
+	after = after.withDemo(demoModule(e.dir, o.FSD))
 	after.DemoInMemory = inMemory(e.dir, after.FirstModule)
 
 	err := u.step("Writing the frontend", "Wrote the frontend · "+frontendDir+"/", func() (string, error) {
@@ -344,7 +387,18 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		}
 	}
 
-	facts := [][2]string{{"Frontend", "http://localhost:5173  (" + frontendLabel(o.Variant) + ", in " + frontendDir + "/)"}}
+	// The schema.d.ts of the template describes the module of the start page
+	// alone; the project may have more. It is generated from the API the
+	// project has, or not left behind at all.
+	if !apiTypesStep(ctx, e, u) {
+		types := apiTypesPath(o.FSD)
+		if err := os.Remove(filepath.Join(e.dir, types)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		u.note("The frontend does not type-check without " + types + `: run "gosei gen api" once that is fixed ("gosei dev" does it too).`)
+	}
+
+	facts := [][2]string{{"Frontend", devServerURL(o.Variant) + "  (" + frontendSummary(o.Variant, o.FSD) + ", in " + frontendDir + "/)"}}
 	if after.FirstModule != "" {
 		facts = append(facts, [2]string{"Start page", "calls the API of the " + after.FirstModule + " module"})
 	} else {
@@ -364,22 +418,163 @@ var createRequest = regexp.MustCompile(`type Create(\w+)Request struct \{\s*Name
 // frontend can call: one that still has the list-and-create API with a name
 // the module template generates. Modules are tried in the order main.go
 // registers them. It returns "" when there is none.
-func demoModule(dir string) (module, entity string) {
+func demoModule(dir string, fsd bool) (module, entity string) {
 	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
 	if err != nil {
 		return "", ""
 	}
 	for _, m := range regexp.MustCompile(`(?m)^\s*(\w+)\.New\(`).FindAllSubmatch(main, -1) {
 		name := string(m[1])
+		if !fsd && reservedAPIFiles[name] {
+			continue // its calls cannot have a file of their own in src/api
+		}
 		dto, err := os.ReadFile(filepath.Join(dir, "internal", name, "dto.go"))
 		if err != nil {
 			continue
 		}
 		if found := createRequest.FindSubmatch(dto); found != nil {
+			if fsd && kebab(string(found[1])) == "api" {
+				continue // its entity slice would be named like shared/api
+			}
 			return name, string(found[1])
 		}
 	}
 	return "", ""
+}
+
+// --- server-rendered pages ---------------------------------------------------
+
+// addPagesTo makes the project render pages on the server: it writes the
+// site module — layout, start page, static files — and wires the view
+// engine into main.go and config.go. Existing modules get no pages; the
+// ones created afterwards do.
+func addPagesTo(e env, u *ui, state projectState, o addOptions) error {
+	if exists(filepath.Join(e.dir, "internal", "site")) {
+		return errors.New("internal/site/ already exists; move it away or remove it first")
+	}
+	before := state.data()
+	after := before
+	after.Frontend, after.FrontendName = feTemplates, frontendLabel(feTemplates)
+
+	err := u.step("Writing the site", "Wrote the site · internal/site/", func() (string, error) {
+		if err := render("templates/site", e.dir, after); err != nil {
+			return "", err
+		}
+		for _, name := range []string{".env.example", ".env"} {
+			if !exists(filepath.Join(e.dir, name)) {
+				continue
+			}
+			if err := appendSection(e.dir, name, "VIEW__", "# The page in the browser reloads", after); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
+	})
+	if err != nil {
+		return err
+	}
+
+	wired := wirePages(e.dir, state.module)
+	if wired == nil {
+		u.done("Wired it into main.go and config.go")
+	} else {
+		u.manual("main.go and config.go were not changed ("+wired.Error()+"). Add by hand:",
+			"// config.go, in the Config struct:",
+			"View view.Config",
+			"",
+			"// main.go, right after gosei.New:",
+			"pages := view.New(cfg.View, site.Files())",
+			"app.Use(pages)",
+			"app.Use(site.New())",
+			"",
+			"// main.go, in the web.New call:",
+			"web.WithViews(pages)",
+		)
+	}
+
+	refreshDocs(e.dir, u, before, after)
+	remember(e, e.dir)
+
+	facts := [][2]string{
+		{"Site", fmt.Sprintf("http://127.0.0.1:%d  (Go templates + htmx)", state.port)},
+		{"Shell", "internal/site: layout, start page, static files"},
+		{"New modules", "gosei gen module <name> creates them with pages"},
+	}
+	if existing := modulesWithoutPages(e.dir); len(existing) > 0 {
+		facts = append(facts, [2]string{"Without pages", strings.Join(existing, ", ") + " — existing modules are not rewritten; see \"Giving a module pages\" in the pages guide"})
+	}
+	u.outro("Server-rendered pages are added", []string{"gosei dev  # run; the page reloads when a template is saved"}, facts)
+	return nil
+}
+
+// wirePages adds the View section to config.go and, to main.go, the view
+// engine, the site module and the option that gives the engine to the HTTP
+// server. Both files are changed, or neither.
+func wirePages(dir, module string) error {
+	mainFile, configFile := filepath.Join(dir, "main.go"), filepath.Join(dir, "config.go")
+	main, err := os.ReadFile(mainFile)
+	if err != nil {
+		return err
+	}
+	config, err := os.ReadFile(configFile)
+	if err != nil {
+		return err
+	}
+	if declares(main, "pages") {
+		return errors.New(`main.go already declares a variable named "pages"`)
+	}
+
+	statements := "\n\t// Pages are rendered on the server. The view engine collects the\n" +
+		"\t// templates of the modules; the site module is the shell around them.\n" +
+		"\tpages := view.New(cfg.View, site.Files())\n\tapp.Use(pages)\n\tapp.Use(site.New())\n"
+
+	if main, err = addImport(main, viewPath, corePath); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if main, err = addImport(main, module+"/internal/site", module+"/"); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if main, err = addAfterAssignment(main, "gosei", "New", statements); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if main, err = addCallArgument(main, "web", "New", "web.WithViews(pages)"); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if main, err = formatted(main); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+
+	if config, err = addImport(config, viewPath, corePath); err != nil {
+		return fmt.Errorf("config.go: %w", err)
+	}
+	if config, err = addStructField(config, "Config", "\tView view.Config"); err != nil {
+		return fmt.Errorf("config.go: %w", err)
+	}
+	if config, err = formatted(config); err != nil {
+		return fmt.Errorf("config.go: %w", err)
+	}
+
+	if err := os.WriteFile(configFile, config, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(mainFile, main, 0o644)
+}
+
+// modulesWithoutPages lists the modules of the project that have an API
+// but no pages.
+func modulesWithoutPages(dir string) []string {
+	entries, err := os.ReadDir(filepath.Join(dir, "internal"))
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		module := filepath.Join(dir, "internal", entry.Name())
+		if exists(filepath.Join(module, "module.go")) && !exists(filepath.Join(module, "pages.go")) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
 }
 
 // --- database ---------------------------------------------------------------
@@ -456,7 +651,7 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		)
 	}
 	if state.frontend != feNone {
-		facts = append(facts, [2]string{"Start page", "to show the database there, read checks.db from readiness() in frontend/src/api.ts"})
+		facts = append(facts, [2]string{"Start page", "to show the database there, read checks.db from readiness() in frontend/src/api/client.ts"})
 	}
 	remember(e, e.dir)
 	u.outro("The database is added", []string{

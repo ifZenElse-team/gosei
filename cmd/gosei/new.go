@@ -27,7 +27,8 @@ type newOptions struct {
 	Port        int    // HTTP port for local development
 	DB          string // storage: none, pgx or gorm
 	DBPort      int    // PostgreSQL port for local development
-	Frontend    string // frontend framework: none, react, vue or svelte
+	Frontend    string // frontend: none, react, vue, svelte, astro or templates
+	FSD         bool   // lay a single-page frontend out by Feature-Sliced Design
 	Git         bool   // run "git init"
 
 	Local     string // path to a gosei checkout to use instead of the published module
@@ -52,6 +53,7 @@ nothing is asked: the flags and their defaults are used as they are.`,
   gosei new shop --yes           # ask nothing
   gosei new shop --db pgx --yes  # with PostgreSQL through pgx
   gosei new shop --db pgx --frontend react --yes
+  gosei new shop --frontend vue --fsd --yes   # Feature-Sliced Design layout
   gosei init . --module example.com/acme/shop --first-module orders --yes`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -75,7 +77,8 @@ nothing is asked: the flags and their defaults are used as they are.`,
 	f.IntVar(&o.Port, "port", 8080, "HTTP port for local development")
 	f.StringVar(&o.DB, "db", dbNone, "database: none, pgx (PostgreSQL with plain SQL, sqlc-ready) or gorm (PostgreSQL with GORM)")
 	f.IntVar(&o.DBPort, "db-port", 5432, "PostgreSQL port for local development")
-	f.StringVar(&o.Frontend, "frontend", feNone, "frontend: none, react, vue or svelte (a Vite application in frontend/)")
+	f.StringVar(&o.Frontend, "frontend", feNone, "frontend: none; react, vue or svelte (a Vite application in frontend/); astro (a static site in frontend/); or templates (pages rendered by the application with Go templates and htmx)")
+	f.BoolVar(&o.FSD, "fsd", false, "lay the frontend (react, vue or svelte) out by Feature-Sliced Design — layers app, pages, features, entities, shared — instead of one App component")
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
 	f.BoolVar(&o.Git, "git", true, "initialize a git repository")
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
@@ -140,7 +143,10 @@ func askOptions(o *newOptions, e env, u *ui) error {
 		step++
 		total := 7
 		if o.DB != dbNone {
-			total = 8
+			total++
+		}
+		if usesVite(o.Frontend) {
+			total++ // the layout of the frontend
 		}
 		// The plain prompts show nothing but the title, so the suggestion
 		// an empty answer keeps has to be part of it.
@@ -231,13 +237,15 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	// 5. The frontend.
 	err = ask(e, huh.NewSelect[string]().
 		Title(title("Frontend", "")).
-		Description("A single-page application in frontend/, built with Vite and TypeScript.\nIts start page calls the API. In production the Go binary serves it.").
+		Description("React, Vue, Svelte: a single-page application in frontend/, built with Vite\nand served by the Go binary. Astro: a static site with a page per route, in\nfrontend/, served the same way. Go templates: pages rendered by the\napplication itself, made interactive with htmx; no Node.js at all.").
 		Filtering(false).
 		Options(
 			huh.NewOption("None — the API only", feNone),
 			huh.NewOption("React", feReact),
 			huh.NewOption("Vue", feVue),
 			huh.NewOption("Svelte", feSvelte),
+			huh.NewOption("Astro", feAstro),
+			huh.NewOption("Go templates + htmx", feTemplates),
 		).
 		Value(&o.Frontend))
 	if err != nil {
@@ -245,7 +253,27 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	}
 	u.answered("Frontend", frontendLabel(o.Frontend))
 
-	// 6. An example to start from.
+	// 6. Its layout — only for a single-page application.
+	if usesVite(o.Frontend) {
+		err = ask(e, huh.NewSelect[bool]().
+			Title(title("Frontend layout", "")).
+			Description("Flat: the start page is one App component, and you organise the rest.\nFeature-Sliced Design: the code is split into layers, each importing only\nfrom the layers below it, checked by the Steiger linter (npm run lint:fsd).").
+			Filtering(false).
+			Options(
+				huh.NewOption("Flat — one App component", false),
+				huh.NewOption("Feature-Sliced Design — layers: app, pages, features, entities, shared", true),
+			).
+			Value(&o.FSD))
+		if err != nil {
+			return err
+		}
+		u.answered("Layout", layoutLabel(o.FSD))
+	} else {
+		// Only a single-page application has the choice.
+		o.FSD = false
+	}
+
+	// 7. An example to start from.
 	err = ask(e, huh.NewInput().
 		Title(title("First module", o.FirstModule)).
 		Description("A working example of a module — routes, handlers, a service, tests —\nin internal/<name>. Leave empty to start without one.").
@@ -262,7 +290,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	o.FirstModule = strings.TrimSpace(o.FirstModule)
 	u.answered("First module", o.FirstModule)
 
-	// 7. The HTTP port.
+	// 8. The HTTP port.
 	port := strconv.Itoa(o.Port)
 	err = ask(e, huh.NewInput().
 		Title(title("HTTP port", port)).
@@ -275,7 +303,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	o.Port, _ = strconv.Atoi(strings.TrimSpace(port))
 	u.answered("HTTP port", strconv.Itoa(o.Port))
 
-	// 8. Git.
+	// 9. Git.
 	err = ask(e, huh.NewConfirm().
 		Title(title("Initialize a git repository?", "")).
 		Value(&o.Git))
@@ -359,6 +387,9 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	if err := validateFrontend(o.Frontend); err != nil {
 		return err
 	}
+	if err := validateFSD(o.Frontend, o.FSD); err != nil {
+		return err
+	}
 	if o.DB != dbNone {
 		if err := validatePort(strconv.Itoa(o.DBPort)); err != nil {
 			return fmt.Errorf("--db-port: %w", err)
@@ -367,6 +398,14 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	if o.FirstModule != "" {
 		if err := validateModuleName(o.FirstModule); err != nil {
 			return err
+		}
+		if isJSFrontend(o.Frontend) && !o.FSD && reservedAPIFiles[o.FirstModule] {
+			return fmt.Errorf("a first module named %q would take the place of %s/%s/%s.ts of the frontend; choose another name", o.FirstModule, frontendDir, apiDirFlat, o.FirstModule)
+		}
+		// The entity slice of the module must not be named like the api
+		// segment of the shared layer.
+		if slice := kebab(entityName(o.FirstModule, "")); o.FSD && slice == "api" {
+			return fmt.Errorf("a first module named %q would make an entity slice src/entities/%s, named like the segment src/shared/api of the frontend; choose another name", o.FirstModule, slice)
 		}
 	}
 
@@ -418,7 +457,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		}
 	}
 
-	if o.Frontend != feNone {
+	if isJSFrontend(o.Frontend) {
 		frontend := project
 		frontend.dir = filepath.Join(target, frontendDir)
 		manager := packageManager(frontend.dir)
@@ -455,8 +494,11 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	commands = append(commands, "gosei dev  # "+devSummary(o))
 
 	facts := [][2]string{}
-	if o.Frontend != feNone {
-		facts = append(facts, [2]string{"Frontend", "http://localhost:5173  (" + frontendLabel(o.Frontend) + ", in " + frontendDir + "/)"})
+	if isJSFrontend(o.Frontend) {
+		facts = append(facts, [2]string{"Frontend", devServerURL(o.Frontend) + "  (" + frontendSummary(o.Frontend, o.FSD) + ", in " + frontendDir + "/)"})
+	}
+	if o.Frontend == feTemplates {
+		facts = append(facts, [2]string{"Site", fmt.Sprintf("http://127.0.0.1:%d  (Go templates + htmx, in internal/*/templates)", o.Port)})
 	}
 	u.outro(app+" is ready", commands, append(facts, [][2]string{
 		{"API", fmt.Sprintf("http://127.0.0.1:%d", o.Port)},
@@ -473,18 +515,24 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 	data := templateData{
 		App: app, Module: o.Module, Port: o.Port,
 		DB: o.DB, DBPort: o.DBPort, DBName: databaseName(app), ComposeName: newComposeProject(app),
-		Frontend: o.Frontend, FrontendName: frontendLabel(o.Frontend), FirstModule: o.FirstModule,
+		Frontend: o.Frontend, FrontendName: frontendLabel(o.Frontend), FSD: o.FSD, FirstModule: o.FirstModule,
 	}
 	if err := render("templates/project", target, data); err != nil {
 		return "", err
 	}
-	if o.Frontend != feNone {
+	if isJSFrontend(o.Frontend) {
 		// The start page of the frontend calls the API of the first module.
 		if o.FirstModule != "" {
-			data.Entity = entityName(o.FirstModule, "")
+			data = data.withDemo(o.FirstModule, entityName(o.FirstModule, ""))
 			data.DemoInMemory = o.DB == dbNone
 		}
 		if err := renderFrontend(target, data); err != nil {
+			return "", err
+		}
+	}
+	if o.Frontend == feTemplates {
+		// The shell of the site: layout, start page, static files.
+		if err := render("templates/site", target, data); err != nil {
 			return "", err
 		}
 	}
@@ -521,6 +569,16 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		return nil
 	})
 	return fmt.Sprintf("%d files", files), nil
+}
+
+// frontendSummary names the frontend and, for one laid out by
+// Feature-Sliced Design, its layout: "React" or "React, Feature-Sliced
+// Design".
+func frontendSummary(frontend string, fsd bool) string {
+	if fsd {
+		return frontendLabel(frontend) + ", " + layoutLabel(true)
+	}
+	return frontendLabel(frontend)
 }
 
 // resolveDependencies fills in go.mod and go.sum of the project.
@@ -565,8 +623,12 @@ func devSummary(o newOptions) string {
 	if o.DB != dbNone {
 		parts = append(parts, "start PostgreSQL")
 	}
-	parts = append(parts, "run the API")
-	if o.Frontend != feNone {
+	if o.Frontend == feTemplates {
+		parts = append(parts, "run the site")
+	} else {
+		parts = append(parts, "run the API")
+	}
+	if isJSFrontend(o.Frontend) {
 		parts = append(parts, "run the frontend")
 	}
 	return strings.Join(parts, ", ") + "; restart on changes"

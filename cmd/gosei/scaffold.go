@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -27,6 +28,7 @@ const (
 	webPath  = corePath + "/web"
 	dataPath = corePath + "/data"
 	gormPath = dataPath + "/gormdb"
+	viewPath = webPath + "/view"
 
 	// Storage choices of a project.
 	dbNone = "none"
@@ -38,6 +40,11 @@ const (
 	feReact  = "react"
 	feVue    = "vue"
 	feSvelte = "svelte"
+	// feAstro is a static site with a page per route, built by Astro.
+	feAstro = "astro"
+	// feTemplates is not a JavaScript frontend: the pages are rendered
+	// by the application itself, with html/template and htmx.
+	feTemplates = "templates"
 
 	// frontendDir holds the sources of the frontend in a project.
 	frontendDir = "frontend"
@@ -56,10 +63,13 @@ type templateData struct {
 	DBName string // database, user and password for local development
 	// ComposeName is the Compose project of the development database.
 	ComposeName string
-	Frontend    string // frontend framework: none, react, vue or svelte
+	Frontend    string // frontend: none, react, vue, svelte, astro or templates
 	// FrontendName is the framework the way people write it: React.
 	FrontendName string
-	FirstModule  string // the example module of a new project, or ""
+	// FSD lays the single-page frontend out by Feature-Sliced Design
+	// (app, pages, features, entities, shared) instead of one App component.
+	FSD         bool
+	FirstModule string // the example module of a new project, or ""
 	// DemoInMemory tells the start page of the frontend that the module it
 	// calls keeps its data in memory rather than in the database.
 	DemoInMemory bool
@@ -84,10 +94,18 @@ func newGenCommand(e env) *cobra.Command {
 	module := &cobra.Command{
 		Use:   "module <name>",
 		Short: "Add a module in internal/<name> and register it in main.go",
+		Long: `Add a module in internal/<name> and register it in main.go.
+
+In a project with a JavaScript frontend the command also writes the calls of
+the module for the frontend and regenerates the API types the calls are
+checked against (schema.d.ts). In the flat layout the calls are
+frontend/src/api/<name>.ts; in a frontend laid out by Feature-Sliced Design
+they are an entity slice, frontend/src/entities/<entity>/ (api/<name>.ts and
+the public API index.ts).`,
 		Example: `  gosei gen module orders
   gosei gen module people --entity Person`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			if db == "" {
 				db = projectDB(e.dir)
 			}
@@ -98,13 +116,36 @@ func newGenCommand(e env) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(e.stdout, "Created internal/%s and registered the module in main.go.\n", args[0])
+			moduleForFrontend(cmd.Context(), e, newUI(e), args[0], entityName(args[0], entity))
 			return nil
 		},
 	}
 	module.Flags().StringVar(&entity, "entity", "", "`name` of the main type of the module (default: the singular of the module name)")
 	module.Flags().StringVar(&db, "db", "", "storage of the module: none, pgx or gorm (default: what the project uses)")
-	gen.AddCommand(module)
+	gen.AddCommand(module, newGenAPICommand(e))
 	return gen
+}
+
+// moduleForFrontend gives a new module its place in the JavaScript frontend
+// of the project, if there is one with the generated API client: a file with
+// the calls of the module, and the API types regenerated to include it. The
+// module exists already, so nothing here fails the command: what could not
+// be done is said, with what to run.
+func moduleForFrontend(ctx context.Context, e env, u *ui, name, entity string) {
+	fsd, err := frontendFSD(e.dir)
+	if err != nil {
+		// No generated API client: a frontend the generator did not write.
+		return
+	}
+	data := templateData{Name: name, FSD: fsd}.withDemo("", entity)
+	if written, err := writeModuleAPI(e.dir, data); err != nil {
+		u.skipped("Frontend calls", err.Error()+"; write the calls of the module by hand")
+	} else {
+		u.done("Wrote the calls of the module for the frontend · " + written)
+	}
+	if !apiTypesStep(ctx, e, u) {
+		u.note("The frontend does not type-check until " + apiTypesPath(fsd) + ` knows the module: run "gosei gen api" once that is fixed ("gosei dev" does it too).`)
+	}
 }
 
 func validateModuleName(name string) error {
@@ -124,10 +165,34 @@ func validateDB(db string) error {
 
 func validateFrontend(frontend string) error {
 	switch frontend {
-	case feNone, feReact, feVue, feSvelte:
+	case feNone, feReact, feVue, feSvelte, feAstro, feTemplates:
 		return nil
 	}
-	return fmt.Errorf("unknown frontend choice %q: want none, react, vue or svelte", frontend)
+	return fmt.Errorf("unknown frontend choice %q: want none, react, vue, svelte, astro or templates", frontend)
+}
+
+// validateFSD tells why the Feature-Sliced Design layout cannot be asked for
+// with the frontend, or returns nil when it can. Only the single-page
+// applications have it.
+func validateFSD(frontend string, fsd bool) error {
+	if !fsd || usesVite(frontend) {
+		return nil
+	}
+	switch frontend {
+	case feAstro:
+		return errors.New("--fsd is for the single-page frontends (react, vue, svelte): an Astro site is laid out by its pages, src/pages is its router, so it keeps the layout of Astro")
+	case feTemplates:
+		return errors.New("--fsd lays out a JavaScript single-page frontend; server-rendered pages belong to the modules (internal/<name>/templates) and have no such layout")
+	}
+	return errors.New("--fsd lays out the frontend, and none is chosen: add --frontend react, vue or svelte")
+}
+
+// layoutLabel names the layout of a single-page frontend.
+func layoutLabel(fsd bool) string {
+	if fsd {
+		return "Feature-Sliced Design"
+	}
+	return "Flat"
 }
 
 func frontendLabel(frontend string) string {
@@ -138,18 +203,187 @@ func frontendLabel(frontend string) string {
 		return "Vue"
 	case feSvelte:
 		return "Svelte"
+	case feAstro:
+		return "Astro"
+	case feTemplates:
+		return "Go templates + htmx"
 	}
 	return ""
 }
 
-// renderFrontend writes the frontend of the chosen framework into
-// frontend/ of the project: the files all frameworks share, then its own.
+// isJSFrontend reports whether the frontend choice is a JavaScript frontend
+// in frontend/: built by its own tool chain into static files that the Go
+// binary embeds and serves. The single-page applications are built with
+// Vite, Astro builds a site with a page per route.
+func isJSFrontend(frontend string) bool {
+	return usesVite(frontend) || frontend == feAstro
+}
+
+// usesVite reports whether the frontend is a single-page application built
+// with Vite directly.
+func usesVite(frontend string) bool {
+	return frontend == feReact || frontend == feVue || frontend == feSvelte
+}
+
+// devServerURL is where the dev server of a JavaScript frontend listens
+// unless its usual port is taken.
+func devServerURL(frontend string) string {
+	if frontend == feAstro {
+		return "http://localhost:4321"
+	}
+	return "http://localhost:5173"
+}
+
+// frontendEntry is the file of a JavaScript frontend that holds its start
+// page, relative to frontend/; "" for a frontend the generator does not
+// know. In the Feature-Sliced Design layout it is the page slice home.
+func frontendEntry(frontend string, fsd bool) string {
+	if fsd && usesVite(frontend) {
+		return "src/pages/home/ui/HomePage." + componentExt(frontend)
+	}
+	return map[string]string{
+		feReact:  "src/App.tsx",
+		feVue:    "src/App.vue",
+		feSvelte: "src/App.svelte",
+		feAstro:  "src/pages/index.astro",
+	}[frontend]
+}
+
+// JSFrontend tells the templates that the project has a JavaScript
+// frontend in frontend/.
+func (d templateData) JSFrontend() bool { return isJSFrontend(d.Frontend) }
+
+// Vite tells the templates that the frontend is a single-page application
+// built with Vite.
+func (d templateData) Vite() bool { return usesVite(d.Frontend) }
+
+// DevServerURL is where the dev server of the frontend listens.
+func (d templateData) DevServerURL() string { return devServerURL(d.Frontend) }
+
+// FrontendEntry is the file of the frontend that holds its start page.
+func (d templateData) FrontendEntry() string { return frontendEntry(d.Frontend, d.FSD) }
+
+// componentExt is the extension of a component file of a single-page
+// framework.
+func componentExt(frontend string) string {
+	return map[string]string{feReact: "tsx", feVue: "vue", feSvelte: "svelte"}[frontend]
+}
+
+// ComponentImport is the suffix with which a module imports a component of
+// the framework: React components are imported like any TypeScript module,
+// a .vue or .svelte file by its full name.
+func (d templateData) ComponentImport() string {
+	if d.Frontend == feReact {
+		return ""
+	}
+	return "." + componentExt(d.Frontend)
+}
+
+// EntitySlice is the name of the entity slice of a module in a frontend
+// laid out by Feature-Sliced Design: the entity in kebab case, OrderLine is
+// order-line.
+func (d templateData) EntitySlice() string { return kebab(d.Entity) }
+
+// kebab writes a Go identifier in kebab case: OrderLine is order-line,
+// HTTPLog is http-log. A word starts at an upper-case letter that follows a
+// lower-case one or a digit, or that starts a word after an acronym.
+func kebab(name string) string {
+	upper := func(c byte) bool { return c >= 'A' && c <= 'Z' }
+	var b strings.Builder
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if upper(c) {
+			if i > 0 && (!upper(name[i-1]) || i+1 < len(name) && !upper(name[i+1]) && name[i+1] != '_') {
+				b.WriteByte('-')
+			}
+			c += 'a' - 'A'
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// APIDir is the directory of the API client of the frontend, relative to
+// frontend/: src/api, or src/shared/api in the Feature-Sliced Design layout.
+func (d templateData) APIDir() string { return apiDir(d.FSD) }
+
+// Pages tells the templates that the pages of the project are rendered on
+// the server, so a module has pages of its own.
+func (d templateData) Pages() bool { return d.Frontend == feTemplates }
+
+// renderFrontend writes the JavaScript frontend of the chosen framework
+// into frontend/ of the project: the files all of them share, the Vite
+// set-up the single-page applications share, then the framework's own —
+// and the calls of the module the start page uses, when there is one.
+//
+// The Feature-Sliced Design layout takes the same shared files to the
+// places of its layers (fsdPath) and replaces the start page of the flat
+// layout with the slices of templates/frontend/fsd.
 func renderFrontend(target string, data templateData) error {
 	dir := filepath.Join(target, frontendDir)
-	if err := render("templates/frontend/common", dir, data); err != nil {
+	sets := []string{"templates/frontend/common"}
+	if data.Vite() {
+		sets = append(sets, "templates/frontend/vite")
+	}
+	sets = append(sets, "templates/frontend/"+data.Frontend)
+	if data.FSD {
+		sets = append(sets, "templates/frontend/fsd/common", "templates/frontend/fsd/"+data.Frontend)
+	}
+	for _, set := range sets {
+		err := renderEach(set, data, func(rel string, content []byte) error {
+			if data.FSD && !strings.HasPrefix(set, "templates/frontend/fsd/") {
+				var keep bool
+				if rel, keep = fsdPath(rel); !keep {
+					return nil
+				}
+			}
+			return writeFile(filepath.Join(dir, filepath.FromSlash(rel)), content)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if data.FirstModule == "" {
+		return nil
+	}
+	module := data
+	module.Name = data.FirstModule
+	if _, err := writeModuleAPI(target, module); err != nil {
 		return err
 	}
-	return render("templates/frontend/"+data.Frontend, dir, data)
+	if data.FSD {
+		// What the start page does with the module: the feature that
+		// creates one, the list of the entity, the card of the page.
+		return render("templates/frontend/fsd/"+data.Frontend+"-demo", dir, data)
+	}
+	return nil
+}
+
+// fsdPath is where a file the flat layout shares with the Feature-Sliced
+// Design one goes in the latter, relative to frontend/; keep is false for a
+// file of the flat start page, which the slices replace.
+func fsdPath(rel string) (path string, keep bool) {
+	switch {
+	case strings.HasPrefix(rel, "src/App.") || strings.HasPrefix(rel, "src/main."):
+		return "", false
+	case rel == "src/style.css":
+		return "src/app/styles/style.css", true
+	case strings.HasPrefix(rel, "src/api/"):
+		return apiDirFSD + "/" + strings.TrimPrefix(rel, "src/api/"), true
+	case strings.HasPrefix(rel, "src/assets/"):
+		// The logos are shown by the start page alone.
+		return "src/pages/home/ui/" + strings.TrimPrefix(rel, "src/assets/"), true
+	}
+	return rel, true
+}
+
+// withDemo makes the start page of the frontend call the API of a module.
+func (d templateData) withDemo(module, entity string) templateData {
+	d.FirstModule, d.Entity = module, entity
+	if entity != "" {
+		d.EntityLower = strings.ToLower(entity[:1]) + entity[1:]
+	}
+	return d
 }
 
 // entityName is the name of the main type of a module, as the module
@@ -175,6 +409,13 @@ func projectDB(dir string) string {
 		return dbPgx
 	}
 	return dbNone
+}
+
+// rendersPages reports whether the project at dir renders its pages on the
+// server: its main.go imports the view engine.
+func rendersPages(dir string) bool {
+	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
+	return err == nil && bytes.Contains(main, []byte(`"`+viewPath+`"`))
 }
 
 // constructorArg is what main.go passes to the constructor of a module.
@@ -216,6 +457,10 @@ func generateModule(e env, name, entity, db string) error {
 		EntityLower: strings.ToLower(entity[:1]) + entity[1:],
 		DB:          db,
 		Frontend:    feNone,
+	}
+	if rendersPages(e.dir) {
+		data.Frontend = feTemplates
+		data.DemoInMemory = db == dbNone
 	}
 	if err := render("templates/module", target, data); err != nil {
 		return err
@@ -362,7 +607,12 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 		if data.DB == dbNone && (rel == "compose.yaml" || strings.HasPrefix(rel, "migrations/")) {
 			return nil
 		}
-		if data.Frontend == feNone && strings.HasPrefix(rel, "internal/frontend/") {
+		if !data.JSFrontend() && strings.HasPrefix(rel, "internal/frontend/") {
+			return nil
+		}
+		// The pages of a module exist only where pages are rendered on the
+		// server.
+		if !data.Pages() && (rel == "pages.go" || rel == "pages_test.go" || strings.HasPrefix(rel, "templates/")) {
 			return nil
 		}
 		if rel == "gitignore" || rel == "env.example" {
@@ -374,6 +624,11 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 			rel = path.Join(path.Dir(rel), "."+strings.TrimPrefix(base, "dot_"))
 		}
 		rel = strings.ReplaceAll(rel, "NAME", data.Name)
+		// The slices of an entity in a frontend laid out by Feature-Sliced
+		// Design: entities/SLICE/ui/ENTITYList.tsx is
+		// entities/order-line/ui/OrderLineList.tsx.
+		rel = strings.ReplaceAll(rel, "SLICE", data.EntitySlice())
+		rel = strings.ReplaceAll(rel, "ENTITY", data.Entity)
 		raw, err := templates.ReadFile(p)
 		if err != nil {
 			return err

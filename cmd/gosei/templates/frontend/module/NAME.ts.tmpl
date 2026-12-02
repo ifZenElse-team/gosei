@@ -1,0 +1,40 @@
+// The calls of the <%.Name%> module. Paths, parameters, bodies and responses
+// are all typed by schema.d.ts, generated from the API types of the module
+// (internal/<%.Name%>/dto.go): when the backend changes, whatever here no
+// longer matches it fails the type check.
+import type { MethodResponse } from 'openapi-fetch'
+<%- if .FSD %>
+import { client, unwrap } from '@/shared/api'
+<%- else %>
+import { client, unwrap } from './client'
+<%- end %>
+
+/** One <%.EntityLower%>, as the API returns it. */
+export type <%.Entity%> = MethodResponse<typeof client, 'get', '/v1/<%.Name%>/{id}'>
+
+/** One page of the list, oldest first. */
+function page(page: number, pageSize: number) {
+  return unwrap(client.GET('/v1/<%.Name%>', { params: { query: { page, pageSize } } }))
+}
+
+/** The newest items, newest first, and how many there are in total. */
+export async function latest<%.Entity%>s(count: number): Promise<{ items: <%.Entity%>[]; total: number }> {
+  // The list is ordered oldest first, so the newest are on the last page.
+  const { total } = await page(1, 1)
+  if (total === 0) {
+    return { items: [], total }
+  }
+  const lastPage = Math.ceil(total / count)
+  const pages = [page(lastPage, count)]
+  if (lastPage > 1) {
+    // The last page may be short; the one before it fills the gap.
+    pages.unshift(page(lastPage - 1, count))
+  }
+  const items = (await Promise.all(pages)).flatMap((p) => p.items ?? [])
+  return { items: items.slice(-count).reverse(), total }
+}
+
+/** Creates one <%.EntityLower%>; the backend validates the request. */
+export function create<%.Entity%>(name: string): Promise<<%.Entity%>> {
+  return unwrap(client.POST('/v1/<%.Name%>', { body: { name } }))
+}

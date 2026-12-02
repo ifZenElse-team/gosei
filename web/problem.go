@@ -138,17 +138,49 @@ func (s *Server) finishProblem(ctx huma.Context, _ string, v any) (any, error) {
 func (s *Server) errorHandler(c fiber.Ctx, err error) error {
 	status := http.StatusInternalServerError
 	detail := "internal error"
-	var fe *fiber.Error
-	if errors.As(err, &fe) {
+	code := ""
+	var (
+		fe         *fiber.Error
+		given      *Problem
+		withStatus huma.StatusError
+	)
+	switch {
+	case errors.As(err, &given):
+		// A plain handler returned web.NotFound(…) and the like.
+		status, code = given.Status, given.Code
+		if status < http.StatusInternalServerError {
+			detail = given.Detail
+		}
+	case errors.As(err, &fe):
 		status = fe.Code
 		if status < http.StatusInternalServerError {
 			detail = fe.Message
 		}
+	case errors.As(err, &withStatus):
+		status = withStatus.GetStatus()
+		if status < http.StatusInternalServerError {
+			detail = withStatus.Error()
+		}
 	}
-	p := newProblem(status, codeForStatus(status), detail)
+	if code == "" {
+		code = codeForStatus(status)
+	}
+	p := newProblem(status, code, detail)
 	p.RequestID = logger.RequestID(c.Context())
+
+	// A person gets a page; a program gets the problem.
+	if s.views != nil && acceptsHTML(c) && c.Method() == fiber.MethodGet {
+		if renderErr := c.Status(status).Render(ErrorPage, p); renderErr == nil {
+			return nil
+		}
+		c.Response().ResetBody()
+	}
 	return c.Status(status).JSON(p, ProblemContentType)
 }
+
+// ErrorPage is the name of the template an error is shown with to a
+// browser, when the server has views: it receives the *Problem.
+const ErrorPage = "error"
 
 func codeForStatus(status int) string {
 	switch status {

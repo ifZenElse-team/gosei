@@ -1,0 +1,12 @@
+// The public API of the <%.EntityLower%> entity: what the rest of the
+// application may use of it. The calls of the <%.Name%> module of the backend
+// are in api/; import them from '@/entities/<%.EntitySlice%>', not from there.
+export type { <%.Entity%> } from './api/<%.Name%>'
+export { create<%.Entity%>, latest<%.Entity%>s } from './api/<%.Name%>'
+<%- if .FirstModule %>
+<%- if eq .Frontend "react" %>
+export { <%.Entity%>List } from './ui/<%.Entity%>List'
+<%- else %>
+export { default as <%.Entity%>List } from './ui/<%.Entity%>List<%.ComponentImport%>'
+<%- end %>
+<%- end %>

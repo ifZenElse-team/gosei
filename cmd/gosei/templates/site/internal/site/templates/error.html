@@ -1,0 +1,12 @@
+{{/* An error, as a visitor sees it. The data is the problem the API would
+     have answered with: .Status, .Title, .Detail, .Code, .RequestID. */}}
+{{define "title"}}{{.Status}} · {{appName}}{{end}}
+
+{{define "content"}}
+<header class="hero">
+  <h1><span>{{.Status}}</span> {{.Title}}</h1>
+  <p class="lead">{{.Detail}}</p>
+  <p class="hint"><a href="/">Back to the start page</a></p>
+  {{if .RequestID}}<p class="hint">Request <code>{{.RequestID}}</code></p>{{end}}
+</header>
+{{end}}

@@ -24,7 +24,8 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 | `http.md` | add a route, an error, pagination, middleware |
 | `data.md` | write a query, a migration or a transaction |
 | `testing.md` | write a test |
-| `frontend.md` | work on the frontend, or on how it is served and built |
+| `frontend.md` | work on a JavaScript frontend (React, Vue, Svelte, Astro), or on how it is served and built |
+| `pages.md` | work on server-rendered pages: templates, htmx, the site shell |
 | `cli.md` | use the `gosei` command |
 
 The API reference is the Go documentation, also offline:
@@ -49,7 +50,7 @@ go test ./...             # tests
 go vet ./... && gofmt -l . # must be clean before a commit
 gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
-gosei gen module <name>   # add a module
+gosei gen module <name>   # add a module<% if .Pages %>, with its pages<% end %>
 <%- if or (eq .DB "none") (eq .Frontend "none") %>
 gosei add                 # add what the project was created without:<% if eq .DB "none" %> a database<% end %><% if and (eq .DB "none") (eq .Frontend "none") %>,<% end %><% if eq .Frontend "none" %> a frontend<% end %>
 <%- end %>
@@ -59,15 +60,18 @@ gosei db up               # start the development database (gosei dev does it to
 gosei db psql             # open psql in it
 gosei db reset --yes      # delete it with its data and start an empty one
 <%- end %>
-<%- if ne .Frontend "none" %>
+<%- if .JSFrontend %>
 gosei build               # the frontend, then one binary that embeds it
 (cd frontend && npm run check)   # type-check the frontend
+<%- if .FSD %>
+(cd frontend && npm run lint:fsd)  # check the layers of the frontend (Steiger)
+<%- end %>
 <%- end %>
 ```
 
 `gosei dev` runs <% if ne .DB "none" %>the database (started with Docker from `compose.yaml` when it
-does not answer), <% end %>the API on port <%.Port%><% if ne .Frontend "none" %> and the frontend dev server on
-http://localhost:5173<% end %>. It keeps running until interrupted, so start it in the
+does not answer), <% end %>the API on port <%.Port%><% if .JSFrontend %> and the frontend dev server on
+<%.DevServerURL%><% end %>. It keeps running until interrupted, so start it in the
 background or in a separate terminal, and do not start a second one: the
 port would be taken.
 <% if ne .DB "none" %>
@@ -78,9 +82,14 @@ Database tests need `GOSEI_TEST_DATABASE_URL` and are **skipped** without it
 export GOSEI_TEST_DATABASE_URL='postgres://<%.DBName%>:<%.DBName%>@127.0.0.1:<%.DBPort%>/<%.DBName%>?sslmode=disable'
 ```
 <% end %>
-The API is at http://127.0.0.1:<%.Port%>, its documentation at `/docs`.
-<%- if ne .Frontend "none" %>
-In development open the frontend at http://localhost:5173, not on the API
+<%- if .Pages %>
+The site is at http://127.0.0.1:<%.Port%>: the application renders its pages
+itself. Saving a template or a static file restarts the application and the
+page in the browser reloads.
+<%- end %>
+The API is at http://127.0.0.1:<%.Port%><% if .Pages %>/v1/…<% end %>, its documentation at `/docs`.
+<%- if .JSFrontend %>
+In development open the frontend at <%.DevServerURL%>, not on the API
 port: the API port serves pages only from a built frontend.
 <%- end %>
 
@@ -100,11 +109,49 @@ internal/<name>  a module
   migrations/      SQL migrations of the tables this module owns
 <%- end %>
   handler_test.go  tests through the HTTP API
-<%- if ne .Frontend "none" %>
+<%- if .Pages %>
+  pages.go         the pages of the module: handlers that render templates
+  templates/       their templates (html/template)
+  pages_test.go    tests of the pages
+internal/site    the shell of the site
+  templates/       layout.html, home.html, error.html, partials/
+  static/          app.css, htmx.min.js, images — served at /static
+<%- end %>
+<%- if .FSD %>
+frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript,
+                 laid out by Feature-Sliced Design (see "Frontend layers" below)
+  src/app/         the entry point, the root component, the global styles
+  src/pages/       a slice per page; home/ is the start page
+  src/features/    a slice per user action, such as create-<entity>/: a form
+  src/entities/    a slice per business entity: its calls (api/) and its UI (ui/)
+  src/shared/      what has no business meaning
+    api/             the client for the backend; every request goes through it
+      schema.d.ts      the types of the API, generated: never edit it
+      client.ts        the client, ApiError, describeError, readiness()
+      index.ts         the public API of the segment: import from '@/shared/api'
+  steiger.config.ts the linter of the layer rules (npm run lint:fsd)
+  vite.config.ts   the dev proxy to the backend, the @/ alias of src/, the build
+                   output directory
+internal/frontend  embeds the built frontend (dist/) into the Go binary
+<%- else if .Vite %>
 frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript
-  src/api.ts       the client for the backend; every request goes through it
+  src/api/         the client for the backend; every request goes through it
+    schema.d.ts      the types of the API, generated: never edit it
+    client.ts        the client, ApiError, describeError, readiness()
+    <module>.ts      the calls of a module
   src/App.*        the start page
   vite.config.ts   the dev proxy to the backend and the build output directory
+internal/frontend  embeds the built frontend (dist/) into the Go binary
+<%- else if .JSFrontend %>
+frontend/        the static site: <%.FrontendName%>, TypeScript
+  src/api/         the client for the backend; every request goes through it
+    schema.d.ts      the types of the API, generated: never edit it
+    client.ts        the client, ApiError, describeError, readiness()
+    <module>.ts      the calls of a module
+  src/pages/       a page per file: index.astro is the start page, 404.astro
+                   the page for paths that do not exist
+  src/layouts/     the shell every page is rendered into
+  astro.config.mjs the dev proxy to the backend and the build output directory
 internal/frontend  embeds the built frontend (dist/) into the Go binary
 <%- end %>
 ```
@@ -182,27 +229,140 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 - Migrations are applied at startup. Keep each one compatible with the
   previous version of the code.
 <% end %>
-<%- if ne .Frontend "none" %>
+<%- if .JSFrontend %>
 **Frontend**
 
-- The frontend talks to the backend only through `frontend/src/api.ts`, with
+- The frontend talks to the backend only through `frontend/<%.APIDir%>/`, with
   relative paths (`/v1/…`). Never hard-code a host or a port: in development
-  the Vite dev server proxies those paths to the backend, in production the
+  the <% if .Vite %>Vite<% else %><%.FrontendName%><% end %> dev server proxies those paths to the backend, in production the
   backend serves the built frontend itself — one origin either way, no CORS.
 - A new API path prefix (say `/v2`) must be added to the proxy list in
-  `frontend/vite.config.ts`, or requests to it reach the dev server instead
+  `frontend/<% if .Vite %>vite.config.ts<% else %>astro.config.mjs<% end %>`, or requests to it reach the dev server instead
   of the backend.
 - Errors of the backend arrive as `ApiError` carrying a `Problem`. Branch on
   `problem.errorCode`, show `describeError(e)`; do not parse the text.
-- When an endpoint changes, change its types in `api.ts` in the same commit.
-  Run `npm run check` in `frontend/` — a frontend that does not type-check
+- The types of requests and responses come from the backend:
+  `frontend/<%.APIDir%>/schema.d.ts` is generated from the OpenAPI document,
+  which is generated from the `dto.go` of the modules. Never write a request
+  or response type by hand — derive it from the schema
+  (`MethodResponse<typeof client, 'get', '/v1/orders/{id}'>`, or
+  `components['schemas'][…]`) — and never edit `schema.d.ts`.
+- After changing a `dto.go`, regenerate the types: `gosei dev` does it on
+  every rebuild, `gosei gen api` does it by hand. Commit `schema.d.ts` with
+  the change. Then run `npm run check` in `frontend/`: what the change broke
+  in the frontend shows up there, and a frontend that does not type-check
   is not finished.
+<%- if .FSD %>
+- The calls of a module are in its entity slice,
+  `frontend/src/entities/<entity>/api/<module>.ts`, made with `client` and
+  `unwrap` from `@/shared/api`, and exported by the `index.ts` of the slice.
+  `gosei gen module` writes the slice of a new module, with its calls only:
+  give it a `ui/` segment when a page shows the entity.
+<%- else %>
+- The calls of a module are in `frontend/src/api/<module>.ts`, made with
+  `client` and `unwrap` from `client.ts`. `gosei gen module` writes the file
+  for a new module.
+<%- end %>
+- CI runs `gosei gen api --check`: it fails when `schema.d.ts` is not what
+  the backend produces.
 - `internal/frontend/dist` is build output: never edit it and never commit
   it (only its `.gitkeep` is tracked). `frontend/go.mod` exists only to keep
   the Go tools out of `node_modules`; leave it alone.
+<%- if .Vite %>
 - Client-side routes work in production without extra setup: a page
   navigation to a path that is not a file gets `index.html`. API paths and
   missing assets still answer 404.
+<%- if .FSD %>
+
+**Frontend layers**
+
+The frontend follows Feature-Sliced Design (https://feature-sliced.design).
+The code is split into layers, from top to bottom: `app`, `pages`,
+`features`, `entities`, `shared`. Each layer but `app` and `shared` is split
+into slices — one per page, user action or business entity — and every
+slice into segments by purpose: `ui`, `api`, `model`, `lib`, `config`.
+
+- **A module imports only from the layers strictly below its own**, and
+  never from another slice of its own layer. A page may use features,
+  entities and shared; an entity may use shared only. `app` and `shared`
+  have no slices: their segments import each other freely.
+- Every slice has a public API, its `index.ts`. From outside the slice,
+  import only from it, through the `@/` alias of `src/`:
+  `import { createOrder } from '@/entities/order'`, never
+  `'@/entities/order/api/orders'`. Inside a slice, import by relative paths.
+  Each segment of `shared` has an `index.ts` of its own: `@/shared/api`.
+- Where new code goes:
+  - a page — `src/pages/<page>/` with `ui/` and `index.ts`, rendered from
+    `src/app/` (a router goes there once there is a second page);
+  - a block of one page only — stays in `ui/` of that page;
+  - a user action that changes something (create, edit, delete, log in) —
+    `src/features/<verb>-<entity>/`;
+  - a business entity, its calls and the UI that shows one —
+    `src/entities/<entity>/`;
+  - code with no business meaning (the API client, UI kit, helpers) —
+    `src/shared/<segment>/`, with an `index.ts`.
+- Segment names say what the code is for, not what it is: no
+  `components/`, `hooks/`, `types/`, `assets/`. Images go next to the
+  component that shows them.
+- After changing the structure run `npm run lint:fsd` in `frontend/`: the
+  Steiger linter checks these rules, and a frontend that fails it is not
+  finished. `steiger.config.ts` turns off one rule, `fsd/insignificant-slice`,
+  with the reason next to it; do not turn off others to make the check pass —
+  move the code instead.
+<%- end %>
+<%- else %>
+- A page is a file in `frontend/src/pages/`: `about.astro` is `/about`. In
+  production the backend serves `/about` and `/about/` from
+  `about/index.html` of the build, and a page navigation to a path that is
+  not a page gets `404.html` (`src/pages/404.astro`) with status 404. API
+  paths and missing assets answer 404 in the usual error shape.
+- The pages are static: they are built once, by `gosei build`. Data from
+  the backend is fetched in the browser, in a `<script>` of the page that
+  calls `src/api/`. Do not give a page a path the backend owns (`/v1`,
+  `/docs`, `/healthz`, `/readyz`, `/metrics`): the backend wins.
+- Run the dev server through `gosei dev`. Started by hand by an AI agent,
+  `astro dev` detaches into the background; `npx astro dev stop` in
+  `frontend/` ends it.
+<%- end %>
+<% end %>
+<%- if .Pages %>
+**Pages**
+
+Pages are rendered on the server with `html/template` and made interactive
+with htmx. There is no JavaScript build and no `node_modules`.
+
+- A module owns its pages as it owns its API: handlers in `pages.go`,
+  templates in `templates/`. `templates/index.html` of the module `orders`
+  is the page `orders/index`.
+- A handler renders with `c.Render("orders/index", data)`. A page defines the
+  blocks `title` and `content`; the layout (`internal/site/templates/layout.html`)
+  lays them out.
+- For htmx, give the part of the page that changes a block of its own
+  (`{{define "panel"}}…{{end}}`) and render with
+  `c.Render(view.Fragment(c, "orders/index", "panel"), data)`: a person
+  opening the page gets the page, htmx gets the block alone.
+- **Every form works without JavaScript.** It has `method` and `action`,
+  plus `hx-post` and `hx-target`. The handler answers a plain form with a
+  redirect (303) after success and with the page again, status 422, after a
+  refusal; it answers htmx with the block, status 200, the message inside.
+- Page handlers call the same service as the API handlers. No logic in
+  templates and none in page handlers: validation of what a person typed,
+  conversion, then the service.
+- `html/template` escapes values for the place they are put in. Never build
+  HTML by concatenating strings, and never mark input as `template.HTML`.
+- Static files go to `internal/site/static` and are referenced with
+  `{{asset "app.css"}}`, which adds a version to the URL: the file is cached
+  for good and replaced the moment it changes.
+- Shared pieces of markup go to `internal/site/templates/partials/` as
+  `{{define "name"}}` blocks; every page can `{{template "name" .}}` them.
+- To put a page into the navigation, return it from `Nav()` of the module.
+- Return errors as `web.NotFound(code, detail)` and friends: a browser gets
+  `templates/error.html`, a program gets the problem.
+- A broken template stops the application at startup, with the name of the
+  page: run `go test ./...` or start the application to check an edit.
+- Forms are not protected against cross-site request forgery because there
+  are no sessions yet. The moment authentication with cookies is added, a
+  CSRF token must be added to every form.
 <% end %>
 **Configuration**
 

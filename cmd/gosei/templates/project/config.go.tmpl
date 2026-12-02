@@ -6,6 +6,9 @@ import (
 	"github.com/ifzenelse-team/gosei/data"
 <%- end %>
 	"github.com/ifzenelse-team/gosei/web"
+<%- if eq .Frontend "templates" %>
+	"github.com/ifzenelse-team/gosei/web/view"
+<%- end %>
 )
 
 // Config is the configuration of the application. Every field is read from
@@ -16,5 +19,8 @@ type Config struct {
 	Web web.Config
 <%- if ne .DB "none" %>
 	Database data.Config
+<%- end %>
+<%- if eq .Frontend "templates" %>
+	View view.Config
 <%- end %>
 }

@@ -1,0 +1,47 @@
+{{/* The page of the <%.Name%> module. It is rendered inside the layout of the
+     site (internal/site/templates/layout.html), which lays out the "title"
+     and "content" blocks defined here. */}}
+{{define "title"}}<%.Name%> · {{appName}}{{end}}
+
+{{define "content"}}
+<header class="hero">
+  <h1><%.Name%></h1>
+  <p class="lead">Edit <code>internal/<%.Name%>/templates/index.html</code> and save: the page reloads by itself.</p>
+</header>
+{{template "panel" .}}
+{{end}}
+
+{{/* The panel is a block of its own: htmx asks for it alone — to show it on
+     the start page, and to replace it after the form is submitted. */}}
+{{define "panel"}}
+<section class="card" id="<%.Name%>-panel">
+  <h2>Try it: the <%.Name%> module</h2>
+  <p class="hint">
+    The form posts to <code>/<%.Name%></code>; the server answers with this block, and htmx swaps it in place.
+<%- if .DemoInMemory %>
+    Items are kept in memory: restart the application and they are gone.
+<%- else %>
+    Items are rows of the <code><%.Name%></code> table in PostgreSQL.
+<%- end %>
+    Submit an empty name to see a refusal. The same data is in the API: <code>GET /v1/<%.Name%></code>.
+  </p>
+  <form method="post" action="/<%.Name%>" hx-post="/<%.Name%>" hx-target="#<%.Name%>-panel" hx-swap="outerHTML">
+    <input name="name" value="{{.Name}}" placeholder="Name" aria-label="Name" />
+    <button type="submit">Add</button>
+  </form>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  {{if .Items}}
+  <ul class="items">
+    {{range .Items}}
+    <li>
+      <span>{{.Name}}</span>
+      <span class="meta">#{{.ID}} · {{.CreatedAt.Format "15:04:05"}}</span>
+    </li>
+    {{end}}
+  </ul>
+  <p class="empty">{{.Total}} in total{{if gt .Total (len .Items)}}, the newest {{len .Items}} shown{{end}}.</p>
+  {{else}}
+  <p class="empty">Nothing yet. Add the first one.</p>
+  {{end}}
+</section>
+{{end}}

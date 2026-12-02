@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="{{asset "favicon.svg"}}" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{{block "title" .}}{{appName}}{{end}}</title>
+    <link rel="stylesheet" href="{{asset "app.css"}}" />
+    <script src="{{asset "htmx.min.js"}}" defer></script>
+  </head>
+  <body>
+    <nav class="top">
+      <a class="brand" href="/"><img src="{{asset "gosei.svg"}}" alt="" /> {{appName}}</a>
+      {{range nav}}<a href="{{.Path}}">{{.Title}}</a>{{end}}
+      <a href="/docs">API</a>
+    </nav>
+    <main>
+      {{block "content" .}}{{end}}
+    </main>
+    {{liveReload}}
+  </body>
+</html>

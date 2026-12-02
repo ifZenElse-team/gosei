@@ -1,0 +1,32 @@
+// @ts-check
+import { defineConfig } from 'astro/config';
+import { loadEnv } from 'vite';
+
+// The backend reads its port from ../.env; so does the dev server, to know
+// where to send API requests. The proxy below serves only the dev server,
+// which runs in development mode.
+const env = loadEnv('development', '..', 'WEB__');
+const backend = `http://127.0.0.1:${env.WEB__PORT || '<%.Port%>'}`;
+
+// https://astro.build/config
+export default defineConfig({
+  // The build goes where the Go binary embeds it from.
+  outDir: '../internal/frontend/dist',
+  vite: {
+    server: {
+      // In development the frontend and the API have different ports. The
+      // dev server forwards API requests to the backend, so the browser
+      // sees one origin — as it does in production, where the backend
+      // serves the built pages itself.
+      proxy: {
+        '/v1': backend,
+        '/healthz': backend,
+        '/readyz': backend,
+        '/docs': backend,
+        '/openapi.json': backend,
+        '/openapi.yaml': backend,
+        '/schemas': backend,
+      },
+    },
+  },
+});

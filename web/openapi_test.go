@@ -75,6 +75,22 @@ func TestOpenAPICommand(t *testing.T) {
 	}
 }
 
+// The error body is part of the contract of every server, also of one
+// without operations: a client generates its error type from it.
+func TestOpenAPIDocumentsProblemWithoutOperations(t *testing.T) {
+	var out strings.Builder
+	app := gosei.New(gosei.Config{Name: "bare"}, gosei.WithLogger(logger.Discard()), gosei.WithStdout(&out))
+	app.Use(web.New(web.Config{}))
+	if err := app.Execute(context.Background(), []string{"openapi"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Problem:", "errorCode:", "requestId:", "ErrorDetail:"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the document lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
 func TestRoutesCommand(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(execute(t, "routes")), "\n")
 	var got [][]string

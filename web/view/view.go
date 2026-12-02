@@ -1,0 +1,441 @@
+// Package view renders the pages of a gosei application on the server, with
+// html/template.
+//
+// Templates are owned the way routes and migrations are: a module ships its
+// pages, the application ships the shell around them — the layout, shared
+// partials, the pages that belong to no module (home, error) and the static
+// files.
+//
+//	pages := view.New(cfg.View, site.Files())   // the shell
+//	app.Use(pages)
+//	app.Use(orders.New(db))                     // implements view.TemplateProvider
+//	app.Use(web.New(cfg.Web, web.WithViews(pages)))
+//
+// A handler renders a page by name, through Fiber:
+//
+//	func (m *Module) page(c fiber.Ctx) error {
+//		return c.Render("orders/index", data)
+//	}
+//
+// Names. A template of the shell is named after its file: templates/home.html
+// is "home". A template of a module is prefixed with the module name:
+// index.html of the orders module is "orders/index".
+//
+// Layout. A page is rendered inside the layout — templates/layout.html of
+// the shell — which lays out the blocks the page defines, by convention
+// "title" and "content".
+//
+// Fragments. "orders/index#list" renders the block named "list" of that
+// page on its own, without the layout: what a request made by htmx wants in
+// return. Fragment picks the name for a handler that serves both kinds of
+// request.
+package view
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"io/fs"
+	"log/slog"
+	"mime"
+	"path"
+	"sort"
+	"strings"
+
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/web"
+)
+
+// Config is the configuration of the view engine. Embed it as a section of
+// the application config:
+//
+//	type Config struct {
+//		View view.Config // VIEW__LIVE_RELOAD
+//	}
+type Config struct {
+	LiveReload bool `default:"false" doc:"make the page in the browser reload when the application restarts; for development"`
+}
+
+// TemplateProvider is implemented by modules that have pages. Templates
+// returns a file system with the .html files of the module; a file
+// "index.html" of the module "orders" becomes the page "orders/index".
+//
+//	//go:embed templates/*.html
+//	var templates embed.FS
+//
+//	func (m *Module) Templates() fs.FS {
+//		sub, _ := fs.Sub(templates, "templates")
+//		return sub
+//	}
+type TemplateProvider interface {
+	Templates() fs.FS
+}
+
+// Link is an entry of the navigation of the site.
+type Link struct {
+	Title string
+	Path  string
+}
+
+// NavProvider is implemented by modules that want their pages in the
+// navigation. The layout lists the links of all modules with the "nav"
+// template function, in module registration order.
+type NavProvider interface {
+	Nav() []Link
+}
+
+// Paths the engine serves.
+const (
+	// StaticPath is where the static files of the shell are served.
+	StaticPath = "/static"
+	livePath   = "/__gosei/live"
+)
+
+// layoutName is the name of the layout: templates/layout.html of the shell.
+const layoutName = "layout"
+
+// Option customises an Engine.
+type Option func(*Engine)
+
+// WithFuncs adds template functions, available in every template.
+func WithFuncs(funcs template.FuncMap) Option {
+	return func(e *Engine) {
+		for name, fn := range funcs {
+			e.funcs[name] = fn
+		}
+	}
+}
+
+// Engine is the view module. It implements fiber.Views, so pages are
+// rendered with c.Render.
+type Engine struct {
+	cfg   Config
+	shell fs.FS
+	funcs template.FuncMap
+
+	log    *slog.Logger
+	app    string
+	boot   string // changes with every start of the application
+	pages  map[string]*template.Template
+	nav    []Link
+	static fs.FS
+	hashes map[string]string // static file → hash of its content
+}
+
+// New creates the view engine. shell is the file system of the application
+// shell: its templates/ directory holds layout.html, the pages that belong
+// to no module and, under partials/, templates shared by all pages; its
+// static/ directory, if any, is served at /static.
+func New(cfg Config, shell fs.FS, opts ...Option) *Engine {
+	e := &Engine{cfg: cfg, shell: shell, funcs: template.FuncMap{}, log: slog.New(slog.DiscardHandler)}
+	for _, opt := range opts {
+		opt(e)
+	}
+	return e
+}
+
+// Name implements gosei.Module.
+func (e *Engine) Name() string { return "view" }
+
+// Init parses the templates of the shell and of every module.
+func (e *Engine) Init(app *gosei.App) error {
+	e.log = app.Logger()
+	e.app = app.Config().Name
+
+	id := make([]byte, 6)
+	if _, err := rand.Read(id); err != nil {
+		return err
+	}
+	e.boot = hex.EncodeToString(id)
+
+	if err := e.loadStatic(); err != nil {
+		return err
+	}
+	for _, m := range app.Modules() {
+		if p, ok := m.(NavProvider); ok {
+			e.nav = append(e.nav, p.Nav()...)
+		}
+	}
+
+	base, err := e.base()
+	if err != nil {
+		return err
+	}
+	e.pages = map[string]*template.Template{}
+
+	// Pages of the shell: every template at the top of templates/ but the
+	// layout itself.
+	shell, err := fs.Sub(e.shell, "templates")
+	if err != nil {
+		return err
+	}
+	entries, err := fs.ReadDir(shell, ".")
+	if err != nil {
+		return fmt.Errorf("view: the shell has no templates directory: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".html") || entry.Name() == layoutName+".html" {
+			continue
+		}
+		if err := e.addPage(base, shell, entry.Name(), strings.TrimSuffix(entry.Name(), ".html")); err != nil {
+			return err
+		}
+	}
+
+	// Pages of the modules, each under the name of its module.
+	for _, m := range app.Modules() {
+		p, ok := m.(TemplateProvider)
+		if !ok {
+			continue
+		}
+		fsys := p.Templates()
+		if fsys == nil {
+			return fmt.Errorf("view: module %q returned no templates file system", m.Name())
+		}
+		err := fs.WalkDir(fsys, ".", func(file string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(file, ".html") {
+				return err
+			}
+			return e.addPage(base, fsys, file, m.Name()+"/"+strings.TrimSuffix(file, ".html"))
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// base builds what every page starts from: the functions, the layout and
+// the shared partials.
+func (e *Engine) base() (*template.Template, error) {
+	funcs := template.FuncMap{
+		"appName": func() string { return e.app },
+		"nav":     func() []Link { return e.nav },
+		"asset":   e.asset,
+		// liveReload goes at the end of the layout's body.
+		"liveReload": e.liveReloadScript,
+	}
+	for name, fn := range e.funcs {
+		funcs[name] = fn
+	}
+
+	layout, err := fs.ReadFile(e.shell, "templates/"+layoutName+".html")
+	if err != nil {
+		return nil, fmt.Errorf("view: the shell needs templates/%s.html: %w", layoutName, err)
+	}
+	base, err := template.New(layoutName).Funcs(funcs).Parse(string(layout))
+	if err != nil {
+		return nil, fmt.Errorf("view: templates/%s.html: %w", layoutName, err)
+	}
+
+	partials, err := fs.Glob(e.shell, "templates/partials/*.html")
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range partials {
+		content, err := fs.ReadFile(e.shell, file)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := base.New(file).Parse(string(content)); err != nil {
+			return nil, fmt.Errorf("view: %s: %w", file, err)
+		}
+	}
+	return base, nil
+}
+
+func (e *Engine) addPage(base *template.Template, fsys fs.FS, file, name string) error {
+	if _, dup := e.pages[name]; dup {
+		return fmt.Errorf("view: the page %q is defined twice", name)
+	}
+	content, err := fs.ReadFile(fsys, file)
+	if err != nil {
+		return err
+	}
+	page, err := base.Clone()
+	if err != nil {
+		return err
+	}
+	// The page defines the blocks the layout lays out; parsing it into the
+	// clone overrides the defaults of the layout for this page alone.
+	if _, err := page.New(name).Parse(string(content)); err != nil {
+		return fmt.Errorf("view: page %q: %w", name, err)
+	}
+	e.pages[name] = page
+	return nil
+}
+
+// Load implements fiber.Views. The templates are parsed in Init.
+func (e *Engine) Load() error { return nil }
+
+// Render implements fiber.Views: it writes the page called name, inside the
+// layout, or — for a name like "orders/index#list" — one block of it on its
+// own. Handlers call it through c.Render.
+func (e *Engine) Render(out io.Writer, name string, data any, _ ...string) error {
+	pageName, fragment, _ := strings.Cut(name, "#")
+	page, ok := e.pages[pageName]
+	if !ok {
+		return fmt.Errorf("view: no page %q; there are: %s", pageName, strings.Join(e.Pages(), ", "))
+	}
+	block := layoutName
+	if fragment != "" {
+		if page.Lookup(fragment) == nil {
+			return fmt.Errorf("view: page %q has no block %q", pageName, fragment)
+		}
+		block = fragment
+	}
+	// Rendered to memory first: a template that fails halfway must not
+	// leave half a page in the response.
+	var buf bytes.Buffer
+	if err := page.ExecuteTemplate(&buf, block, data); err != nil {
+		return fmt.Errorf("view: %s: %w", name, err)
+	}
+	_, err := out.Write(buf.Bytes())
+	return err
+}
+
+// Has reports whether there is a page with the name.
+func (e *Engine) Has(name string) bool {
+	_, ok := e.pages[name]
+	return ok
+}
+
+// Pages returns the names of all pages, sorted.
+func (e *Engine) Pages() []string {
+	names := make([]string, 0, len(e.pages))
+	for name := range e.pages {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// IsHTMX reports whether the request was made by htmx, which wants a
+// fragment of a page in return rather than the page.
+func IsHTMX(c fiber.Ctx) bool {
+	return c.Get("HX-Request") == "true"
+}
+
+// Fragment picks what to render for a handler that serves both a person
+// opening the page and htmx updating a part of it: the name of the page
+// for the former, of its block for the latter.
+//
+//	return c.Render(view.Fragment(c, "orders/index", "list"), data)
+func Fragment(c fiber.Ctx, page, block string) string {
+	if IsHTMX(c) {
+		return page + "#" + block
+	}
+	return page
+}
+
+// --- static files -----------------------------------------------------------
+
+func (e *Engine) loadStatic() error {
+	static, err := fs.Sub(e.shell, "static")
+	if err != nil {
+		return err
+	}
+	e.hashes = map[string]string{}
+	err = fs.WalkDir(static, ".", func(file string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		content, err := fs.ReadFile(static, file)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(content)
+		e.hashes[file] = hex.EncodeToString(sum[:6])
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // a shell without static files
+	}
+	if err != nil {
+		return err
+	}
+	e.static = static
+	return nil
+}
+
+// asset is the "asset" template function: the URL of a static file, with a
+// hash of its content as the version. The versioned URL changes whenever
+// the file does, which is what lets the browser keep the file forever.
+func (e *Engine) asset(name string) (string, error) {
+	hash, ok := e.hashes[name]
+	if !ok {
+		return "", fmt.Errorf("no static file %q", name)
+	}
+	return StaticPath + "/" + name + "?v=" + hash, nil
+}
+
+// Routes implements web.RouteProvider: the static files and, in
+// development, the endpoint the page polls to learn about a restart.
+func (e *Engine) Routes(r *web.Router) {
+	if e.static != nil {
+		r.Fiber().Get(StaticPath+"/*", e.serveStatic)
+	}
+	if e.cfg.LiveReload {
+		r.Fiber().Get(livePath, func(c fiber.Ctx) error {
+			c.Set(fiber.HeaderCacheControl, "no-store")
+			return c.SendString(e.boot)
+		})
+	}
+}
+
+func (e *Engine) serveStatic(c fiber.Ctx) error {
+	name := path.Clean("/" + c.Params("*"))[1:]
+	hash, ok := e.hashes[name]
+	if !ok {
+		return fiber.ErrNotFound
+	}
+	content, err := fs.ReadFile(e.static, name)
+	if err != nil {
+		return fiber.ErrNotFound
+	}
+	if ctype := mime.TypeByExtension(path.Ext(name)); ctype != "" {
+		c.Set(fiber.HeaderContentType, ctype)
+	}
+	// A URL carrying the current hash names this very content for good.
+	if c.Query("v") == hash {
+		c.Set(fiber.HeaderCacheControl, "public, max-age=31536000, immutable")
+	} else {
+		c.Set(fiber.HeaderCacheControl, "no-cache")
+	}
+	return c.Send(content)
+}
+
+// liveReloadScript is the "liveReload" template function. In development it
+// returns a script that reloads the page once the application has
+// restarted — after a template or a Go file was saved — and nothing
+// otherwise.
+func (e *Engine) liveReloadScript() template.HTML {
+	if !e.cfg.LiveReload {
+		return ""
+	}
+	// The script asks for the id of the running application; a different
+	// id means a restart has happened.
+	return template.HTML(`<script>
+(() => {
+  const boot = ` + "`" + e.boot + "`" + `
+  const check = async () => {
+    try {
+      const response = await fetch('` + livePath + `', { cache: 'no-store' })
+      if (response.ok && (await response.text()) !== boot) return location.reload()
+    } catch { /* the application is restarting */ }
+    setTimeout(check, 700)
+  }
+  setTimeout(check, 700)
+})()
+</script>`)
+}

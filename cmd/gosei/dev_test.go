@@ -51,6 +51,37 @@ func TestAnnouncementHoldsTheBannerUntilTheAddress(t *testing.T) {
 		t.Errorf("got %q", out.String())
 	}
 
+	// Astro's banner, as astro 7 prints it: no colon after "Local", and the
+	// lines before it come from Vite inside Astro.
+	out.Reset()
+	a = newAnnouncement(&out)
+	for _, chunk := range []string{
+		"\n> shop-frontend@0.0.0 dev\n> astro dev\n\n",
+		"\x1b[2m12:11:52\x1b[22m \x1b[34m[vite]\x1b[39m connected.\n\x1b[2m12:11:52\x1b[22m \x1b[34m[types]\x1b[39m Generated \x1b[2m0ms\x1b[22m\n",
+		"\x1b[2m12:11:52\x1b[22m \x1b[34m[vite]\x1b[39m Re-optimizing dependencies because lockfile has changed\n",
+		"\x1b[42m\x1b[1m astro \x1b[22m\x1b[49m \x1b[32mv7.4.14\x1b[39m \x1b[2mready in\x1b[22m 70 \x1b[2mms\x1b[22m\n",
+		"\x1b[2m┃\x1b[22m Local    \x1b[36mhttp://localhost:4322/\x1b[39m\n",
+	} {
+		select {
+		case <-a.found:
+			t.Fatalf("the address of Astro was found too early, before %q", chunk)
+		default:
+		}
+		_, _ = a.Write([]byte(chunk))
+	}
+	select {
+	case <-a.found:
+	default:
+		t.Fatal("the address of Astro was not found")
+	}
+	if a.url != "http://localhost:4322" {
+		t.Errorf("url = %q", a.url)
+	}
+	_, _ = a.Write([]byte("\x1b[2m┃\x1b[22m Network  \x1b[2muse --host to expose\x1b[22m\n\x1b[2m12:11:52\x1b[22m \x1b[32mwatching for file changes...\x1b[39m\n"))
+	if out.Len() != 0 {
+		t.Errorf("the banner of Astro must not be printed: %q", out.String())
+	}
+
 	// A server that dies without an address: what it printed is the explanation.
 	out.Reset()
 	a = newAnnouncement(&out)
@@ -105,6 +136,20 @@ func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
 			"── log ──",
 		},
 		[]string{"gosei add"},
+	)
+
+	// Astro: the page to edit is the start page of the site.
+	dir = project("WEB__PORT=9000\n", false)
+	check(banner(dir, projectState{app: "site", db: dbNone, frontend: feAstro}, "http://localhost:4321"),
+		[]string{"Frontend       http://localhost:4321", "open this one in the browser; the page is frontend/src/pages/index.astro", "one binary with the frontend inside"},
+		[]string{"5173", "App."},
+	)
+
+	// Feature-Sliced Design: the start page is the page slice home.
+	dir = project("WEB__PORT=9000\n", false)
+	check(banner(dir, projectState{app: "shop", db: dbNone, frontend: feSvelte, fsd: true}, "http://localhost:5173"),
+		[]string{"the page is frontend/src/pages/home/ui/HomePage.svelte"},
+		[]string{"App."},
 	)
 
 	// The bare minimum: an API only, documentation off.

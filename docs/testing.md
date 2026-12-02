@@ -92,6 +92,12 @@ on a machine without a database. In CI, set the variable and check that
 nothing was skipped — a green run with every database test skipped proves
 nothing.
 
+## Pages
+
+Server-rendered pages are tested the same way, with the view engine and the
+shell of the site among the modules; the body is HTML. See
+[Server-rendered pages](pages.md#testing).
+
 ## Without HTTP
 
 ```go
