@@ -10,6 +10,7 @@ one configuration, and modules that keep their boundaries.
 | [HTTP](http.md) | routes, typed operations, OpenAPI, errors, pagination, middleware, probes and metrics |
 | [Data](data.md) | PostgreSQL: connection, migrations, transactions, pgx/sqlc and GORM |
 | [Testing](testing.md) | running an application in a test, HTTP tests, tests against a real database |
+| [Frontend](frontend.md) | React, Vue or Svelte next to the API: development, the build embedded into the binary |
 | [CLI](cli.md) | `gosei new`, `gosei gen module`, `gosei dev` and the rest |
 
 For AI coding agents:

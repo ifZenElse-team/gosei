@@ -33,21 +33,34 @@ const (
 	dbPgx  = "pgx"
 	dbGorm = "gorm"
 
+	// Frontend choices of a project.
+	feNone   = "none"
+	feReact  = "react"
+	feVue    = "vue"
+	feSvelte = "svelte"
+
+	// frontendDir holds the sources of the frontend in a project.
+	frontendDir = "frontend"
+
 	// modulesMarker is the line of main.go new modules are inserted above.
 	modulesMarker = "// gosei:modules"
 )
 
 // templateData is what the templates can refer to.
 type templateData struct {
-	App         string // application name: shop
-	Module      string // Go module path: example.com/shop
-	Port        int    // HTTP port for local development
-	DB          string // storage: none, pgx or gorm
-	DBPort      int    // PostgreSQL port for local development
-	DBName      string // database, user and password for local development
-	Name        string // module (package) name: orders
-	Entity      string // main type of the module: Order
-	EntityLower string // order
+	App      string // application name: shop
+	Module   string // Go module path: example.com/shop
+	Port     int    // HTTP port for local development
+	DB       string // storage: none, pgx or gorm
+	DBPort   int    // PostgreSQL port for local development
+	DBName   string // database, user and password for local development
+	Frontend string // frontend framework: none, react, vue or svelte
+	// FrontendName is the framework the way people write it: React.
+	FrontendName string
+	FirstModule  string // the example module of a new project, or ""
+	Name         string // module (package) name: orders
+	Entity       string // main type of the module: Order
+	EntityLower  string // order
 }
 
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
@@ -104,6 +117,45 @@ func validateDB(db string) error {
 	return fmt.Errorf("unknown database choice %q: want none, pgx or gorm", db)
 }
 
+func validateFrontend(frontend string) error {
+	switch frontend {
+	case feNone, feReact, feVue, feSvelte:
+		return nil
+	}
+	return fmt.Errorf("unknown frontend choice %q: want none, react, vue or svelte", frontend)
+}
+
+func frontendLabel(frontend string) string {
+	switch frontend {
+	case feReact:
+		return "React"
+	case feVue:
+		return "Vue"
+	case feSvelte:
+		return "Svelte"
+	}
+	return ""
+}
+
+// renderFrontend writes the frontend of the chosen framework into
+// frontend/ of the project: the files all frameworks share, then its own.
+func renderFrontend(target string, data templateData) error {
+	dir := filepath.Join(target, frontendDir)
+	if err := render("templates/frontend/common", dir, data); err != nil {
+		return err
+	}
+	return render("templates/frontend/"+data.Frontend, dir, data)
+}
+
+// entityName is the name of the main type of a module, as the module
+// template declares it.
+func entityName(module, entity string) string {
+	if entity == "" {
+		entity = singular(module)
+	}
+	return strings.ToUpper(entity[:1]) + entity[1:]
+}
+
 // projectDB tells which storage the project at dir uses, by what its
 // main.go imports.
 func projectDB(dir string) string {
@@ -137,10 +189,7 @@ func generateModule(e env, name, entity, db string) error {
 	if err := validateModuleName(name); err != nil {
 		return err
 	}
-	if entity == "" {
-		entity = singular(name)
-	}
-	entity = strings.ToUpper(entity[:1]) + entity[1:]
+	entity = entityName(name, entity)
 	if !token.IsExported(entity) || !token.IsIdentifier(entity) {
 		return fmt.Errorf("entity name %q must be an exported Go identifier", entity)
 	}
@@ -161,6 +210,7 @@ func generateModule(e env, name, entity, db string) error {
 		Entity:      entity,
 		EntityLower: strings.ToLower(entity[:1]) + entity[1:],
 		DB:          db,
+		Frontend:    feNone,
 	}
 	if err := render("templates/module", target, data); err != nil {
 		return err
@@ -279,8 +329,16 @@ func render(dir, target string, data templateData) error {
 		if data.DB == dbNone && (rel == "compose.yaml" || strings.HasPrefix(rel, "migrations/")) {
 			return nil
 		}
+		if data.Frontend == feNone && strings.HasPrefix(rel, "internal/frontend/") {
+			return nil
+		}
 		if rel == "gitignore" || rel == "env.example" {
 			rel = "." + rel
+		}
+		// Files starting with a dot are not embedded, so templates spell
+		// the dot out: dot_gitkeep is .gitkeep.
+		if base := path.Base(rel); strings.HasPrefix(base, "dot_") {
+			rel = path.Join(path.Dir(rel), "."+strings.TrimPrefix(base, "dot_"))
 		}
 		rel = strings.ReplaceAll(rel, "NAME", data.Name)
 		raw, err := templates.ReadFile(p)
@@ -295,7 +353,9 @@ func render(dir, target string, data templateData) error {
 		if err := tmpl.Execute(&buf, data); err != nil {
 			return err
 		}
-		content := buf.Bytes()
+		// A file that opens with a directive would otherwise open with the
+		// line break that follows it.
+		content := bytes.TrimLeft(buf.Bytes(), "\n")
 		if strings.HasSuffix(rel, ".go") {
 			if content, err = format.Source(content); err != nil {
 				return fmt.Errorf("%s: %w", p, err)

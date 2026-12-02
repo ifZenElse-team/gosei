@@ -3,6 +3,8 @@
 //	gosei new [dir]            create a project, asking what to set up
 //	gosei gen module <name>    add a module to the project
 //	gosei dev                  run the project and restart it on changes
+//	gosei build                build the frontend and the binary
+//	gosei db up | down | …     manage the database of the project
 //	gosei openapi | routes | migrate
 //	                           run a command of the project binary
 //
@@ -19,6 +21,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime/debug"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -53,6 +56,53 @@ type env struct {
 	stderr      io.Writer
 	interactive bool
 	accessible  bool
+
+	// run and lookPath stand between the commands and the outside tools
+	// (docker, npm); nil means the real ones.
+	run      func(ctx context.Context, c command) error
+	lookPath func(name string) (string, error)
+}
+
+// command is one invocation of an outside tool.
+type command struct {
+	dir    string
+	name   string
+	args   []string
+	stdin  io.Reader
+	stdout io.Writer
+	stderr io.Writer
+}
+
+func (c command) String() string {
+	return strings.Join(append([]string{c.name}, c.args...), " ")
+}
+
+// tool runs an outside tool in the working directory of e, with the output
+// going where e sends it.
+func (e env) tool(ctx context.Context, name string, args ...string) error {
+	return e.exec(ctx, command{dir: e.dir, name: name, args: args, stdout: e.stdout, stderr: e.stderr})
+}
+
+func (e env) exec(ctx context.Context, c command) error {
+	if e.run != nil {
+		return e.run(ctx, c)
+	}
+	cmd := exec.CommandContext(ctx, c.name, c.args...)
+	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = c.dir, c.stdin, c.stdout, c.stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s: %w", c, err)
+	}
+	return nil
+}
+
+// has reports whether an outside tool is installed.
+func (e env) has(name string) bool {
+	lookPath := e.lookPath
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	_, err := lookPath(name)
+	return err == nil
 }
 
 func run(ctx context.Context, args []string, e env) error {
@@ -78,6 +128,8 @@ func newRoot(e env) *cobra.Command {
 		newNewCommand(e),
 		newGenCommand(e),
 		newDevCommand(e),
+		newBuildCommand(e),
+		newDBCommand(e),
 		passThrough(e, "openapi", "Print the OpenAPI document of the project (-o file, -json)"),
 		passThrough(e, "routes", "List the API operations of the project"),
 		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down <module>)"),
@@ -110,12 +162,5 @@ func version() string {
 
 // goTool runs the go command in the working directory of e.
 func goTool(ctx context.Context, e env, args ...string) error {
-	cmd := exec.CommandContext(ctx, "go", args...)
-	cmd.Dir = e.dir
-	cmd.Stdout = e.stdout
-	cmd.Stderr = e.stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("go %s: %w", args[0], err)
-	}
-	return nil
+	return e.tool(ctx, "go", args...)
 }

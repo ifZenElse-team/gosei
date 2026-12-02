@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io/fs"
@@ -23,24 +24,47 @@ const (
 )
 
 func newDevCommand(e env) *cobra.Command {
-	return &cobra.Command{
+	noServices := false
+	cmd := &cobra.Command{
 		Use:   "dev [-- args]",
 		Short: "Run the project and restart it on changes",
-		Long: `Build and run the project and, whenever a Go source, go.mod or a .env file
-changes, rebuild and restart it. A build that fails leaves the previous
-process running, so a typo does not take the application down.
+		Long: `Run everything the project needs in development:
+
+  - the database: when the project has a compose.yaml and its database does
+    not answer, the services are started with Docker and left running;
+  - the application: built, run and — whenever a Go source, go.mod or a
+    .env file changes — rebuilt and restarted. A build that fails leaves the
+    previous process running, so a typo does not take the application down;
+  - the frontend: when the project has one, its dev server runs next to the
+    application, with the API proxied to it.
 
 Arguments after "--" are passed to the application.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return dev(cmd.Context(), args, e)
+			return dev(cmd.Context(), args, e, noServices)
 		},
 	}
+	cmd.Flags().BoolVar(&noServices, "no-services", false, "do not start the database and other services of compose.yaml")
+	return cmd
 }
 
-func dev(ctx context.Context, args []string, e env) error {
+func dev(ctx context.Context, args []string, e env, noServices bool) error {
 	if _, err := projectModulePath(e.dir); err != nil {
 		return err
 	}
+	u := newUI(e)
+
+	if !noServices {
+		if err := ensureDatabase(ctx, e, u); err != nil {
+			return err
+		}
+	}
+
+	// The dev server of the frontend lives as long as this command.
+	frontend, err := startFrontend(ctx, e, u)
+	if err != nil {
+		return err
+	}
+	defer frontend.stop()
 
 	tmp, err := os.MkdirTemp("", "gosei-dev-")
 	if err != nil {
@@ -187,6 +211,37 @@ func watched(name string) bool {
 		return true
 	}
 	return false
+}
+
+// startFrontend runs the dev server of the frontend, if the project has
+// one, installing its dependencies first when they are missing. It returns
+// nil when there is nothing to run.
+func startFrontend(ctx context.Context, e env, u *ui) (*process, error) {
+	if !hasFrontend(e.dir) {
+		return nil, nil
+	}
+	dir := filepath.Join(e.dir, frontendDir)
+	manager := packageManager(dir)
+	if !e.has(manager) {
+		u.note(manager + " is not installed: the frontend in " + frontendDir + "/ is not started. Install Node.js to run it.")
+		return nil, nil
+	}
+	if !exists(filepath.Join(dir, "node_modules")) {
+		var output bytes.Buffer
+		err := u.step("Installing frontend dependencies", "Installed frontend dependencies", func() (string, error) {
+			return "", e.exec(ctx, command{dir: dir, name: manager, args: []string{"install"}, stdout: &output, stderr: &output})
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
+		}
+	}
+	path, err := exec.LookPath(manager)
+	if err != nil {
+		return nil, err
+	}
+	frontend := e
+	frontend.dir = dir
+	return start(path, []string{"run", "dev"}, frontend)
 }
 
 type process struct {

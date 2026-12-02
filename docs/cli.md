@@ -10,7 +10,9 @@ The CLI creates and runs projects. Applications never import it.
 |---------|--------------|
 | `gosei new [dir]` | create a project (alias: `gosei init`) |
 | `gosei gen module <name>` | add a module to the project |
-| `gosei dev` | run the project, rebuild and restart on changes |
+| `gosei dev` | run the project — database, application, frontend — and restart on changes |
+| `gosei build` | build the frontend and the binary that embeds it |
+| `gosei db …` | manage the development database |
 | `gosei routes` | list the API operations |
 | `gosei openapi` | print the OpenAPI document |
 | `gosei migrate …` | apply or inspect database migrations |
@@ -42,16 +44,18 @@ The questions:
 2. the Go module path — suggested from the directory;
 3. the database — none, PostgreSQL with pgx, or PostgreSQL with GORM;
 4. the PostgreSQL port for local development — only with a database;
-5. the first module — a working example; empty means none;
-6. the HTTP port for local development;
-7. whether to initialize a git repository.
+5. the frontend — none, React, Vue or Svelte;
+6. the first module — a working example; empty means none;
+7. the HTTP port for local development;
+8. whether to initialize a git repository.
 
 Then, with every answer on screen: **Create**, **Change the answers** (go
 through the questions again, each answer kept as the suggestion) or
 **Cancel**. Nothing is written before that. `Ctrl+C` cancels at any point.
 
 While the project is created each step is reported — writing the files,
-resolving dependencies, initializing git. The output of the tools behind
+resolving dependencies, installing the dependencies of the frontend,
+initializing git. The output of the tools behind
 them is shown only if one fails. The closing block lists the commands to
 run next.
 
@@ -78,6 +82,8 @@ animation. `NO_COLOR` turns the colours off in a terminal too.
 | `--module path` | directory name | Go module path |
 | `--db none\|pgx\|gorm` | `none` | storage of the modules |
 | `--db-port n` | `5432` | PostgreSQL port for local development |
+| `--frontend none\|react\|vue\|svelte` | `none` | a Vite application in `frontend/`, see [Frontend](frontend.md) |
+| `--no-install` | | do not install the dependencies of the frontend |
 | `--first-module name` | `hello` | example module; `""` for none |
 | `--port n` | `8080` | HTTP port for local development |
 | `--git` | `true` | run `git init` (skipped inside a repository, or without git) |
@@ -102,6 +108,7 @@ main.go  config.go  go.mod
 .env  .env.example  .gitignore
 README.md  AGENTS.md  (CLAUDE.md, GEMINI.md → AGENTS.md)
 compose.yaml                  with a database
+frontend/  internal/frontend/ with a frontend
 internal/<first-module>/      module.go dto.go handler.go service.go
                               repository.go handler_test.go migrations/
 ```
@@ -139,8 +146,22 @@ module in `main.go`: adds the import and a line above the
 
 ## gosei dev
 
-Builds and runs the project and, when a `.go` file, `go.mod`, `go.sum` or a
-`.env` file changes, rebuilds and restarts it.
+Runs everything the project needs in development, and stops it all on
+`Ctrl+C` — except the database, which is left running for the next time.
+
+**The database.** When the project has a `compose.yaml` and the database
+configured in `.env` does not answer, `gosei dev` runs
+`docker compose up --detach --wait` and goes on once the database accepts
+connections. A database that already answers is left alone — whether it was
+started earlier or is not run by Docker at all. Without Docker the command
+says so and carries on. `--no-services` skips this step.
+
+**The application.** Built and run; when a `.go` file, `go.mod`, `go.sum`
+or a `.env` file changes, rebuilt and restarted.
+
+**The frontend.** When the project has one, its dev server (`npm run dev`
+in `frontend/`) runs next to the application; the dependencies are installed
+first if `node_modules` is missing. See [Frontend](frontend.md).
 
 - The application is stopped with an interrupt, so it shuts down gracefully.
 - **A build that fails leaves the previous process running.** The compiler
@@ -149,6 +170,33 @@ Builds and runs the project and, when a `.go` file, `go.mod`, `go.sum` or a
   `node_modules`, `vendor`, `dist`, `bin`, `tmp`, `testdata` and anything
   starting with `.` or `_` are ignored.
 - Arguments after `--` are passed to the application.
+
+## gosei build
+
+```sh
+gosei build              # bin/<project>
+gosei build -o shop
+```
+
+Builds the project into one binary. With a frontend: installs its
+dependencies if needed, builds it into `internal/frontend/dist`, then builds
+the Go binary, which embeds it.
+
+## gosei db
+
+The development database: the services of `compose.yaml`, run by Docker.
+`gosei dev` starts it when needed; these commands are for doing it by hand.
+
+| Command | What it does |
+|---------|--------------|
+| `gosei db up` | start the database and wait until it accepts connections |
+| `gosei db down` | stop it; the data is kept |
+| `gosei db reset` | **delete it with all its data** and start an empty one; asks first, `--yes` skips the question and is required when there is no terminal |
+| `gosei db status` | show the state of the services |
+| `gosei db psql` | open `psql` inside the database container; arguments after `--` go to `psql` |
+
+After `gosei db reset` the migrations are applied again the next time the
+application starts.
 
 ## Commands of the application
 

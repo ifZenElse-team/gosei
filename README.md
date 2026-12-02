@@ -1,3 +1,5 @@
+<img src="docs/assets/logo.svg" alt="" width="72" align="right">
+
 # gosei
 
 A full-stack Go framework for modular monoliths.
@@ -23,14 +25,14 @@ gosei new
 
 `gosei new` (or `gosei init`) walks through the setup step by step: the
 directory, the Go module path, the database (none, PostgreSQL with pgx, or
-PostgreSQL with GORM), an example module, the HTTP port, a git repository.
+PostgreSQL with GORM), the frontend (none, React, Vue or Svelte), an example
+module, the HTTP port, a git repository.
 Flags set the suggested answers; `--yes` skips the questions:
 
 ```sh
-gosei new shop --module example.com/acme/shop --db pgx --first-module orders --yes
+gosei new shop --module example.com/acme/shop --db pgx --frontend react --first-module orders --yes
 cd shop
-docker compose up -d   # PostgreSQL, when a database was chosen
-gosei dev
+gosei dev      # starts PostgreSQL, the API and the frontend dev server
 ```
 
 The API is at http://127.0.0.1:8080, its documentation at `/docs`. Then:
@@ -245,7 +247,8 @@ See [docs/data.md](docs/data.md).
 - [x] `data`: PostgreSQL with a choice of GORM or sqlc/pgx, migrations, transactions
 - [ ] `auth`, event bus, outbox, background jobs
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
-- [ ] Frontend integrations and Go templates
+- [x] Frontend templates: React, Vue, Svelte, embedded into the binary
+- [ ] Go templates (server-rendered pages)
 
 ## Development
 

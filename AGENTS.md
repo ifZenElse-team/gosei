@@ -23,9 +23,12 @@ The repository holds several Go modules, tied together by `go.work`.
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
 | `cmd/gosei/` | `…/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
-- `cmd/gosei/templates/` — templates of generated projects and modules
-  (`text/template` with `<% %>` delimiters, because `{{ }}` and `[[ ]]`
-  collide with Go code).
+- `cmd/gosei/templates/` — templates of generated projects, modules and
+  frontends (`text/template` with `<% %>` delimiters, because `{{ }}` and
+  `[[ ]]` collide with Go code). `templates/frontend/common` is shared by
+  the three frameworks; `react`, `vue` and `svelte` hold what differs. A
+  file named `dot_x` is written as `.x`: files starting with a dot are not
+  embedded.
 - `docs/` — the guide. `examples/` — runnable examples of the core.
 
 ## Commands
@@ -108,7 +111,15 @@ messages, issues — is in English.
   `go test -race -count=20 -run TestName`.
 - Any change to `cmd/gosei/templates/` must keep the end-to-end tests green
   (`TestNewProject…` in `cmd/gosei`): they generate a project and run its
-  own `go vet` and `go test`.
+  own `go vet` and `go test`. The frontend one installs npm packages,
+  type-checks and builds each framework with and without a database and a
+  first module — the combinations differ in what is imported, and an unused
+  import is a type error.
+- The frontend templates follow what `npm create vite@latest` generates for
+  the framework (configs, versions). When updating them, generate a fresh
+  reference and compare; do not edit versions from memory.
+- A page of a frontend template is judged in a browser, not only by the
+  type checker: run `gosei dev` in a generated project and look.
 
 **Documentation — part of the change, not a follow-up**
 

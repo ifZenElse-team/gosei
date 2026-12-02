@@ -245,6 +245,13 @@ the scraper come without credentials — and are left out of the access log
 and of the HTTP metrics. `server.Registerer()` is the registry, for modules
 to add their own collectors.
 
+## Serving a frontend
+
+`web.WithFrontend(fsys)` serves a built single-page application next to the
+API: files of the build as they are, `index.html` for page navigations to
+client-side routes, and the usual 404 for everything else. API routes and
+the probes always win. See [Frontend](frontend.md).
+
 ## Client address
 
 With `WEB__TRUST_PROXY=false` the client address is the address of the

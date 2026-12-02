@@ -13,6 +13,10 @@ import (
 	"github.com/ifzenelse-team/gosei/data/gormdb"
 <%- end %>
 	"github.com/ifzenelse-team/gosei/web"
+<%- if ne .Frontend "none" %>
+
+	"<%.Module%>/internal/frontend"
+<%- end %>
 )
 
 func main() {
@@ -42,7 +46,16 @@ func main() {
 
 	// The server goes last: on shutdown it stops accepting requests before
 	// the modules it serves are stopped.
+<%- if ne .Frontend "none" %>
+	app.Use(web.New(cfg.Web,
+		web.WithVersion("0.1.0"),
+		// The built frontend is embedded into the binary and served next to
+		// the API. Before it is built, the server serves the API alone.
+		web.WithFrontend(frontend.Dist()),
+	))
+<%- else %>
 	app.Use(web.New(cfg.Web, web.WithVersion("0.1.0")))
+<%- end %>
 
 	app.Main()
 }

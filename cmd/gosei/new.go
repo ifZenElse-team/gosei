@@ -27,11 +27,13 @@ type newOptions struct {
 	Port        int    // HTTP port for local development
 	DB          string // storage: none, pgx or gorm
 	DBPort      int    // PostgreSQL port for local development
+	Frontend    string // frontend framework: none, react, vue or svelte
 	Git         bool   // run "git init"
 
-	Local  string // path to a gosei checkout to use instead of the published module
-	NoTidy bool
-	Yes    bool // take the defaults, ask nothing
+	Local     string // path to a gosei checkout to use instead of the published module
+	NoTidy    bool
+	NoInstall bool // do not install the dependencies of the frontend
+	Yes       bool // take the defaults, ask nothing
 }
 
 func newNewCommand(e env) *cobra.Command {
@@ -49,6 +51,7 @@ nothing is asked: the flags and their defaults are used as they are.`,
   gosei new shop                 # ask everything, suggest "shop"
   gosei new shop --yes           # ask nothing
   gosei new shop --db pgx --yes  # with PostgreSQL through pgx
+  gosei new shop --db pgx --frontend react --yes
   gosei init . --module example.com/acme/shop --first-module orders --yes`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -72,6 +75,8 @@ nothing is asked: the flags and their defaults are used as they are.`,
 	f.IntVar(&o.Port, "port", 8080, "HTTP port for local development")
 	f.StringVar(&o.DB, "db", dbNone, "database: none, pgx (PostgreSQL with plain SQL, sqlc-ready) or gorm (PostgreSQL with GORM)")
 	f.IntVar(&o.DBPort, "db-port", 5432, "PostgreSQL port for local development")
+	f.StringVar(&o.Frontend, "frontend", feNone, "frontend: none, react, vue or svelte (a Vite application in frontend/)")
+	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
 	f.BoolVar(&o.Git, "git", true, "initialize a git repository")
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
 	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
@@ -133,9 +138,9 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	step := 0
 	title := func(text, suggestion string) string {
 		step++
-		total := 6
+		total := 7
 		if o.DB != dbNone {
-			total = 7
+			total = 8
 		}
 		// The plain prompts show nothing but the title, so the suggestion
 		// an empty answer keeps has to be part of it.
@@ -223,7 +228,24 @@ func askOptions(o *newOptions, e env, u *ui) error {
 		u.answered("Database port", strconv.Itoa(o.DBPort))
 	}
 
-	// 5. An example to start from.
+	// 5. The frontend.
+	err = ask(e, huh.NewSelect[string]().
+		Title(title("Frontend", "")).
+		Description("A single-page application in frontend/, built with Vite and TypeScript.\nIts start page calls the API. In production the Go binary serves it.").
+		Filtering(false).
+		Options(
+			huh.NewOption("None — the API only", feNone),
+			huh.NewOption("React", feReact),
+			huh.NewOption("Vue", feVue),
+			huh.NewOption("Svelte", feSvelte),
+		).
+		Value(&o.Frontend))
+	if err != nil {
+		return err
+	}
+	u.answered("Frontend", frontendLabel(o.Frontend))
+
+	// 6. An example to start from.
 	err = ask(e, huh.NewInput().
 		Title(title("First module", o.FirstModule)).
 		Description("A working example of a module — routes, handlers, a service, tests —\nin internal/<name>. Leave empty to start without one.").
@@ -240,7 +262,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	o.FirstModule = strings.TrimSpace(o.FirstModule)
 	u.answered("First module", o.FirstModule)
 
-	// 6. The HTTP port.
+	// 7. The HTTP port.
 	port := strconv.Itoa(o.Port)
 	err = ask(e, huh.NewInput().
 		Title(title("HTTP port", port)).
@@ -253,7 +275,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	o.Port, _ = strconv.Atoi(strings.TrimSpace(port))
 	u.answered("HTTP port", strconv.Itoa(o.Port))
 
-	// 7. Git.
+	// 8. Git.
 	err = ask(e, huh.NewConfirm().
 		Title(title("Initialize a git repository?", "")).
 		Value(&o.Git))
@@ -334,6 +356,9 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	if err := validateDB(o.DB); err != nil {
 		return err
 	}
+	if err := validateFrontend(o.Frontend); err != nil {
+		return err
+	}
 	if o.DB != dbNone {
 		if err := validatePort(strconv.Itoa(o.DBPort)); err != nil {
 			return fmt.Errorf("--db-port: %w", err)
@@ -385,6 +410,25 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		}
 	}
 
+	if o.Frontend != feNone {
+		frontend := project
+		frontend.dir = filepath.Join(target, frontendDir)
+		manager := packageManager(frontend.dir)
+		switch {
+		case o.NoInstall:
+			u.skipped("Frontend dependencies", "--no-install; run \""+manager+" install\" in "+frontendDir+"/")
+		case !e.has(manager):
+			u.skipped("Frontend dependencies", manager+" is not installed; install Node.js, then run \""+manager+" install\" in "+frontendDir+"/")
+		default:
+			err = u.step("Installing frontend dependencies", "Installed frontend dependencies", func() (string, error) {
+				return "", frontend.tool(ctx, manager, "install")
+			})
+			if err != nil {
+				return failed(fmt.Errorf("%w\nthe project is written; fix the problem and run \"%s install\" in %s/%s", err, manager, o.Dir, frontendDir))
+			}
+		}
+	}
+
 	if o.Git {
 		if reason := gitSkipReason(ctx, project); reason != "" {
 			u.skipped("Git repository", reason)
@@ -400,17 +444,18 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	if o.Dir != "." {
 		commands = append(commands, "cd "+o.Dir)
 	}
-	if o.DB != dbNone {
-		commands = append(commands, "docker compose up -d  # PostgreSQL for local development")
-	}
-	commands = append(commands, "gosei dev  # run, and restart on changes")
+	commands = append(commands, "gosei dev  # "+devSummary(o))
 
-	u.outro(app+" is ready", commands, [][2]string{
+	facts := [][2]string{}
+	if o.Frontend != feNone {
+		facts = append(facts, [2]string{"Frontend", "http://localhost:5173  (" + frontendLabel(o.Frontend) + ", in " + frontendDir + "/)"})
+	}
+	u.outro(app+" is ready", commands, append(facts, [][2]string{
 		{"API", fmt.Sprintf("http://127.0.0.1:%d", o.Port)},
 		{"API docs", fmt.Sprintf("http://127.0.0.1:%d/docs", o.Port)},
 		{"Add a module", "gosei gen module <name>"},
 		{"For AI agents", "AGENTS.md"},
-	})
+	}...))
 	return nil
 }
 
@@ -420,9 +465,19 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 	data := templateData{
 		App: app, Module: o.Module, Port: o.Port,
 		DB: o.DB, DBPort: o.DBPort, DBName: databaseName(app),
+		Frontend: o.Frontend, FrontendName: frontendLabel(o.Frontend), FirstModule: o.FirstModule,
 	}
 	if err := render("templates/project", target, data); err != nil {
 		return "", err
+	}
+	if o.Frontend != feNone {
+		// The start page of the frontend calls the API of the first module.
+		if o.FirstModule != "" {
+			data.Entity = entityName(o.FirstModule, "")
+		}
+		if err := renderFrontend(target, data); err != nil {
+			return "", err
+		}
 	}
 	// The module file is written by hand: "go mod tidy" completes it.
 	gomod := "module " + o.Module + "\n\ngo 1.27\n"
@@ -493,6 +548,19 @@ func resolveDependencies(ctx context.Context, project env, o newOptions) error {
 		}
 	}
 	return goTool(ctx, project, "mod", "tidy")
+}
+
+// devSummary says what "gosei dev" does for a project with these options.
+func devSummary(o newOptions) string {
+	parts := []string{}
+	if o.DB != dbNone {
+		parts = append(parts, "start PostgreSQL")
+	}
+	parts = append(parts, "run the API")
+	if o.Frontend != feNone {
+		parts = append(parts, "run the frontend")
+	}
+	return strings.Join(parts, ", ") + "; restart on changes"
 }
 
 // databaseName makes a PostgreSQL-friendly name for the local database, its
