@@ -193,6 +193,11 @@ messages, issues — is in English.
   An error must never contain a secret (see the tests named
   `…DoNotLeakThePassword`).
 - The zero value of a `Config` should be usable in tests.
+- gosei dictates its conventions: errors are RFC 9457 problems, operations
+  are declared through Huma under a version prefix, configuration names
+  are the framework's. It does not grow options, documentation or
+  generated text for keeping another application's contract; an
+  application ported to gosei follows them, and its clients change.
 
 **Tests**
 
