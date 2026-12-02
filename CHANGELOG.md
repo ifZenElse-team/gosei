@@ -81,6 +81,11 @@ minor version may change the API.
   and the metrics now take the status from one place, so a 4xx is logged
   as info. A handler error wrapping `context.Canceled` is answered, logged
   and counted as 499 (`client_closed_request`); the response said 500.
+- The `AGENTS.md` of a generated project gave `go vet ./... && gofmt -l .`
+  as the check before a commit, which succeeds while `gofmt -l` lists
+  unformatted files. It is now `go vet ./... && test -z "$(gofmt -l .)"`.
+  `gosei add` brings the `AGENTS.md` of an existing project, still as
+  generated, up to it.
 
 ## [v0.4.0] — 2026-12-02
 

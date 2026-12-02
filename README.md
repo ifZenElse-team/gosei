@@ -290,6 +290,7 @@ The repository holds several Go modules, tied together by `go.work`.
 make db     # PostgreSQL for the data tests (Docker)
 make test   # go test -race in every module
 make lint   # golangci-lint in every module
+make gate   # formatting, tests and lint: run before every commit
 ```
 
 Contributors — human or AI — start with [AGENTS.md](AGENTS.md).

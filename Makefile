@@ -6,7 +6,20 @@ MODULES := . ./web ./data ./data/gormdb ./cmd/gosei
 # databases on and are skipped without one. `make db` starts it.
 export GOSEI_TEST_DATABASE_URL ?= postgres://gosei:gosei@127.0.0.1:55432/gosei?sslmode=disable
 
-.PHONY: test test-short lint fmt db db-down
+.PHONY: gate fmt-check test test-short lint fmt db db-down
+
+# The Go files of every module, the fixtures in testdata included. Hidden
+# directories (.git, .claude with the worktrees of agents, .idea) and
+# node_modules are not the repository's code and are left out: gofmt -l .
+# would descend into them.
+GOFILES := find . \( -name '.?*' -o -name node_modules \) -prune -o -name '*.go'
+
+# The gate before every commit: formatting, tests, lint, stopping at the
+# first failure.
+gate:
+	@$(MAKE) --no-print-directory fmt-check
+	@$(MAKE) --no-print-directory test
+	@$(MAKE) --no-print-directory lint
 
 db:
 	docker compose up -d --wait
@@ -23,5 +36,13 @@ test-short:
 lint:
 	@for m in $(MODULES); do (cd $$m && golangci-lint run ./...) || exit 1; done
 
+# gofmt -l lists unformatted files and succeeds anyway; fmt-check fails.
+fmt-check:
+	@files=$$($(GOFILES) -exec gofmt -l {} +) || exit 1; \
+	if [ -n "$$files" ]; then \
+		echo "Not gofmt-ed:"; echo "$$files" | sed 's/^/  /'; \
+		echo "Run: make fmt"; exit 1; \
+	fi
+
 fmt:
-	gofmt -l -w .
+	@$(GOFILES) -exec gofmt -l -w {} +
