@@ -3,16 +3,17 @@
 // DB is a module: add it to the application ahead of the modules that use
 // it, and pass it to their constructors.
 //
-//	db := data.New(cfg.Database)
+//	db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 //	app.Use(db)
 //	app.Use(orders.New(db), users.New(db))
 //
 // What the application gets:
 //
 //   - a pgx connection pool, opened at startup and closed last at shutdown;
-//   - migrations: every module that implements Migrator ships its own SQL
-//     files, applied at startup under a database lock, so that several
-//     instances starting at once are safe;
+//   - migrations: the SQL files of the project, given with WithMigrations,
+//     and those of reusable modules that implement Migrator, applied at
+//     startup under a database lock, so that several instances starting at
+//     once are safe;
 //   - transactions carried in the context: Tx runs a function in a
 //     transaction, and Conn returns that transaction — or the pool — to
 //     whoever asks, so a repository does not care whether it is called
@@ -28,6 +29,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5"
@@ -56,21 +58,55 @@ type DB struct {
 	log  *slog.Logger
 	pool *pgxpool.Pool
 
-	migrations []moduleMigrations
+	project    fs.FS
+	hasProject bool
+	migrations []migrationSet
+}
+
+// Option customises DB.
+type Option func(*DB)
+
+// WithMigrations gives the database the migrations of the project: one
+// directory of SQL files in the goose format, numbered in one sequence for
+// the whole project (00001_create_orders.sql, 00002_add_status.sql, …).
+// They are recorded in the table gosei_migrations and applied at startup
+// before the migrations of the modules that implement Migrator. A
+// generated project embeds its migrations/ directory and passes it here:
+//
+//	db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
+//
+// Files whose name does not start with a number are not migrations and are
+// ignored, so the file system may hold the Go file that embeds it. An
+// empty file system is valid: there is nothing to apply yet. Given more
+// than once, the last one counts.
+func WithMigrations(fsys fs.FS) Option {
+	return func(db *DB) { db.project, db.hasProject = fsys, true }
 }
 
 // New creates the database module. The connection is opened when the
 // application starts.
-func New(cfg Config) *DB {
-	return &DB{cfg: cfg, log: slog.New(slog.DiscardHandler)}
+func New(cfg Config, opts ...Option) *DB {
+	db := &DB{cfg: cfg, log: slog.New(slog.DiscardHandler)}
+	for _, opt := range opts {
+		opt(db)
+	}
+	return db
 }
 
 // Name implements gosei.Module.
 func (db *DB) Name() string { return "db" }
 
-// Init collects the migrations of the modules of the application.
+// Init collects the migrations: the project's, then those of the modules
+// of the application that implement Migrator, in registration order.
 func (db *DB) Init(app *gosei.App) error {
 	db.log = app.Logger()
+	db.migrations = nil
+	if db.hasProject {
+		if db.project == nil {
+			return errors.New("data: WithMigrations was given no file system; pass the embedded migrations directory, e.g. migrations.Files()")
+		}
+		db.migrations = append(db.migrations, migrationSet{table: projectTable, fsys: db.project})
+	}
 	for _, m := range app.Modules() {
 		p, ok := m.(Migrator)
 		if !ok {

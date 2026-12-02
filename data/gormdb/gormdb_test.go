@@ -230,3 +230,30 @@ func TestUseBeforeStartPanicsWithAHint(t *testing.T) {
 	}()
 	orm.Conn(context.Background())
 }
+
+// The schema of a GORM application comes from the migrations of the
+// project, applied by the data module before GORM starts.
+func TestGORMOnTheProjectMigrations(t *testing.T) {
+	project := fstest.MapFS{
+		"migrations.go": &fstest.MapFile{Data: []byte("package migrations\n")},
+		"00001_create_accounts.sql": &fstest.MapFile{Data: []byte(`-- +goose Up
+CREATE TABLE accounts (id bigserial PRIMARY KEY, email text NOT NULL UNIQUE, balance int NOT NULL);
+-- +goose Down
+DROP TABLE accounts;
+`)},
+	}
+	db := datatest.DB(t, project)
+	orm := gormdb.New(db)
+	app := goseitest.New()
+	app.Use(db, orm)
+	goseitest.Run(t, app)
+
+	ctx := context.Background()
+	if err := orm.Conn(ctx).Create(&Account{Email: "c@example.com", Balance: 5}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var got Account
+	if err := orm.Conn(ctx).Where("email = ?", "c@example.com").First(&got).Error; err != nil || got.Balance != 5 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
