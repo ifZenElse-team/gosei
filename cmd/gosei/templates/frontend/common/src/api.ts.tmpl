@@ -1,6 +1,11 @@
 // A small client for the backend. Paths are relative: in development the
+<%- if .Vite %>
 // Vite dev server proxies them to the backend (vite.config.ts), in
 // production the backend serves this application itself.
+<%- else %>
+// Astro dev server proxies them to the backend (astro.config.mjs), in
+// production the backend serves the built pages itself.
+<%- end %>
 
 /** The body of every error response of the backend (RFC 9457). */
 export type Problem = {

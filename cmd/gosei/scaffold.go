@@ -39,7 +39,9 @@ const (
 	feReact  = "react"
 	feVue    = "vue"
 	feSvelte = "svelte"
-	// feTemplates is not a single-page application: the pages are rendered
+	// feAstro is a static site with a page per route, built by Astro.
+	feAstro = "astro"
+	// feTemplates is not a JavaScript frontend: the pages are rendered
 	// by the application itself, with html/template and htmx.
 	feTemplates = "templates"
 
@@ -60,7 +62,7 @@ type templateData struct {
 	DBName string // database, user and password for local development
 	// ComposeName is the Compose project of the development database.
 	ComposeName string
-	Frontend    string // frontend framework: none, react, vue or svelte
+	Frontend    string // frontend: none, react, vue, svelte, astro or templates
 	// FrontendName is the framework the way people write it: React.
 	FrontendName string
 	FirstModule  string // the example module of a new project, or ""
@@ -128,10 +130,10 @@ func validateDB(db string) error {
 
 func validateFrontend(frontend string) error {
 	switch frontend {
-	case feNone, feReact, feVue, feSvelte, feTemplates:
+	case feNone, feReact, feVue, feSvelte, feAstro, feTemplates:
 		return nil
 	}
-	return fmt.Errorf("unknown frontend choice %q: want none, react, vue, svelte or templates", frontend)
+	return fmt.Errorf("unknown frontend choice %q: want none, react, vue, svelte, astro or templates", frontend)
 }
 
 func frontendLabel(frontend string) string {
@@ -142,31 +144,79 @@ func frontendLabel(frontend string) string {
 		return "Vue"
 	case feSvelte:
 		return "Svelte"
+	case feAstro:
+		return "Astro"
 	case feTemplates:
 		return "Go templates + htmx"
 	}
 	return ""
 }
 
-// isSPA reports whether the frontend choice is a single-page application in
-// frontend/, built with Vite.
-func isSPA(frontend string) bool {
+// isJSFrontend reports whether the frontend choice is a JavaScript frontend
+// in frontend/: built by its own tool chain into static files that the Go
+// binary embeds and serves. The single-page applications are built with
+// Vite, Astro builds a site with a page per route.
+func isJSFrontend(frontend string) bool {
+	return usesVite(frontend) || frontend == feAstro
+}
+
+// usesVite reports whether the frontend is a single-page application built
+// with Vite directly.
+func usesVite(frontend string) bool {
 	return frontend == feReact || frontend == feVue || frontend == feSvelte
 }
 
-// SPA tells the templates that the project has a single-page application.
-func (d templateData) SPA() bool { return isSPA(d.Frontend) }
+// devServerURL is where the dev server of a JavaScript frontend listens
+// unless its usual port is taken.
+func devServerURL(frontend string) string {
+	if frontend == feAstro {
+		return "http://localhost:4321"
+	}
+	return "http://localhost:5173"
+}
+
+// frontendEntry is the file of a JavaScript frontend that holds its start
+// page, relative to frontend/; "" for a frontend the generator does not
+// know.
+func frontendEntry(frontend string) string {
+	return map[string]string{
+		feReact:  "src/App.tsx",
+		feVue:    "src/App.vue",
+		feSvelte: "src/App.svelte",
+		feAstro:  "src/pages/index.astro",
+	}[frontend]
+}
+
+// JSFrontend tells the templates that the project has a JavaScript
+// frontend in frontend/.
+func (d templateData) JSFrontend() bool { return isJSFrontend(d.Frontend) }
+
+// Vite tells the templates that the frontend is a single-page application
+// built with Vite.
+func (d templateData) Vite() bool { return usesVite(d.Frontend) }
+
+// DevServerURL is where the dev server of the frontend listens.
+func (d templateData) DevServerURL() string { return devServerURL(d.Frontend) }
+
+// FrontendEntry is the file of the frontend that holds its start page.
+func (d templateData) FrontendEntry() string { return frontendEntry(d.Frontend) }
 
 // Pages tells the templates that the pages of the project are rendered on
 // the server, so a module has pages of its own.
 func (d templateData) Pages() bool { return d.Frontend == feTemplates }
 
-// renderFrontend writes the frontend of the chosen framework into
-// frontend/ of the project: the files all frameworks share, then its own.
+// renderFrontend writes the JavaScript frontend of the chosen framework
+// into frontend/ of the project: the files all of them share, the Vite
+// set-up the single-page applications share, then the framework's own.
 func renderFrontend(target string, data templateData) error {
 	dir := filepath.Join(target, frontendDir)
 	if err := render("templates/frontend/common", dir, data); err != nil {
 		return err
+	}
+	if data.Vite() {
+		if err := render("templates/frontend/vite", dir, data); err != nil {
+			return err
+		}
 	}
 	return render("templates/frontend/"+data.Frontend, dir, data)
 }
@@ -392,7 +442,7 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 		if data.DB == dbNone && (rel == "compose.yaml" || strings.HasPrefix(rel, "migrations/")) {
 			return nil
 		}
-		if !data.SPA() && strings.HasPrefix(rel, "internal/frontend/") {
+		if !data.JSFrontend() && strings.HasPrefix(rel, "internal/frontend/") {
 			return nil
 		}
 		// The pages of a module exist only where pages are rendered on the

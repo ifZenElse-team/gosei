@@ -42,7 +42,7 @@ func TestAddOffersWhatTheProjectLacks(t *testing.T) {
 	// Without a terminal: say what there is, and how to ask for the rest.
 	e, out := r.env(root)
 	err := run(ctx, []string{"add"}, e)
-	if err == nil || !strings.Contains(err.Error(), `"gosei add frontend react|vue|svelte|templates" or "gosei add db pgx|gorm"`) {
+	if err == nil || !strings.Contains(err.Error(), `"gosei add frontend react|vue|svelte|astro|templates" or "gosei add db pgx|gorm"`) {
 		t.Fatalf("got %v", err)
 	}
 	for _, want := range []string{"add to shop", "· Database       none", "· Frontend       none"} {
@@ -59,7 +59,7 @@ func TestAddOffersWhatTheProjectLacks(t *testing.T) {
 	if err := run(ctx, []string{"add", "--no-tidy"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"What to add?", "A frontend — React, Vue or Svelte", "A database — PostgreSQL", "PostgreSQL with pgx", "✔ The database is added"} {
+	for _, want := range []string{"What to add?", "A frontend — React, Vue, Svelte, Astro or Go templates", "A database — PostgreSQL", "PostgreSQL with pgx", "✔ The database is added"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
@@ -143,14 +143,80 @@ func TestAddFrontend(t *testing.T) {
 	// A variant is required without a terminal, and must be a known one.
 	root, r = plainProject(t)
 	e, _ = r.env(root)
-	if err := run(ctx, []string{"add", "frontend"}, e); err == nil || !strings.Contains(err.Error(), "gosei add frontend react|vue|svelte|templates") {
+	if err := run(ctx, []string{"add", "frontend"}, e); err == nil || !strings.Contains(err.Error(), "gosei add frontend react|vue|svelte|astro|templates") {
 		t.Errorf("got %v", err)
 	}
-	if err := run(ctx, []string{"add", "frontend", "angular"}, e); err == nil || !strings.Contains(err.Error(), "want react, vue, svelte, templates") {
+	if err := run(ctx, []string{"add", "frontend", "angular"}, e); err == nil || !strings.Contains(err.Error(), "want react, vue, svelte, astro, templates") {
 		t.Errorf("got %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "frontend")); err == nil {
 		t.Error("nothing must be written for a refused request")
+	}
+}
+
+func TestAddAstroFrontend(t *testing.T) {
+	ctx := context.Background()
+	root, r := plainProject(t)
+	before := read(t, filepath.Join(root, "README.md"))
+	e, out := r.env(root)
+	if err := run(ctx, []string{"add", "frontend", "astro"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	has(t, root, "frontend/package.json", `"name": "shop-frontend"`, `"astro":`, `"check": "astro check"`)
+	has(t, root, "frontend/astro.config.mjs", "'9200'", "outDir: '../internal/frontend/dist'") // the port of the project
+	if _, err := os.Stat(filepath.Join(root, "frontend/vite.config.ts")); err == nil {
+		t.Error("an Astro frontend has no vite.config.ts")
+	}
+	has(t, root, "internal/frontend/embed.go", "//go:embed all:dist")
+	if _, err := os.Stat(filepath.Join(root, "internal/frontend/dist/.gitkeep")); err != nil {
+		t.Error(err)
+	}
+	has(t, root, "main.go", `"example.com/acme/shop/internal/frontend"`, "web.WithFrontend(frontend.Dist())")
+	has(t, root, ".gitignore", "node_modules/", "!/internal/frontend/dist/.gitkeep")
+	// The start page calls the module the project has.
+	page := has(t, root, "frontend/src/pages/index.astro", "createHello", "POST /v1/hello", "kept in memory")
+	if strings.Contains(page, "PostgreSQL") {
+		t.Errorf("a project without a database:\n%s", page)
+	}
+	// The documents are regenerated for an Astro project.
+	if readme := has(t, root, "README.md", "http://localhost:4321", "gosei build", "src/pages"); readme == before || strings.Contains(readme, "5173") {
+		t.Errorf("README.md:\n%s", readme)
+	}
+	has(t, root, "AGENTS.md", "http://localhost:4321", "astro.config.mjs", "npm run check")
+
+	r.ran(t, "[frontend] npm install")
+	for _, want := range []string{"✔ Wrote the frontend", "✔ Wired it into main.go", "✔ Updated README.md and AGENTS.md", "Frontend       http://localhost:4321  (Astro, in frontend/)", "calls the API of the hello module"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+
+	// From now on the project is known to have it.
+	e, out = r.env(root)
+	if err := run(ctx, []string{"add", "frontend", "react"}, e); err == nil || !strings.Contains(err.Error(), "already has a frontend (Astro, in frontend/)") {
+		t.Errorf("got %v\n%s", err, out)
+	}
+}
+
+func TestProjectFrontendIsReadFromPackageJSON(t *testing.T) {
+	for want, pkg := range map[string]string{
+		feReact:  `{"dependencies": {"react": "^19", "react-dom": "^19"}, "devDependencies": {"@vitejs/plugin-react": "^6"}}`,
+		feVue:    `{"dependencies": {"vue": "^3"}, "devDependencies": {"@vitejs/plugin-vue": "^6", "vue-tsc": "^3"}}`,
+		feSvelte: `{"devDependencies": {"svelte": "^5", "@sveltejs/vite-plugin-svelte": "^7"}}`,
+		feAstro:  `{"dependencies": {"@astrojs/check": "^0.9", "astro": "^7", "typescript": "^6"}}`,
+		// An Astro site with components of another framework is an Astro site.
+		feAstro + " with React": `{"dependencies": {"@astrojs/react": "^5", "astro": "^7", "react": "^19"}}`,
+		"other":                 `{"dependencies": {"solid-js": "^1"}}`,
+	} {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "frontend", "package.json"), pkg)
+		if got := projectFrontend(dir); got != strings.Fields(want)[0] {
+			t.Errorf("%s: projectFrontend = %q", pkg, got)
+		}
+	}
+	if got := projectFrontend(t.TempDir()); got != feNone {
+		t.Errorf("no frontend/: projectFrontend = %q", got)
 	}
 }
 
@@ -377,7 +443,7 @@ func TestAddToARealProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ db, frontend string }{{dbPgx, feSvelte}, {dbGorm, feReact}} {
+	for _, tc := range []struct{ db, frontend string }{{dbPgx, feSvelte}, {dbGorm, feReact}, {dbPgx, feAstro}} {
 		t.Run(tc.db+"+"+tc.frontend, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()

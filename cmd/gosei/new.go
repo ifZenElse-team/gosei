@@ -27,7 +27,7 @@ type newOptions struct {
 	Port        int    // HTTP port for local development
 	DB          string // storage: none, pgx or gorm
 	DBPort      int    // PostgreSQL port for local development
-	Frontend    string // frontend framework: none, react, vue or svelte
+	Frontend    string // frontend: none, react, vue, svelte, astro or templates
 	Git         bool   // run "git init"
 
 	Local     string // path to a gosei checkout to use instead of the published module
@@ -75,7 +75,7 @@ nothing is asked: the flags and their defaults are used as they are.`,
 	f.IntVar(&o.Port, "port", 8080, "HTTP port for local development")
 	f.StringVar(&o.DB, "db", dbNone, "database: none, pgx (PostgreSQL with plain SQL, sqlc-ready) or gorm (PostgreSQL with GORM)")
 	f.IntVar(&o.DBPort, "db-port", 5432, "PostgreSQL port for local development")
-	f.StringVar(&o.Frontend, "frontend", feNone, "frontend: none; react, vue or svelte (a Vite application in frontend/); or templates (pages rendered by the application with Go templates and htmx)")
+	f.StringVar(&o.Frontend, "frontend", feNone, "frontend: none; react, vue or svelte (a Vite application in frontend/); astro (a static site in frontend/); or templates (pages rendered by the application with Go templates and htmx)")
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
 	f.BoolVar(&o.Git, "git", true, "initialize a git repository")
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
@@ -231,13 +231,14 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	// 5. The frontend.
 	err = ask(e, huh.NewSelect[string]().
 		Title(title("Frontend", "")).
-		Description("React, Vue, Svelte: a single-page application in frontend/, built with Vite\nand served by the Go binary. Go templates: pages rendered by the application\nitself, made interactive with htmx; no Node.js at all.").
+		Description("React, Vue, Svelte: a single-page application in frontend/, built with Vite\nand served by the Go binary. Astro: a static site with a page per route, in\nfrontend/, served the same way. Go templates: pages rendered by the\napplication itself, made interactive with htmx; no Node.js at all.").
 		Filtering(false).
 		Options(
 			huh.NewOption("None — the API only", feNone),
 			huh.NewOption("React", feReact),
 			huh.NewOption("Vue", feVue),
 			huh.NewOption("Svelte", feSvelte),
+			huh.NewOption("Astro", feAstro),
 			huh.NewOption("Go templates + htmx", feTemplates),
 		).
 		Value(&o.Frontend))
@@ -419,7 +420,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		}
 	}
 
-	if isSPA(o.Frontend) {
+	if isJSFrontend(o.Frontend) {
 		frontend := project
 		frontend.dir = filepath.Join(target, frontendDir)
 		manager := packageManager(frontend.dir)
@@ -456,8 +457,8 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	commands = append(commands, "gosei dev  # "+devSummary(o))
 
 	facts := [][2]string{}
-	if isSPA(o.Frontend) {
-		facts = append(facts, [2]string{"Frontend", "http://localhost:5173  (" + frontendLabel(o.Frontend) + ", in " + frontendDir + "/)"})
+	if isJSFrontend(o.Frontend) {
+		facts = append(facts, [2]string{"Frontend", devServerURL(o.Frontend) + "  (" + frontendLabel(o.Frontend) + ", in " + frontendDir + "/)"})
 	}
 	if o.Frontend == feTemplates {
 		facts = append(facts, [2]string{"Site", fmt.Sprintf("http://127.0.0.1:%d  (Go templates + htmx, in internal/*/templates)", o.Port)})
@@ -482,7 +483,7 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 	if err := render("templates/project", target, data); err != nil {
 		return "", err
 	}
-	if isSPA(o.Frontend) {
+	if isJSFrontend(o.Frontend) {
 		// The start page of the frontend calls the API of the first module.
 		if o.FirstModule != "" {
 			data.Entity = entityName(o.FirstModule, "")
@@ -580,7 +581,7 @@ func devSummary(o newOptions) string {
 	} else {
 		parts = append(parts, "run the API")
 	}
-	if isSPA(o.Frontend) {
+	if isJSFrontend(o.Frontend) {
 		parts = append(parts, "run the frontend")
 	}
 	return strings.Join(parts, ", ") + "; restart on changes"

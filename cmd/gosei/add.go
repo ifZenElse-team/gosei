@@ -122,7 +122,9 @@ func projectFrontend(dir string) string {
 	if err != nil {
 		return feNone
 	}
-	for _, fw := range []string{feSvelte, feVue, feReact} {
+	// Astro comes first: an Astro site may carry React, Vue or Svelte
+	// components, while none of those depends on Astro.
+	for _, fw := range []string{feAstro, feSvelte, feVue, feReact} {
 		if bytes.Contains(pkg, []byte(`"`+fw+`"`)) {
 			return fw
 		}
@@ -179,7 +181,7 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 				Title("What to add?").
 				Filtering(false).
 				Options(
-					huh.NewOption("A frontend — React, Vue or Svelte", addFrontend),
+					huh.NewOption("A frontend — React, Vue, Svelte, Astro or Go templates", addFrontend),
 					huh.NewOption("A database — PostgreSQL", addDatabase),
 				).
 				Value(&o.Kind))
@@ -206,8 +208,8 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 
 	if o.Kind == addFrontend {
 		if err := chooseVariant(e, &o.Variant, "Frontend",
-			"React, Vue, Svelte: a single-page application in frontend/, built with Vite\nand served by the Go binary. Go templates: pages rendered by the application\nitself, made interactive with htmx.",
-			[]string{feReact, feVue, feSvelte, feTemplates}, frontendLabel, "gosei add frontend react|vue|svelte|templates"); err != nil {
+			"React, Vue, Svelte: a single-page application in frontend/, built with Vite\nand served by the Go binary. Astro: a static site with a page per route, in\nfrontend/, served the same way. Go templates: pages rendered by the\napplication itself, made interactive with htmx.",
+			[]string{feReact, feVue, feSvelte, feAstro, feTemplates}, frontendLabel, "gosei add frontend react|vue|svelte|astro|templates"); err != nil {
 			return err
 		}
 		u.answered("Frontend", frontendLabel(o.Variant))
@@ -235,7 +237,7 @@ func addHints(missing []string) []string {
 	hints := make([]string, len(missing))
 	for i, m := range missing {
 		if m == addFrontend {
-			hints[i] = `"gosei add frontend react|vue|svelte|templates"`
+			hints[i] = `"gosei add frontend react|vue|svelte|astro|templates"`
 		} else {
 			hints[i] = `"gosei add db pgx|gorm"`
 		}
@@ -350,7 +352,7 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		}
 	}
 
-	facts := [][2]string{{"Frontend", "http://localhost:5173  (" + frontendLabel(o.Variant) + ", in " + frontendDir + "/)"}}
+	facts := [][2]string{{"Frontend", devServerURL(o.Variant) + "  (" + frontendLabel(o.Variant) + ", in " + frontendDir + "/)"}}
 	if after.FirstModule != "" {
 		facts = append(facts, [2]string{"Start page", "calls the API of the " + after.FirstModule + " module"})
 	} else {

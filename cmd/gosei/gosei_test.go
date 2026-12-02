@@ -491,6 +491,22 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		t.Errorf("got %+v\n%s", o, out)
 	}
 
+	// Astro is the fifth frontend, between Svelte and the server-rendered
+	// pages.
+	e, out = wizardEnv(dir, "site", "", "1", "5", "", "", "n", "")
+	o = defaults()
+	if err := wizard(&o, e, newUI(e)); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if o.Frontend != feAstro || !strings.Contains(out.String(), "✔ Frontend       Astro") {
+		t.Errorf("got %+v\n%s", o, out)
+	}
+	for _, option := range []string{"4. Svelte", "5. Astro", "6. Go templates + htmx"} {
+		if !strings.Contains(out.String(), option) {
+			t.Errorf("the frontend question lacks %q:\n%s", option, out)
+		}
+	}
+
 	// Cancelling at the last question creates nothing.
 	e, _ = wizardEnv(dir, "shop", "", "", "", "", "", "", "3")
 	if err := run(context.Background(), []string{"new", "--no-tidy"}, e); err == nil || err.Error() != "cancelled" {

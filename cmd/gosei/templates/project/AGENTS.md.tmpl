@@ -24,7 +24,7 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 | `http.md` | add a route, an error, pagination, middleware |
 | `data.md` | write a query, a migration or a transaction |
 | `testing.md` | write a test |
-| `frontend.md` | work on a single-page frontend, or on how it is served and built |
+| `frontend.md` | work on a JavaScript frontend (React, Vue, Svelte, Astro), or on how it is served and built |
 | `pages.md` | work on server-rendered pages: templates, htmx, the site shell |
 | `cli.md` | use the `gosei` command |
 
@@ -60,15 +60,15 @@ gosei db up               # start the development database (gosei dev does it to
 gosei db psql             # open psql in it
 gosei db reset --yes      # delete it with its data and start an empty one
 <%- end %>
-<%- if .SPA %>
+<%- if .JSFrontend %>
 gosei build               # the frontend, then one binary that embeds it
 (cd frontend && npm run check)   # type-check the frontend
 <%- end %>
 ```
 
 `gosei dev` runs <% if ne .DB "none" %>the database (started with Docker from `compose.yaml` when it
-does not answer), <% end %>the API on port <%.Port%><% if .SPA %> and the frontend dev server on
-http://localhost:5173<% end %>. It keeps running until interrupted, so start it in the
+does not answer), <% end %>the API on port <%.Port%><% if .JSFrontend %> and the frontend dev server on
+<%.DevServerURL%><% end %>. It keeps running until interrupted, so start it in the
 background or in a separate terminal, and do not start a second one: the
 port would be taken.
 <% if ne .DB "none" %>
@@ -85,8 +85,8 @@ itself. Saving a template or a static file restarts the application and the
 page in the browser reloads.
 <%- end %>
 The API is at http://127.0.0.1:<%.Port%><% if .Pages %>/v1/…<% end %>, its documentation at `/docs`.
-<%- if .SPA %>
-In development open the frontend at http://localhost:5173, not on the API
+<%- if .JSFrontend %>
+In development open the frontend at <%.DevServerURL%>, not on the API
 port: the API port serves pages only from a built frontend.
 <%- end %>
 
@@ -114,11 +114,19 @@ internal/site    the shell of the site
   templates/       layout.html, home.html, error.html, partials/
   static/          app.css, htmx.min.js, images — served at /static
 <%- end %>
-<%- if .SPA %>
+<%- if .Vite %>
 frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript
   src/api.ts       the client for the backend; every request goes through it
   src/App.*        the start page
   vite.config.ts   the dev proxy to the backend and the build output directory
+internal/frontend  embeds the built frontend (dist/) into the Go binary
+<%- else if .JSFrontend %>
+frontend/        the static site: <%.FrontendName%>, TypeScript
+  src/api.ts       the client for the backend; every request goes through it
+  src/pages/       a page per file: index.astro is the start page, 404.astro
+                   the page for paths that do not exist
+  src/layouts/     the shell every page is rendered into
+  astro.config.mjs the dev proxy to the backend and the build output directory
 internal/frontend  embeds the built frontend (dist/) into the Go binary
 <%- end %>
 ```
@@ -196,15 +204,15 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 - Migrations are applied at startup. Keep each one compatible with the
   previous version of the code.
 <% end %>
-<%- if .SPA %>
+<%- if .JSFrontend %>
 **Frontend**
 
 - The frontend talks to the backend only through `frontend/src/api.ts`, with
   relative paths (`/v1/…`). Never hard-code a host or a port: in development
-  the Vite dev server proxies those paths to the backend, in production the
+  the <% if .Vite %>Vite<% else %><%.FrontendName%><% end %> dev server proxies those paths to the backend, in production the
   backend serves the built frontend itself — one origin either way, no CORS.
 - A new API path prefix (say `/v2`) must be added to the proxy list in
-  `frontend/vite.config.ts`, or requests to it reach the dev server instead
+  `frontend/<% if .Vite %>vite.config.ts<% else %>astro.config.mjs<% end %>`, or requests to it reach the dev server instead
   of the backend.
 - Errors of the backend arrive as `ApiError` carrying a `Problem`. Branch on
   `problem.errorCode`, show `describeError(e)`; do not parse the text.
@@ -214,9 +222,24 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 - `internal/frontend/dist` is build output: never edit it and never commit
   it (only its `.gitkeep` is tracked). `frontend/go.mod` exists only to keep
   the Go tools out of `node_modules`; leave it alone.
+<%- if .Vite %>
 - Client-side routes work in production without extra setup: a page
   navigation to a path that is not a file gets `index.html`. API paths and
   missing assets still answer 404.
+<%- else %>
+- A page is a file in `frontend/src/pages/`: `about.astro` is `/about`. In
+  production the backend serves `/about` and `/about/` from
+  `about/index.html` of the build, and a page navigation to a path that is
+  not a page gets `404.html` (`src/pages/404.astro`) with status 404. API
+  paths and missing assets answer 404 in the usual error shape.
+- The pages are static: they are built once, by `gosei build`. Data from
+  the backend is fetched in the browser, in a `<script>` of the page that
+  calls `api.ts`. Do not give a page a path the backend owns (`/v1`,
+  `/docs`, `/healthz`, `/readyz`, `/metrics`): the backend wins.
+- Run the dev server through `gosei dev`. Started by hand by an AI agent,
+  `astro dev` detaches into the background; `npx astro dev stop` in
+  `frontend/` ends it.
+<%- end %>
 <% end %>
 <%- if .Pages %>
 **Pages**

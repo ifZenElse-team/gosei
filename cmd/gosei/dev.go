@@ -218,7 +218,7 @@ func addDirs(w *fsnotify.Watcher, root string) error {
 func skippedDir(name string) bool {
 	switch name {
 	case "node_modules", "vendor", "dist", "bin", "tmp", "testdata",
-		// The sources of a single-page frontend: its dev server watches
+		// The sources of a JavaScript frontend: its dev server watches
 		// them itself, and nothing there is part of the Go build.
 		frontendDir:
 		return true
@@ -287,7 +287,11 @@ func startFrontend(ctx context.Context, e env, u *ui) (*process, string, error) 
 
 	var proc *process
 	err = u.step("Starting the frontend dev server", "Started the frontend dev server", func() (string, error) {
-		if proc, err = start(path, []string{"run", "dev"}, frontend); err != nil {
+		// Astro runs its dev server in the background, detached, when it
+		// thinks an AI agent started it. Here this command owns the dev
+		// server and stops it with itself; 0 is Astro's documented opt-out.
+		// Other dev servers ignore the variable.
+		if proc, err = start(path, []string{"run", "dev"}, frontend, "ASTRO_DEV_BACKGROUND=0"); err != nil {
 			return "", err
 		}
 		select {
@@ -331,8 +335,10 @@ func newAnnouncement(out io.Writer) *announcement {
 }
 
 var (
-	ansi     = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
-	localURL = regexp.MustCompile(`Local:\s+(https?://[^\s/]+)`)
+	ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+	// localURL finds the address in the banner of a dev server: Vite says
+	// "➜  Local:   http://localhost:5173/", Astro "┃ Local    http://localhost:4321/".
+	localURL = regexp.MustCompile(`\bLocal:?\s+(https?://[^\s/]+)`)
 )
 
 func (a *announcement) Write(p []byte) (int, error) {
@@ -383,7 +389,7 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string) {
 
 	var where [][3]string
 	if frontendURL != "" {
-		entry := map[string]string{feReact: "src/App.tsx", feVue: "src/App.vue", feSvelte: "src/App.svelte"}[state.frontend]
+		entry := frontendEntry(state.frontend)
 		hint := "open this one in the browser"
 		if entry != "" {
 			hint += "; the page is " + frontendDir + "/" + entry
@@ -460,9 +466,14 @@ type process struct {
 	done chan struct{}
 }
 
-func start(binary string, args []string, e env) (*process, error) {
+// start runs binary in the background, in the working directory of e and
+// with its output, adding environ to the environment it inherits.
+func start(binary string, args []string, e env, environ ...string) (*process, error) {
 	cmd := exec.Command(binary, args...)
 	cmd.Dir = e.dir
+	if len(environ) > 0 {
+		cmd.Env = append(os.Environ(), environ...)
+	}
 	cmd.Stdout = e.stdout
 	cmd.Stderr = e.stderr
 	if err := cmd.Start(); err != nil {

@@ -85,6 +85,92 @@ func TestNewWithAFrontend(t *testing.T) {
 	}
 }
 
+func TestNewWithAstro(t *testing.T) {
+	dir := t.TempDir()
+	r := &recorder{}
+	e, out := r.env(dir)
+	args := []string{"new", "shop", "--frontend", "astro", "--db", "pgx", "--first-module", "orders", "--port", "9100", "--git=false"}
+	if err := run(context.Background(), args, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	root := filepath.Join(dir, "shop")
+	contains := func(file string, wants ...string) string {
+		t.Helper()
+		content := read(t, filepath.Join(root, file))
+		for _, w := range wants {
+			if !strings.Contains(content, w) {
+				t.Errorf("%s lacks %q:\n%s", file, w, content)
+			}
+		}
+		if strings.Contains(content, "<%") || strings.Contains(content, "%>") {
+			t.Errorf("%s has unrendered template markers", file)
+		}
+		if strings.HasPrefix(content, "\n") {
+			t.Errorf("%s starts with an empty line", file)
+		}
+		return content
+	}
+
+	// The site: Astro's own configuration, with the proxy and the build
+	// output of the other frontends.
+	contains("frontend/package.json", `"name": "shop-frontend"`, `"astro":`, `"@astrojs/check":`, `"dev": "astro dev"`, `"build": "astro build"`, `"check": "astro check"`, `"preview": "astro preview"`)
+	contains("frontend/astro.config.mjs", "loadEnv('development', '..', 'WEB__')", "'9100'", "'/v1': backend", "'/readyz': backend", "'/openapi.json': backend", "outDir: '../internal/frontend/dist'")
+	contains("frontend/tsconfig.json", "astro/tsconfigs/strict")
+	contains("frontend/.gitignore", "node_modules", ".astro")
+	contains("frontend/src/api.ts", "Astro dev server proxies them to the backend (astro.config.mjs)", "export type Order = ", "latestOrders", "createOrder", "'/v1/orders'", `"db" is the database`)
+	contains("frontend/src/layouts/Layout.astro", "import '../style.css'", "<slot />", "'shop'", `href="/favicon.svg"`)
+	page := contains("frontend/src/pages/index.astro",
+		"gosei.svg", "gosei logo", "astro.svg", "Astro logo",
+		"gosei</span> + Astro",
+		"frontend/src/pages/index.astro", // the hint which file to edit
+		"readiness", "setInterval(check, 5000)",
+		"PostgreSQL connected", "not connected: ",
+		"Try the API", "POST /v1/orders", "createOrder", "latestOrders(5)", "describeError",
+		"rows of the <code>orders</code> table",
+		"<script>", "from '../api.ts'",
+	)
+	if strings.Contains(page, "kept in memory") {
+		t.Errorf("a project with a database must not say the data is in memory")
+	}
+	contains("frontend/src/pages/404.astro", "Page not found")
+	for _, file := range []string{"frontend/src/assets/gosei.svg", "frontend/src/assets/astro.svg", "frontend/public/favicon.svg", "frontend/public/.gitkeep", "frontend/src/style.css", "frontend/go.mod", "internal/frontend/dist/.gitkeep"} {
+		if _, err := os.Stat(filepath.Join(root, file)); err != nil {
+			t.Error(err)
+		}
+	}
+	// Nothing of Vite's set-up: Astro brings its own.
+	for _, file := range []string{"frontend/index.html", "frontend/vite.config.ts", "frontend/tsconfig.app.json", "frontend/tsconfig.node.json", "frontend/src/main.ts"} {
+		if _, err := os.Stat(filepath.Join(root, file)); err == nil {
+			t.Errorf("%s must not exist in an Astro project", file)
+		}
+	}
+
+	// The Go side is the same as for any frontend.
+	contains("internal/frontend/embed.go", "//go:embed all:dist", "func Dist() fs.FS")
+	contains("main.go", `"shop/internal/frontend"`, "web.WithFrontend(frontend.Dist())", "orders.New(db),")
+	contains(".gitignore", "node_modules/", "/internal/frontend/dist/*", "!/internal/frontend/dist/.gitkeep")
+	readme := contains("README.md", "the frontend", "http://localhost:4321", "gosei build", "Astro", "src/pages")
+	agents := contains("AGENTS.md", "frontend/src/api.ts", "http://localhost:4321", "gosei build", "npm run check", "`frontend.md`",
+		"astro.config.mjs", "src/pages/", "404.astro", "with status 404")
+	for name, doc := range map[string]string{"README.md": readme, "AGENTS.md": agents} {
+		for _, unwanted := range []string{"5173", "vite.config.ts", "Vite", "single-page", "src/App."} {
+			if strings.Contains(doc, unwanted) {
+				t.Errorf("%s of an Astro project mentions %q", name, unwanted)
+			}
+		}
+	}
+
+	r.ran(t, "[shop] go mod tidy", "[shop/frontend] npm install")
+	for _, want := range []string{"✔ Installed frontend dependencies", "Frontend       http://localhost:4321  (Astro, in frontend/)", "start PostgreSQL, run the API, run the frontend"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out.String(), "5173") {
+		t.Errorf("the output of an Astro project names the port of Vite:\n%s", out)
+	}
+}
+
 func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -153,7 +239,31 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 		t.Errorf("README.md:\n%s", readme)
 	}
 
-	if err := run(ctx, []string{"new", "bad", "--frontend", "angular", "--no-tidy"}, e); err == nil || !strings.Contains(err.Error(), "want none, react, vue, svelte or templates") {
+	// Astro follows the choices the same way.
+	r = &recorder{}
+	e, _ = r.env(dir)
+	if err := run(ctx, []string{"new", "site", "--frontend", "astro", "--first-module", "", "--no-install", "--no-tidy", "--git=false"}, e); err != nil {
+		t.Fatal(err)
+	}
+	page = read(t, filepath.Join(dir, "site", "frontend/src/pages/index.astro"))
+	api = read(t, filepath.Join(dir, "site", "frontend/src/api.ts"))
+	for _, unwanted := range []string{"Database", "PostgreSQL", "Try the API", "/v1/", "<script>\n  // Calls"} {
+		if strings.Contains(page, unwanted) || strings.Contains(api, unwanted) {
+			t.Errorf("an Astro project without a database and a first module must not mention %q", unwanted)
+		}
+	}
+	if !strings.Contains(page, "readiness") || !strings.Contains(page, "gosei logo") {
+		t.Errorf("the status of the API and the logo are always there:\n%s", page)
+	}
+	if err := run(ctx, []string{"new", "memsite", "--frontend", "astro", "--no-install", "--no-tidy", "--git=false"}, e); err != nil {
+		t.Fatal(err)
+	}
+	page = read(t, filepath.Join(dir, "memsite", "frontend/src/pages/index.astro"))
+	if !strings.Contains(page, "kept in memory") || strings.Contains(page, "PostgreSQL") || !strings.Contains(page, "createHello") {
+		t.Errorf("got:\n%s", page)
+	}
+
+	if err := run(ctx, []string{"new", "bad", "--frontend", "angular", "--no-tidy"}, e); err == nil || !strings.Contains(err.Error(), "want none, react, vue, svelte, astro or templates") {
 		t.Errorf("got %v", err)
 	}
 }
@@ -182,6 +292,8 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 		{feVue, dbNone, ""},
 		{feSvelte, dbPgx, "orders"},
 		{feSvelte, dbNone, ""},
+		{feAstro, dbPgx, "orders"},
+		{feAstro, dbNone, ""},
 	} {
 		name := tc.frontend + "/db=" + tc.db + "/module=" + tc.module
 		t.Run(name, func(t *testing.T) {
@@ -212,7 +324,12 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 			if err := run(ctx, []string{"build"}, project); err != nil {
 				t.Fatalf("%v\n%s", err, buildOut)
 			}
-			for _, file := range []string{"internal/frontend/dist/index.html", "internal/frontend/dist/favicon.svg", "internal/frontend/dist/.gitkeep", "bin/shop"} {
+			built := []string{"internal/frontend/dist/index.html", "internal/frontend/dist/favicon.svg", "internal/frontend/dist/.gitkeep", "bin/shop"}
+			if tc.frontend == feAstro {
+				// A page per route, and the page for the rest.
+				built = append(built, "internal/frontend/dist/404.html", "internal/frontend/dist/_astro")
+			}
+			for _, file := range built {
 				if _, err := os.Stat(filepath.Join(root, file)); err != nil {
 					t.Errorf("after the build: %v", err)
 				}
