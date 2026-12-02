@@ -34,6 +34,24 @@ func (s *Server) humaConfig() huma.Config {
 	return cfg
 }
 
+// documentProblem puts the error response into the components of the
+// document, as the reusable response "Problem". Every error response is a
+// Problem, of an operation or not (an unknown path, a method that is not
+// allowed), so the document describes it even when no operation refers to
+// it: clients take their error type from it. Huma leaves out schemas nothing
+// refers to; the response is what refers to this one.
+func documentProblem(doc *huma.OpenAPI) {
+	if doc.Components.Responses == nil {
+		doc.Components.Responses = map[string]*huma.Response{}
+	}
+	doc.Components.Responses["Problem"] = &huma.Response{
+		Description: "Error",
+		Content: map[string]*huma.MediaType{
+			ProblemContentType: {Schema: doc.Components.Schemas.Schema(reflect.TypeFor[Problem](), true, "Problem")},
+		},
+	}
+}
+
 // schemaName names a type in the OpenAPI document.
 //
 // Huma uses the bare Go type name and panics when two packages declare the
