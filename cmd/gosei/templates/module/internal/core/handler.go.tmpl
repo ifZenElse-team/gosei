@@ -19,7 +19,7 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// List returns one page of <%.EntityLower%>s.
+// List returns one page of <%.EntityWords%>s.
 func (h *Handler) List(ctx context.Context, in *ListInput) (*ListOutput, error) {
 	items, total, err := h.service.List(ctx, in.Limit(), in.Offset())
 	if err != nil {
@@ -32,7 +32,7 @@ func (h *Handler) List(ctx context.Context, in *ListInput) (*ListOutput, error) 
 	return &ListOutput{Body: web.NewPage(out, total, in.PageQuery)}, nil
 }
 
-// Get returns one <%.EntityLower%>.
+// Get returns one <%.EntityWords%>.
 func (h *Handler) Get(ctx context.Context, in *GetInput) (*ItemOutput, error) {
 	item, err := h.service.Get(ctx, in.ID)
 	if err != nil {
@@ -41,7 +41,7 @@ func (h *Handler) Get(ctx context.Context, in *GetInput) (*ItemOutput, error) {
 	return &ItemOutput{Body: toResponse(item)}, nil
 }
 
-// Create creates a <%.EntityLower%>.
+// Create creates a <%.EntityWords%>.
 func (h *Handler) Create(ctx context.Context, in *CreateInput) (*ItemOutput, error) {
 	item, err := h.service.Create(ctx, in.Body.Name)
 	if err != nil {
@@ -50,13 +50,21 @@ func (h *Handler) Create(ctx context.Context, in *CreateInput) (*ItemOutput, err
 	return &ItemOutput{Body: toResponse(item)}, nil
 }
 
+// The error codes of the module. Clients branch on them, and module.go
+// declares them in the OpenAPI document (web.ErrorCodes): never rename one.
+// Give every code mapErr answers with a constant here.
+const (
+	// CodeNotFound answers a request for a <%.EntityWords%> that does not exist.
+	CodeNotFound = "<%.EntitySnake%>_not_found"
+)
+
 // mapErr turns the errors of the service into API errors. Anything not
 // listed here is reported as an internal error and its text stays in the
 // logs.
 func mapErr(err error) error {
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return web.NotFound("<%.EntityLower%>_not_found", "no such <%.EntityLower%>")
+		return web.NotFound(CodeNotFound, "no such <%.EntityWords%>")
 	default:
 		return err
 	}

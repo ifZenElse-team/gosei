@@ -100,7 +100,7 @@ export interface components {
         };
 <%- else if eq .Kind "create" %>
         <%.Name%>: {
-            /** @description Name of the <%$.EntityLower%> */
+            /** @description Name of the <%$.EntityWords%> */
             name: string;
         };
 <%- else if eq .Kind "response" %>
@@ -113,7 +113,7 @@ export interface components {
         };
 <%- else if eq .Kind "page" %>
         <%.Name%>: {
-            items: components["schemas"]["<%$.APIResponse%>"][] | null;
+            items: components["schemas"]["<%$.APIResponse%>"][];
             /** Format: int64 */
             page: number;
             /** Format: int64 */
@@ -169,6 +169,30 @@ export interface operations {
                     "application/json": components["schemas"]["<%.APIPage%>"];
                 };
             };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        errorCode: "invalid_argument";
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        errorCode: "internal_error";
+                    };
+                };
+            };
             /** @description Error */
             default: {
                 headers: {
@@ -202,6 +226,30 @@ export interface operations {
                     "application/json": components["schemas"]["<%.APIResponse%>"];
                 };
             };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        errorCode: "invalid_argument";
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        errorCode: "internal_error";
+                    };
+                };
+            };
             /** @description Error */
             default: {
                 headers: {
@@ -231,6 +279,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["<%.APIResponse%>"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        errorCode: "<%.EntitySnake%>_not_found";
+                    };
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        errorCode: "invalid_argument";
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        errorCode: "internal_error";
+                    };
                 };
             };
             /** @description Error */

@@ -22,6 +22,12 @@
 //
 // # The rules
 //
+//   - The name of a module — its directory — is lower-case letters and
+//     digits, starting with a letter: a Go package name without
+//     underscores, which is also the path of its API (/v1/<name>) and the
+//     prefix of its tables. An underscore would make the owner of a table
+//     ambiguous: order_lines would be the table of a module order_lines
+//     and a table of a module order alike.
 //   - A module depends on another when one of its packages (tests left
 //     out) imports the other's root package. Those imports are the whole
 //     dependency graph.
@@ -30,9 +36,10 @@
 //     reports other packages of it. Imports of a flat module are reported as
 //     notes: it has no closed part to protect.
 //   - A table belongs to the module it is named after: orders, or
-//     orders_<anything>. When several module names fit, the longest wins
-//     (orders_items belongs to orders_items, not to orders, when both
-//     modules exist). A table created by migrations a module carries itself
+//     orders_<anything> — the part of its name before the first
+//     underscore. (A module whose name breaks the rule above owns the
+//     tables it is the longest fitting name of, so that they are not
+//     reported a second time.) A table created by migrations a module carries itself
 //     (internal/<name>/migrations, the layout of gosei v0.4.0) belongs to
 //     that module. A table that belongs to no module is a violation.
 //   - A foreign key from a table of module A to a table of module B is
@@ -108,6 +115,7 @@ type Rule string
 
 // The rules a violation can break.
 const (
+	RuleModuleName          Rule = "module-name"
 	RuleTableOwner          Rule = "table-owner"
 	RuleForeignKeyDirection Rule = "foreign-key-direction"
 	RuleForeignKeyAction    Rule = "foreign-key-action"
@@ -247,6 +255,8 @@ type moduleInfo struct {
 	shape    Shape
 	packages []string // absolute directories of its Go packages
 	deps     map[string]bool
+	nameFile string // the file declaring its method Name, absolute
+	nameLine int
 }
 
 // goRef is a table named by Go code or a query file of a module.
@@ -312,14 +322,14 @@ func (a *analysis) findModules() error {
 			continue
 		}
 		dir := filepath.Join(a.root, "internal", e.Name())
-		isModule, err := declaresName(dir)
+		nameFile, nameLine, err := declaresName(dir)
 		if err != nil {
 			return err
 		}
-		if !isModule {
+		if nameFile == "" {
 			continue
 		}
-		m := &moduleInfo{name: e.Name(), dir: dir, shape: Flat, deps: map[string]bool{}}
+		m := &moduleInfo{name: e.Name(), dir: dir, shape: Flat, deps: map[string]bool{}, nameFile: nameFile, nameLine: nameLine}
 		err = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -348,25 +358,42 @@ func (a *analysis) findModules() error {
 	return nil
 }
 
-// declaresName reports whether the Go package in dir declares a method
-// named Name: the method of gosei.Module.
-func declaresName(dir string) (bool, error) {
+// declaresName finds the method named Name — the method of gosei.Module —
+// in the Go package in dir: the file and the line that declare it, or ""
+// when the package has none.
+func declaresName(dir string) (string, int, error) {
 	files, err := goFiles(dir)
 	if err != nil {
-		return false, err
+		return "", 0, err
 	}
 	for _, f := range files {
-		parsed, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.SkipObjectResolution)
+		fset := token.NewFileSet()
+		parsed, err := parser.ParseFile(fset, f, nil, parser.SkipObjectResolution)
 		if err != nil {
 			continue // a file that does not parse does not build either
 		}
 		for _, d := range parsed.Decls {
 			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv != nil && fn.Name.Name == "Name" {
-				return true, nil
+				return f, fset.Position(fn.Pos()).Line, nil
 			}
 		}
 	}
-	return false, nil
+	return "", 0, nil
+}
+
+// moduleName is the form of the name of a module.
+var moduleName = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
+
+// suggestedName is a name of the right form close to name: order_lines is
+// orderlines.
+func suggestedName(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' && b.Len() > 0 {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // goFiles lists the Go files of the package in dir, tests left out.
@@ -770,7 +797,9 @@ func (a *analysis) readQueryFiles() error {
 // --- judgement ------------------------------------------------------------------
 
 // ownerByName is the module a table belongs to by its name: the longest
-// module name that is the table name or its prefix followed by "_".
+// module name that is the table name or its prefix followed by "_". With
+// names of the right form (moduleName) there is at most one: the part
+// before the first "_".
 func (a *analysis) ownerByName(table string) string {
 	owner := ""
 	for _, name := range a.names {
@@ -798,6 +827,19 @@ func (a *analysis) violate(v Violation) {
 
 func (a *analysis) result() *Project {
 	modulePrefix := a.modulePath + "/internal/"
+
+	// Names of modules.
+	for _, name := range a.names {
+		if moduleName.MatchString(name) {
+			continue
+		}
+		m := a.modules[name]
+		a.violate(Violation{Rule: RuleModuleName, File: a.rel(m.nameFile), Line: m.nameLine, Module: name,
+			Message: fmt.Sprintf("module %q: a module name is lower-case letters and digits, starting with a letter — a Go package name without underscores, "+
+				"the path of its API (/v1/<name>) and the prefix of its tables (<name>, <name>_<anything>); with an underscore the owner of a table is ambiguous. "+
+				"Rename internal/%s (to %s, say), and its tables in a new migration.",
+				name, name, suggestedName(name))})
+	}
 
 	// Imports: the dependencies, and what reaches past a contract.
 	noted := map[[2]string]bool{}

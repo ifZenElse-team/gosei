@@ -1,6 +1,9 @@
 package web
 
-import "math"
+import (
+	"encoding/json"
+	"math"
+)
 
 // Page size limits of PageQuery.
 const (
@@ -45,12 +48,25 @@ func (q PageQuery) Offset() int {
 	return (q.Page - 1) * q.PageSize
 }
 
-// Page is the body of a paginated list response.
+// Page is the body of a paginated list response. Its items are never null:
+// a page without items is sent as "items": [], however it was built, and
+// the schema in the OpenAPI document says so.
 type Page[T any] struct {
-	Items    []T   `json:"items"`
+	Items    []T   `json:"items" nullable:"false"`
 	Total    int64 `json:"total" doc:"Total number of items across all pages"`
 	Page     int   `json:"page"`
 	PageSize int   `json:"pageSize"`
+}
+
+// pageJSON is Page without its MarshalJSON.
+type pageJSON[T any] Page[T]
+
+// MarshalJSON writes the page with "items": [] when it has none.
+func (p Page[T]) MarshalJSON() ([]byte, error) {
+	if p.Items == nil {
+		p.Items = []T{}
+	}
+	return json.Marshal(pageJSON[T](p))
 }
 
 // NewPage builds the response for one page of items out of total.

@@ -202,7 +202,7 @@ func TestProjectsWhoseModulesCarryTheirMigrations(t *testing.T) {
 			if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
 				t.Errorf("README.md and AGENTS.md of v0.4.0 must be recognised as generated:\n%s", out)
 			}
-			agents := has(t, root, "AGENTS.md", "SQL migrations of the tables this module owns", "add a file to the module's `migrations/`", `test -z "$(gofmt -l .)"`)
+			agents := has(t, root, "AGENTS.md", "SQL migrations of the tables this module owns", "add a file to the module's `migrations/`", `test -z "$(gofmt -l .)"`, "web.ErrorCodes")
 			if strings.Contains(agents, "gosei gen migration") {
 				t.Errorf("AGENTS.md describes a layout the project does not have:\n%s", agents)
 			}

@@ -134,6 +134,7 @@ web.Unauthorized(code, detail)  // 401
 web.Forbidden(code, detail)     // 403
 web.NotFound(code, detail)      // 404
 web.Conflict(code, detail)      // 409
+web.Invalid(fieldErrors…)       // 422 invalid_argument, see below
 ```
 
 What the client gets in each case:
@@ -142,6 +143,7 @@ What the client gets in each case:
 |-----------|--------|-------------|
 | `web.Error` and friends | as given | as given; derived from the status when empty |
 | request fails validation | 422 | `invalid_argument`, with `errors[]` naming each field |
+| `web.Invalid` | 422 | `invalid_argument`, with `errors[]` as given |
 | malformed JSON body | 400 | `bad_request` |
 | unknown route / wrong method | 404 / 405 | `not_found` / `method_not_allowed` |
 | any other error returned by a handler | 500 | `internal_error` |
@@ -174,6 +176,112 @@ Note: importing `web` sets Huma's package-level `huma.NewError` hook, so
 that validation errors and the error schema in the OpenAPI document use this
 shape. The hook is stateless, but it is process-wide.
 
+### Invalid input
+
+A request that fails the validation of its tags is answered with every
+failure in `errors[]`: what is wrong, where, and the value found there.
+
+```json
+{
+  "title": "Unprocessable Entity",
+  "status": 422,
+  "detail": "validation failed",
+  "errors": [
+    {"message": "expected length <= 200", "location": "body.name", "value": "…"},
+    {"message": "expected required property email to be present", "location": "body.email"}
+  ],
+  "errorCode": "invalid_argument",
+  "requestId": "7bee4de5-01f6-4caa-85eb-6fde82693bbb"
+}
+```
+
+`location` is the part of the request and the path of the member:
+`body.name`, `body.fields[3].key`, `query.pageSize`, `path.id`,
+`header.X-Tenant`. A member that is missing is reported at its own
+location (`body.email`), without `value`, like a wrong value of the same
+member — also one that `dependentRequired` asks for. Read the location,
+never the message.
+
+A rule the tags cannot express — a format with a business meaning, "at
+least one of these fields", a rule across fields — is checked in code and
+reported with `web.Invalid`, which produces exactly the same answer:
+
+```go
+if !slugPattern.MatchString(in.Body.Slug) {
+	return nil, web.Invalid(web.FieldError("body.slug", "must be lower-case letters, digits and dashes", in.Body.Slug))
+}
+```
+
+`web.FieldError(location, message, value)` is one entry of `errors[]`; a
+`nil` value is left out, and a rule about the body as a whole is at
+`body`. `web.Invalid` takes one or more entries and keeps their order; to
+report a list collected beforehand, `web.Invalid(errs[0], errs[1:]...)`.
+It works the same returned from an operation and from a plain route.
+When the service is the one that finds the problem, it returns an error of
+its own and `mapErr` turns it into `web.Invalid`, like any other error of
+the service.
+
+**Which code.** Invalid input — a value, a missing member, a combination
+of members of the request — is always 422 `invalid_argument` with
+`errors[]` saying where. A refusal of a valid request because of the state
+of things — the order is already paid, the update changes nothing — has a
+code of its own and a status other than 422, usually 409:
+`web.Conflict("no_changes", "the update changes nothing")`.
+
+### Declaring the codes of an operation
+
+`web.ErrorCodes(status, codes…)` declares, where the operation is
+registered, the problems it answers with at a status — once per status:
+
+```go
+huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "orders-get", "Get one by ID"
+}, web.ErrorCodes(http.StatusNotFound, "order_not_found"))
+
+huma.Post(api, "/{id}/pay", m.handler.Pay, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "orders-pay", "Pay"
+},
+	web.ErrorCodes(http.StatusNotFound, "order_not_found"),
+	web.ErrorCodes(http.StatusConflict, "order_already_paid", "order_cancelled"),
+)
+```
+
+The OpenAPI document then has a response per declared status whose body is
+a `Problem` with `errorCode` restricted to the declared codes:
+
+```yaml
+"409":
+  description: Conflict
+  content:
+    application/problem+json:
+      schema:
+        allOf:
+          - $ref: "#/components/schemas/Problem"
+          - type: object
+            required: [errorCode]
+            properties:
+              errorCode:
+                type: string
+                enum: [order_already_paid, order_cancelled]
+```
+
+A client generated from the document gets a union of the codes per status
+(`"order_already_paid" | "order_cancelled"`), so it can branch on every one
+of them. What the framework itself answers is in the document of every
+operation without being declared: 422 `invalid_argument` when the
+operation has parameters or a body, and 500 `internal_error`. The
+response `default` stays — a `Problem` with any code — for what no
+operation declares: a refusal of a middleware, a body over the limit.
+
+Declare every code `mapErr` can produce for the operation. A generated
+module keeps its codes as constants in `internal/core/handler.go`
+(`core.CodeNotFound`), used by `mapErr` and by the declarations in
+`module.go`, so that the two cannot disagree. Without codes,
+`web.ErrorCodes(http.StatusForbidden)` declares the code derived from the
+status (`forbidden`). `web.ErrorCodes` panics, when the operation is
+registered, on a status that is not 4xx or 5xx, on a code that is not
+lower snake_case, and on 422 with a code other than `invalid_argument`.
+
 ## Pagination
 
 ```go
@@ -196,7 +304,10 @@ func (m *Module) list(ctx context.Context, in *listInput) (*listOutput, error) {
 `page` starts at 1; `pageSize` defaults to 20 and is capped at 100 (a larger
 value is a validation error). The response is
 `{"items": […], "total": 57, "page": 1, "pageSize": 20}`; `items` is `[]`,
-never `null`.
+never `null` — also for a `web.Page` built without `NewPage` — and the
+schema of the page in the OpenAPI document says so: every member is
+required and `items` is an array, so a generated TypeScript type has
+`items: T[]`.
 
 ## OpenAPI
 
@@ -289,6 +400,24 @@ handlers render pages with `c.Render`, and errors are shown to a browser as
 a page while programs keep getting the problem. The engine and everything
 around it — templates owned by modules, the layout, htmx fragments, static
 files — are in [Server-rendered pages](pages.md).
+
+## Path parameters
+
+An operation receives its path parameters percent-decoded:
+`GET /v1/files/by-name/a%20b` gives the handler `"a b"`, and `%2F` gives
+`/`. Routes are matched on the path as it was sent, before anything is
+decoded, so an encoded slash stays inside its segment:
+`/by-slug/a%2Fb/notes` is the route `/by-slug/{slug}/notes` with `slug`
+`"a/b"`, never another route. A segment that is not valid
+percent-encoding (`%zz`) is answered with 400 `bad_request` before the
+handler runs.
+
+Paths match case-insensitively and with or without a trailing slash —
+`/V1/Orders/7/` is `/v1/orders/{id}` — and a value keeps its case.
+
+A plain route of `r.Fiber()` is Fiber's: `c.Params("name")` is the
+segment as it was sent; decode it with `url.PathUnescape` when it may hold
+an escape.
 
 ## Values of a request
 

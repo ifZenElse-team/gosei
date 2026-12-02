@@ -7,6 +7,58 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Added
+
+- `web.Invalid(fieldErrors…)` and `web.FieldError(location, message,
+  value)`: invalid input found in code — a rule the tags cannot express —
+  answered exactly like a failed tag: 422 `invalid_argument`, detail
+  `validation failed` and `errors[]` with each location, message and value,
+  from an operation and from a plain route. `web.CodeInvalidArgument` is
+  its code.
+- `web.ErrorCodes(status, codes…)`: an operation declares, where it is
+  registered, the problems it answers with at a status. The OpenAPI
+  document gets a response per status whose `Problem` has `errorCode`
+  restricted to the declared codes, which `openapi-typescript` turns into a
+  union. Every operation also documents what the framework answers: 422
+  `invalid_argument` (with parameters or a body) and 500 `internal_error`;
+  `default` stays. It panics on a status that is not 4xx/5xx, on a code
+  that is not lower snake_case and on 422 with a code other than
+  `invalid_argument`.
+- Generated modules keep their error code as a constant
+  (`core.CodeNotFound`) and declare it on the get operation; the
+  `schema.d.ts` of a new project has the responses 404, 422 and 500. The
+  `AGENTS.md` of a project says how to report invalid input and declare
+  codes; `gosei add` brings the one of a v0.5.0 project up to date.
+
+### Fixed
+
+- Module names have one rule: lower-case letters and digits, starting with
+  a letter, no underscores — an underscore would make the owner of a table
+  ambiguous (`order_lines`: module `order_lines`, or a table of `order`?).
+  `archtest` reports a module named otherwise (rule `module-name`), the
+  message of `gosei gen module` says why, and `docs/modules.md` no longer
+  explains ownership with a module name the CLI refuses.
+- `gosei gen module` with an entity of several words wrote a camelCase
+  error code (`--entity FormType` → `formType_not_found`); codes are lower
+  snake_case: `form_type_not_found`. Comments and messages of the module
+  write the entity as words (`no such form type`).
+- `web.Page`: the schema of `items` in the OpenAPI document allowed
+  `null` (a generated type was `T[] | null`); it is an array, and a page
+  without items is sent as `"items": []` also when it was built without
+  `NewPage`. The `schema.d.ts` of a new project and the calls of a
+  generated module follow.
+- `web`: a missing required member — also one `dependentRequired` asks
+  for — is reported in `errors[]` at its own location (`body.slug`)
+  without a value, like a wrong value of the same member; it was at the
+  object that lacks it (`body`), with the object as the value.
+- `web`: a `*web.Problem` returned from a plain route kept only its status,
+  code and detail; its `errors[]` reach the client now.
+
+- `web`: a path parameter reaches an operation percent-decoded (`a%20b` is
+  `"a b"`), as with Huma's other adapters; it was handed over as sent.
+  Routes are still matched before decoding, so `%2F` cannot reach another
+  route, and a malformed escape is answered with 400 `bad_request`.
+
 ## [v0.5.0] — 2026-12-03
 
 ### Added

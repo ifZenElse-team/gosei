@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/validation"
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/ifzenelse-team/gosei/logger"
@@ -53,6 +55,44 @@ func NotFound(code, detail string) error { return Error(http.StatusNotFound, cod
 
 // Conflict is Error with status 409.
 func Conflict(code, detail string) error { return Error(http.StatusConflict, code, detail) }
+
+// CodeInvalidArgument is the errorCode of invalid input: of a request that
+// fails the validation of its tags, and of Invalid.
+const CodeInvalidArgument = "invalid_argument"
+
+// Invalid returns the error of invalid input that the application finds in
+// its own code — a rule the tags of the input cannot express. It is
+// answered exactly like a request that fails the validation of its tags:
+// status 422, errorCode "invalid_argument", detail "validation failed",
+// and one entry in errors[] per field error, in the order given. It works
+// the same when returned from an operation and from a plain route.
+//
+//	if !slugPattern.MatchString(in.Body.Slug) {
+//		return nil, web.Invalid(web.FieldError("body.slug", "must be lower-case letters, digits and dashes", in.Body.Slug))
+//	}
+//
+// It takes at least one field error, because invalid input without errors[]
+// would be a second shape of the same answer. To report the errors of a
+// list collected beforehand: web.Invalid(errs[0], errs[1:]...).
+func Invalid(first *huma.ErrorDetail, more ...*huma.ErrorDetail) error {
+	p := newProblem(http.StatusUnprocessableEntity, CodeInvalidArgument, validationFailed)
+	p.Errors = append([]*huma.ErrorDetail{first}, more...)
+	return p
+}
+
+// FieldError is one entry of errors[] for Invalid: what is wrong
+// (message), where (location) and the value found there (nil for none).
+//
+// The location is written the way a failed tag reports it: the part of the
+// request, then the path of the member — "body.slug",
+// "body.fields[3].key", "query.pageSize", "path.id", "header.X-Tenant".
+func FieldError(location, message string, value any) *huma.ErrorDetail {
+	return &huma.ErrorDetail{Location: location, Message: message, Value: value}
+}
+
+// validationFailed is the detail Huma gives a request that fails
+// validation.
+const validationFailed = "validation failed"
 
 // ErrorCode returns the machine-readable code err is (or would be) reported
 // with: the code of a Problem, otherwise the one derived from its HTTP
@@ -101,8 +141,77 @@ func newProblem(status int, code, detail string, errs ...error) *Problem {
 // once for the process.
 func init() {
 	huma.NewError = func(status int, msg string, errs ...error) huma.StatusError {
-		return newProblem(status, "", msg, errs...)
+		p := newProblem(status, "", msg, errs...)
+		if status == http.StatusUnprocessableEntity {
+			for i, d := range p.Errors {
+				p.Errors[i] = locateMissingMember(d)
+			}
+		}
+		return p
 	}
+}
+
+// locateMissingMember reports a missing member at its own location.
+//
+// Huma reports a required member that is missing — and one that
+// dependentRequired asks for — at the object that lacks it, with the
+// object as the value: {"location": "body", "message": "expected required
+// property slug to be present", "value": {…}}. A wrong value of the same
+// member is at "body.slug", so a client would have to read the message to
+// learn which field it is. The name is recovered from the message, which
+// Huma builds from one format (validation.MsgExpectedRequiredProperty, …)
+// with huma.ErrorFormatter; the entry then names the member and has no
+// value. A message that does not have that form is left as it is.
+func locateMissingMember(d *huma.ErrorDetail) *huma.ErrorDetail {
+	if d == nil || d.Location == "" {
+		return d
+	}
+	name, ok := missingMember(d.Message)
+	if !ok {
+		return d
+	}
+	return &huma.ErrorDetail{Location: d.Location + "." + name, Message: d.Message}
+}
+
+// missingMember is the name of the member a message of Huma says is
+// missing.
+func missingMember(msg string) (string, bool) {
+	const mark1, mark2 = "\x00", "\x01"
+
+	// "expected required property %s to be present"
+	required := validation.MsgExpectedRequiredProperty
+	if prefix, suffix, ok := strings.Cut(huma.ErrorFormatter(required, mark1), mark1); ok {
+		if rest, ok := strings.CutPrefix(msg, prefix); ok {
+			member, ok := strings.CutSuffix(rest, suffix)
+			if ok && member != "" && huma.ErrorFormatter(required, member) == msg {
+				return member, true
+			}
+		}
+	}
+
+	// "expected property %s to be present when %s is present"
+	dependent := validation.MsgExpectedDependentRequiredProperty
+	prefix, tail, ok := strings.Cut(huma.ErrorFormatter(dependent, mark1, mark2), mark1)
+	if !ok {
+		return "", false
+	}
+	middle, suffix, ok := strings.Cut(tail, mark2)
+	if !ok {
+		return "", false
+	}
+	rest, ok := strings.CutPrefix(msg, prefix)
+	if !ok {
+		return "", false
+	}
+	rest, ok = strings.CutSuffix(rest, suffix)
+	if !ok {
+		return "", false
+	}
+	member, present, ok := strings.Cut(rest, middle)
+	if !ok || member == "" || huma.ErrorFormatter(dependent, member, present) != msg {
+		return "", false
+	}
+	return member, true
 }
 
 // finishProblem completes a Problem right before it is written: fills in
@@ -160,6 +269,7 @@ func problemFor(err error) *Problem {
 	status := http.StatusInternalServerError
 	detail := "internal error"
 	code := ""
+	var details []*huma.ErrorDetail
 	var (
 		fe         *fiber.Error
 		given      *Problem
@@ -167,10 +277,11 @@ func problemFor(err error) *Problem {
 	)
 	switch {
 	case errors.As(err, &given):
-		// A plain handler returned web.NotFound(…) and the like.
+		// A plain handler returned web.NotFound(…), web.Invalid(…) and the
+		// like.
 		status, code = given.Status, given.Code
 		if status < http.StatusInternalServerError {
-			detail = given.Detail
+			detail, details = given.Detail, given.Errors
 		}
 	case errors.As(err, &fe):
 		status = fe.Code
@@ -190,7 +301,9 @@ func problemFor(err error) *Problem {
 	if code == "" {
 		code = codeForStatus(status)
 	}
-	return newProblem(status, code, detail)
+	p := newProblem(status, code, detail)
+	p.Errors = details
+	return p
 }
 
 // ErrorPage is the name of the template an error is shown with to a

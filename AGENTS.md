@@ -112,6 +112,10 @@ The repository holds several Go modules, tied together by `go.work`.
   The project `README.md` and `AGENTS.md` describe events behind
   `.Events` (set with `.ModuleContracts`); `refreshDocs` recognises the
   documents of a project generated before and keeps them without it.
+  Text that every project should get, whatever its shape, goes behind a
+  flag of an earlier rendering instead (`.GofmtList`, `.PreErrorCodes`):
+  `refreshDocs` recognises those renderings, listed newest first, and
+  replaces them with the current one.
 - `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
   by gosei v0.4.0. Never regenerate them with the current CLI: they are the
   proof that projects of the old layout keep working.

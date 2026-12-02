@@ -8,6 +8,10 @@ package web
 // together: importing it for v3 makes every application depend on the
 // deprecated Fiber v2 as well.
 //
+// One change of behaviour: path parameters are percent-decoded
+// (decodedParams), as Huma's adapters for net/http do; upstream hands them
+// over encoded.
+//
 // Copyright 2020 Daniel G. Taylor
 //
 // Permission is hereby granted, free of charge, to any person obtaining a
@@ -64,6 +68,7 @@ type fiberWrapper struct {
 	status *int // shared by every WithContext copy so ancestors see the final status
 	orig   fiber.Ctx
 	ctx    context.Context
+	params map[string]string // the path parameters, decoded
 }
 
 // check that fiberWrapper implements huma.Context
@@ -99,7 +104,7 @@ func (c *fiberWrapper) URL() url.URL {
 }
 
 func (c *fiberWrapper) Param(name string) string {
-	return c.orig.Params(name)
+	return c.params[name]
 }
 
 func (c *fiberWrapper) Query(name string) string {
@@ -202,6 +207,7 @@ func (c *fiberWrapper) WithContext(ctx context.Context) huma.Context {
 		status: c.status,
 		orig:   c.orig,
 		ctx:    ctx,
+		params: c.params,
 	}
 }
 
@@ -246,6 +252,10 @@ func (a *fiberAdapter) Handle(op *huma.Operation, handler func(huma.Context)) {
 	path = strings.ReplaceAll(path, "{", ":")
 	path = strings.ReplaceAll(path, "}", "")
 	a.router.Add([]string{op.Method}, path, func(c fiber.Ctx) error {
+		params, err := decodedParams(c)
+		if err != nil {
+			return err
+		}
 		var values []*contextWrapperValue
 		c.RequestCtx().VisitUserValuesAll(func(key, value any) {
 			values = append(values, &contextWrapperValue{
@@ -257,6 +267,7 @@ func (a *fiberAdapter) Handle(op *huma.Operation, handler func(huma.Context)) {
 			op:     op,
 			orig:   c,
 			status: new(int),
+			params: params,
 			ctx: &contextWrapper{
 				values:  values,
 				Context: c.Context(),
@@ -264,6 +275,27 @@ func (a *fiberAdapter) Handle(op *huma.Operation, handler func(huma.Context)) {
 		})
 		return nil
 	})
+}
+
+// decodedParams returns the path parameters of the request, percent-decoded.
+// Fiber matches routes on the path as it was sent and hands out the matched
+// segments as they are; decoding them only after the match keeps an encoded
+// slash ("%2F") inside its segment, so it cannot reach another route. A
+// segment that is not valid percent-encoding is answered with 400.
+func decodedParams(c fiber.Ctx) (map[string]string, error) {
+	names := c.Route().Params
+	if len(names) == 0 {
+		return nil, nil
+	}
+	params := make(map[string]string, len(names))
+	for _, name := range names {
+		value, err := url.PathUnescape(c.Params(name))
+		if err != nil {
+			return nil, fiber.NewError(http.StatusBadRequest, "path parameter "+name+" is not valid percent-encoding")
+		}
+		params[name] = value
+	}
+	return params, nil
 }
 
 func (a *fiberAdapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
