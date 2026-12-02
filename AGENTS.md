@@ -179,6 +179,12 @@ build. Describe it in `docs/cli.md`.
 - In templates, write `<%- … %>` / `<% … -%>` to trim the newline of a line
   that holds only a directive; check the generated file is `gofmt`-clean
   (the end-to-end test does).
-- The wizard has two modes: full-screen forms and plain prompts
-  (`ACCESSIBLE=1`). Tests drive the plain one; check the other by hand when
-  you change the steps.
+- Everything the CLI prints for a person goes through `ui` (`cmd/gosei/ui.go`):
+  `intro`, `answered`, `step`, `skipped`, `note`, `outro`. Do not print
+  status lines with `fmt` directly, and do not let a tool (`go`, `git`)
+  write to the terminal: capture its output and show it on failure.
+- The wizard has two modes: styled questions and plain prompts
+  (`ACCESSIBLE=1`). Tests drive the plain one and check the plain-text
+  output of non-interactive runs; when you change the steps, also walk
+  through the styled one by hand in a real terminal — its look is not
+  covered by tests.

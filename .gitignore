@@ -14,3 +14,6 @@ coverage.*
 .idea/
 .vscode/
 .DS_Store
+
+# The CLI built in place with "go build"
+/cmd/gosei/gosei
