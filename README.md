@@ -42,13 +42,14 @@ file changes. A build that fails leaves the previous process running.
 
 ## Packages
 
-| Module | Import path | Needs | Depends on |
-|--------|-------------|-------|------------|
-| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`) | Go 1.25 | standard library only |
-| web    | `github.com/ifzenelse-team/gosei/web` (+ `/web/webtest`) | Go 1.26 | Fiber v3, Huma v2, Prometheus client |
-| CLI    | `github.com/ifzenelse-team/gosei/cmd/gosei` | Go 1.26 | Cobra, huh, fsnotify |
+| Module | Import path | Depends on |
+|--------|-------------|------------|
+| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`) | standard library only |
+| web    | `github.com/ifzenelse-team/gosei/web` (+ `/web/webtest`) | Fiber v3, Huma v2, Prometheus client |
+| CLI    | `github.com/ifzenelse-team/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
-The CLI only generates and runs code; applications never import it.
+Every module requires Go 1.27 or newer. The CLI only generates and runs
+code; applications never import it.
 
 ## A minimal application
 

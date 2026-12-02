@@ -1,6 +1,6 @@
 module github.com/ifzenelse-team/gosei/cmd/gosei
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/charmbracelet/huh v1.0.1

@@ -1,6 +1,6 @@
 module github.com/ifzenelse-team/gosei/web
 
-go 1.26.10
+go 1.27.0
 
 require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
