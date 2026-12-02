@@ -1,4 +1,4 @@
-package <%.Name%>
+package core
 
 import (
 	"context"
@@ -12,8 +12,9 @@ import (
 )
 
 // The pages of the module: what a person sees in the browser. They are
-// rendered on the server from templates/, call the same service as the API
-// handlers, and hold no logic of their own.
+// rendered on the server from the templates of the module
+// (internal/<%.Name%>/templates, embedded by module.go), call the same service
+// as the API handlers, and hold no logic of their own.
 
 // pageData is what templates/index.html is rendered with.
 type pageData struct {
@@ -26,13 +27,13 @@ type pageData struct {
 
 const shown = 5
 
-func (m *Module) pageData(ctx context.Context) (pageData, error) {
+func (h *Handler) pageData(ctx context.Context) (pageData, error) {
 	// The list is ordered oldest first; the newest are at its end.
-	_, total, err := m.service.List(ctx, 1, 0)
+	_, total, err := h.service.List(ctx, 1, 0)
 	if err != nil {
 		return pageData{}, err
 	}
-	items, _, err := m.service.List(ctx, shown, int(max(total-shown, 0)))
+	items, _, err := h.service.List(ctx, shown, int(max(total-shown, 0)))
 	if err != nil {
 		return pageData{}, err
 	}
@@ -40,19 +41,19 @@ func (m *Module) pageData(ctx context.Context) (pageData, error) {
 	return pageData{Items: items, Total: total}, nil
 }
 
-// page shows the page — or, when htmx asks, only its panel.
-func (m *Module) page(c fiber.Ctx) error {
-	data, err := m.pageData(c.Context())
+// Page shows the page — or, when htmx asks, only its panel.
+func (h *Handler) Page(c fiber.Ctx) error {
+	data, err := h.pageData(c.Context())
 	if err != nil {
 		return err
 	}
 	return c.Render(view.Fragment(c, "<%.Name%>/index", "panel"), data)
 }
 
-// submit handles the form. With htmx it answers with the panel, which htmx
+// Submit handles the form. With htmx it answers with the panel, which htmx
 // swaps in place; without JavaScript it redirects back to the page, so that
 // a reload does not send the form again.
-func (m *Module) submit(c fiber.Ctx) error {
+func (h *Handler) Submit(c fiber.Ctx) error {
 	name := strings.TrimSpace(c.FormValue("name"))
 
 	refused := ""
@@ -62,7 +63,7 @@ func (m *Module) submit(c fiber.Ctx) error {
 	case utf8.RuneCountInString(name) > 200:
 		refused = "The name must not be longer than 200 characters."
 	default:
-		if _, err := m.service.Create(c.Context(), name); err != nil {
+		if _, err := h.service.Create(c.Context(), name); err != nil {
 			return err
 		}
 	}
@@ -70,7 +71,7 @@ func (m *Module) submit(c fiber.Ctx) error {
 		return c.Redirect().Status(fiber.StatusSeeOther).To("/<%.Name%>")
 	}
 
-	data, err := m.pageData(c.Context())
+	data, err := h.pageData(c.Context())
 	if err != nil {
 		return err
 	}

@@ -33,15 +33,15 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	// The pages of the module, next to its API.
 	has(t, root, "internal/orders/module.go",
 		"//go:embed templates/*.html", "func (m *Module) Templates() fs.FS", "func (m *Module) Nav() []view.Link",
-		`r.Fiber().Get("/orders", m.page)`, `r.Fiber().Post("/orders", m.submit)`,
-		`huma.Get(api, "", m.list,`) // the API is still there
+		`r.Fiber().Get("/orders", m.handler.Page)`, `r.Fiber().Post("/orders", m.handler.Submit)`,
+		`huma.Get(api, "", m.handler.List,`) // the API is still there
 	has(t, root, "migrations/00001_create_orders.sql", "CREATE TABLE orders")
-	has(t, root, "internal/orders/pages.go", `view.Fragment(c, "orders/index", "panel")`, `c.FormValue("name")`, "fiber.StatusSeeOther", "m.service.Create")
+	has(t, root, "internal/orders/internal/core/pages.go", `view.Fragment(c, "orders/index", "panel")`, `c.FormValue("name")`, "fiber.StatusSeeOther", "h.service.Create")
 	page := has(t, root, "internal/orders/templates/index.html", `{{define "panel"}}`, `hx-post="/orders"`, `method="post" action="/orders"`, `hx-target="#orders-panel"`, "rows of the <code>orders</code> table")
 	if strings.Contains(page, "kept in memory") || strings.Contains(page, "<%") {
 		t.Errorf("the page of a module with a database:\n%s", page)
 	}
-	has(t, root, "internal/orders/pages_test.go", "view.New(view.Config{}, site.Files())", "web.WithViews(engine)", "datatest.DB(t, migrations.Files())", `"shop/migrations"`)
+	has(t, root, "internal/orders/internal/core/pages_test.go", "view.New(view.Config{}, site.Files())", "web.WithViews(engine)", "datatest.DB(t, migrations.Files())", `"shop/migrations"`)
 
 	// The wiring.
 	main := has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/web/view"`, `"shop/internal/site"`,
@@ -77,7 +77,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	has(t, root, "internal/notes/templates/index.html", `hx-post="/notes"`, "kept in memory")
-	has(t, root, "internal/notes/pages.go", `"notes/index"`)
+	has(t, root, "internal/notes/internal/core/pages.go", `"notes/index"`)
 	has(t, root, "main.go", "notes.New(),")
 
 	// A project without pages gets none in its modules.
@@ -85,7 +85,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	if err := run(ctx, []string{"new", "api", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{"internal/site", "internal/hello/pages.go", "internal/hello/pages_test.go", "internal/hello/templates"} {
+	for _, file := range []string{"internal/site", "internal/hello/internal/core/pages.go", "internal/hello/internal/core/pages_test.go", "internal/hello/templates"} {
 		if _, err := os.Stat(filepath.Join(dir, "api", file)); err == nil {
 			t.Errorf("%s must not exist in a project without pages", file)
 		}
@@ -133,8 +133,8 @@ func TestAddServerRenderedPages(t *testing.T) {
 	if err := run(ctx, []string{"gen", "module", "orders"}, e); err != nil {
 		t.Fatal(err)
 	}
-	has(t, root, "internal/orders/pages.go", `"orders/index"`)
-	if _, err := os.Stat(filepath.Join(root, "internal/hello/pages.go")); err == nil {
+	has(t, root, "internal/orders/internal/core/pages.go", `"orders/index"`)
+	if exists(filepath.Join(root, "internal/hello/pages.go")) || exists(filepath.Join(root, "internal/hello/internal/core/pages.go")) {
 		t.Error("an existing module must not be rewritten")
 	}
 
@@ -220,7 +220,7 @@ func TestServerRenderedProjectPassesItsTests(t *testing.T) {
 			}
 			// The tests of the pages of both modules must have run.
 			result := tool("test", "-count=1", "-v", "./...")
-			if strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS: TestPage") < 4 {
+			if strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS: TestPage") < 4 || !strings.Contains(result, "--- PASS: TestArchitecture") {
 				t.Errorf("the page tests of the generated project did not all run:\n%s", result)
 			}
 		})

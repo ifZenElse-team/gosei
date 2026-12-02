@@ -65,30 +65,58 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
-	for _, file := range []string{"module.go", "dto.go", "handler.go", "service.go", "repository.go", "handler_test.go"} {
-		if _, err := os.Stat(filepath.Join(dir, "internal", "orders", file)); err != nil {
-			t.Error(err)
+	// The module: its assembly and its contract in the root package,
+	// everything else in its closed part.
+	var tree []string
+	_ = filepath.WalkDir(filepath.Join(dir, "internal", "orders"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(filepath.Join(dir, "internal", "orders"), p)
+			tree = append(tree, filepath.ToSlash(rel))
 		}
+		return nil
+	})
+	if want := []string{"api.go", "internal/core/dto.go", "internal/core/handler.go", "internal/core/handler_test.go",
+		"internal/core/repository.go", "internal/core/service.go", "module.go"}; !slices.Equal(tree, want) {
+		t.Errorf("internal/orders: %v, want %v", tree, want)
 	}
-	service := read(t, filepath.Join(dir, "internal", "orders", "service.go"))
-	if !strings.Contains(service, "type Order struct") || strings.Contains(service, "<%") {
+	core := filepath.Join(dir, "internal", "orders", "internal", "core")
+	service := read(t, filepath.Join(core, "service.go"))
+	if !strings.Contains(service, "package core") || !strings.Contains(service, "type Order struct") || strings.Contains(service, "<%") {
 		t.Errorf("service.go:\n%s", service)
 	}
-	if people := read(t, filepath.Join(dir, "internal", "people", "handler.go")); !strings.Contains(people, `web.NotFound("person_not_found"`) {
+	if people := read(t, filepath.Join(dir, "internal", "people", "internal", "core", "handler.go")); !strings.Contains(people, `web.NotFound("person_not_found"`) {
 		t.Errorf("-entity is not applied:\n%s", people)
 	}
 	// The API types live in dto.go, and only there.
-	dto := read(t, filepath.Join(dir, "internal", "orders", "dto.go"))
-	for _, want := range []string{"type OrderResponse struct", "type CreateOrderRequest struct", "func toResponse(", "type listInput struct", "Body CreateOrderRequest"} {
+	dto := read(t, filepath.Join(core, "dto.go"))
+	for _, want := range []string{"type OrderResponse struct", "type CreateOrderRequest struct", "func toResponse(", "type ListInput struct", "Body CreateOrderRequest"} {
 		if !strings.Contains(dto, want) {
 			t.Errorf("dto.go lacks %q:\n%s", want, dto)
 		}
 	}
-	if handler := read(t, filepath.Join(dir, "internal", "orders", "handler.go")); strings.Contains(handler, "struct {") {
-		t.Errorf("handler.go must not declare types:\n%s", handler)
+	if handler := read(t, filepath.Join(core, "handler.go")); strings.Count(handler, "struct {") != 1 || !strings.Contains(handler, "type Handler struct {") {
+		t.Errorf("handler.go must declare the Handler alone:\n%s", handler)
 	}
-	if test := read(t, filepath.Join(dir, "internal", "orders", "handler_test.go")); !strings.Contains(test, `"example.com/shop/internal/orders"`) {
-		t.Errorf("handler_test.go must import the module by the project path:\n%s", test)
+	if test := read(t, filepath.Join(core, "handler_test.go")); !strings.Contains(test, `"example.com/shop/internal/orders"`) ||
+		!strings.Contains(test, `"example.com/shop/internal/orders/internal/core"`) || !strings.Contains(test, "package core_test") {
+		t.Errorf("handler_test.go must assemble the module by its New and use the types of core:\n%s", test)
+	}
+	// The root package: the assembly imports the closed part; the
+	// contract starts empty, saying what goes there.
+	module := read(t, filepath.Join(dir, "internal", "orders", "module.go"))
+	for _, want := range []string{"package orders", `"example.com/shop/internal/orders/internal/core"`, "core.NewService(core.NewRepository())", "core.NewHandler(service)", "m.handler.List"} {
+		if !strings.Contains(module, want) {
+			t.Errorf("module.go lacks %q:\n%s", want, module)
+		}
+	}
+	api := read(t, filepath.Join(dir, "internal", "orders", "api.go"))
+	if !strings.HasPrefix(api, "package orders\n") || !strings.Contains(api, "the contract of the orders module") || !strings.Contains(api, "func (m *Module) Order(ctx context.Context, id int64) (Order, error)") {
+		t.Errorf("api.go:\n%s", api)
+	}
+	for _, line := range strings.Split(api, "\n")[1:] {
+		if line != "" && !strings.HasPrefix(line, "//") {
+			t.Errorf("a fresh api.go declares nothing: %q", line)
+		}
 	}
 
 	want := `package main
@@ -222,6 +250,9 @@ func TestNewProjectBuildsAndPassesItsTests(t *testing.T) {
 	}
 	goCmd("vet", "./...")
 	goCmd("test", "./...")
+	if result := goCmd("test", "-count=1", "-v", "-run", "TestArchitecture", "."); !strings.Contains(result, "--- PASS: TestArchitecture") {
+		t.Errorf("the architecture test of a project without a database:\n%s", result)
+	}
 	// Fiber v2 is deprecated, and nothing here uses it: it must not come
 	// along as an indirect dependency either.
 	if gomod := read(t, filepath.Join(dir, "shop", "go.mod")); strings.Contains(gomod, "gofiber/fiber/v2") {
@@ -235,7 +266,7 @@ func TestNewProjectBuildsAndPassesItsTests(t *testing.T) {
 	// "go doc". Both must work from the project directory.
 	guide := filepath.Join(strings.TrimSpace(goCmd("list", "-m", "-f", "{{.Dir}}", "github.com/ifzenelse-team/gosei")), "docs")
 	agents := read(t, filepath.Join(dir, "shop", "AGENTS.md"))
-	for _, page := range []string{"README.md", "application.md", "configuration.md", "http.md", "data.md", "testing.md", "frontend.md", "pages.md", "cli.md"} {
+	for _, page := range []string{"README.md", "application.md", "modules.md", "configuration.md", "http.md", "data.md", "testing.md", "frontend.md", "pages.md", "cli.md"} {
 		if !strings.Contains(agents, "`"+page+"`") {
 			t.Errorf("AGENTS.md does not list %s", page)
 		}
@@ -622,13 +653,13 @@ func TestNewWithADatabase(t *testing.T) {
 			}
 			contains("main.go", want.main)
 			contains("config.go", []string{"Database data.Config"})
-			contains("internal/hello/repository.go", want.repository)
-			contains("internal/hello/handler_test.go", want.test)
+			contains("internal/hello/internal/core/repository.go", want.repository)
+			contains("internal/hello/internal/core/handler_test.go", want.test)
 			// The migrations live in one directory of the project, not in the module.
 			contains("migrations/migrations.go", []string{"package migrations", "//go:embed *", "func Files() fs.FS"})
 			contains("migrations/00001_create_hello.sql", []string{"-- +goose Up", "CREATE TABLE hello", "-- +goose Down"})
 			lacks("internal/hello/module.go", "migrations", "Migrations()", "embed")
-			lacks("internal/hello/handler_test.go", "data.New(")
+			lacks("internal/hello/internal/core/handler_test.go", "data.New(")
 			if exists(filepath.Join(root, "internal", "hello", "migrations")) {
 				t.Error("a module of a new project carries no migrations of its own")
 			}
@@ -648,7 +679,7 @@ func TestNewWithADatabase(t *testing.T) {
 			if err := run(ctx, []string{"gen", "module", "orders"}, project); err != nil {
 				t.Fatal(err)
 			}
-			contains("internal/orders/repository.go", want.repository[:2])
+			contains("internal/orders/internal/core/repository.go", want.repository[:2])
 			contains("migrations/00002_create_orders.sql", []string{"CREATE TABLE orders"})
 			contains("main.go", []string{"orders.New(" + constructorArg(db) + "),"})
 
@@ -656,7 +687,7 @@ func TestNewWithADatabase(t *testing.T) {
 			if err := run(ctx, []string{"gen", "module", "cache", "--db", "none"}, project); err != nil {
 				t.Fatal(err)
 			}
-			contains("internal/cache/repository.go", []string{"keeps the module's data in memory"})
+			contains("internal/cache/internal/core/repository.go", []string{"keeps the module's data in memory"})
 			contains("main.go", []string{"cache.New(),"})
 			if _, err := os.Stat(filepath.Join(root, "internal", "cache", "migrations")); err == nil {
 				t.Error("a module without a database has no migrations")
@@ -750,7 +781,8 @@ func TestNewProjectWithADatabasePassesItsTests(t *testing.T) {
 					t.Errorf("generated files are not gofmt-ed: %s", unformatted)
 				}
 				// -v shows whether the tests ran or were skipped for lack of a database.
-				if result := goCmd("test", "-count=1", "-v", "./..."); strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS") < passes {
+				if result := goCmd("test", "-count=1", "-v", "./..."); strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS") < passes ||
+					!strings.Contains(result, "--- PASS: TestArchitecture") {
 					t.Errorf("the tests of the generated project did not all run:\n%s", result)
 				}
 			}
@@ -782,7 +814,7 @@ func TestNewProjectWithADatabasePassesItsTests(t *testing.T) {
 
 			// A broken migration fails the tests: they really apply them.
 			write(t, file, "-- +goose Up\nALTER TABLE no_such_table ADD COLUMN note text;\n")
-			cmd := exec.Command("go", "test", "-count=1", "./internal/orders/")
+			cmd := exec.Command("go", "test", "-count=1", "./internal/orders/...")
 			cmd.Dir = root
 			if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), "no_such_table") {
 				t.Errorf("a broken migration must fail the tests: %v\n%s", err, output)
@@ -867,6 +899,25 @@ func TestReleasedProjectStillWorks(t *testing.T) {
 			}
 			goCmd("mod", "tidy")
 			check(4)
+
+			// The new module has the current shape, next to the flat one
+			// of v0.4.0; the check reads the migrations each carries.
+			var listing bytes.Buffer
+			modules := project
+			modules.stdout = &listing
+			if err := run(ctx, []string{"modules", "--check"}, modules); err != nil {
+				t.Errorf("gosei modules --check: %v\n%s", err, listing.String())
+			}
+			listing.Reset()
+			if err := run(ctx, []string{"modules"}, modules); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"customers  (contract in api.go, the rest closed in internal/)\n  depends on  —\n  tables      customers",
+				"orders  (flat: everything it exports is reachable)\n  depends on  —\n  tables      orders"} {
+				if !strings.Contains(listing.String(), want) {
+					t.Errorf("gosei modules lacks %q:\n%s", want, listing.String())
+				}
+			}
 		})
 	}
 }

@@ -1,19 +1,25 @@
 // Package <%.Name%> is the <%.Name%> module.
 //
-// Files:
+// This package is what main.go assembles and what other modules may use:
+// the module value and its contract. Everything else is in internal/core,
+// which the Go compiler closes to every other module of the project.
 //
-//	module.go      the module: its name, its routes, its dependencies
-//	dto.go         the API contract: request and response types
-//	handler.go     the HTTP handlers and error mapping
-//	service.go     the logic, and the Repository interface it needs
-//	repository.go  the storage behind that interface
+//	module.go          the module: its name, its routes, what it is made of
+//	api.go             its contract: what other modules may use
 <%- if .OwnMigrations %>
-//	migrations/    the SQL migrations of the tables the module owns
+//	migrations/        the SQL migrations of the tables the module owns
 <%- end %>
 <%- if .Pages %>
-//	pages.go       the pages of the module, rendered on the server
-//	templates/     their templates
+//	templates/         the templates of its pages
 <%- end %>
+//	internal/core/     the closed part:
+//	  dto.go           the API types: request and response bodies
+//	  handler.go       the HTTP handlers and the error mapping
+<%- if .Pages %>
+//	  pages.go         the handlers of the pages, rendered on the server
+<%- end %>
+//	  service.go       the logic, and the Repository interface it needs
+//	  repository.go    the storage behind that interface
 package <%.Name%>
 
 import (
@@ -34,34 +40,38 @@ import (
 <%- if .Pages %>
 	"github.com/ifzenelse-team/gosei/web/view"
 <%- end %>
+
+	"<%.Module%>/internal/<%.Name%>/internal/core"
 )
 <% if .OwnMigrations %>
 //go:embed migrations/*.sql
 var migrations embed.FS
 <% end -%>
 <% if .Pages %>
+// The templates stay next to module.go, not in internal/core: they are
+// edited all the time, and every module keeps them in the same place.
+//
 //go:embed templates/*.html
 var templates embed.FS
 <% end %>
 // Module is the <%.Name%> module. Give it its dependencies through New.
 type Module struct {
-	service *Service
+	handler *core.Handler
 }
 
 // New creates the module.
 <%- if eq .DB "pgx" %>
 func New(db *data.DB) *Module {
-	return &Module{service: NewService(&repository{db: db})}
-}
+	service := core.NewService(core.NewRepository(db))
 <%- else if eq .DB "gorm" %>
 func New(orm *gormdb.DB) *Module {
-	return &Module{service: NewService(&repository{orm: orm})}
-}
+	service := core.NewService(core.NewRepository(orm))
 <%- else %>
 func New() *Module {
-	return &Module{service: NewService(&repository{})}
-}
+	service := core.NewService(core.NewRepository())
 <%- end %>
+	return &Module{handler: core.NewHandler(service)}
+}
 
 // Name implements gosei.Module.
 func (m *Module) Name() string { return "<%.Name%>" }
@@ -73,21 +83,22 @@ func (m *Module) Routes(r *web.Router) {
 	// The operation IDs name the operations in the OpenAPI document, and so
 	// in every client generated from it; the summaries title them in the
 	// API documentation, under the tag of the module.
-	huma.Get(api, "", m.list, func(op *huma.Operation) {
+	huma.Get(api, "", m.handler.List, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-list", "List"
 	})
-	huma.Get(api, "/{id}", m.get, func(op *huma.Operation) {
+	huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-get", "Get one by ID"
 	})
-	huma.Post(api, "", m.create, func(op *huma.Operation) {
+	huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-create", "Create"
 		op.DefaultStatus = http.StatusCreated
 	})
 <%- if .Pages %>
 
-	// The pages: plain routes, rendered on the server. See pages.go.
-	r.Fiber().Get("/<%.Name%>", m.page)
-	r.Fiber().Post("/<%.Name%>", m.submit)
+	// The pages: plain routes, rendered on the server. See
+	// internal/core/pages.go.
+	r.Fiber().Get("/<%.Name%>", m.handler.Page)
+	r.Fiber().Post("/<%.Name%>", m.handler.Submit)
 <%- end %>
 }
 <%- if .Pages %>

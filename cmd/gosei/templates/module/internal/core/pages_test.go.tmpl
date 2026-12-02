@@ -1,4 +1,4 @@
-package <%.Name%>_test
+package core_test
 
 import (
 	"net/http"
@@ -28,7 +28,8 @@ import (
 )
 
 // pages runs the module with the view engine and the shell of the site, the
-// way main.go does.
+// way main.go does. The module hands its templates (internal/<%.Name%>/templates)
+// to the engine itself.
 func pages(t *testing.T) *webtest.Client {
 	t.Helper()
 	engine := view.New(view.Config{}, site.Files())

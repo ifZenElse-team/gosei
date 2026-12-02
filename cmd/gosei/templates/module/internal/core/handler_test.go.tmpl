@@ -1,4 +1,4 @@
-package <%.Name%>_test
+package core_test
 
 import (
 	"net/http"
@@ -18,13 +18,14 @@ import (
 	"github.com/ifzenelse-team/gosei/web/webtest"
 
 	"<%.Module%>/internal/<%.Name%>"
+	"<%.Module%>/internal/<%.Name%>/internal/core"
 <%- if .ProjectMigrations %>
 	"<%.Module%>/migrations"
 <%- end %>
 )
 
-// client runs the module in a real application and returns an HTTP client
-// for it.
+// client runs the module in a real application — assembled by its New, as
+// main.go does — and returns an HTTP client for it.
 <%- if .ProjectMigrations %> Every test gets its own empty database with the migrations
 // of the project applied; without GOSEI_TEST_DATABASE_URL the test is skipped.
 <%- else if ne .DB "none" %> Every test gets its own empty database with the migrations
@@ -55,15 +56,15 @@ func client(t *testing.T) *webtest.Client {
 func TestCreateGetAndList(t *testing.T) {
 	c := client(t)
 
-	var created <%.Name%>.<%.Entity%>Response
-	c.Post("/v1/<%.Name%>", <%.Name%>.Create<%.Entity%>Request{Name: "first"}).
+	var created core.<%.Entity%>Response
+	c.Post("/v1/<%.Name%>", core.Create<%.Entity%>Request{Name: "first"}).
 		RequireStatus(http.StatusCreated).
 		JSON(&created)
 	if created.ID == 0 || created.Name != "first" || created.CreatedAt.IsZero() {
 		t.Fatalf("created: %+v", created)
 	}
 
-	var got <%.Name%>.<%.Entity%>Response
+	var got core.<%.Entity%>Response
 	c.Get("/v1/<%.Name%>/1").RequireStatus(http.StatusOK).JSON(&got)
 	if got.ID != created.ID || got.Name != created.Name || !got.CreatedAt.Equal(created.CreatedAt) {
 		t.Fatalf("got %+v, want %+v", got, created)
@@ -71,7 +72,7 @@ func TestCreateGetAndList(t *testing.T) {
 
 	c.Post("/v1/<%.Name%>", map[string]any{"name": "second"}).RequireStatus(http.StatusCreated)
 
-	var page web.Page[<%.Name%>.<%.Entity%>Response]
+	var page web.Page[core.<%.Entity%>Response]
 	c.Get("/v1/<%.Name%>?pageSize=1&page=2").RequireStatus(http.StatusOK).JSON(&page)
 	if page.Total != 2 || len(page.Items) != 1 || page.Items[0].Name != "second" {
 		t.Fatalf("page: %+v", page)

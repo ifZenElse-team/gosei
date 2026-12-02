@@ -41,7 +41,8 @@ The binary serves both the API and the pages; nothing else is deployed.
 
 The frontend takes the types of every request and response from the
 backend: `frontend/<%.APIDir%>/schema.d.ts` is generated from the OpenAPI
-document, which is generated from the `dto.go` files of the modules. Never
+document, which is generated from the `dto.go` files of the modules<% if .ModuleContracts %>
+(`internal/<name>/internal/core/dto.go`)<% end %>. Never
 edit it, and never write those types by hand.
 
 ```sh
@@ -56,6 +57,9 @@ frontend then fails `npm run check` in `frontend/`.
 
 ```sh
 gosei gen module orders   # add a module in internal/orders
+<%- if .ModuleContracts %>
+gosei modules             # the modules, what each depends on, its tables
+<%- end %>
 <%- if or (eq .DB "none") (eq .Frontend "none") %>
 gosei add                 # add<% if eq .DB "none" %> a database<% end %><% if and (eq .DB "none") (eq .Frontend "none") %> or<% end %><% if eq .Frontend "none" %> a frontend<% end %>
 <%- end %>
@@ -95,7 +99,13 @@ config.go        typed configuration
 <%- if .ProjectMigrations %>
 migrations/      the SQL migrations of the project, one numbered sequence
 <%- end %>
+<%- if .ModuleContracts %>
+architecture_test.go  checks the boundaries between the modules
+internal/<name>  one module per directory: module.go and api.go (its
+                 contract)<% if .Pages %>, templates/,<% end %> and internal/core, closed to other modules
+<%- else %>
 internal/<name>  one module per directory
+<%- end %>
 <%- if .Pages %>
 internal/site    the shell of the site: layout, start page, static files
 <%- end %>
@@ -110,9 +120,19 @@ frontend/        the static site (<%.FrontendName%>, TypeScript): a page per fil
 <%- end %>
 ```
 
+<% if .ModuleContracts -%>
+A module owns its routes, its logic and its data. A module that needs
+another takes the other's contract (`api.go`) in its constructor, wired in
+`main.go`; the Go compiler keeps it out of the other's `internal/`.<% if ne .DB "none" %> A
+table belongs to the module it is named after, and a foreign key to another
+module's table needs that dependency and never cascades.<% end %> The
+architecture test (`go test ./...`, or `gosei modules --check`) checks it;
+see "Modules and their boundaries" in the gosei guide.
+<%- else -%>
 A module owns its routes, its logic and its data. Modules talk to each other
 through the interfaces they are given in `main.go`, never through each
 other's internals.
+<%- end %>
 <% if .FSD %>
 The frontend follows [Feature-Sliced Design](https://feature-sliced.design):
 a module imports only from the layers below its own, and from a slice only

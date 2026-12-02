@@ -64,8 +64,14 @@ type templateData struct {
 	// main.go. Without it, as in projects generated before that layout,
 	// every module with a database ships its own.
 	ProjectMigrations bool
-	DBPort int    // PostgreSQL port for local development
-	DBName string // database, user and password for local development
+	// ModuleContracts tells that the project is laid out for modules with
+	// a contract and a closed part (internal/<name>/internal/core), and
+	// checks their boundaries with its architecture test. README.md and
+	// AGENTS.md of projects generated before that keep describing their
+	// flat modules (see refreshDocs).
+	ModuleContracts bool
+	DBPort          int    // PostgreSQL port for local development
+	DBName          string // database, user and password for local development
 	// ComposeName is the Compose project of the development database.
 	ComposeName string
 	Frontend    string // frontend: none, react, vue, svelte, astro or templates
@@ -641,12 +647,15 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 		if strings.HasPrefix(rel, "migrations/") && (dir == "templates/module") == data.ProjectMigrations {
 			return nil
 		}
+		if rel == "architecture_test.go" && !data.ModuleContracts {
+			return nil
+		}
 		if !data.JSFrontend() && strings.HasPrefix(rel, "internal/frontend/") {
 			return nil
 		}
 		// The pages of a module exist only where pages are rendered on the
 		// server.
-		if !data.Pages() && (rel == "pages.go" || rel == "pages_test.go" || strings.HasPrefix(rel, "templates/")) {
+		if base := path.Base(rel); !data.Pages() && (base == "pages.go" || base == "pages_test.go" || strings.HasPrefix(rel, "templates/")) {
 			return nil
 		}
 		if rel == "gitignore" || rel == "env.example" {

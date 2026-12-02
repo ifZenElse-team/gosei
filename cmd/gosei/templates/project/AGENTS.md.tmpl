@@ -20,6 +20,9 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 |------------------------|------------------|
 | `README.md` | need the overall shape of an application |
 | `application.md` | touch `main.go`, the lifecycle of a module, commands, logging |
+<%- if .ModuleContracts %>
+| `modules.md` | let one module use another, add a table, or wonder where code goes |
+<%- end %>
 | `configuration.md` | add or change a setting |
 | `http.md` | add a route, an error, pagination, middleware |
 | `data.md` | write a query, a migration or a transaction |
@@ -51,6 +54,10 @@ go vet ./... && gofmt -l . # must be clean before a commit
 gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
 gosei gen module <name>   # add a module<% if .Pages %>, with its pages<% end %>
+<%- if .ModuleContracts %>
+gosei modules             # the modules, what each depends on, its tables
+gosei modules --check     # the module boundaries (the architecture test does it too)
+<%- end %>
 <%- if or (eq .DB "none") (eq .Frontend "none") %>
 gosei add                 # add what the project was created without:<% if eq .DB "none" %> a database<% end %><% if and (eq .DB "none") (eq .Frontend "none") %>,<% end %><% if eq .Frontend "none" %> a frontend<% end %>
 <%- end %>
@@ -107,6 +114,27 @@ config.go        the Config struct; one section per part of the application
 <%- if .ProjectMigrations %>
 migrations/      the SQL migrations of the whole project, one numbered sequence
 <%- end %>
+<%- if .ModuleContracts %>
+architecture_test.go  the boundaries between the modules (package archtest)
+internal/<name>  a module
+  module.go        the assembly: New, its name, its routes
+  api.go           its contract: what other modules may use
+<%- if .Pages %>
+  templates/       the templates of its pages (html/template)
+<%- end %>
+  internal/core/   everything else, closed to other modules by the compiler
+    dto.go           the HTTP API: request and response types
+    handler.go       HTTP handlers, error mapping
+<%- if .Pages %>
+    pages.go         the handlers of its pages
+<%- end %>
+    service.go       logic, and the interfaces it needs (Repository, …)
+    repository.go    storage behind that interface
+    handler_test.go  tests through the HTTP API
+<%- if .Pages %>
+    pages_test.go    tests of the pages
+<%- end %>
+<%- else %>
 internal/<name>  a module
   module.go        its name, routes and dependencies
   dto.go           the API contract: request and response types
@@ -121,6 +149,9 @@ internal/<name>  a module
   pages.go         the pages of the module: handlers that render templates
   templates/       their templates (html/template)
   pages_test.go    tests of the pages
+<%- end %>
+<%- end %>
+<%- if .Pages %>
 internal/site    the shell of the site
   templates/       layout.html, home.html, error.html, partials/
   static/          app.css, htmx.min.js, images — served at /static
@@ -167,7 +198,35 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 ## Rules
 
 **Modules**
-
+<% if .ModuleContracts %>
+- One module per directory in `internal/`. A module owns its routes, its
+  logic and its data.
+- The root package of a module holds only `module.go` (`New`, `Name`,
+  `Routes`) and `api.go`, its contract. All other code — handlers, DTOs,
+  the service, the repository — goes into `internal/<name>/internal/core/`.
+<%- if .Pages %>
+- The templates of the pages stay next to `module.go`, in `templates/`:
+  `module.go` embeds them and hands them to the view engine (`Templates`);
+  the page handlers are in `internal/core/pages.go`.
+<%- end %>
+- A module gets what it needs through its constructor, in `main.go`. No
+  globals, no service locator, no `init()` wiring.
+- **Never import another module's `internal/`** (the compiler refuses it
+  anyway). To use module B from module A: declare what A may see in B's
+  `api.go` — contract types and methods of B's `Module` that map from the
+  service — then in A declare an interface with only the methods it uses,
+  take it in A's `New`, and pass B in `main.go`. A's import of B's root
+  package is the dependency; Go refuses cycles.
+- Modules never call each other over HTTP.
+- Registration order in `main.go` is dependency order: the database first,
+  then the modules others depend on, the HTTP server last.
+- Add a module with `gosei gen module <name>` rather than by copying a
+  directory: it also registers the module in `main.go`.
+- A flat module (code next to `module.go`, no `internal/core`) predates
+  this layout; to move one, follow "Moving a flat module" in `modules.md`.
+- Run `go test ./...`: `architecture_test.go` checks these rules.
+  `gosei modules --check` prints what breaks them.
+<% else %>
 - One module per directory in `internal/`. A module owns its routes, its
   logic and its data.
 - A module gets what it needs through its constructor, in `main.go`. No
@@ -180,13 +239,22 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   the HTTP server last.
 - Add a module with `gosei gen module <name>` rather than by copying a
   directory: it also registers the module in `main.go`.
-
+<% end %>
 **Layers inside a module**
-
+<% if .ModuleContracts %>
+- `api.go` is the contract with other modules: plain types and methods of
+  `Module`, mapped from the service. Expose only what another module uses;
+  never a type of `internal/core` (no aliases of them either).
+- `internal/core/dto.go` is the HTTP API: request bodies
+  (`Create…Request`), responses (`…Response`), the input and output structs
+  of the operations, and the conversions from domain types (`toResponse`).
+  The OpenAPI document is generated from it.
+<%- else %>
 - `dto.go` is the API contract: request bodies (`Create…Request`), responses
   (`…Response`), the input and output structs of the operations, and the
   conversions from domain types (`toResponse`). The OpenAPI document is
   generated from it.
+<%- end %>
 - `handler.go` knows HTTP and nothing about storage. It calls the service,
   converts with the functions of `dto.go` and maps errors with `mapErr`.
 - `service.go` knows neither HTTP nor SQL. It works with domain types and
@@ -240,8 +308,23 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   empty skeleton and prints its path. `gosei gen module` adds the migration
   of a new module's table the same way.
 - **Never edit a migration that has been applied anywhere.** Add a new one.
+<%- if .ModuleContracts %>
+- **A table belongs to the module it is named after**: `orders` or
+  `orders_<anything>`. A migration changes the tables of one module. Name
+  every new table so; a table of no module fails the architecture test.
+- A module reads and writes only its own tables: no query and no join on
+  another module's table. It keeps the ID of another module's row and gets
+  its data through that module's contract.
+- **A foreign key to another module's table** is allowed only when this
+  module depends on that one (imports its root package), and only with
+  `ON DELETE RESTRICT` / `NO ACTION` (or no action at all) — never
+  `CASCADE`, `SET NULL` or `SET DEFAULT`. Foreign keys inside a module are
+  free.
+- A transaction stays inside one module.
+<%- else %>
 - A migration changes the tables of one module. Modules refer to each
   other's rows by ID and never query each other's tables.
+<%- end %>
 - Two files with the same number — two branches each added one — stop the
   application at startup. Renumber the newer one to the next free number.
 - Migrations are applied at startup. Keep each one compatible with the
@@ -268,7 +351,8 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   `problem.errorCode`, show `describeError(e)`; do not parse the text.
 - The types of requests and responses come from the backend:
   `frontend/<%.APIDir%>/schema.d.ts` is generated from the OpenAPI document,
-  which is generated from the `dto.go` of the modules. Never write a request
+  which is generated from the `dto.go` of the modules<% if .ModuleContracts %>
+  (`internal/<name>/internal/core/dto.go`)<% end %>. Never write a request
   or response type by hand — derive it from the schema
   (`MethodResponse<typeof client, 'get', '/v1/orders/{id}'>`, or
   `components['schemas'][…]`) — and never edit `schema.d.ts`.
@@ -356,9 +440,16 @@ slice into segments by purpose: `ui`, `api`, `model`, `lib`, `config`.
 Pages are rendered on the server with `html/template` and made interactive
 with htmx. There is no JavaScript build and no `node_modules`.
 
+<% if .ModuleContracts -%>
+- A module owns its pages as it owns its API: handlers in
+  `internal/core/pages.go`, templates in `templates/` next to `module.go`
+  (`module.go` embeds them). `internal/orders/templates/index.html` is the
+  page `orders/index`.
+<%- else -%>
 - A module owns its pages as it owns its API: handlers in `pages.go`,
   templates in `templates/`. `templates/index.html` of the module `orders`
   is the page `orders/index`.
+<%- end %>
 - A handler renders with `c.Render("orders/index", data)`. A page defines the
   blocks `title` and `content`; the layout (`internal/site/templates/layout.html`)
   lays them out.
@@ -408,7 +499,7 @@ with htmx. There is no JavaScript build and no `node_modules`.
 **Tests**
 
 - Test a module through its HTTP API with `webtest`: see
-  `internal/*/handler_test.go` for the pattern.
+  `internal/*/<% if .ModuleContracts %>internal/core/<% end %>handler_test.go` for the pattern.
 - Assert on `errorCode`, not on the error text.
 - No mocking libraries. For a unit test of a service, write a small
   in-memory fake of its `Repository` interface.
@@ -417,6 +508,21 @@ with htmx. There is no JavaScript build and no `node_modules`.
 
 ## Recipes
 
+<% if .ModuleContracts -%>
+**Add an endpoint**: in `internal/<name>/internal/core/`: the request,
+response, input and output types in `dto.go`; the handler, a method of
+`Handler`, in `handler.go`; the logic in `service.go`; a method on
+`Repository` and its implementation if it needs data. Register it in
+`Routes` in `module.go`; add its errors to `mapErr`; add a test. Check it
+with `gosei routes`.
+
+**Let module A use module B**: in `internal/b/api.go`, declare what A needs
+— a plain type and a method of `Module` that maps from the service (give
+`Module` the service in `New`). In A's `internal/core/`, declare an
+interface with only that method, keep it in the service and take it in A's
+`New`; in `main.go`, create B first and pass it to A. A test of A passes a
+stub of the interface. See `modules.md` for the full example.
+<%- else -%>
 **Add an endpoint**: the request, response, input and output types in
 `dto.go`; the handler in `handler.go`; the logic in `service.go`; a method on `Repository` and its
 implementation if it needs data; register it in `Routes`; add its errors to
@@ -426,6 +532,7 @@ implementation if it needs data; register it in `Routes`; add its errors to
 only the methods it needs and take it in `New`; in `main.go`, pass the
 provider module. Do not import the provider's package for its types — pass
 plain values or types the consumer declares.
+<%- end %>
 
 **Add a background task**: implement `Run(ctx context.Context) error` on the
 module; it is started after every module's `Start` and must return when

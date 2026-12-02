@@ -1,4 +1,4 @@
-package <%.Name%>
+package core
 <% if eq .DB "pgx" %>
 import (
 	"context"
@@ -19,6 +19,11 @@ import (
 // pass db.Conn(ctx) to the generated constructor: it satisfies sqlc's DBTX.
 type repository struct {
 	db *data.DB
+}
+
+// NewRepository returns the storage of the module in PostgreSQL.
+func NewRepository(db *data.DB) Repository {
+	return &repository{db: db}
 }
 
 const columns = "id, name, created_at"
@@ -80,6 +85,11 @@ import (
 // service.
 type repository struct {
 	orm *gormdb.DB
+}
+
+// NewRepository returns the storage of the module in PostgreSQL.
+func NewRepository(orm *gormdb.DB) Repository {
+	return &repository{orm: orm}
 }
 
 // row is how a <%.EntityLower%> is stored. It is separate from the domain model, so
@@ -147,6 +157,11 @@ type repository struct {
 	mu     sync.RWMutex
 	nextID int64
 	items  []*<%.Entity%>
+}
+
+// NewRepository returns the storage of the module in memory.
+func NewRepository() Repository {
+	return &repository{}
 }
 
 func (r *repository) List(_ context.Context, limit, offset int) ([]*<%.Entity%>, int64, error) {
