@@ -16,7 +16,14 @@ For AI coding agents:
 
 - working **on gosei itself** — [`AGENTS.md`](../AGENTS.md) in the repository root;
 - working **on an application built with gosei** — the `AGENTS.md` that
-  `gosei new` puts into every project.
+  `gosei new` puts into every project. It tells the agent where to find
+  this guide on the machine: the `docs/` directory ships inside the Go
+  module, so `$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs`
+  is the guide of exactly the version the project uses, available offline.
+
+When a page is added or renamed here, update the table in
+`cmd/gosei/templates/project/AGENTS.md.tmpl`; a test checks that every page
+it lists exists.
 
 The API reference is the Go documentation of each package
 (`go doc github.com/ifzenelse-team/gosei/web`, or pkg.go.dev).

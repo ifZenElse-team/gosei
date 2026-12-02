@@ -4,7 +4,40 @@ Instructions for AI coding agents working on this project. `CLAUDE.md` and
 `GEMINI.md` are symlinks to this file.
 
 `<%.App%>` is a modular monolith built with
-[gosei](https://github.com/ifzenelse-team/gosei). The framework guide:
+[gosei](https://github.com/ifzenelse-team/gosei).
+
+## Framework documentation
+
+Read the guide of the framework before guessing how something works. It
+ships inside the Go module, so it is on this machine, offline, and matches
+the exact version this project uses:
+
+```sh
+ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
+```
+
+| File in that directory | Read it when you |
+|------------------------|------------------|
+| `README.md` | need the overall shape of an application |
+| `application.md` | touch `main.go`, the lifecycle of a module, commands, logging |
+| `configuration.md` | add or change a setting |
+| `http.md` | add a route, an error, pagination, middleware |
+| `data.md` | write a query, a migration or a transaction |
+| `testing.md` | write a test |
+| `cli.md` | use the `gosei` command |
+
+The API reference is the Go documentation, also offline:
+
+```sh
+go doc github.com/ifzenelse-team/gosei/web            # a package
+go doc github.com/ifzenelse-team/gosei/web.Problem    # one identifier
+<%- if ne .DB "none" %>
+go doc github.com/ifzenelse-team/gosei/data.DB.Tx
+<%- end %>
+gosei <command> --help                                # the CLI
+```
+
+The same guide online, for the latest version:
 https://github.com/ifzenelse-team/gosei/tree/main/docs
 
 ## Commands

@@ -113,7 +113,9 @@ A feature is not done until:
 - every exported identifier has a doc comment that says what it guarantees;
 - the page in `docs/` describes it, with an example;
 - if it changes how applications are written, the project `AGENTS.md`
-  template (`cmd/gosei/templates/project/AGENTS.md.tmpl`) says so;
+  template (`cmd/gosei/templates/project/AGENTS.md.tmpl`) says so, and its
+  table of guide pages lists every page of `docs/` (agents working on an
+  application read the guide from the Go module cache, see `docs/README.md`);
 - if it changes how gosei is developed, this file says so;
 - `README.md` still tells the truth (roadmap, quick start).
 

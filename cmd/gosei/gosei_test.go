@@ -215,6 +215,22 @@ func TestNewProjectBuildsAndPassesItsTests(t *testing.T) {
 		t.Errorf("generated files are not gofmt-ed: %s", unformatted)
 	}
 
+	// AGENTS.md sends an agent to the guide inside the Go module and to
+	// "go doc". Both must work from the project directory.
+	guide := filepath.Join(strings.TrimSpace(goCmd("list", "-m", "-f", "{{.Dir}}", "github.com/ifzenelse-team/gosei")), "docs")
+	agents := read(t, filepath.Join(dir, "shop", "AGENTS.md"))
+	for _, page := range []string{"README.md", "application.md", "configuration.md", "http.md", "data.md", "testing.md", "cli.md"} {
+		if !strings.Contains(agents, "`"+page+"`") {
+			t.Errorf("AGENTS.md does not list %s", page)
+		}
+		if _, err := os.Stat(filepath.Join(guide, page)); err != nil {
+			t.Errorf("the guide page AGENTS.md points at is missing: %v", err)
+		}
+	}
+	if doc := goCmd("doc", "github.com/ifzenelse-team/gosei/web.Problem"); !strings.Contains(doc, "errorCode") {
+		t.Errorf("go doc does not work from the project:\n%s", doc)
+	}
+
 	routes, _ := testEnv(filepath.Join(dir, "shop"))
 	var routesOut bytes.Buffer
 	routes.stdout = &routesOut
