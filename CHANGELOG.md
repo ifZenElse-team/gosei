@@ -72,6 +72,16 @@ minor version may change the API.
   migrations directory" in `docs/data.md` describes how to move one,
   including the bookkeeping of databases that already ran the migrations.
 
+### Fixed
+
+- A page or a plain route that returned `web.NotFound(…)` and the like, or
+  an error carrying a status the way Huma's do, was answered with its
+  status but recorded as 500 — at ERROR level in the access log and with
+  `status="500"` in `http_requests_total`. The response, the access log
+  and the metrics now take the status from one place, so a 4xx is logged
+  as info. A handler error wrapping `context.Canceled` is answered, logged
+  and counted as 499 (`client_closed_request`); the response said 500.
+
 ## [v0.4.0] — 2026-12-02
 
 ### Added

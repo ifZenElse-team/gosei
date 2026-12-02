@@ -1,8 +1,6 @@
 package web
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
@@ -124,23 +122,20 @@ func (s *Server) clientIP(c fiber.Ctx) string {
 	return c.IP()
 }
 
+// statusClientClosedRequest is the status of a request whose client went
+// away before the answer (the nginx convention).
 const statusClientClosedRequest = 499
 
 // responseStatus is the final status of a request as seen from a
-// middleware. Fiber writes the status of a returned error only after the
-// middleware chain unwinds, so the error takes precedence over the response.
+// middleware. Fiber hands a returned error to the error handler only after
+// the middleware chain unwinds, so the status of the error takes precedence
+// over the response; problemFor resolves it exactly as the error handler
+// does.
 func responseStatus(c fiber.Ctx, err error) int {
 	if err == nil {
 		return c.Response().StatusCode()
 	}
-	var fe *fiber.Error
-	if errors.As(err, &fe) {
-		return fe.Code
-	}
-	if errors.Is(err, context.Canceled) {
-		return statusClientClosedRequest
-	}
-	return fiber.StatusInternalServerError
+	return problemFor(err).Status
 }
 
 // routePattern is the pattern of the matched route ("/users/:id"), or
