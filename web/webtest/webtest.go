@@ -19,10 +19,9 @@ import (
 	"io"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/ifzenelse-team/gosei"
-	"github.com/ifzenelse-team/gosei/logger"
+	"github.com/ifzenelse-team/gosei/goseitest"
 	"github.com/ifzenelse-team/gosei/web"
 )
 
@@ -44,38 +43,9 @@ func New(t testing.TB, modules []gosei.Module, opts ...web.Option) *Client {
 	t.Helper()
 
 	server := web.New(web.Config{Host: "127.0.0.1"}, opts...)
-	app := gosei.New(
-		gosei.Config{Name: "test", Env: "test", ShutdownTimeout: 5 * time.Second},
-		gosei.WithLogger(logger.Discard()),
-	)
+	app := goseitest.New()
 	app.Use(modules...).Use(server)
-
-	started := make(chan struct{})
-	app.OnStart("webtest.started", func(context.Context) error {
-		close(started)
-		return nil
-	})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan error, 1)
-	go func() { stopped <- app.Run(ctx) }()
-
-	select {
-	case <-started:
-	case err := <-stopped:
-		cancel()
-		t.Fatalf("webtest: application did not start: %v", err)
-	case <-time.After(30 * time.Second):
-		cancel()
-		t.Fatal("webtest: application did not start within 30s")
-	}
-
-	t.Cleanup(func() {
-		cancel()
-		if err := <-stopped; err != nil {
-			t.Errorf("webtest: application shutdown: %v", err)
-		}
-	})
+	goseitest.Run(t, app)
 
 	return &Client{
 		t:       t,

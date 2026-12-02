@@ -3,12 +3,17 @@
 A [gosei](https://github.com/ifzenelse-team/gosei) application.
 
 ## Run
-
+<% if ne .DB "none" %>
+```sh
+docker compose up -d   # PostgreSQL for local development
+gosei dev              # run and restart on changes
+```
+<% else %>
 ```sh
 gosei dev          # run and restart on changes
 go run .           # run once
 ```
-
+<% end %>
 The API is served at http://127.0.0.1:<%.Port%>, its documentation at
 http://127.0.0.1:<%.Port%>/docs. Configuration is read from the environment and
 from `.env`; see `.env.example`.
@@ -18,10 +23,21 @@ from `.env`; see `.env.example`.
 ```sh
 gosei gen module orders   # add a module in internal/orders
 go test ./...             # run the tests
-go run . routes           # list the API operations
-go run . openapi          # print the OpenAPI document
+gosei routes              # list the API operations
+gosei openapi             # print the OpenAPI document
+<%- if ne .DB "none" %>
+gosei migrate status      # list the migrations and their state
+<%- end %>
 ```
+<% if ne .DB "none" %>
+Tests that touch the database need a PostgreSQL server to create throwaway
+databases on, and are skipped without one:
 
+```sh
+export GOSEI_TEST_DATABASE_URL='postgres://<%.DBName%>:<%.DBName%>@127.0.0.1:<%.DBPort%>/<%.DBName%>?sslmode=disable'
+go test ./...
+```
+<% end %>
 ## Layout
 
 ```
@@ -30,6 +46,8 @@ config.go        typed configuration
 internal/<name>  one module per directory
 ```
 
-A module owns its routes, its logic and, later, its data. Modules talk to
-each other through the interfaces they are given in `main.go`, never through
-each other's internals.
+A module owns its routes, its logic and its data. Modules talk to each other
+through the interfaces they are given in `main.go`, never through each
+other's internals.
+
+`AGENTS.md` describes the conventions of the project for AI coding agents.

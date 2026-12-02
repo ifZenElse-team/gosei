@@ -3,7 +3,8 @@
 //	gosei new [dir]            create a project, asking what to set up
 //	gosei gen module <name>    add a module to the project
 //	gosei dev                  run the project and restart it on changes
-//	gosei openapi | routes     run a command of the project binary
+//	gosei openapi | routes | migrate
+//	                           run a command of the project binary
 //
 // Install it with:
 //
@@ -79,6 +80,7 @@ func newRoot(e env) *cobra.Command {
 		newDevCommand(e),
 		passThrough(e, "openapi", "Print the OpenAPI document of the project (-o file, -json)"),
 		passThrough(e, "routes", "List the API operations of the project"),
+		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down <module>)"),
 	)
 	return root
 }

@@ -1,0 +1,176 @@
+# Application and modules
+
+Package `github.com/ifzenelse-team/gosei` — the core. It depends on the
+standard library only.
+
+## Application
+
+```go
+app := gosei.New(cfg.App)   // cfg.App is a gosei.Config
+app.Use(moduleA, moduleB)
+app.Main()
+```
+
+`gosei.Config` is the part of the configuration the core needs:
+
+| Field | Variable (as `App gosei.Config`) | Default | Meaning |
+|-------|----------------------------------|---------|---------|
+| `Name` | `APP__NAME` | required | application name; added to every log record |
+| `Env` | `APP__ENV` | `local` | environment name; added to every log record |
+| `LogLevel` | `APP__LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `LogFormat` | `APP__LOG_FORMAT` | `json` | `json` or `text` |
+| `ShutdownTimeout` | `APP__SHUTDOWN_TIMEOUT` | `15s` | time given to the whole shutdown |
+
+`app.Main()` runs the application until SIGINT or SIGTERM and exits with
+status 1 on failure. With command-line arguments it runs a
+[command](#commands) instead. `app.Run(ctx)` does the same without touching
+signals, arguments or the exit status.
+
+## Modules
+
+A module is any value with a name:
+
+```go
+type Module interface {
+	Name() string // unique within the application, non-empty
+}
+```
+
+What a module takes part in depends on the optional interfaces it
+implements:
+
+| Interface | Method | When | Rules |
+|-----------|--------|------|-------|
+| `Initializer` | `Init(app *App) error` | first, in registration order | wiring only: find other modules, register hooks; no I/O |
+| `Starter` | `Start(ctx) error` | after every `Init`, in registration order | acquire resources; **must return** |
+| `Runner` | `Run(ctx) error` | after every `Start`, all concurrently | long-running work; **must return when `ctx` is cancelled** |
+| `Stopper` | `Stop(ctx) error` | at shutdown, in **reverse** order | release resources; `ctx` carries the shutdown deadline |
+
+The lifecycle, precisely:
+
+1. `Init` of every module. An error aborts the run; nothing is started.
+2. `Start` of every module. An error stops the modules already started, in
+   reverse order, and aborts the run.
+3. `Run` of every module, each in its own goroutine. The application now
+   waits for the context to be cancelled or for a runner to fail. A runner
+   returning `nil` just means its work is finished.
+4. Shutdown: the context of the runners is cancelled, the application waits
+   for them to return, then calls `Stop` in reverse registration order. One
+   deadline — `ShutdownTimeout` — covers all of it. If runners do not return
+   in time, the `Stop` hooks still run.
+
+A panic in any phase is turned into a `*gosei.PanicError` (with the stack)
+and handled like an error: one broken module cannot skip the shutdown of the
+others.
+
+`Run` returns `nil` after a clean shutdown requested through the context,
+and the joined errors otherwise.
+
+### Order
+
+Register what others depend on first:
+
+```go
+app.Use(db)                     // closed last
+app.Use(orders.New(db))
+app.Use(web.New(cfg.Web))       // stops accepting requests first
+```
+
+### Hooks without a module
+
+```go
+app.OnStart("cache.warm", func(ctx context.Context) error { … })
+app.OnStop("cache.flush", func(ctx context.Context) error { … })
+app.Go("metrics.push", func(ctx context.Context) error { … }) // like Run
+```
+
+Hooks take part in the lifecycle exactly like modules, in registration
+order. Names must be unique among modules and hooks. Registration is open
+until the end of the `Init` phase; after that `Use` and the hook methods
+panic.
+
+## Extension points
+
+Modules get their dependencies through constructors. For the open-ended
+case — "every module that has routes", "every module that has migrations" —
+a module declares an interface and looks for the modules implementing it:
+
+```go
+type RouteProvider interface{ Routes(r *Router) }
+
+func (s *Server) Init(app *gosei.App) error {
+	for _, m := range app.Modules() {
+		if p, ok := m.(RouteProvider); ok { … m.Name() … }
+	}
+	return nil
+}
+```
+
+`gosei.Find[T](app)` returns the modules implementing `T` when the names are
+not needed. Both work from `Init` on, when every module is registered.
+
+## Health checks
+
+```go
+type HealthChecker interface {
+	CheckHealth(ctx context.Context) error
+}
+```
+
+A module whose readiness depends on something external implements it. The
+HTTP server reports the result at `/readyz` under the module name. The
+interface lives in the core so that a module does not have to import the
+HTTP layer to be checked.
+
+## Commands
+
+The application binary can do more than serve:
+
+```
+shop                 run the application (same as "shop serve")
+shop help            list the commands
+shop openapi         print the OpenAPI document      (from the web module)
+shop routes          list the API operations         (from the web module)
+shop migrate status  list the database migrations    (from the data module)
+```
+
+A module adds commands by implementing `CommandProvider`:
+
+```go
+func (m *Module) Commands() []gosei.Command {
+	return []gosei.Command{{
+		Name:    "reindex",
+		Summary: "rebuild the search index",
+		Run: func(ctx context.Context, out io.Writer, args []string) error { … },
+	}}
+}
+```
+
+A command runs **after the `Init` phase and without the `Start` phase**:
+modules are wired, nothing is connected. A command that needs a resource
+acquires it itself. While a command runs, the application log goes to the
+standard error, so the standard output carries only the result and can be
+piped: `shop openapi > api.yaml`.
+
+## Logging
+
+`app.Logger()` returns a `*slog.Logger`. Pass it explicitly; the framework
+never touches `slog.Default`.
+
+The logger (`github.com/ifzenelse-team/gosei/logger`):
+
+- adds `service` and `env` to every record;
+- adds `request_id`, `trace_id` and `user_id` from the context — always at
+  the top level of the record, even after `WithGroup`. Log with the
+  `…Context` methods so that the context is there:
+  `log.InfoContext(ctx, "order.created", "order_id", id)`;
+- masks the values of sensitive keys — `authorization`, `password`,
+  `token`, `access_token`, `refresh_token`, `api_key`, `apikey`, `secret`,
+  `cookie`, `set-cookie`, `x-api-key` — including inside groups.
+  `logger.Config.SensitiveKeys` extends the list.
+
+Message convention: `<area>.<thing>.<what happened>`, lower-case, dotted —
+`app.started`, `http.request.completed`, `order.payment.failed`. The message
+is an event name to search by; the details go into attributes.
+
+`logger.Discard()` is a logger that drops everything, for tests.

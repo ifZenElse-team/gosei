@@ -6,8 +6,12 @@ A full-stack Go framework for modular monoliths.
 modules that share one process, one lifecycle and one configuration, and keep
 their boundaries.
 
-> Status: early development. The core, the HTTP layer and the CLI are usable;
-> the API may change before v1.0.
+> Status: early development. The core, the HTTP layer, the data layer and the
+> CLI are usable; the API may change before v1.0.
+
+**Documentation: [docs/](docs/README.md)** · for AI agents:
+[AGENTS.md](AGENTS.md) (working on gosei) and the `AGENTS.md` generated into
+every project (working on an application).
 
 ## Quick start
 
@@ -18,22 +22,25 @@ gosei new
 ```
 
 `gosei new` (or `gosei init`) walks through the setup step by step: the
-directory, the Go module path, an example module, the HTTP port, a git
-repository. Flags set the suggested answers; `--yes` skips the questions:
+directory, the Go module path, the database (none, PostgreSQL with pgx, or
+PostgreSQL with GORM), an example module, the HTTP port, a git repository.
+Flags set the suggested answers; `--yes` skips the questions:
 
 ```sh
-gosei new shop --module example.com/acme/shop --first-module orders --yes
+gosei new shop --module example.com/acme/shop --db pgx --first-module orders --yes
 cd shop
+docker compose up -d   # PostgreSQL, when a database was chosen
 gosei dev
 ```
 
 The API is at http://127.0.0.1:8080, its documentation at `/docs`. Then:
 
 ```sh
-gosei gen module orders   # internal/orders: routes, handlers, service, tests
+gosei gen module orders   # internal/orders: routes, handlers, service, repository, migration, tests
 go test ./...
 gosei routes              # list the API operations
 gosei openapi -o api.yaml # write the OpenAPI document
+gosei migrate status      # list the database migrations
 ```
 
 `gosei dev` rebuilds and restarts the application when a `.go` or `.env`
@@ -44,8 +51,10 @@ file changes. A build that fails leaves the previous process running.
 
 | Module | Import path | Depends on |
 |--------|-------------|------------|
-| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`) | standard library only |
+| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/goseitest`) | standard library only |
 | web    | `github.com/ifzenelse-team/gosei/web` (+ `/web/webtest`) | Fiber v3, Huma v2, Prometheus client |
+| data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`) | pgx v5, goose v3 |
+| gormdb | `github.com/ifzenelse-team/gosei/data/gormdb` | GORM |
 | CLI    | `github.com/ifzenelse-team/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
 Every module requires Go 1.27 or newer. The CLI only generates and runs
@@ -200,13 +209,40 @@ func (m *Module) get(ctx context.Context, in *getInput) (*orderOutput, error) {
 - **Tests.** `webtest.New(t, modules)` runs the application on a free port
   and returns a client; see the generated `handler_test.go`.
 
+## Data
+
+`data.DB` is the PostgreSQL module: a pgx pool, migrations, transactions.
+
+```go
+db := data.New(cfg.Database)
+app.Use(db)                 // first: started before, closed after its users
+app.Use(orders.New(db))
+```
+
+- **Migrations per module.** A module ships the SQL migrations of its own
+  tables (`migrations/00001_create_orders.sql`, goose format). They are
+  applied at startup, each module with its own version sequence, under a
+  database lock — several instances starting at once are safe.
+- **Transactions in the context.** `db.Tx(ctx, fn)` runs a function in a
+  transaction; `db.Conn(ctx)` returns that transaction, or the pool, to
+  whoever asks. A repository does not care whether it is called inside one.
+- **pgx, sqlc or GORM.** Write queries with pgx, generate them with sqlc
+  (`db.Conn(ctx)` is sqlc's `DBTX`), or use GORM through `gormdb` — a
+  separate Go module on the same pool, so applications that do not use GORM
+  do not depend on it.
+- **Tests on a real database.** `datatest.Config(t)` gives every test its
+  own empty PostgreSQL database.
+- **Commands.** `go run . migrate status | up | down <module>`.
+
+See [docs/data.md](docs/data.md).
+
 ## Roadmap
 
 - [x] Core: application, modules, lifecycle
 - [x] `config`, `logger`
 - [x] `web`: HTTP on Fiber v3 with typed operations, OpenAPI 3.1 and RFC 9457 errors
 - [x] `gosei` CLI: project and module scaffolding, dev mode
-- [ ] `data`: PostgreSQL with a choice of GORM or sqlc/pgx, migrations, transactions
+- [x] `data`: PostgreSQL with a choice of GORM or sqlc/pgx, migrations, transactions
 - [ ] `auth`, event bus, outbox, background jobs
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
 - [ ] Frontend integrations and Go templates
@@ -216,9 +252,12 @@ func (m *Module) get(ctx context.Context, in *getInput) (*orderOutput, error) {
 The repository holds several Go modules, tied together by `go.work`.
 
 ```sh
+make db     # PostgreSQL for the data tests (Docker)
 make test   # go test -race in every module
 make lint   # golangci-lint in every module
 ```
+
+Contributors — human or AI — start with [AGENTS.md](AGENTS.md).
 
 ## License
 

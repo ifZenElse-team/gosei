@@ -1,0 +1,232 @@
+package gormdb_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+
+	"gorm.io/gorm"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/data/datatest"
+	"github.com/ifzenelse-team/gosei/data/gormdb"
+	"github.com/ifzenelse-team/gosei/goseitest"
+)
+
+type Account struct {
+	ID      int64
+	Email   string
+	Balance int
+}
+
+type schema struct{}
+
+func (schema) Name() string { return "accounts" }
+func (schema) Migrations() fs.FS {
+	return fstest.MapFS{"00001_create.sql": &fstest.MapFile{Data: []byte(`-- +goose Up
+CREATE TABLE accounts (id bigserial PRIMARY KEY, email text NOT NULL UNIQUE, balance int NOT NULL);
+INSERT INTO accounts (email, balance) VALUES ('a@example.com', 100), ('b@example.com', 0);
+`)}}
+}
+
+// logBuffer collects log output; the application writes to it from its own
+// goroutines while the test reads it.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *logBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
+// start runs an application with the database, GORM and the schema, and
+// returns both handles and what was logged.
+func start(t *testing.T) (*data.DB, *gormdb.DB, *logBuffer) {
+	t.Helper()
+	logs := &logBuffer{}
+	db := data.New(datatest.Config(t))
+	orm := gormdb.New(db)
+	app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(slog.New(slog.NewTextHandler(logs, nil))))
+	app.Use(db, orm, schema{})
+	goseitest.Run(t, app)
+	return db, orm, logs
+}
+
+func TestQueriesShareThePoolAndTheSchema(t *testing.T) {
+	db, orm, _ := start(t)
+	ctx := context.Background()
+
+	var a Account
+	if err := orm.Conn(ctx).Where("email = ?", "a@example.com").First(&a).Error; err != nil {
+		t.Fatal(err)
+	}
+	if a.ID != 1 || a.Balance != 100 {
+		t.Fatalf("got %+v", a)
+	}
+
+	// A row written through GORM is visible through pgx: one database.
+	if err := orm.Conn(ctx).Create(&Account{Email: "c@example.com", Balance: 5}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.Conn(ctx).QueryRow(ctx, "SELECT count(*) FROM accounts").Scan(&n); err != nil || n != 3 {
+		t.Fatalf("count = %d, %v", n, err)
+	}
+}
+
+func TestErrorsAreTranslated(t *testing.T) {
+	_, orm, logs := start(t)
+	ctx := context.Background()
+
+	err := orm.Conn(ctx).Create(&Account{Email: "a@example.com"}).Error
+	if !errors.Is(err, gorm.ErrDuplicatedKey) {
+		t.Fatalf("a unique violation must be gorm.ErrDuplicatedKey, got %v", err)
+	}
+
+	logs.Reset()
+	err = orm.Conn(ctx).First(&Account{}, 999).Error
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("got %v", err)
+	}
+	if logs.String() != "" {
+		t.Errorf("a missing row is not worth a log line:\n%s", logs)
+	}
+}
+
+func TestTxCommitsRollsBackAndJoins(t *testing.T) {
+	_, orm, _ := start(t)
+	ctx := context.Background()
+	balance := func(id int64) int {
+		var a Account
+		if err := orm.Conn(ctx).First(&a, id).Error; err != nil {
+			t.Fatal(err)
+		}
+		return a.Balance
+	}
+	move := func(ctx context.Context, amount int) error {
+		if err := orm.Conn(ctx).Model(&Account{}).Where("id = 1").Update("balance", gorm.Expr("balance - ?", amount)).Error; err != nil {
+			return err
+		}
+		return orm.Conn(ctx).Model(&Account{}).Where("id = 2").Update("balance", gorm.Expr("balance + ?", amount)).Error
+	}
+
+	err := orm.Tx(ctx, func(ctx context.Context) error {
+		if !orm.InTx(ctx) {
+			t.Error("the context inside Tx must carry the transaction")
+		}
+		return move(ctx, 30)
+	})
+	if err != nil || balance(1) != 70 || balance(2) != 30 {
+		t.Fatalf("commit: err=%v, balances %d/%d", err, balance(1), balance(2))
+	}
+
+	boom := errors.New("insufficient funds")
+	err = orm.Tx(ctx, func(ctx context.Context) error {
+		if err := move(ctx, 10); err != nil {
+			return err
+		}
+		if out := balance(1); out != 70 {
+			t.Errorf("uncommitted changes are visible outside the transaction: %d", out)
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) || balance(1) != 70 {
+		t.Fatalf("rollback: err=%v, balance %d", err, balance(1))
+	}
+
+	err = orm.Tx(ctx, func(ctx context.Context) error {
+		if err := orm.Tx(ctx, func(ctx context.Context) error { return move(ctx, 5) }); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) || balance(1) != 70 {
+		t.Fatalf("a nested Tx must join the outer one: err=%v, balance %d", err, balance(1))
+	}
+
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic must propagate")
+			}
+		}()
+		_ = orm.Tx(ctx, func(ctx context.Context) error {
+			_ = move(ctx, 10)
+			panic("bug")
+		})
+	}()
+	if balance(1) != 70 {
+		t.Fatalf("a panic must roll back: %d", balance(1))
+	}
+}
+
+// transactor is what a service asks for when all it needs from the database
+// is the ability to open a transaction. Both drivers satisfy it.
+type transactor interface {
+	Tx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+var (
+	_ transactor = (*gormdb.DB)(nil)
+	_ transactor = (*data.DB)(nil)
+)
+
+func TestTxWithOptions(t *testing.T) {
+	_, orm, _ := start(t)
+	err := orm.TxWith(context.Background(), &sql.TxOptions{ReadOnly: true}, func(ctx context.Context) error {
+		return orm.Conn(ctx).Create(&Account{Email: "ro@example.com"}).Error
+	})
+	if err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("a read-only transaction must reject writes, got %v", err)
+	}
+}
+
+func TestQueryErrorsAreLoggedWithoutValues(t *testing.T) {
+	_, orm, logs := start(t)
+	logs.Reset()
+
+	err := orm.Conn(context.Background()).Exec("UPDATE no_such_table SET x = ? WHERE token = ?", 1, "s3cr3t-value").Error
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if !strings.Contains(logs.String(), "no_such_table") {
+		t.Errorf("the failed query must be logged:\n%s", logs)
+	}
+	if strings.Contains(logs.String(), "s3cr3t-value") {
+		t.Errorf("query arguments must stay out of the log:\n%s", logs)
+	}
+}
+
+func TestUseBeforeStartPanicsWithAHint(t *testing.T) {
+	orm := gormdb.New(data.New(data.Config{}))
+	defer func() {
+		msg, _ := recover().(string)
+		if !strings.Contains(msg, "register gormdb after the database module") {
+			t.Fatalf("got %q", msg)
+		}
+	}()
+	orm.Conn(context.Background())
+}

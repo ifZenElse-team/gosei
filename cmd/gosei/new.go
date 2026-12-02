@@ -23,6 +23,8 @@ type newOptions struct {
 	Module      string // Go module path; empty means the directory name
 	FirstModule string // name of the example module; empty means none
 	Port        int    // HTTP port for local development
+	DB          string // storage: none, pgx or gorm
+	DBPort      int    // PostgreSQL port for local development
 	Git         bool   // run "git init"
 
 	Local  string // path to a gosei checkout to use instead of the published module
@@ -44,6 +46,7 @@ nothing is asked: the flags and their defaults are used as they are.`,
 		Example: `  gosei new                      # ask everything
   gosei new shop                 # ask everything, suggest "shop"
   gosei new shop --yes           # ask nothing
+  gosei new shop --db pgx --yes  # with PostgreSQL through pgx
   gosei init . --module example.com/acme/shop --first-module orders --yes`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -62,6 +65,8 @@ nothing is asked: the flags and their defaults are used as they are.`,
 	f.StringVar(&o.Module, "module", "", "Go module `path` (default: the directory name)")
 	f.StringVar(&o.FirstModule, "first-module", "hello", "`name` of the example module; empty for none")
 	f.IntVar(&o.Port, "port", 8080, "HTTP port for local development")
+	f.StringVar(&o.DB, "db", dbNone, "database: none, pgx (PostgreSQL with plain SQL, sqlc-ready) or gorm (PostgreSQL with GORM)")
+	f.IntVar(&o.DBPort, "db-port", 5432, "PostgreSQL port for local development")
 	f.BoolVar(&o.Git, "git", true, "initialize a git repository")
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
 	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
@@ -100,6 +105,17 @@ func wizard(o *newOptions, e env) error {
 				Description("The import path of the project, e.g. github.com/acme/shop.\nLeave empty to use the directory name.").
 				Value(&o.Module).
 				Validate(validateModulePath),
+		),
+		huh.NewGroup(
+			huh.NewSelect[string]().
+				Title("Database").
+				Description("How the modules store their data. PostgreSQL comes with migrations,\ntransactions and a compose.yaml for local development.").
+				Options(
+					huh.NewOption("None — keep data in memory for now", dbNone),
+					huh.NewOption("PostgreSQL with pgx — plain SQL, ready for sqlc", dbPgx),
+					huh.NewOption("PostgreSQL with GORM", dbGorm),
+				).
+				Value(&o.DB),
 		),
 		huh.NewGroup(
 			huh.NewInput().
@@ -168,6 +184,14 @@ func createProject(ctx context.Context, e env, o newOptions) error {
 	if err := validatePort(strconv.Itoa(o.Port)); err != nil {
 		return err
 	}
+	if err := validateDB(o.DB); err != nil {
+		return err
+	}
+	if o.DB != dbNone {
+		if err := validatePort(strconv.Itoa(o.DBPort)); err != nil {
+			return fmt.Errorf("--db-port: %w", err)
+		}
+	}
 	if o.FirstModule != "" {
 		if err := validateModuleName(o.FirstModule); err != nil {
 			return err
@@ -182,7 +206,10 @@ func createProject(ctx context.Context, e env, o newOptions) error {
 	if o.Module == "" {
 		o.Module = app
 	}
-	data := templateData{App: app, Module: o.Module, Port: o.Port}
+	data := templateData{
+		App: app, Module: o.Module, Port: o.Port,
+		DB: o.DB, DBPort: o.DBPort, DBName: databaseName(app),
+	}
 
 	if err := render("templates/project", target, data); err != nil {
 		return err
@@ -201,10 +228,17 @@ func createProject(ctx context.Context, e env, o newOptions) error {
 		return err
 	}
 
+	// Agents of different vendors look for their own file name; all of them
+	// get the same instructions. Where symlinks are unavailable the project
+	// simply has AGENTS.md alone.
+	for _, alias := range []string{"CLAUDE.md", "GEMINI.md"} {
+		_ = os.Symlink("AGENTS.md", filepath.Join(target, alias))
+	}
+
 	project := e
 	project.dir = target
 	if o.FirstModule != "" {
-		if err := generateModule(project, o.FirstModule, ""); err != nil {
+		if err := generateModule(project, o.FirstModule, "", o.DB); err != nil {
 			return err
 		}
 	}
@@ -214,9 +248,13 @@ func createProject(ctx context.Context, e env, o newOptions) error {
 		if err != nil {
 			return err
 		}
+		// Replacing a module the project does not use is harmless, so all
+		// of them are pointed at the checkout.
 		if err := goTool(ctx, project, "mod", "edit",
-			"-require="+corePath+"@v0.0.0", "-require="+webPath+"@v0.0.0",
-			"-replace="+corePath+"="+local, "-replace="+webPath+"="+filepath.Join(local, "web"),
+			"-replace="+corePath+"="+local,
+			"-replace="+webPath+"="+filepath.Join(local, "web"),
+			"-replace="+dataPath+"="+filepath.Join(local, "data"),
+			"-replace="+gormPath+"="+filepath.Join(local, "data", "gormdb"),
 		); err != nil {
 			return err
 		}
@@ -234,8 +272,30 @@ func createProject(ctx context.Context, e env, o newOptions) error {
 	if o.Dir != "." {
 		fmt.Fprintf(e.stdout, "  cd %s\n", o.Dir)
 	}
+	if o.DB != dbNone {
+		fmt.Fprintln(e.stdout, "  docker compose up -d   # PostgreSQL for local development")
+	}
 	fmt.Fprintf(e.stdout, "  gosei dev\n\nThen open http://127.0.0.1:%d/docs\n", o.Port)
 	return nil
+}
+
+// databaseName makes a PostgreSQL-friendly name for the local database, its
+// user and its password out of the application name: my-shop → my_shop.
+func databaseName(app string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(app) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	name := strings.Trim(b.String(), "_")
+	if name == "" || (name[0] >= '0' && name[0] <= '9') {
+		name = "app_" + name
+	}
+	return strings.TrimRight(name, "_")
 }
 
 // gitInit creates a repository for the project. It is a convenience: when

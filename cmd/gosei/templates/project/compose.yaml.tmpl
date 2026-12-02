@@ -1,0 +1,22 @@
+# Dependencies for local development and tests. The application itself runs
+# on the host: `gosei dev`.
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${DATABASE__USER:-<%.DBName%>}
+      POSTGRES_PASSWORD: ${DATABASE__PASSWORD:-<%.DBName%>}
+      POSTGRES_DB: ${DATABASE__NAME:-<%.DBName%>}
+    ports:
+      - "127.0.0.1:${DATABASE__PORT:-<%.DBPort%>}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
