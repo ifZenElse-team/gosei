@@ -308,9 +308,12 @@ func TestNewProjectWithGRPCPassesItsTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Every storage: the generated gRPC tests run against each repository.
+	// Every storage: the generated gRPC tests run against each repository,
+	// in parallel with each other and with the other parallel tests.
+	t.Parallel()
 	for _, db := range []string{dbNone, dbPgx, dbGorm} {
 		t.Run(db, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			e, out := testEnv(dir)
 			ctx := context.Background()
