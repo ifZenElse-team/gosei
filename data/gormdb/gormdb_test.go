@@ -36,10 +36,18 @@ type schema struct{}
 func (schema) Name() string { return "accounts" }
 func (schema) Migrations() fs.FS {
 	return fstest.MapFS{"00001_create.sql": &fstest.MapFile{Data: []byte(`-- +goose Up
-CREATE TABLE accounts (id bigserial PRIMARY KEY, email text NOT NULL UNIQUE, balance int NOT NULL);
+CREATE TABLE accounts (id bigserial PRIMARY KEY, email text NOT NULL UNIQUE, balance int NOT NULL CHECK (balance >= 0));
+CREATE TABLE accounts_notes (id bigserial PRIMARY KEY, account_id bigint NOT NULL REFERENCES accounts (id));
 INSERT INTO accounts (email, balance) VALUES ('a@example.com', 100), ('b@example.com', 0);
 `)}}
 }
+
+type Note struct {
+	ID        int64
+	AccountID int64
+}
+
+func (Note) TableName() string { return "accounts_notes" }
 
 // logBuffer collects log output; the application writes to it from its own
 // goroutines while the test reads it.
@@ -67,13 +75,20 @@ func (b *logBuffer) Reset() {
 }
 
 // start runs an application with the database, GORM and the schema, and
-// returns both handles and what was logged.
+// returns both handles and what was logged at INFO and above.
 func start(t *testing.T) (*data.DB, *gormdb.DB, *logBuffer) {
+	t.Helper()
+	return startLogging(t, slog.LevelInfo)
+}
+
+// startLogging is start with the level of the log.
+func startLogging(t *testing.T, level slog.Level) (*data.DB, *gormdb.DB, *logBuffer) {
 	t.Helper()
 	logs := &logBuffer{}
 	db := data.New(datatest.Config(t))
 	orm := gormdb.New(db)
-	app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(slog.New(slog.NewTextHandler(logs, nil))))
+	handler := slog.NewTextHandler(logs, &slog.HandlerOptions{Level: level})
+	app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(slog.New(handler)))
 	app.Use(db, orm, schema{})
 	goseitest.Run(t, app)
 	return db, orm, logs
@@ -117,6 +132,51 @@ func TestErrorsAreTranslated(t *testing.T) {
 	}
 	if logs.String() != "" {
 		t.Errorf("a missing row is not worth a log line:\n%s", logs)
+	}
+}
+
+// An error the application is expected to handle — a missing row, a
+// refused duplicate, a foreign key or a check that does not hold — is the
+// answer to a question, not a failure: it is logged at DEBUG, never at
+// ERROR, and it is translated, so the application can test it with
+// errors.Is.
+func TestExpectedErrorsAreNotLoggedAsErrors(t *testing.T) {
+	_, orm, logs := startLogging(t, slog.LevelDebug)
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name string
+		run  func() error
+		want error
+	}{
+		{"duplicate", func() error { return orm.Conn(ctx).Create(&Account{Email: "a@example.com"}).Error }, gorm.ErrDuplicatedKey},
+		{"foreign key", func() error { return orm.Conn(ctx).Create(&Note{AccountID: 999}).Error }, gorm.ErrForeignKeyViolated},
+		{"check", func() error { return orm.Conn(ctx).Create(&Account{Email: "c@example.com", Balance: -1}).Error }, gorm.ErrCheckConstraintViolated},
+		{"not found", func() error { return orm.Conn(ctx).First(&Account{}, 999).Error }, gorm.ErrRecordNotFound},
+	} {
+		logs.Reset()
+		if err := tc.run(); !errors.Is(err, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, err, tc.want)
+		}
+		out := logs.String()
+		if strings.Contains(out, "level=ERROR") || strings.Contains(out, "level=WARN") {
+			t.Errorf("%s is logged as a failure:\n%s", tc.name, out)
+		}
+		if !strings.Contains(out, "level=DEBUG") || !strings.Contains(out, "INSERT") && !strings.Contains(out, "SELECT") {
+			t.Errorf("%s: want the statement at DEBUG:\n%s", tc.name, out)
+		}
+		if strings.Contains(out, "example.com") {
+			t.Errorf("%s: the values of the query must stay out of the log:\n%s", tc.name, out)
+		}
+	}
+
+	// A real failure stays an error.
+	logs.Reset()
+	if err := orm.Conn(ctx).Exec("SELECT * FROM no_such_table").Error; err == nil {
+		t.Fatal("want an error")
+	}
+	if !strings.Contains(logs.String(), "level=ERROR") {
+		t.Errorf("a failed query must be logged at ERROR:\n%s", logs)
 	}
 }
 

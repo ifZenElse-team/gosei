@@ -483,10 +483,18 @@ func (r *repository) Get(ctx context.Context, id int64) (*Order, error) {
 - The schema comes from the SQL migrations above, **not from
   `AutoMigrate`**: a migration is reviewed, versioned and applied once.
 - Driver errors are translated: a unique violation is
-  `gorm.ErrDuplicatedKey`.
-- Failed and slow queries (over 200ms; `gormdb.WithSlowThreshold`) go to the
-  application log, without the values of their arguments. A missing row is
-  not logged.
+  `gorm.ErrDuplicatedKey`, a foreign key that does not hold
+  `gorm.ErrForeignKeyViolated`, a check `gorm.ErrCheckConstraintViolated`.
+- Failed queries go to the application log at ERROR, slow ones (over
+  200ms; `gormdb.WithSlowThreshold`) at WARN, without the values of their
+  arguments. A query that ends with an error the application is expected
+  to handle — a missing row, or one of the three violations above — is
+  logged at DEBUG only: a duplicate the service answers with 409 is not a
+  failure of the server, and an alert on ERROR must not fire for it.
+
+  With `data` and pgx, queries are not logged at all; the error comes back
+  to the repository (a `*pgconn.PgError` with its `Code`, `23505` for a
+  unique violation) and is the application's to report.
 - Keep the storage struct (`row`, with `TableName`) separate from the domain
   struct, and convert between them in the repository.
 

@@ -80,6 +80,10 @@ minor version may change the API.
 
 ### Fixed
 
+- `gormdb` logged a query refused by a unique key, a foreign key or a
+  check at ERROR — an expected 409 of the business showed up as a failure.
+  Those, like a missing row, are logged at DEBUG now; other failures stay
+  at ERROR.
 - A test that sent requests with `http.DefaultClient` (concurrent ones,
   typically) could stall about 5 s at the end, and fail with "runners did
   not return within 5s": its transport keeps connections it opened and
