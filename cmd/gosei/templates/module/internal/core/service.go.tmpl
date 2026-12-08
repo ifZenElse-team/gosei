@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// ErrNotFound is returned when there is no <%.EntityLower%> with the requested id.
-var ErrNotFound = errors.New("<%.Name%>: <%.EntityLower%> not found")
+// ErrNotFound is returned when there is no <%.EntityWords%> with the requested id.
+var ErrNotFound = errors.New("<%.Name%>: <%.EntityWords%> not found")
 
 // <%.Entity%> is the domain model of the module.
 type <%.Entity%> struct {
@@ -21,7 +21,7 @@ type <%.Entity%> struct {
 type Repository interface {
 	// List returns one page, oldest first, and the total number of items.
 	List(ctx context.Context, limit, offset int) ([]*<%.Entity%>, int64, error)
-	// Get returns ErrNotFound when there is no such <%.EntityLower%>.
+	// Get returns ErrNotFound when there is no such <%.EntityWords%>.
 	Get(ctx context.Context, id int64) (*<%.Entity%>, error)
 	// Create stores item and fills in its ID and CreatedAt.
 	Create(ctx context.Context, item *<%.Entity%>) error
@@ -43,12 +43,12 @@ func (s *Service) List(ctx context.Context, limit, offset int) ([]*<%.Entity%>, 
 	return s.repo.List(ctx, limit, offset)
 }
 
-// Get returns the <%.EntityLower%> with the given id, or ErrNotFound.
+// Get returns the <%.EntityWords%> with the given id, or ErrNotFound.
 func (s *Service) Get(ctx context.Context, id int64) (*<%.Entity%>, error) {
 	return s.repo.Get(ctx, id)
 }
 
-// Create stores a new <%.EntityLower%>.
+// Create stores a new <%.EntityWords%>.
 func (s *Service) Create(ctx context.Context, name string) (*<%.Entity%>, error) {
 	item := &<%.Entity%>{Name: name}
 	if err := s.repo.Create(ctx, item); err != nil {

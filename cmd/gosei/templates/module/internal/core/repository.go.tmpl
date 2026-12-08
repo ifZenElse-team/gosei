@@ -92,7 +92,7 @@ func NewRepository(orm *gormdb.DB) Repository {
 	return &repository{orm: orm}
 }
 
-// row is how a <%.EntityLower%> is stored. It is separate from the domain model, so
+// row is how a <%.EntityWords%> is stored. It is separate from the domain model, so
 // that the table and the logic can change independently. The table itself is
 // created by the migrations of the module, not by AutoMigrate.
 type row struct {

@@ -9,7 +9,7 @@ import { client, unwrap } from '@/shared/api'
 import { client, unwrap } from './client'
 <%- end %>
 
-/** One <%.EntityLower%>, as the API returns it. */
+/** One <%.EntityWords%>, as the API returns it. */
 export type <%.Entity%> = MethodResponse<typeof client, 'get', '/v1/<%.Name%>/{id}'>
 
 /** One page of the list, oldest first. */
@@ -30,11 +30,11 @@ export async function latest<%.Entity%>s(count: number): Promise<{ items: <%.Ent
     // The last page may be short; the one before it fills the gap.
     pages.unshift(page(lastPage - 1, count))
   }
-  const items = (await Promise.all(pages)).flatMap((p) => p.items ?? [])
+  const items = (await Promise.all(pages)).flatMap((p) => p.items)
   return { items: items.slice(-count).reverse(), total }
 }
 
-/** Creates one <%.EntityLower%>; the backend validates the request. */
+/** Creates one <%.EntityWords%>; the backend validates the request. */
 export function create<%.Entity%>(name: string): Promise<<%.Entity%>> {
   return unwrap(client.POST('/v1/<%.Name%>', { body: { name } }))
 }

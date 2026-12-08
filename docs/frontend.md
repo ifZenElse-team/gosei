@@ -280,6 +280,14 @@ try {
   `status`, `title`, `detail`, `errorCode`, `requestId`, `errors[]` (see
   [HTTP](http.md#errors)). Branch on `errorCode`. A backend that cannot be
   reached gives status 0 and the detail "the backend is not reachable".
+- The codes an operation answers with are in `schema.d.ts` too, a union
+  per status, as the backend declares them with `web.ErrorCodes` (see
+  [HTTP](http.md#declaring-the-codes-of-an-operation)):
+  `operations['orders-get']['responses'][404]['content']['application/problem+json']['errorCode']`
+  is `'order_not_found'`, and every operation has 500 `'internal_error'`
+  and, when it takes input, 422 `'invalid_argument'`. `ApiError` is not
+  tied to one operation, so its `errorCode` is a `string`; take a type of
+  the codes from that path to make a `switch` over them exhaustive.
 - `readiness()` returns the body of `/readyz` and never throws; when the
   backend cannot be reached its status is `unreachable`.
 

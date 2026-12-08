@@ -84,7 +84,7 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 	if !strings.Contains(service, "package core") || !strings.Contains(service, "type Order struct") || strings.Contains(service, "<%") {
 		t.Errorf("service.go:\n%s", service)
 	}
-	if people := read(t, filepath.Join(dir, "internal", "people", "internal", "core", "handler.go")); !strings.Contains(people, `web.NotFound("person_not_found"`) {
+	if people := read(t, filepath.Join(dir, "internal", "people", "internal", "core", "handler.go")); !strings.Contains(people, `"person_not_found"`) {
 		t.Errorf("-entity is not applied:\n%s", people)
 	}
 	// The API types live in dto.go, and only there.
@@ -119,11 +119,38 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 		}
 	}
 
+	// An entity of several words: identifiers keep their case, the error
+	// code is snake_case, and sentences have words.
+	if err := run(context.Background(), []string{"gen", "module", "formtypes", "--entity", "FormType"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	formtypes := filepath.Join(dir, "internal", "formtypes", "internal", "core")
+	for file, wants := range map[string][]string{
+		"handler.go":      {`"form_type_not_found"`, `"no such form type"`, "[]FormTypeResponse"},
+		"handler_test.go": {`"form_type_not_found"`, "core.FormTypeResponse"},
+		"service.go":      {`"formtypes: form type not found"`, "type FormType struct"},
+		"dto.go":          {`doc:"Name of the form type"`, "type CreateFormTypeRequest struct"},
+	} {
+		got := read(t, filepath.Join(formtypes, file))
+		for _, want := range wants {
+			if !strings.Contains(got, want) {
+				t.Errorf("formtypes %s lacks %s:\n%s", file, want, got)
+			}
+		}
+		if strings.Contains(got, "formType") {
+			t.Errorf("formtypes %s writes the entity as formType:\n%s", file, got)
+		}
+	}
+	if module := read(t, filepath.Join(dir, "internal", "formtypes", "module.go")); !strings.Contains(module, `"formtypes-get"`) || !strings.Contains(module, `"/v1/formtypes"`) {
+		t.Errorf("formtypes module.go:\n%s", module)
+	}
+
 	want := `package main
 
 import (
 	"github.com/ifzenelse-team/gosei"
 
+	"example.com/shop/internal/formtypes"
 	"example.com/shop/internal/orders"
 	"example.com/shop/internal/people"
 )
@@ -133,6 +160,7 @@ func main() {
 	app.Use(
 		orders.New(),
 		people.New(),
+		formtypes.New(),
 		// gosei:modules — new modules go above this line
 	)
 	app.Main()
@@ -153,8 +181,8 @@ func TestGenModuleRefusals(t *testing.T) {
 	}
 
 	write(t, filepath.Join(dir, "go.mod"), "module example.com/shop\n")
-	for _, name := range []string{"Orders", "my-module", "1st", "func", "a b"} {
-		if err := run(ctx, []string{"gen", "module", name}, e); err == nil || !strings.Contains(err.Error(), "must be a lower-case Go package name") {
+	for _, name := range []string{"Orders", "my-module", "1st", "func", "a b", "order_lines", "_orders"} {
+		if err := run(ctx, []string{"gen", "module", name}, e); err == nil || !strings.Contains(err.Error(), "must be lower-case letters and digits, starting with a letter, without underscores") {
 			t.Errorf("name %q: %v", name, err)
 		}
 	}

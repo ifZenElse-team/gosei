@@ -15,7 +15,7 @@ import (
 // the contract with other modules of the application: that one is api.go of
 // the module, next to module.go.
 
-// <%.Entity%>Response is how a <%.EntityLower%> looks in the API.
+// <%.Entity%>Response is how a <%.EntityWords%> looks in the API.
 type <%.Entity%>Response struct {
 	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
@@ -26,9 +26,9 @@ func toResponse(item *<%.Entity%>) <%.Entity%>Response {
 	return <%.Entity%>Response{ID: item.ID, Name: item.Name, CreatedAt: item.CreatedAt}
 }
 
-// Create<%.Entity%>Request is the body of the request that creates a <%.EntityLower%>.
+// Create<%.Entity%>Request is the body of the request that creates a <%.EntityWords%>.
 type Create<%.Entity%>Request struct {
-	Name string `json:"name" minLength:"1" maxLength:"200" doc:"Name of the <%.EntityLower%>"`
+	Name string `json:"name" minLength:"1" maxLength:"200" doc:"Name of the <%.EntityWords%>"`
 }
 
 // Inputs and outputs of the operations. An input binds the parts of a
@@ -40,22 +40,22 @@ type ListInput struct {
 	web.PageQuery
 }
 
-// ListOutput is a page of <%.EntityLower%>s.
+// ListOutput is a page of <%.EntityWords%>s.
 type ListOutput struct {
 	Body web.Page[<%.Entity%>Response]
 }
 
-// GetInput is the input of the operation that gets one <%.EntityLower%>.
+// GetInput is the input of the operation that gets one <%.EntityWords%>.
 type GetInput struct {
 	ID int64 `path:"id" minimum:"1"`
 }
 
-// CreateInput is the input of the operation that creates a <%.EntityLower%>.
+// CreateInput is the input of the operation that creates a <%.EntityWords%>.
 type CreateInput struct {
 	Body Create<%.Entity%>Request
 }
 
-// ItemOutput is one <%.EntityLower%>.
+// ItemOutput is one <%.EntityWords%>.
 type ItemOutput struct {
 	Body <%.Entity%>Response
 }

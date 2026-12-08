@@ -82,13 +82,15 @@ func (m *Module) Routes(r *web.Router) {
 
 	// The operation IDs name the operations in the OpenAPI document, and so
 	// in every client generated from it; the summaries title them in the
-	// API documentation, under the tag of the module.
+	// API documentation, under the tag of the module. web.ErrorCodes
+	// declares the codes an operation answers with besides those of the
+	// framework (invalid input, internal error).
 	huma.Get(api, "", m.handler.List, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-list", "List"
 	})
 	huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-get", "Get one by ID"
-	})
+	}, web.ErrorCodes(http.StatusNotFound, core.CodeNotFound))
 	huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-create", "Create"
 		op.DefaultStatus = http.StatusCreated
