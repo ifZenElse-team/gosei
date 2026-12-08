@@ -68,7 +68,9 @@ proto/orders/v1/
   orders.proto         the gRPC contract, with its generated code next to it
 ```
 
-Both handlers are thin: `handler.go` and `grpc.go` in `core` call the same
+The contract has the five operations of the HTTP API — list, get, create,
+a partial update and a soft delete — with string UUID IDs. Both handlers
+are thin: `handler.go` and `grpc.go` in `core` call the same
 `Service` and return the same errors through the same `mapErr`, so a rule
 lives once, in the service. The gRPC contract sits in `proto/` at the root,
 not in `internal/`, because the clients in other applications import its

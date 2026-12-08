@@ -62,11 +62,12 @@ func TestNewWithGRPC(t *testing.T) {
 	has(t, root, "buf.yaml", "path: proto", "STANDARD")
 	has(t, root, "buf.gen.yaml", `["go", "tool", "protoc-gen-go"]`, `["go", "tool", "protoc-gen-go-grpc"]`, "paths=source_relative")
 	has(t, root, "proto/hello/v1/hello.proto", "package hello.v1;", `option go_package = "example.com/acme/shop/proto/hello/v1;hellov1";`,
-		"service HelloService {", "rpc Get(GetRequest) returns (GetResponse);", "hello_not_found")
+		"service HelloService {", "rpc Get(GetRequest) returns (GetResponse);", "rpc Update(UpdateRequest) returns (UpdateResponse);",
+		"rpc Delete(DeleteRequest) returns (DeleteResponse);", "optional string name = 2;", "string id = 1;", "hello_not_found")
 	has(t, root, "proto/hello/v1/hello.pb.go", "package hellov1")
 	has(t, root, "internal/hello/grpc.go", "func (m *Module) Services(r *rpc.Registrar)", "hellov1.RegisterHelloServiceServer(r, core.NewGRPCHandler(m.handler))")
-	has(t, root, "internal/hello/internal/core/grpc.go", "type GRPCHandler struct", "g.service.Get(ctx, in.GetId())", "return nil, mapErr(err)",
-		`web.Invalid(web.FieldError("name", "expected length >= 1", in.GetName()))`)
+	has(t, root, "internal/hello/internal/core/grpc.go", "type GRPCHandler struct", "g.service.Get(ctx, id)", "changes.Name = in.Name", "return nil, mapErr(err)",
+		`web.Invalid(web.FieldError("name", "expected length >= 1", name))`, `web.Invalid(web.FieldError("id", "expected string to be RFC 4122 uuid", s))`)
 	has(t, root, "internal/hello/internal/core/grpc_test.go", "rpctest.New(t, []gosei.Module{hello.New()})", `d.Code != "hello_not_found"`)
 	has(t, root, "README.md", "**the gRPC server** at 127.0.0.1:9400", "gosei gen proto")
 	has(t, root, "AGENTS.md", "| `grpc.md` |", "**gRPC** (`grpc.md`)", "rpctest.NewFake(t)")
@@ -307,48 +308,53 @@ func TestNewProjectWithGRPCPassesItsTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	e, out := testEnv(dir)
-	ctx := context.Background()
-	if err := run(ctx, []string{"new", "shop", "--db", dbPgx, "--grpc", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	root := filepath.Join(dir, "shop")
-	project, _ := testEnv(root)
+	// Every storage: the generated gRPC tests run against each repository.
+	for _, db := range []string{dbNone, dbPgx, dbGorm} {
+		t.Run(db, func(t *testing.T) {
+			dir := t.TempDir()
+			e, out := testEnv(dir)
+			ctx := context.Background()
+			if err := run(ctx, []string{"new", "shop", "--db", db, "--grpc", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			root := filepath.Join(dir, "shop")
+			project, _ := testEnv(root)
 
-	tool := func(name string, args ...string) string {
-		t.Helper()
-		cmd := exec.Command(name, args...)
-		cmd.Dir = root
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, output)
-		}
-		return string(output)
-	}
-	check := func(grpcPasses int) {
-		t.Helper()
-		tool("go", "vet", "./...")
-		if unformatted := strings.TrimSpace(tool("gofmt", "-l", ".")); unformatted != "" {
-			t.Errorf("generated files are not gofmt-ed: %s", unformatted)
-		}
-		tool("buf", "lint")
-		if err := run(ctx, []string{"gen", "proto", "--check"}, project); err != nil {
-			t.Errorf("the generated code is not what buf generates: %v", err)
-		}
-		result := tool("go", "test", "-count=1", "-v", "./...")
-		if strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS: TestGRPC") < grpcPasses ||
-			!strings.Contains(result, "--- PASS: TestArchitecture") || strings.Contains(result, "--- FAIL") {
-			t.Errorf("the tests of the generated project did not all run:\n%s", result)
-		}
-	}
-	check(2)
+			tool := func(name string, args ...string) string {
+				t.Helper()
+				cmd := exec.Command(name, args...)
+				cmd.Dir = root
+				output, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, output)
+				}
+				return string(output)
+			}
+			check := func(grpcPasses int) {
+				t.Helper()
+				tool("go", "vet", "./...")
+				if unformatted := strings.TrimSpace(tool("gofmt", "-l", ".")); unformatted != "" {
+					t.Errorf("generated files are not gofmt-ed: %s", unformatted)
+				}
+				tool("buf", "lint")
+				if err := run(ctx, []string{"gen", "proto", "--check"}, project); err != nil {
+					t.Errorf("the generated code is not what buf generates: %v", err)
+				}
+				result := tool("go", "test", "-count=1", "-v", "./...")
+				if strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS: TestGRPC") != grpcPasses ||
+					!strings.Contains(result, "--- PASS: TestArchitecture") || strings.Contains(result, "--- FAIL") {
+					t.Errorf("the tests of the generated project did not all run:\n%s", result)
+				}
+			}
+			check(4)
 
-	if err := run(ctx, []string{"gen", "module", "orders", "--grpc"}, project); err != nil {
-		t.Fatal(err)
-	}
-	check(4)
-	if methods := tool("go", "run", ".", "grpc-methods"); !strings.Contains(methods, "/orders.v1.OrderService/Create") || !strings.Contains(methods, "/hello.v1.HelloService/Get") {
-		t.Errorf("grpc-methods:\n%s", methods)
+			if err := run(ctx, []string{"gen", "module", "orders", "--grpc"}, project); err != nil {
+				t.Fatal(err)
+			}
+			check(8)
+			if methods := tool("go", "run", ".", "grpc-methods"); !strings.Contains(methods, "/orders.v1.OrderService/Delete") || !strings.Contains(methods, "/hello.v1.HelloService/Update") {
+				t.Errorf("grpc-methods:\n%s", methods)
+			}
+		})
 	}
 }

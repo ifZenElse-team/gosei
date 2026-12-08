@@ -13,24 +13,31 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "<%.Module%>/proto/<%.Name%>/v1;<%.Name%>v1";
 
-// <%.Entity%>Service manages <%.EntityWords%>s. Errors carry their errorCode as the
-// reason of a google.rpc.ErrorInfo.
+// <%.Entity%>Service manages <%.EntityWords%>s. An error carries its errorCode as the
+// reason of a google.rpc.ErrorInfo; invalid input is INVALID_ARGUMENT with
+// a google.rpc.BadRequest naming each field.
 service <%.Entity%>Service {
-  // List returns one page of <%.EntityWords%>s, oldest first.
+  // List returns one page of <%.EntityWords%>s, newest first.
   rpc List(ListRequest) returns (ListResponse);
   // Get returns one <%.EntityWords%>: NOT_FOUND with the errorCode
-  // <%.EntitySnake%>_not_found when there is none with the ID.
+  // <%.EntitySnake%>_not_found when there is none with the ID, or it was deleted.
   rpc Get(GetRequest) returns (GetResponse);
-  // Create creates a <%.EntityWords%>: INVALID_ARGUMENT with a field violation
-  // for a name that is empty or longer than 200 characters.
+  // Create creates a <%.EntityWords%>.
   rpc Create(CreateRequest) returns (CreateResponse);
+  // Update changes the fields the request sets: FAILED_PRECONDITION with
+  // the errorCode no_changes when it sets none.
+  rpc Update(UpdateRequest) returns (UpdateResponse);
+  // Delete deletes a <%.EntityWords%>; from then on it is not found.
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
 }
 
 // <%.Entity%> is a <%.EntityWords%>.
 message <%.Entity%> {
-  int64 id = 1;
+  // A UUID.
+  string id = 1;
   string name = 2;
   google.protobuf.Timestamp create_time = 3;
+  google.protobuf.Timestamp update_time = 4;
 }
 
 message ListRequest {
@@ -49,7 +56,8 @@ message ListResponse {
 }
 
 message GetRequest {
-  int64 id = 1;
+  // A UUID.
+  string id = 1;
 }
 
 message GetResponse {
@@ -57,9 +65,30 @@ message GetResponse {
 }
 
 message CreateRequest {
+  // 1 to 200 characters.
   string name = 1;
 }
 
 message CreateResponse {
   <%.Entity%> item = 1;
 }
+
+// UpdateRequest changes the fields it sets; a field it does not set is
+// left as it is. At least one must be set.
+message UpdateRequest {
+  // A UUID.
+  string id = 1;
+  // The new name, 1 to 200 characters.
+  optional string name = 2;
+}
+
+message UpdateResponse {
+  <%.Entity%> item = 1;
+}
+
+message DeleteRequest {
+  // A UUID.
+  string id = 1;
+}
+
+message DeleteResponse {}

@@ -150,24 +150,52 @@ func NewGRPCHandler(h *Handler) *GRPCHandler {
 }
 
 func (g *GRPCHandler) Get(ctx context.Context, in *ordersv1.GetRequest) (*ordersv1.GetResponse, error) {
-	if in.GetId() < 1 {
-		return nil, web.Invalid(web.FieldError("id", "expected number >= 1", in.GetId()))
+	id, err := parseID(in.GetId()) // web.Invalid at "id" when it is not a UUID
+	if err != nil {
+		return nil, err
 	}
-	item, err := g.service.Get(ctx, in.GetId())
+	item, err := g.service.Get(ctx, id)
 	if err != nil {
 		return nil, mapErr(err) // the mapErr of handler.go: web.NotFound(CodeNotFound, …)
 	}
 	return &ordersv1.GetResponse{Item: toMessage(item)}, nil
 }
 
+// Update: a field the request does not set is left as it is.
+func (g *GRPCHandler) Update(ctx context.Context, in *ordersv1.UpdateRequest) (*ordersv1.UpdateResponse, error) {
+	id, err := parseID(in.GetId())
+	if err != nil {
+		return nil, err
+	}
+	var changes Changes
+	if in.Name != nil {
+		if err := checkName(in.GetName()); err != nil {
+			return nil, err
+		}
+		changes.Name = in.Name
+	}
+	item, err := g.service.Update(ctx, id, changes) // ErrNoChanges → mapErr → no_changes
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &ordersv1.UpdateResponse{Item: toMessage(item)}, nil
+}
+
 func toMessage(item *Order) *ordersv1.Order {
-	return &ordersv1.Order{Id: item.ID, Name: item.Name, CreateTime: timestamppb.New(item.CreatedAt)}
+	return &ordersv1.Order{
+		Id:         item.ID.String(),
+		Name:       item.Name,
+		CreateTime: timestamppb.New(item.CreatedAt),
+		UpdateTime: timestamppb.New(item.UpdatedAt),
+	}
 }
 ```
 
 A message has no struct tags, so what the tags of `dto.go` check for HTTP
-(`minLength`, `minimum`, …) the handler checks itself, with the same rules
-and the same answer, `web.Invalid`, naming the field of the message.
+(`minLength`, the format of a UUID, …) the handler checks itself, with the
+same rules and the same answer, `web.Invalid`, naming the field of the
+message: an ID that is not a UUID is `INVALID_ARGUMENT` with a field
+violation at `id`, as over HTTP it is 422 at `path.id`.
 
 Without the generator, the same three steps: a `.proto` in
 `proto/<module>/v1/`, `gosei gen proto`, and a `Services` method.
@@ -195,11 +223,35 @@ import "google/protobuf/timestamp.proto";
 option go_package = "example.com/shop/proto/orders/v1;ordersv1";
 
 service OrderService {
-  rpc List(ListRequest) returns (ListResponse);
+  rpc List(ListRequest) returns (ListResponse);       // newest first, paged
   rpc Get(GetRequest) returns (GetResponse);
   rpc Create(CreateRequest) returns (CreateResponse);
+  rpc Update(UpdateRequest) returns (UpdateResponse); // partial
+  rpc Delete(DeleteRequest) returns (DeleteResponse); // soft
+}
+
+message Order {
+  string id = 1; // a UUID
+  string name = 2;
+  google.protobuf.Timestamp create_time = 3;
+  google.protobuf.Timestamp update_time = 4;
+}
+
+message UpdateRequest {
+  string id = 1;
+  optional string name = 2; // not set: left as it is
 }
 ```
+
+The generated contract mirrors the HTTP API of the module: the same five
+operations over the same service, IDs as strings holding a UUID, times as
+`google.protobuf.Timestamp`. An update is partial through proto3
+`optional` fields: a field the request does not set is left as it is —
+the generated Go field is a pointer, exactly the `Changes` of the service —
+and a request that sets none is refused like an HTTP `PATCH` without
+members, `FAILED_PRECONDITION` with the errorCode `no_changes`. A field
+mask (`google.protobuf.FieldMask`) would say the same in two places, the
+mask and the message, which a client can make disagree.
 
 The contracts are not in `internal/`, on purpose: the generated package is
 imported by the module itself and by **the clients in other applications**.
@@ -486,7 +538,7 @@ func grpcClient(t *testing.T) ordersv1.OrderServiceClient {
 
 func TestGRPCErrors(t *testing.T) {
 	client := grpcClient(t)
-	_, err := client.Get(t.Context(), &ordersv1.GetRequest{Id: 42})
+	_, err := client.Get(t.Context(), &ordersv1.GetRequest{Id: uuid.NewString()})
 	if d, _ := rpc.Problem(err); status.Code(err) != codes.NotFound || d.Code != "order_not_found" {
 		t.Fatalf("%v (%+v)", err, d)
 	}
@@ -505,7 +557,7 @@ call:
 ```go
 remote := rpctest.NewFake(t)
 remote.On(ordersv1.OrderService_Get_FullMethodName,
-	rpctest.Reply(&ordersv1.GetResponse{Item: &ordersv1.Order{Id: 7, Name: "lamp"}}),
+	rpctest.Reply(&ordersv1.GetResponse{Item: &ordersv1.Order{Id: orderID, Name: "lamp"}}),
 )
 remote.On(ordersv1.OrderService_Create_FullMethodName,
 	rpctest.Fail(web.Invalid(web.FieldError("name", "expected length >= 1", ""))),
@@ -513,7 +565,7 @@ remote.On(ordersv1.OrderService_Create_FullMethodName,
 
 client := rpc.NewClient("orders", remote.Config())
 c := webtest.New(t, []gosei.Module{client, shipping.New(ordersv1.NewOrderServiceClient(client))})
-c.Post("/v1/shipments", map[string]any{"orderId": 7}).RequireStatus(http.StatusCreated)
+c.Post("/v1/shipments", map[string]any{"orderId": orderID}).RequireStatus(http.StatusCreated)
 
 call := remote.Wait(t, 1)[0]
 var req ordersv1.GetRequest

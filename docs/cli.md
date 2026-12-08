@@ -338,7 +338,8 @@ migration that has been applied anywhere; add a new one. See
 
 With `--grpc`, in a project that serves gRPC (`gosei add grpc`), the module
 also serves its operations over gRPC: `proto/<name>/v1/<name>.proto` (list,
-get and create, like its HTTP API), `internal/<name>/grpc.go` (the
+get, create, a partial update with `optional` fields and delete, like its
+HTTP API), `internal/<name>/grpc.go` (the
 `Services` method), `internal/<name>/internal/core/grpc.go` (the handler
 over the same service) and `grpc_test.go`; then the code of the contract is
 generated as by `gosei gen proto`. Without gRPC in the project, or without
