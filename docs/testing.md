@@ -47,6 +47,13 @@ The client:
   is sent as JSON; a `string` or `[]byte` body is sent as it is.
 - `c.With(header, value)` — a client that adds a header to every request.
 - `c.URL(path)`, `c.Server`, `c.App` — for what the helpers do not cover.
+  A request of your own to `c.URL(path)` — concurrent ones, say — goes
+  through `http.DefaultClient`, like the client's: its idle connections are
+  closed before the application stops, so the shutdown at the end of the
+  test does not wait for them. A client with a `Transport` of its own
+  calls `CloseIdleConnections` on it at the end of the test (`t.Cleanup`),
+  or the shutdown may wait seconds for a connection it opened and never
+  used.
 
 The response: `Status`, `Header`, `Body`, and
 

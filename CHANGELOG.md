@@ -72,6 +72,13 @@ minor version may change the API.
 
 ### Fixed
 
+- A test that sent requests with `http.DefaultClient` (concurrent ones,
+  typically) could stall about 5 s at the end, and fail with "runners did
+  not return within 5s": its transport keeps connections it opened and
+  never used, and the server counts such a connection as idle only five
+  seconds after accepting it. `goseitest.Run` (and so `webtest`) closes the
+  idle connections of `http.DefaultTransport` before stopping the
+  application, as `httptest.Server.Close` does.
 - Module names have one rule: lower-case letters and digits, starting with
   a letter, no underscores — an underscore would make the owner of a table
   ambiguous (`order_lines`: module `order_lines`, or a table of `order`?).
