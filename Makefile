@@ -1,6 +1,6 @@
 # The repository holds several Go modules: the dependency-free core in the
 # root and the packages with third-party dependencies next to it.
-MODULES := . ./web ./data ./data/gormdb ./cmd/gosei
+MODULES := . ./web ./rpc ./data ./data/gormdb ./cmd/gosei
 
 # Tests of the data layer need a PostgreSQL server to create throwaway
 # databases on and are skipped without one. `make db` starts it.
