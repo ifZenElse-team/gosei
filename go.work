@@ -6,5 +6,6 @@ use (
 	./cmd/gosei
 	./data
 	./data/gormdb
+	./integration
 	./web
 )
