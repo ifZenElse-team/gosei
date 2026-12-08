@@ -379,7 +379,7 @@ func writeFile(file string, content []byte) error {
 
 // apiSchema is one schema of the document of a new project.
 type apiSchema struct {
-	Kind string // ErrorDetail, Problem, create, response or page
+	Kind string // ErrorDetail, Problem, create, response, update or page
 	Name string
 }
 
@@ -396,6 +396,11 @@ func (d templateData) APICreate() string {
 	return withPackage(d.FirstModule, "Create"+d.Entity+"Request")
 }
 
+// APIUpdate is the name of the schema of the request that updates one.
+func (d templateData) APIUpdate() string {
+	return withPackage(d.FirstModule, "Update"+d.Entity+"Request")
+}
+
 // APIPage is the name of the schema of a page of the list.
 func (d templateData) APIPage() string { return "Page" + d.APIResponse() }
 
@@ -407,6 +412,7 @@ func (d templateData) APISchemas() []apiSchema {
 		schemas = append(schemas,
 			apiSchema{"create", d.APICreate()},
 			apiSchema{"response", d.APIResponse()},
+			apiSchema{"update", d.APIUpdate()},
 			apiSchema{"page", d.APIPage()},
 		)
 	}

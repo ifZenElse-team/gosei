@@ -3,6 +3,7 @@ package core_test
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -85,6 +86,10 @@ func TestPage(t *testing.T) {
 	// The newest is first.
 	if strings.Index(panel, "second") > strings.Index(panel, "first") {
 		t.Errorf("the newest item must come first:\n%s", panel)
+	}
+	// An item shows the start of its ID, the whole of it in its title.
+	if !regexp.MustCompile(`<span class="meta" title="[0-9a-f-]{36}">[0-9a-f]{8} · `).MatchString(panel) {
+		t.Errorf("an item must show the start of its ID:\n%s", panel)
 	}
 }
 
