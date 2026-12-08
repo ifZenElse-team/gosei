@@ -17,9 +17,9 @@ The repository holds several Go modules, tied together by `go.work`.
 
 | Directory | Go module | Depends on |
 |-----------|-----------|-----------|
-| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `cache/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
+| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `cache/`, `jobs/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
 | `web/` (+ `web/webtest`, `web/view`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
-| `data/` (+ `data/datatest`, `data/outbox`) | `…/gosei/data` | pgx v5, goose v3 |
+| `data/` (+ `data/datatest`, `data/outbox`, `data/jobqueue`) | `…/gosei/data` | pgx v5, goose v3 |
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
 | `cache/redis/` | `…/gosei/cache/redis` | go-redis v9 |
 | `integration/` | `…/gosei/integration`, tests only, never released | all of the above |
@@ -111,9 +111,9 @@ The repository holds several Go modules, tied together by `go.work`.
   projects run the check in `architecture_test.go`.
   `TestTwoModules` (`cmd/gosei`) builds the example of `docs/modules.md`
   from its code blocks (`<!-- file: … -->`, `<!-- excerpt: … -->`) in two
-  steps — two modules, then events and a third module after the line
-  `<!-- example: events -->` — runs the tests of the generated project
-  (the outbox ones included) and breaks it five ways; keep the guide and
+  steps — two modules, then events, a third module and its job after the
+  line `<!-- example: events -->` — runs the tests of the generated
+  project (those through the outbox and the queue of jobs included) and breaks it five ways; keep the guide and
   the test in step.
 - `events/` (core) is the model of events and the in-process bus;
   `data/outbox` is the transactional outbox, which uses the core's
@@ -132,6 +132,19 @@ The repository holds several Go modules, tied together by `go.work`.
   replaces them with the current one. `.PreErrorCodes` is the rendering of
   v0.5.0: everything added to the documents since — not only the error
   codes — is behind `<% if not .PreErrorCodes %>`.
+- `jobs/` (core) is the model of jobs, the cron parser and the in-memory
+  runner; `data/jobqueue` is the durable queue, which uses the core's
+  `jobs.Collect` and `Kind.Run`, so both run handlers alike. It owns its
+  tables like the outbox (`data/jobqueue/migrations`, recorded in
+  `gosei_migrations_jobs`); a change to them is a new migration there,
+  compatible with the workers of the previous version still running. What
+  the outbox and the queue share — the wake-up signal, the `LISTEN` loop —
+  is in `data/internal/relay`. Both read time through a `jobs.Clock`, so
+  that tests of delays, limits and schedules move a `jobstest.Clock`
+  instead of sleeping; never call `time.Now` for a due time, a lease or a
+  rate window there. `BenchmarkThroughput` (`data/jobqueue`) measures the
+  queue; `docs/jobs.md` quotes its numbers — measure again when the
+  queue's statements change.
 - `httpclient/` (core) is the client of another service, a gosei module
   embedding an `*http.Client`; `httpclient/httpclienttest` the fake of a
   service for tests. The headers that carry the IDs between services
