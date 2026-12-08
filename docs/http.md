@@ -363,12 +363,18 @@ In this order:
    in error bodies.
 2. **Access log.** One `http.request.completed` record per request: method,
    path, status, latency, size, client address, user agent, `slow` when over
-   the threshold. 5xx are logged as errors, everything else as info.
-3. **Recovery.** A panic becomes a logged 500.
-4. **Metrics.** `http_requests_total{method,path,status}`,
+   the threshold. 5xx are logged as errors, everything else as info. An
+   error a handler returns is answered here, so `status` and `bytes` are
+   those of the response the client gets — the problem or the error page
+   included. `bytes` is the size of the body; for a streamed body it is the
+   `Content-Length`, `-1` when that is not known in advance (the stream is
+   not read to count it).
+3. **Metrics.** `http_requests_total{method,path,status}`,
    `http_request_duration_seconds{method,path}`, `http_requests_in_flight`.
    `path` is the route pattern (`/v1/orders/:id`), or `unknown` for requests
    that matched no route.
+4. **Recovery.** A panic becomes a logged 500 — counted in the metrics and
+   recorded in the access log as one.
 5. **Your middleware** from `web.WithMiddleware`.
 
 ## Probes and metrics
@@ -381,7 +387,11 @@ In this order:
 
 They are registered ahead of application middleware — the orchestrator and
 the scraper come without credentials — and are left out of the access log
-and of the HTTP metrics. `server.Registerer()` is the registry, for modules
+and of the HTTP metrics. What is ahead of the middleware is the routes:
+`GET` and `HEAD`. Another method on those paths (`POST /healthz`) matches no
+route and goes through `web.WithMiddleware` like any other request, to the
+`405`; the access log and the metrics leave it out all the same, as they go
+by the path. `server.Registerer()` is the registry, for modules
 to add their own collectors.
 
 ## Serving a frontend

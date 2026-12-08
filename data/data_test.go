@@ -587,3 +587,57 @@ func TestDatatestHelpersApplyTheProjectMigrations(t *testing.T) {
 		t.Errorf("status: %q", got)
 	}
 }
+
+// A migration marked -- +goose NO TRANSACTION runs outside a transaction,
+// statement by statement: what PostgreSQL refuses inside one, like
+// CREATE INDEX CONCURRENTLY, works there. Its statements are not undone
+// when a later one fails.
+func TestMigrationWithoutTransaction(t *testing.T) {
+	cfg := datatest.Config(t)
+	ctx := context.Background()
+	concurrently := fstest.MapFS{
+		"00001_create_orders.sql": sql("-- +goose Up\nCREATE TABLE orders (id int PRIMARY KEY, status text);\n"),
+		"00002_index_status.sql": sql("-- +goose NO TRANSACTION\n-- +goose Up\n" +
+			"CREATE INDEX CONCURRENTLY orders_status ON orders (status);\n" +
+			"-- +goose Down\nDROP INDEX CONCURRENTLY orders_status;\n"),
+	}
+	db := data.New(cfg, data.WithMigrations(concurrently))
+	app := goseitest.New()
+	app.Use(db)
+	goseitest.Run(t, app)
+	if got := scalar[bool](t, db.Conn(ctx), "SELECT to_regclass('orders_status') IS NOT NULL"); !got {
+		t.Error("the index was not created")
+	}
+	if got := scalar[int](t, db.Conn(ctx), "SELECT max(version_id) FROM gosei_migrations"); got != 2 {
+		t.Errorf("version = %d, want 2", got)
+	}
+
+	// Inside a transaction PostgreSQL refuses it, and the startup fails.
+	inTx := fstest.MapFS{
+		"00001_create_orders.sql": concurrently["00001_create_orders.sql"],
+		"00002_index_status.sql":  sql("-- +goose Up\nCREATE INDEX CONCURRENTLY orders_status ON orders (status);\n"),
+	}
+	err := goseitest.New().Use(data.New(datatest.Config(t), data.WithMigrations(inTx))).Run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "cannot run inside a transaction block") {
+		t.Errorf("got %v", err)
+	}
+
+	// Without a transaction, a failure leaves the statements before it.
+	halfCfg := datatest.Config(t)
+	half := fstest.MapFS{
+		"00001_half.sql": sql("-- +goose NO TRANSACTION\n-- +goose Up\nCREATE TABLE half (id int);\nSELECT no_such_function();\n"),
+	}
+	if err := goseitest.New().Use(data.New(halfCfg, data.WithMigrations(half))).Run(ctx); err == nil {
+		t.Fatal("want the startup to fail")
+	}
+	check := data.New(halfCfg)
+	checkApp := goseitest.New()
+	checkApp.Use(check)
+	goseitest.Run(t, checkApp)
+	if got := scalar[bool](t, check.Conn(ctx), "SELECT to_regclass('half') IS NOT NULL"); !got {
+		t.Error("the statement before the failure is expected to stay")
+	}
+	if got := scalar[bool](t, check.Conn(ctx), "SELECT EXISTS (SELECT 1 FROM gosei_migrations WHERE version_id = 1)"); got {
+		t.Error("a failed migration must not be recorded as applied")
+	}
+}

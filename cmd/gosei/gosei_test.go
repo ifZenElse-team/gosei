@@ -1062,3 +1062,144 @@ func TestNewShowsToolOutputOnlyOnFailure(t *testing.T) {
 		t.Errorf("tool output belongs to the error, not to the progress:\n%s", out)
 	}
 }
+
+// gosei new makes the first commit of the generated project, under the
+// identity the user gave git — and without one, no commit at all.
+func TestNewMakesTheFirstCommit(t *testing.T) {
+	ctx := context.Background()
+	identity := map[string]string{"git config --get user.name": "Ada Lovelace", "git config --get user.email": "ada@example.com"}
+
+	// With an identity: init, then everything that was written, committed.
+	r := &recorder{onRun: func(c command) error {
+		if v, ok := identity[c.String()]; ok {
+			_, _ = io.WriteString(c.stdout, v+"\n")
+		}
+		return nil
+	}}
+	dir := t.TempDir()
+	e, out := r.env(dir)
+	if err := run(ctx, []string{"new", "shop", "--no-tidy"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	r.ran(t,
+		"[shop] git rev-parse --is-inside-work-tree",
+		"[shop] git init --quiet",
+		"[shop] git config --get user.name",
+		"[shop] git config --get user.email",
+		"[shop] git add --all",
+		"[shop] git commit --quiet --message Initial commit",
+	)
+	if !strings.Contains(out.String(), "✔ Initialized a git repository") || !strings.Contains(out.String(), "✔ Made the first commit · Initial commit") {
+		t.Errorf("got:\n%s", out)
+	}
+
+	// Without one: the repository, no commit, and a note on how to make it.
+	r = &recorder{}
+	dir = t.TempDir()
+	e, out = r.env(dir)
+	if err := run(ctx, []string{"new", "shop", "--no-tidy"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	r.ran(t,
+		"[shop] git rev-parse --is-inside-work-tree",
+		"[shop] git init --quiet",
+		"[shop] git config --get user.name",
+		"[shop] git config --get user.email",
+	)
+	if !strings.Contains(out.String(), "No first commit: git has no user.name and user.email configured.") || strings.Contains(out.String(), "first commit ·") {
+		t.Errorf("got:\n%s", out)
+	}
+
+	// A commit that fails does not fail the command.
+	r = &recorder{onRun: r.onRun, fail: map[string]string{"git commit": "error: gpg failed to sign the data"}}
+	r.onRun = func(c command) error {
+		if v, ok := identity[c.String()]; ok {
+			_, _ = io.WriteString(c.stdout, v+"\n")
+		}
+		return nil
+	}
+	dir = t.TempDir()
+	e, out = r.env(dir)
+	if err := run(ctx, []string{"new", "shop", "--no-tidy"}, e); err != nil {
+		t.Fatalf("a failed commit must not fail the command: %v\n%s", err, out)
+	}
+	if !strings.Contains(out.String(), "the repository has no commit yet") || !strings.Contains(out.String(), "gpg failed to sign") {
+		t.Errorf("got:\n%s", out)
+	}
+
+	// Inside a repository: nothing is run but the question.
+	r = &recorder{onRun: func(c command) error {
+		if c.String() == "git rev-parse --is-inside-work-tree" {
+			_, _ = io.WriteString(c.stdout, "true\n")
+		}
+		return nil
+	}}
+	e, out = r.env(t.TempDir())
+	if err := run(ctx, []string{"new", "shop", "--no-tidy"}, e); err != nil {
+		t.Fatal(err)
+	}
+	r.ran(t, "[shop] git rev-parse --is-inside-work-tree")
+	if !strings.Contains(out.String(), "Git repository · the directory is already inside a repository") {
+		t.Errorf("got:\n%s", out)
+	}
+}
+
+// The same with the real git: a clean working tree on top of one commit.
+func TestNewMakesTheFirstCommitWithGit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	ctx := context.Background()
+	git := func(dir string, args ...string) (string, error) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// An identity in the environment would stand in for the configured one.
+	for _, v := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"} {
+		if old, ok := os.LookupEnv(v); ok {
+			t.Cleanup(func() { _ = os.Setenv(v, old) })
+			_ = os.Unsetenv(v)
+		}
+	}
+
+	write(t, config, "[user]\n\tname = Ada Lovelace\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n")
+	dir := t.TempDir()
+	e, out := testEnv(dir)
+	if err := run(ctx, []string{"new", "shop", "--no-tidy", "--frontend", "vue", "--no-install"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	project := filepath.Join(dir, "shop")
+	if log, err := git(project, "log", "--format=%s <%ae>"); err != nil || log != "Initial commit <ada@example.com>" {
+		t.Errorf("git log: %q, %v", log, err)
+	}
+	if status, err := git(project, "status", "--porcelain", "--ignored=no"); err != nil || status != "" {
+		t.Errorf("the working tree must be clean: %q, %v", status, err)
+	}
+	// .env is local configuration, not part of the commit.
+	if files, _ := git(project, "ls-files"); strings.Contains(files, ".env\n") || !strings.Contains(files, ".env.example") || !strings.Contains(files, "main.go") {
+		t.Errorf("committed:\n%s", files)
+	}
+
+	// No identity: a repository without a commit, and no identity made up.
+	write(t, config, "[init]\n\tdefaultBranch = main\n")
+	dir = t.TempDir()
+	e, out = testEnv(dir)
+	if err := run(ctx, []string{"new", "shop", "--no-tidy"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	project = filepath.Join(dir, "shop")
+	if _, err := os.Stat(filepath.Join(project, ".git")); err != nil {
+		t.Errorf("no repository: %v", err)
+	}
+	if head, err := git(project, "rev-parse", "--verify", "HEAD"); err == nil {
+		t.Errorf("want no commit, got %s", head)
+	}
+	if !strings.Contains(out.String(), "No first commit") {
+		t.Errorf("got:\n%s", out)
+	}
+}
