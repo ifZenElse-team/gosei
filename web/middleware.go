@@ -194,16 +194,22 @@ type metrics struct {
 	inFlight        prometheus.Gauge
 }
 
+// serviceLabels are the constant labels of every metric of the server.
+func serviceLabels(service string) prometheus.Labels {
+	labels := prometheus.Labels{}
+	if service != "" {
+		labels["service"] = service
+	}
+	return labels
+}
+
 func newMetrics(service string) *metrics {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)
-	labels := prometheus.Labels{}
-	if service != "" {
-		labels["service"] = service
-	}
+	labels := serviceLabels(service)
 	m := &metrics{
 		registry: reg,
 		requestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{

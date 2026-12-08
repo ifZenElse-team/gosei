@@ -613,8 +613,15 @@ func (s *Service) Pay(ctx context.Context, orderID uuid.UUID) error {
   savepoints.
 - `db.TxWith(ctx, pgx.TxOptions{…}, fn)` sets the isolation level or access
   mode. `db.InTx(ctx)` tells whether a transaction is running.
+- `db.AfterCommit(ctx, fn)` runs `fn` once the transaction is committed —
+  at the outermost `Tx`, so a nested `Tx` does not run it early — and
+  never after a rollback; outside a transaction it runs `fn` at once. It
+  is for what must not happen before the change is visible to everybody,
+  like deleting what a cache holds of a changed row ([Cache](cache.md#invalidation)).
+  `Tx` returns after the functions ran, in the order they were given.
 - GORM has the same API on `gormdb.DB`: `orm.Tx(ctx, fn)`,
-  `orm.TxWith(ctx, &sql.TxOptions{…}, fn)`, `orm.InTx(ctx)`.
+  `orm.TxWith(ctx, &sql.TxOptions{…}, fn)`, `orm.InTx(ctx)`,
+  `orm.AfterCommit(ctx, fn)`.
 
 **The transactions of `data.DB` and of `gormdb.DB` are separate.** A
 `db.Tx` does not cover GORM calls and the other way round. A module uses one

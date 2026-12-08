@@ -1,12 +1,16 @@
 # The repository holds several Go modules: the dependency-free core in the
 # root and the packages with third-party dependencies next to it.
-MODULES := . ./web ./data ./data/gormdb ./cmd/gosei
+MODULES := . ./web ./data ./data/gormdb ./cache/redis ./integration ./cmd/gosei
 
 # Tests of the data layer need a PostgreSQL server to create throwaway
 # databases on and are skipped without one. `make db` starts it.
 export GOSEI_TEST_DATABASE_URL ?= postgres://gosei:gosei@127.0.0.1:55432/gosei?sslmode=disable
 
-.PHONY: gate fmt-check test test-short lint fmt db db-down
+# Tests of the Redis cache store need a Redis server and are skipped
+# without a reachable one. `make redis` starts it.
+export GOSEI_TEST_REDIS_ADDRESS ?= 127.0.0.1:56379
+
+.PHONY: gate fmt-check test test-short lint fmt db redis db-down
 
 # The Go files of every module, the fixtures in testdata included. Hidden
 # directories (.git, .claude with the worktrees of agents, .idea) and
@@ -22,7 +26,10 @@ gate:
 	@$(MAKE) --no-print-directory lint
 
 db:
-	docker compose up -d --wait
+	docker compose up -d --wait postgres
+
+redis:
+	docker compose up -d --wait redis
 
 db-down:
 	docker compose down --volumes

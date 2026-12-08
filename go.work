@@ -2,8 +2,10 @@ go 1.27.0
 
 use (
 	.
+	./cache/redis
 	./cmd/gosei
 	./data
 	./data/gormdb
+	./integration
 	./web
 )

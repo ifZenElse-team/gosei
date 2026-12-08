@@ -1,4 +1,5 @@
-# PostgreSQL for the tests of the data layer: `make db`, then `make test`.
+# Servers for the tests: PostgreSQL for the data layer (`make db`) and Redis
+# for the cache store (`make redis`); then `make test`.
 services:
   postgres:
     image: postgres:18
@@ -11,6 +12,16 @@ services:
       - "127.0.0.1:55432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U gosei -d gosei"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:8-alpine
+    container_name: gosei-test-redis
+    ports:
+      - "127.0.0.1:56379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 2s
       timeout: 3s
       retries: 20

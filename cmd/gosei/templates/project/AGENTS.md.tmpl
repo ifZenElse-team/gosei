@@ -30,6 +30,7 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 | `http.md` | add a route, an error, pagination, middleware |
 <%- if not .PreErrorCodes %>
 | `httpclient.md` | call another service over HTTP |
+| `cache.md` | cache a query, a computed value or the answer of another service |
 <%- end %>
 | `data.md` | write a query, a migration or a transaction |
 | `testing.md` | write a test |
@@ -343,6 +344,15 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   uses. Never `http.DefaultClient`, `http.Get` or an `http.Client` of your
   own: they forward no request ID and have no timeout. Test the calls
   against `httpclienttest.New(t)`.
+- Cache only through the framework's cache (`cache.md`): one store in
+  `main.go`, a `cache.Of[T](store, "<module>", ttl)` view per module built
+  in its constructor, `GetOrLoad` to read. Never a map with a mutex of
+  your own. The database stays the source of truth: never cache what must
+  be exact (a balance, stock, a permission checked for a write), never
+  fill the cache inside a transaction, and delete what a write changes
+  with `db.AfterCommit` (`orm.AfterCommit` with GORM) — never before the
+  commit. Every entry has a time to live. Never cache per-user data under
+  a key that lacks the user, and never put a secret in a key or a value.
 <%- end %>
 <% if ne .DB "none" %>
 **Data**

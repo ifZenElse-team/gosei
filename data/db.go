@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -234,9 +235,69 @@ func (db *DB) TxWith(ctx context.Context, opts pgx.TxOptions, fn func(ctx contex
 	if _, ok := ctx.Value(txKey{db}).(pgx.Tx); ok {
 		return fn(ctx)
 	}
-	return pgx.BeginTxFunc(ctx, db.Pool(), opts, func(tx pgx.Tx) error {
-		return fn(context.WithValue(ctx, txKey{db}, tx))
+	after := &afterCommit{}
+	err := pgx.BeginTxFunc(ctx, db.Pool(), opts, func(tx pgx.Tx) error {
+		return fn(context.WithValue(context.WithValue(ctx, txKey{db}, tx), afterKey{db}, after))
 	})
+	if err != nil {
+		return err
+	}
+	after.run(ctx)
+	return nil
+}
+
+// afterKey identifies the functions to run after the commit of the
+// transaction of one DB in a context.
+type afterKey struct{ db *DB }
+
+// AfterCommit runs fn once the transaction ctx carries is committed — at
+// the outermost Tx, when the change is visible to everybody — and never if
+// it is rolled back. Without a transaction of Tx in ctx, it runs fn at
+// once. The functions run in the order they were given, in the goroutine
+// that called Tx, with the context given to the outermost Tx; Tx returns
+// after them.
+//
+// It is how a module deletes what it cached of a row it changes: deleting
+// before the commit would let a concurrent reader cache the old row again.
+//
+//	return s.db.Tx(ctx, func(ctx context.Context) error {
+//		if err := s.repo.Rename(ctx, id, name); err != nil {
+//			return err
+//		}
+//		s.db.AfterCommit(ctx, func(ctx context.Context) { _ = s.segments.Delete(ctx, id) })
+//		return nil
+//	})
+//
+// It sees the transactions of Tx only; in a GORM transaction use
+// gormdb.DB.AfterCommit.
+func (db *DB) AfterCommit(ctx context.Context, fn func(ctx context.Context)) {
+	if after, ok := ctx.Value(afterKey{db}).(*afterCommit); ok {
+		after.add(fn)
+		return
+	}
+	fn(ctx)
+}
+
+// afterCommit is the list of functions to run after one commit.
+type afterCommit struct {
+	mu  sync.Mutex
+	fns []func(context.Context)
+}
+
+func (a *afterCommit) add(fn func(context.Context)) {
+	a.mu.Lock()
+	a.fns = append(a.fns, fn)
+	a.mu.Unlock()
+}
+
+func (a *afterCommit) run(ctx context.Context) {
+	a.mu.Lock()
+	fns := a.fns
+	a.fns = nil
+	a.mu.Unlock()
+	for _, fn := range fns {
+		fn(ctx)
+	}
 }
 
 // InTx reports whether ctx carries a transaction of this database.
