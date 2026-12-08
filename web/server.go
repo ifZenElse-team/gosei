@@ -155,6 +155,9 @@ func (s *Server) Init(app *gosei.App) error {
 	s.log = app.Logger()
 	s.shutdownTimeout = app.Config().ShutdownTimeout
 	s.metrics = newMetrics(name)
+	if cc := newCacheCollector(app, serviceLabels(name)); cc != nil {
+		s.metrics.registry.MustRegister(cc)
+	}
 
 	s.app = fiber.New(fiber.Config{
 		AppName:      name,
