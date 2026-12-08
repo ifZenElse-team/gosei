@@ -696,8 +696,9 @@ SQL.
 
 Done and cancelled jobs are deleted after `JOBS__RETENTION` (default
 `168h`); failed jobs stay until they are retried or cancelled. Every job
-costs one statement to enqueue and one to record its outcome, and a
-running handler that uses the database holds a connection of the pool:
+costs one statement to enqueue; claims and outcomes are written in
+batches. A running handler that uses the database holds a connection of
+the pool:
 size `DATABASE__MAX_CONNS` with `JOBS__WORKERS` in mind. The other
 settings are in [Jobs](jobs.md#configuration).
 

@@ -592,17 +592,31 @@ so that it does not wait for the real backoff.
 
 ## Throughput
 
-Measured on the development machine of the repository (Apple M-series
-laptop, PostgreSQL 17 in Docker on the same machine), with
-`go test -run '^$' -bench Throughput -benchtime 1x ./jobqueue/` in
-`data/`: 50 000 trivial jobs, enqueued in transactions of 1 000, then
-drained by 10 workers per instance.
+Measured with `go test -run '^$' -bench Throughput -benchtime 1x
+./jobqueue/` in `data/`: 50 000 trivial jobs, enqueued in transactions of
+1 000, then drained by 1 or 4 instances in one process, with 10 or 100
+workers each. The machine was an Apple M5 laptop with PostgreSQL 18 in
+Docker on the same machine — and other work running at the same time, so
+the numbers spread widely between runs; the table gives the range of
+three runs.
 
-THROUGHPUT_TABLE
+| Instances × workers | Jobs run per second |
+|---|---|
+| 1 × 10 (the default) | 5 400 – 7 900 |
+| 4 × 10 | 1 800 – 7 400 |
+| 1 × 100 | 3 800 – 16 000 |
+| 4 × 100 | 10 600 – 46 000 |
 
-What bounds it: every job costs one statement to enqueue and one to
-record its outcome; claiming is one statement per batch. A real handler
-— sending an e-mail — takes far longer than these statements, so with
-real work the number of workers (`JOBS__WORKERS` × instances), the limits
-of the kind and the database pool (`DATABASE__MAX_CONNS`, which must
-exceed the workers) decide.
+Enqueueing ran at 900 – 4 900 jobs a second: one statement, one round
+trip, per job.
+
+What bounds it: a worker takes a new job only after the last one
+finished, and every round costs two round trips to the database — the
+claim and the record of the outcome, each shared by all the jobs that
+are claimed or finish at the same moment. With trivial jobs, more
+workers mean bigger batches and more jobs per round trip; with real
+handlers — sending an e-mail takes milliseconds to seconds — the handlers
+themselves, the number of workers (`JOBS__WORKERS` × instances) and the
+limits of the kind decide long before the queue does. A handler that uses
+the database holds a connection of the pool while it does, so raise
+`DATABASE__MAX_CONNS` with `JOBS__WORKERS`.
