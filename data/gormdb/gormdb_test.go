@@ -20,9 +20,11 @@ import (
 	"github.com/ifzenelse-team/gosei/data"
 	"github.com/ifzenelse-team/gosei/data/datatest"
 	"github.com/ifzenelse-team/gosei/data/gormdb"
+	"github.com/ifzenelse-team/gosei/data/jobqueue"
 	"github.com/ifzenelse-team/gosei/data/outbox"
 	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/goseitest"
+	"github.com/ifzenelse-team/gosei/jobs"
 )
 
 type Account struct {
@@ -392,5 +394,77 @@ func TestEventsPublishedInATxAreWrittenInIt(t *testing.T) {
 	defer got.mu.Unlock()
 	if len(got.got) != 1 || got.got[0].Amount != 5 {
 		t.Errorf("delivered %+v; want the committed deposit of 5 only", got.got)
+	}
+}
+
+// Credit is the job of the test below.
+type Credit struct {
+	AccountID int64
+	Amount    int
+}
+
+func (Credit) JobName() string { return "ledger.credit" }
+
+type creditor struct {
+	mu  sync.Mutex
+	got []Credit
+}
+
+func (c *creditor) Name() string { return "creditor" }
+func (c *creditor) Jobs(r *jobs.Registry) {
+	jobs.On(r, func(_ context.Context, j Credit) error {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.got = append(c.got, j)
+		return nil
+	})
+}
+
+func TestJobsEnqueuedInATxAreWrittenInIt(t *testing.T) {
+	db := data.New(datatest.Config(t))
+	orm := gormdb.New(db)
+	queue := jobqueue.New(db, jobqueue.Config{})
+	got := &creditor{}
+	app := goseitest.New()
+	app.Use(db, orm, schema{}, got, queue)
+	goseitest.Run(t, app)
+	ctx := context.Background()
+
+	credit := func(amount int, fail bool) error {
+		return orm.Tx(ctx, func(ctx context.Context) error {
+			if err := orm.Conn(ctx).Model(&Account{}).Where("id = 2").Update("balance", gorm.Expr("balance + ?", amount)).Error; err != nil {
+				return err
+			}
+			if err := queue.Enqueue(ctx, Credit{AccountID: 2, Amount: amount}, jobs.Unique(fmt.Sprint("credit-", amount))); err != nil {
+				return err
+			}
+			var stored int64
+			if err := db.Pool().QueryRow(ctx, "SELECT count(*) FROM gosei_jobs WHERE payload->>'Amount' = $1", fmt.Sprint(amount)).Scan(&stored); err != nil {
+				return err
+			}
+			if stored != 0 {
+				t.Error("the job is visible outside the GORM transaction before it commits")
+			}
+			if fail {
+				return errors.New("limit exceeded")
+			}
+			return nil
+		})
+	}
+	if err := credit(5, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := credit(7, true); err == nil {
+		t.Fatal("the transaction did not fail")
+	}
+	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := queue.Wait(wctx); err != nil {
+		t.Fatal(err)
+	}
+	got.mu.Lock()
+	defer got.mu.Unlock()
+	if len(got.got) != 1 || got.got[0].Amount != 5 {
+		t.Errorf("ran %+v; want the committed credit of 5 only", got.got)
 	}
 }

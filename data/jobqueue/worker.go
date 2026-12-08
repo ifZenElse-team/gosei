@@ -1,0 +1,351 @@
+package jobqueue
+
+import (
+	"context"
+	"errors"
+	"math/rand/v2"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ifzenelse-team/gosei/data/internal/relay"
+	"github.com/ifzenelse-team/gosei/jobs"
+	"github.com/ifzenelse-team/gosei/logger"
+)
+
+// The workers.
+//
+// One loop per instance claims as many due jobs as it has free workers, in
+// one statement: it locks the oldest due rows it can (FOR UPDATE SKIP
+// LOCKED, so instances never wait for each other or take the same row),
+// marks them running, counts the attempt and sets a lease — run_at moves
+// twice the timeout into the future. Each job then runs in a goroutine of
+// its own, outside any transaction, and its outcome is recorded only if
+// the row is still the attempt that was claimed. An instance that dies
+// leaves its rows running; when the lease runs out another instance claims
+// them again — at least once. Since the attempt is counted at the claim, a
+// job that kills the process every time is parked like any other failure.
+//
+// A kind with a concurrency or rate limit is claimed in a transaction of
+// its own that first locks the row of the kind in gosei_jobs_limits: the
+// instances apply the limit one after another, so it holds across all of
+// them. The concurrency limit counts the rows of the kind that are running
+// with a lease that has not run out; the rate limit keeps the start times
+// it still counts in the row. A finished job of a kind with a concurrency
+// limit wakes the other instances.
+
+const claimDue = `WITH due AS (
+	SELECT id FROM gosei_jobs
+	WHERE state IN ('pending', 'running') AND run_at <= $1 AND kind = ANY($2)
+	ORDER BY run_at, id
+	LIMIT $3
+	FOR UPDATE SKIP LOCKED
+)
+UPDATE gosei_jobs j
+SET state = 'running', attempts = j.attempts + 1, run_at = $1 + l.lease * interval '1 millisecond'
+FROM due, unnest($2::text[], $4::bigint[]) AS l(kind, lease)
+WHERE j.id = due.id AND l.kind = j.kind
+RETURNING j.id, j.kind, j.payload, j.attempts, coalesce(j.group_key, ''), j.request_id, j.trace_id, j.user_id, j.scheduled_at, j.enqueued_at`
+
+type claimed struct {
+	id          int64
+	kind        *jobs.Kind
+	payload     []byte
+	attempt     int
+	group       string
+	requestID   string
+	traceID     string
+	userID      string
+	scheduledAt time.Time
+	enqueuedAt  time.Time
+}
+
+// claimResult is what one round of claiming found.
+type claimResult struct {
+	jobs     []*claimed
+	blocked  map[string]bool // kinds at their concurrency limit or out of rate
+	rateNext time.Time       // when the next job of a kind out of rate may start
+}
+
+// fetch claims jobs and runs them until loops ends. Handlers run with a
+// context derived from handlers.
+func (q *Queue) fetch(loops, handlers context.Context) {
+	for loops.Err() == nil {
+		// Before looking, so that no wake-up is missed.
+		wake, slot := q.wake.Wait(), q.slots.Wait()
+		free := q.cfg.Workers - int(q.running.Load())
+		if free <= 0 {
+			select {
+			case <-slot:
+			case <-loops.Done():
+			}
+			continue
+		}
+		res, err := q.claim(loops, free)
+		if err != nil {
+			if loops.Err() != nil {
+				return
+			}
+			q.log.WarnContext(loops, "jobs.queue.failed", "err", err)
+			relay.Sleep(loops, min(q.cfg.PollInterval, time.Second))
+			continue
+		}
+		for _, c := range res.jobs {
+			q.running.Add(1)
+			q.handlers.Go(func() {
+				q.execute(handlers, c)
+				q.running.Add(-1)
+				q.slots.Broadcast()
+			})
+		}
+		if len(res.jobs) == free {
+			continue // there may be more
+		}
+		at := q.nextDue(loops, res)
+		timer := q.clock.WakeAt(at)
+		if !at.After(q.clock.Now()) {
+			// Due, but locked by another instance claiming it: look again soon.
+			timer = time.After(10 * time.Millisecond)
+		}
+		select {
+		case <-wake:
+		case <-timer:
+		case <-loops.Done():
+		}
+	}
+}
+
+// claim claims up to free due jobs: first of the kinds with limits, as far
+// as the limits allow, then of the others.
+func (q *Queue) claim(ctx context.Context, free int) (claimResult, error) {
+	res := claimResult{blocked: map[string]bool{}}
+	for _, k := range q.limited {
+		if free == 0 {
+			break
+		}
+		got, blocked, next, err := q.claimLimited(ctx, k, free)
+		if err != nil {
+			return res, err
+		}
+		if blocked {
+			res.blocked[k.Name] = true
+		}
+		if !next.IsZero() && (res.rateNext.IsZero() || next.Before(res.rateNext)) {
+			res.rateNext = next
+		}
+		res.jobs = append(res.jobs, got...)
+		free -= len(got)
+	}
+	if free > 0 && len(q.free) > 0 {
+		rows, err := q.db.Pool().Query(ctx, claimDue, q.clock.Now(), q.free, free, q.freeLeases)
+		if err != nil {
+			return res, wrap("claim jobs", err)
+		}
+		got, err := q.scan(rows)
+		if err != nil {
+			return res, wrap("claim jobs", err)
+		}
+		res.jobs = append(res.jobs, got...)
+	}
+	return res, nil
+}
+
+// claimLimited claims up to free due jobs of a kind with limits, under the
+// lock of its row in gosei_jobs_limits. blocked tells that the limits
+// allow none; next, when the rate allows none, when it allows one again.
+func (q *Queue) claimLimited(ctx context.Context, k *jobs.Kind, free int) (got []*claimed, blocked bool, next time.Time, err error) {
+	err = pgx.BeginFunc(ctx, q.db.Pool(), func(tx pgx.Tx) error {
+		got, blocked, next = nil, false, time.Time{}
+		var starts []time.Time
+		err := tx.QueryRow(ctx, `SELECT starts FROM gosei_jobs_limits WHERE kind = $1 FOR UPDATE`, k.Name).Scan(&starts)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if _, err := tx.Exec(ctx, `INSERT INTO gosei_jobs_limits (kind) VALUES ($1) ON CONFLICT DO NOTHING`, k.Name); err != nil {
+				return err
+			}
+			err = tx.QueryRow(ctx, `SELECT starts FROM gosei_jobs_limits WHERE kind = $1 FOR UPDATE`, k.Name).Scan(&starts)
+		}
+		if err != nil {
+			return err
+		}
+		// The time is taken once the row is locked: an instance that waited
+		// for the lock must not record starts before those of the instance
+		// it waited for.
+		now := q.clock.Now()
+		allowed := free
+		if k.Concurrency > 0 {
+			var running int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM gosei_jobs WHERE kind = $1 AND state = 'running' AND run_at > $2`,
+				k.Name, now).Scan(&running); err != nil {
+				return err
+			}
+			allowed = min(allowed, k.Concurrency-running)
+		}
+		n, kept, at := k.Allowance(starts, now)
+		allowed = min(allowed, n)
+		if allowed <= 0 {
+			blocked, next = true, at
+			return nil
+		}
+		rows, err := tx.Query(ctx, claimDue, now, []string{k.Name}, allowed, []int64{q.lease(k).Milliseconds()})
+		if err != nil {
+			return err
+		}
+		if got, err = q.scan(rows); err != nil {
+			return err
+		}
+		if k.Rate > 0 && len(got) > 0 {
+			for range got {
+				kept = append(kept, now)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE gosei_jobs_limits SET starts = $2 WHERE kind = $1`, k.Name, kept); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, false, time.Time{}, wrap("claim jobs of "+k.Name, err)
+	}
+	return got, blocked, next, nil
+}
+
+func (q *Queue) scan(rows pgx.Rows) ([]*claimed, error) {
+	defer rows.Close()
+	var out []*claimed
+	for rows.Next() {
+		var c claimed
+		var kind string
+		if err := rows.Scan(&c.id, &kind, &c.payload, &c.attempt, &c.group, &c.requestID, &c.traceID, &c.userID, &c.scheduledAt, &c.enqueuedAt); err != nil {
+			return nil, err
+		}
+		c.kind = q.kinds[kind]
+		out = append(out, &c)
+	}
+	return out, rows.Err()
+}
+
+// nextDue is until when the loop waits when it found less than it could
+// take: until the next job falls due (or a lease runs out), or the rate of
+// a kind allows one again, at most PollInterval from now. Kinds blocked by
+// a limit are left out: a finished job wakes the loop.
+func (q *Queue) nextDue(ctx context.Context, res claimResult) time.Time {
+	at := q.clock.Now().Add(q.cfg.PollInterval)
+	if !res.rateNext.IsZero() && res.rateNext.Before(at) {
+		at = res.rateNext
+	}
+	var open []string
+	for _, name := range q.names {
+		if !res.blocked[name] {
+			open = append(open, name)
+		}
+	}
+	if len(open) == 0 {
+		return at
+	}
+	var next *time.Time
+	err := q.db.Pool().QueryRow(ctx, `SELECT min(run_at) FROM gosei_jobs WHERE state IN ('pending', 'running') AND kind = ANY($1)`,
+		open).Scan(&next)
+	if err != nil || next == nil || !next.Before(at) {
+		return at
+	}
+	return *next
+}
+
+func (q *Queue) execute(handlers context.Context, c *claimed) {
+	ctx := handlers
+	if c.requestID != "" {
+		ctx = logger.WithRequestID(ctx, c.requestID)
+	}
+	if c.traceID != "" {
+		ctx = logger.WithTraceID(ctx, c.traceID)
+	}
+	if c.userID != "" {
+		ctx = logger.WithUserID(ctx, c.userID)
+	}
+	k := c.kind
+	attrs := []any{"kind", k.Name, "job_id", c.id, "attempt", c.attempt}
+	if c.group != "" {
+		attrs = append(attrs, "group", c.group)
+	}
+	maxAttempts := q.maxAttempts(k)
+
+	var err error
+	started := time.Now()
+	switch {
+	case c.attempt > maxAttempts:
+		// The last attempt was claimed and never recorded.
+		err = errors.New("the last attempt did not finish: the instance stopped or the handler outlived its lease (twice the timeout)")
+		c.attempt = maxAttempts
+	default:
+		hctx, cancel := context.WithTimeout(ctx, q.timeout(k))
+		err = k.Run(hctx, jobs.Info{
+			ID: c.id, Kind: k.Name, Attempt: c.attempt, Group: c.group, RunAt: c.scheduledAt, EnqueuedAt: c.enqueuedAt,
+		}, c.payload)
+		cancel()
+	}
+
+	// Recorded even when the handlers were cancelled at shutdown.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	now := q.clock.Now()
+	// A finished job of a kind with a concurrency limit frees a place:
+	// the other instances are told.
+	notify := k.Concurrency > 0
+	if err == nil {
+		q.record(rctx, attrs, notify, `UPDATE gosei_jobs SET state = 'done', finished_at = $3, last_error = NULL
+			WHERE id = $1 AND attempts = $2 AND state = 'running'`, c.id, c.attempt, now)
+		q.log.InfoContext(ctx, "jobs.done", append(attrs, "duration", time.Since(started))...)
+		return
+	}
+	msg := relay.FirstLine(err.Error())
+	if c.attempt >= maxAttempts {
+		q.record(rctx, attrs, notify, `UPDATE gosei_jobs SET state = 'failed', attempts = $2, finished_at = $3, last_error = $4
+			WHERE id = $1 AND attempts >= $2 AND state = 'running'`, c.id, c.attempt, now, msg)
+		q.log.ErrorContext(ctx, "jobs.parked", append(attrs, "err", err)...)
+		return
+	}
+	wait := jobs.Backoff(q.cfg.MinBackoff, q.cfg.MaxBackoff, c.attempt, rand.Float64)
+	q.record(rctx, attrs, notify, `UPDATE gosei_jobs SET state = 'pending', run_at = $3, last_error = $4
+		WHERE id = $1 AND attempts = $2 AND state = 'running'`, c.id, c.attempt, now.Add(wait), msg)
+	q.log.WarnContext(ctx, "jobs.retry", append(attrs, "retry_in", wait, "err", err)...)
+}
+
+// record stores the outcome of an attempt. When it fails the lease runs
+// out and the job is tried again.
+func (q *Queue) record(ctx context.Context, attrs []any, notify bool, sql string, args ...any) {
+	if notify {
+		sql = "WITH j AS (" + sql + " RETURNING 1) SELECT pg_notify('" + notifyChannel + "', '') FROM j"
+	}
+	if _, err := q.db.Pool().Exec(ctx, sql, args...); err != nil {
+		q.log.ErrorContext(ctx, "jobs.queue.failed", append(attrs, "err", wrap("record the outcome of a job", err))...)
+	}
+}
+
+// clean deletes finished jobs older than the retention, at start and then
+// periodically.
+func (q *Queue) clean(ctx context.Context) {
+	every := min(max(q.cfg.Retention, time.Second), time.Hour)
+	for {
+		q.prune(ctx)
+		if !relay.Sleep(ctx, every) {
+			return
+		}
+	}
+}
+
+func (q *Queue) prune(ctx context.Context) {
+	for {
+		tag, err := q.db.Pool().Exec(ctx, `DELETE FROM gosei_jobs WHERE id IN (
+			SELECT id FROM gosei_jobs WHERE state IN ('done', 'cancelled') AND finished_at < $1 LIMIT 1000)`,
+			q.clock.Now().Add(-q.cfg.Retention))
+		if err != nil {
+			if ctx.Err() == nil {
+				q.log.WarnContext(ctx, "jobs.queue.failed", "err", wrap("delete old jobs", err))
+			}
+			return
+		}
+		if tag.RowsAffected() < 1000 {
+			return
+		}
+	}
+}
