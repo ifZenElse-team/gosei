@@ -333,7 +333,14 @@ starts with "Orders" only letter by letter, becomes
 `OrdersOrderSummaryResponse`. A package in the
 closed part of a module — `…/internal/orders/internal/core` — is named
 after the module, `orders`: `core.CreateRequest` there is
-`OrdersCreateRequest` too. `uuid.UUID` is a string in the document.
+`OrdersCreateRequest` too.
+
+A `uuid.UUID` (of `github.com/google/uuid`) is a string of format `uuid` in
+the document — a member, an item of a list, a path or query parameter. A
+malformed one is invalid input at its own location (`body.targetId`,
+`body.related[1]`, `path.id`), checked before the body is decoded. A
+`*uuid.UUID` member is nullable only with `nullable:"true"`, like any other
+member.
 
 The error body is always in the document: the schema `Problem`, referenced
 by the reusable response `#/components/responses/Problem` — also when no

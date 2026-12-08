@@ -32,6 +32,12 @@ minor version may change the API.
 
 ### Changed
 
+- `web`: a `uuid.UUID` (and a pointer to one, an item of a list of them)
+  is a string of format `uuid` in the OpenAPI document, in bodies, path
+  and query parameters. A malformed UUID in a body is invalid input at its
+  member (`body.targetId`, "expected string to be RFC 4122 uuid"); it was
+  reported at `body`, with the error of the decoder and the whole body
+  quoted. `format:"uuid"` on such members is no longer needed.
 - `web`: the package name is a prefix of a schema name only on a word
   boundary. A name is kept as it is when it starts with the package name
   capitalised (or all upper-case) followed by an upper-case letter or

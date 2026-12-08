@@ -19,8 +19,9 @@ const (
 func (s *Server) humaConfig() huma.Config {
 	cfg := huma.DefaultConfig(s.title, s.version)
 	cfg.Components.Schemas = huma.NewMapRegistry("#/components/schemas/", schemaName)
-	// uuid.UUID is a byte array to reflection; in the API it is a string.
-	cfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[uuid.UUID](), reflect.TypeFor[string]())
+	// uuid.UUID is a byte array to reflection; in the API it is a string of
+	// format uuid, which Huma checks before the body is decoded.
+	cfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[uuid.UUID](), reflect.TypeFor[uuidString]())
 	// No "$schema" member injected into response bodies.
 	cfg.CreateHooks = nil
 	cfg.Transformers = append(cfg.Transformers, s.finishProblem)
@@ -217,4 +218,20 @@ func splitTypeArgs(s string) []string {
 		}
 	}
 	return append(args, strings.TrimSpace(s[start:]))
+}
+
+// uuidString is how a uuid.UUID is described in the document: a string of
+// format uuid. It stands for uuid.UUID in the schema registry (humaConfig),
+// so the schema of a member, a parameter or an item of that type has the
+// format, and a malformed value is invalid input at that member —
+// "body.targetId", "path.id" — rather than a failure to decode the body.
+//
+// The registry looks the alias up by the type without its pointer, so a
+// *uuid.UUID gets the same schema: like any member, it is nullable only
+// when its tag says nullable:"true".
+type uuidString string
+
+// Schema implements huma.SchemaProvider.
+func (uuidString) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{Type: huma.TypeString, Format: "uuid"}
 }
