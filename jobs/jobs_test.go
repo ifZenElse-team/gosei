@@ -38,7 +38,7 @@ type worker struct {
 	register func(r *jobs.Registry)
 }
 
-func (m *worker) Name() string           { return m.name }
+func (m *worker) Name() string          { return m.name }
 func (m *worker) Jobs(r *jobs.Registry) { m.register(r) }
 
 func ok(context.Context, Send) error { return nil }

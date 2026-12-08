@@ -40,7 +40,7 @@ type worker struct {
 	register func(r *jobs.Registry)
 }
 
-func (m *worker) Name() string           { return m.name }
+func (m *worker) Name() string          { return m.name }
 func (m *worker) Jobs(r *jobs.Registry) { m.register(r) }
 
 // handles returns a module named campaigns that handles Send with handle.
