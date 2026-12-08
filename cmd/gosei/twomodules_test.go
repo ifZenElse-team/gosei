@@ -121,7 +121,9 @@ func TestTwoModules(t *testing.T) {
 		"type Service struct {\n\trepo Repository\n}", "type Service struct {\n\trepo  Repository\n\tusers Users\n}",
 		"func NewService(repo Repository) *Service {\n\treturn &Service{repo: repo}\n}", "func NewService(repo Repository, users Users) *Service {\n\treturn &Service{repo: repo, users: users}\n}")
 	replace(t, root, "internal/orders/module.go",
-		"func New(db *data.DB) *Module {\n\tservice := core.NewService(core.NewRepository(db))", "func New(db *data.DB, users core.Users) *Module {\n\tservice := core.NewService(core.NewRepository(db), users)")
+		"\t\"example.com/shop/internal/orders/internal/core\"\n", "\t\"example.com/shop/internal/orders/internal/core\"\n\t\"example.com/shop/internal/users\"\n",
+		"// New creates the module.\nfunc New(db *data.DB) *Module {\n\tservice := core.NewService(core.NewRepository(db))",
+		"// The users module is what main.go passes as core.Users.\nvar _ core.Users = (*users.Module)(nil)\n\n// New creates the module.\nfunc New(db *data.DB, users core.Users) *Module {\n\tservice := core.NewService(core.NewRepository(db), users)")
 	replace(t, root, "internal/orders/internal/core/handler_test.go",
 		"\t\"example.com/shop/internal/orders/internal/core\"\n", "\t\"example.com/shop/internal/orders/internal/core\"\n\t\"example.com/shop/internal/users\"\n",
 		"orders.New(db)", "orders.New(db, users.New(db))")

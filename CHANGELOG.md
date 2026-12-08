@@ -32,6 +32,14 @@ minor version may change the API.
 
 ### Changed
 
+- A module that uses another declares the dependency with an assertion in
+  its `module.go`, `var _ core.Users = (*users.Module)(nil)`: the last
+  step of "Using another module" in `docs/modules.md` and of "Let module A
+  use module B" in the project `AGENTS.md`. It checks the interface where
+  it is declared, and its import is the dependency when the interface
+  names no type of the provider — without it `archtest` refused a foreign
+  key that follows a real dependency. The message of
+  `foreign-key-direction` suggests it before "drop the key".
 - `web`: a query parameter an operation does not declare is refused as
   invalid input, 422 `invalid_argument` at `query.<name>` ("unknown query
   parameter"), like an unknown member of a body; it was ignored, so

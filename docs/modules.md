@@ -201,11 +201,25 @@ func NewService(repo Repository, users Users) *Service {
 
 <!-- excerpt: internal/orders/module.go -->
 ```go
+// The users module is what main.go passes as core.Users.
+var _ core.Users = (*users.Module)(nil)
+
+// New creates the module.
 func New(db *data.DB, users core.Users) *Module {
 	service := core.NewService(core.NewRepository(db), users)
 	return &Module{handler: core.NewHandler(service)}
 }
 ```
+
+The assertion above `New` is the last step of the recipe. It checks, where
+the interface is declared, that the provider still satisfies it — not only
+in `main.go`, far from both — and it imports the root package of `users`,
+which is what declares the dependency (below). Here the interface names
+`users.User` and imports it anyway; an interface whose methods take and
+return plain types only — `Exists(ctx, id uuid.UUID) (bool, error)` — needs
+no import of `users` at all, and without the assertion the dependency would
+be invisible: the architecture check would refuse a foreign key that
+follows it.
 
 `main.go` wires them, the provider first:
 
