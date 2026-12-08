@@ -26,8 +26,9 @@ func TestCreateOrder(t *testing.T) {
 		RequireStatus(http.StatusCreated).
 		JSON(&created)
 
-	p := c.Get("/v1/orders/42").RequireStatus(http.StatusNotFound).Problem()
-	if p.Code != "order_not_found" {
+	c.Delete("/v1/orders/" + created.ID.String()).RequireStatus(http.StatusNoContent)
+	p := c.Get("/v1/orders/" + created.ID.String()).RequireStatus(http.StatusNotFound).Problem()
+	if p.Code != core.CodeNotFound {
 		t.Fatalf("errorCode = %q", p.Code)
 	}
 }
@@ -37,6 +38,15 @@ The test of a generated module lives in its closed part, next to the
 handlers, in the package `core_test`: it builds the module with `New` of
 the root package (`internal/orders`), as `main.go` does, and uses the API
 types of `core`. A test package may import both; no cycle arises.
+
+The generated tests cover every operation — `TestCreateGetAndList` (the
+list newest first, page by page), `TestUpdate` (a partial update, 409
+`no_changes`, invalid input, 404), `TestDeleteIsSoft` (a deleted item is not
+found, not listed, not changed, and its name can be created again) and
+`TestErrors` (404, a malformed UUID at `path.id`, an unknown query
+parameter) — and pass with every storage: in memory, and against
+PostgreSQL with pgx and with GORM. Keep them passing when you change the
+module; they are the description of its API.
 
 `webtest.New(t, modules, options...)` builds an application from the given
 modules plus a server on a free local port, starts it, and stops it when the
@@ -48,6 +58,13 @@ The client:
   is sent as JSON; a `string` or `[]byte` body is sent as it is.
 - `c.With(header, value)` — a client that adds a header to every request.
 - `c.URL(path)`, `c.Server`, `c.App` — for what the helpers do not cover.
+  A request of your own to `c.URL(path)` — concurrent ones, say — goes
+  through `http.DefaultClient`, like the client's: its idle connections are
+  closed before the application stops, so the shutdown at the end of the
+  test does not wait for them. A client with a `Transport` of its own
+  calls `CloseIdleConnections` on it at the end of the test (`t.Cleanup`),
+  or the shutdown may wait seconds for a connection it opened and never
+  used.
 
 The response: `Status`, `Header`, `Body`, and
 

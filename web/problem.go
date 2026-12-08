@@ -134,12 +134,24 @@ func newProblem(status int, code, detail string, errs ...error) *Problem {
 	return p
 }
 
+// The two package-level settings of Huma that web sets — the one exception
+// to the rule of no global state, because Huma offers them nowhere else.
+// Both are stateless, so they are safe to set once for the process; both
+// apply to every Huma API of the process.
+//
 // Huma builds its own errors (request validation, unexpected handler
-// errors) through this package-level hook, and derives the error schema of
+// errors) through the hook huma.NewError, and derives the error schema of
 // the OpenAPI document from its result. Pointing it at Problem makes every
-// error of the API one shape. The hook is stateless, so it is safe to set
-// once for the process.
+// error of the API one shape.
+//
+// huma.DefaultArrayNullable is whether a slice is "array or null" in the
+// schema. Huma's default, true, lets null through where a list is expected
+// — past minItems, since a null value skips every other check of its
+// schema. A list is an array, never null, unless its member says
+// nullable:"true"; a nil slice in a response is sent as [] where the
+// schema says array (listFiller).
 func init() {
+	huma.DefaultArrayNullable = false
 	huma.NewError = func(status int, msg string, errs ...error) huma.StatusError {
 		p := newProblem(status, "", msg, errs...)
 		if status == http.StatusUnprocessableEntity {

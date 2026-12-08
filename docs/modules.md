@@ -90,12 +90,14 @@ package users
 import (
 	"context"
 
+	"github.com/google/uuid"
+
 	"example.com/shop/internal/users/internal/core"
 )
 
 // User is a user as other modules see it.
 type User struct {
-	ID   int64
+	ID   uuid.UUID
 	Name string
 }
 
@@ -103,7 +105,7 @@ type User struct {
 var ErrNotFound = core.ErrNotFound
 
 // User returns the user with the ID, or ErrNotFound.
-func (m *Module) User(ctx context.Context, id int64) (User, error) {
+func (m *Module) User(ctx context.Context, id uuid.UUID) (User, error) {
 	item, err := m.service.Get(ctx, id)
 	if err != nil {
 		return User{}, err
@@ -157,26 +159,28 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
+
 	"example.com/shop/internal/users"
 )
 
 // Users is what the orders module needs from the users module: its own,
 // narrow view of the contract, so that a test can pass a stub.
 type Users interface {
-	User(ctx context.Context, id int64) (users.User, error)
+	User(ctx context.Context, id uuid.UUID) (users.User, error)
 }
 
 // ErrNoSuchUser is returned for an order of a user that does not exist.
 var ErrNoSuchUser = errors.New("orders: no such user")
 
 // Buyer returns the user an order is placed for.
-func (s *Service) Buyer(ctx context.Context, userID int64) (users.User, error) {
+func (s *Service) Buyer(ctx context.Context, userID uuid.UUID) (users.User, error) {
 	user, err := s.users.User(ctx, userID)
 	if errors.Is(err, users.ErrNotFound) {
 		return users.User{}, ErrNoSuchUser
 	}
 	if err != nil {
-		return users.User{}, fmt.Errorf("orders: user %d: %w", userID, err)
+		return users.User{}, fmt.Errorf("orders: user %s: %w", userID, err)
 	}
 	return user, nil
 }
@@ -201,11 +205,25 @@ func NewService(repo Repository, users Users) *Service {
 
 <!-- excerpt: internal/orders/module.go -->
 ```go
+// The users module is what main.go passes as core.Users.
+var _ core.Users = (*users.Module)(nil)
+
+// New creates the module.
 func New(db *data.DB, users core.Users) *Module {
 	service := core.NewService(core.NewRepository(db), users)
 	return &Module{handler: core.NewHandler(service)}
 }
 ```
+
+The assertion above `New` is the last step of the recipe. It checks, where
+the interface is declared, that the provider still satisfies it — not only
+in `main.go`, far from both — and it imports the root package of `users`,
+which is what declares the dependency (below). Here the interface names
+`users.User` and imports it anyway; an interface whose methods take and
+return plain types only — `Exists(ctx, id uuid.UUID) (bool, error)` — needs
+no import of `users` at all, and without the assertion the dependency would
+be invisible: the architecture check would refuse a foreign key that
+follows it.
 
 `main.go` wires them, the provider first:
 
@@ -230,27 +248,31 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"example.com/shop/internal/orders/internal/core"
 	"example.com/shop/internal/users"
 )
 
-// stubUsers knows one user.
+var ada = uuid.MustParse("0b6f3c1e-7f1d-4a61-9d2c-5e8a4f0c2b17")
+
+// stubUsers knows one user, Ada.
 type stubUsers struct{}
 
-func (stubUsers) User(_ context.Context, id int64) (users.User, error) {
-	if id == 7 {
-		return users.User{ID: 7, Name: "Ada"}, nil
+func (stubUsers) User(_ context.Context, id uuid.UUID) (users.User, error) {
+	if id == ada {
+		return users.User{ID: ada, Name: "Ada"}, nil
 	}
 	return users.User{}, users.ErrNotFound
 }
 
 func TestBuyer(t *testing.T) {
 	s := core.NewService(nil, stubUsers{})
-	if user, err := s.Buyer(context.Background(), 7); err != nil || user.Name != "Ada" {
-		t.Fatalf("Buyer(7) = %+v, %v", user, err)
+	if user, err := s.Buyer(context.Background(), ada); err != nil || user.Name != "Ada" {
+		t.Fatalf("Buyer(ada) = %+v, %v", user, err)
 	}
-	if _, err := s.Buyer(context.Background(), 8); !errors.Is(err, core.ErrNoSuchUser) {
-		t.Fatalf("Buyer(8): %v", err)
+	if _, err := s.Buyer(context.Background(), uuid.New()); !errors.Is(err, core.ErrNoSuchUser) {
+		t.Fatalf("Buyer of somebody else: %v", err)
 	}
 }
 ```
@@ -298,7 +320,7 @@ The migration of the example:
 <!-- file: migrations/00003_add_user_to_orders.sql -->
 ```sql
 -- +goose Up
-ALTER TABLE orders ADD COLUMN user_id bigint REFERENCES users (id);
+ALTER TABLE orders ADD COLUMN user_id uuid REFERENCES users (id);
 
 -- +goose Down
 ALTER TABLE orders DROP COLUMN user_id;
@@ -359,6 +381,8 @@ package orders
 import (
 	"context"
 
+	"github.com/google/uuid"
+
 	"github.com/ifzenelse-team/gosei/events"
 
 	"example.com/shop/internal/orders/internal/core"
@@ -367,8 +391,8 @@ import (
 // Created is published when an order is placed, in the transaction that
 // stores it.
 type Created struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
 }
 
 // EventName implements events.Event. The name is stored with the event:
@@ -485,7 +509,7 @@ import (
 // than once for one order: the ID of the event makes it record one.
 func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
 	d, _ := events.DeliveryFrom(ctx)
-	return s.repo.CreateOnce(ctx, d.ID, fmt.Sprintf("order %d placed: %s", e.ID, e.Name))
+	return s.repo.CreateOnce(ctx, d.ID, fmt.Sprintf("order %s placed: %s", e.ID, e.Name))
 }
 ```
 
@@ -624,8 +648,9 @@ func notified(t *testing.T, bus *outbox.Outbox, c *webtest.Client) []string {
 
 func TestAPlacedOrderIsNotified(t *testing.T) {
 	_, bus, c := run(t)
-	c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated)
-	if got := notified(t, bus, c); len(got) != 1 || got[0] != "order 1 placed: Lamp" {
+	var order core.OrderResponse
+	c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated).JSON(&order)
+	if got := notified(t, bus, c); len(got) != 1 || got[0] != "order "+order.ID.String()+" placed: Lamp" {
 		t.Fatalf("notifications: %q", got)
 	}
 }
@@ -650,10 +675,11 @@ func TestARolledBackOrderIsNotNotified(t *testing.T) {
 	if !errors.Is(err, refused) {
 		t.Fatal(err)
 	}
-	if _, err := service.Create(context.Background(), "Lamp"); err != nil {
+	lamp, err := service.Create(context.Background(), "Lamp")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := notified(t, bus, c); len(got) != 1 || got[0] != "order 2 placed: Lamp" {
+	if got := notified(t, bus, c); len(got) != 1 || got[0] != "order "+lamp.ID.String()+" placed: Lamp" {
 		t.Fatalf("notifications: %q; want only the committed order", got)
 	}
 }

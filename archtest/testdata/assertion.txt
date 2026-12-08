@@ -1,0 +1,46 @@
+A module that uses another only through methods of plain types imports it
+in nothing but an assertion in its module.go: that import is the
+dependency, and the foreign key that follows it passes.
+
+-- go.mod --
+module example.com/shop
+-- internal/forms/module.go --
+package forms
+
+import "context"
+
+type Module struct{}
+
+func (m *Module) Name() string { return "forms" }
+
+func (m *Module) Exists(ctx context.Context, id string) (bool, error) { return true, nil }
+-- internal/recipients/module.go --
+package recipients
+
+import (
+	"example.com/shop/internal/forms"
+	"example.com/shop/internal/recipients/internal/core"
+)
+
+// The recipients use the forms through core.Forms, whose methods take and
+// return plain types; this line is what declares the dependency.
+var _ core.Forms = (*forms.Module)(nil)
+
+type Module struct{ forms core.Forms }
+
+func New(f core.Forms) *Module { return &Module{forms: f} }
+
+func (m *Module) Name() string { return "recipients" }
+-- internal/recipients/internal/core/service.go --
+package core
+
+import "context"
+
+type Forms interface {
+	Exists(ctx context.Context, id string) (bool, error)
+}
+-- migrations/00001_init.sql --
+-- +goose Up
+CREATE TABLE forms (id uuid PRIMARY KEY);
+CREATE TABLE recipients (id uuid PRIMARY KEY);
+CREATE TABLE recipients_subscriptions (id uuid PRIMARY KEY, form_id uuid REFERENCES forms (id));

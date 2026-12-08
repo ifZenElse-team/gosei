@@ -95,6 +95,16 @@ func (m *Module) Routes(r *web.Router) {
 		op.OperationID, op.Summary = "<%.Name%>-create", "Create"
 		op.DefaultStatus = http.StatusCreated
 	})
+	huma.Patch(api, "/{id}", m.handler.Update, func(op *huma.Operation) {
+		op.OperationID, op.Summary = "<%.Name%>-update", "Update"
+	},
+		web.ErrorCodes(http.StatusNotFound, core.CodeNotFound),
+		web.ErrorCodes(http.StatusConflict, core.CodeNoChanges),
+	)
+	huma.Delete(api, "/{id}", m.handler.Delete, func(op *huma.Operation) {
+		op.OperationID, op.Summary = "<%.Name%>-delete", "Delete"
+		op.DefaultStatus = http.StatusNoContent
+	}, web.ErrorCodes(http.StatusNotFound, core.CodeNotFound))
 <%- if .Pages %>
 
 	// The pages: plain routes, rendered on the server. See

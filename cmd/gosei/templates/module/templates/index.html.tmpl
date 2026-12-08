@@ -35,7 +35,7 @@
     {{range .Items}}
     <li>
       <span>{{.Name}}</span>
-      <span class="meta">#{{.ID}} · {{.CreatedAt.Format "15:04:05"}}</span>
+      <span class="meta" title="{{.ID}}">{{printf "%.8s" .ID}} · {{.CreatedAt.Format "15:04:05"}}</span>
     </li>
     {{end}}
   </ul>

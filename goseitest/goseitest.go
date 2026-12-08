@@ -3,6 +3,7 @@ package goseitest
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
@@ -22,6 +23,12 @@ func New() *gosei.App {
 // Run starts the application and returns once every module has started.
 // The application is stopped when the test ends. A failure to start, or an
 // error on shutdown, fails the test.
+//
+// Before stopping it, Run closes the idle connections of
+// http.DefaultTransport, so that the shutdown does not wait for
+// connections the test opened with http.DefaultClient and left idle. A
+// test with a transport of its own closes them itself
+// (Transport.CloseIdleConnections) — or the shutdown may take seconds.
 func Run(t testing.TB, app *gosei.App) {
 	t.Helper()
 
@@ -46,6 +53,16 @@ func Run(t testing.TB, app *gosei.App) {
 	}
 
 	t.Cleanup(func() {
+		// What the test sent with http.DefaultClient — webtest does —
+		// leaves idle connections in its transport, some of them never
+		// used: the transport may dial a connection for a request that
+		// another one, freed meanwhile, then takes. A server waits for a
+		// connection that has sent nothing yet, for seconds, before it
+		// counts it as idle and closes it; closed by the client, it ends
+		// at once. httptest.Server.Close does the same.
+		if transport, ok := http.DefaultTransport.(interface{ CloseIdleConnections() }); ok {
+			transport.CloseIdleConnections()
+		}
 		cancel()
 		if err := <-stopped; err != nil {
 			t.Errorf("application shutdown: %v", err)

@@ -136,7 +136,7 @@
         {#each items as item (item.id)}
           <li>
             <span>{item.name}</span>
-            <span class="meta">#{item.id} · {new Date(item.createdAt).toLocaleTimeString()}</span>
+            <span class="meta" title={item.id}>{item.id.slice(0, 8)} · {new Date(item.createdAt).toLocaleTimeString()}</span>
           </li>
         {/each}
       </ul>

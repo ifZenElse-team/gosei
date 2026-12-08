@@ -138,7 +138,8 @@ import astroLogo from '../assets/astro.svg';
     label.textContent = name;
     const meta = document.createElement('span');
     meta.className = 'meta';
-    meta.textContent = `#${id} · ${new Date(createdAt).toLocaleTimeString()}`;
+    meta.title = id;
+    meta.textContent = `${id.slice(0, 8)} · ${new Date(createdAt).toLocaleTimeString()}`;
     li.append(label, meta);
     return li;
   }

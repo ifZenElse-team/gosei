@@ -33,8 +33,8 @@ it, `api.go`, with a stable name:
 // Created is published when an order is placed, in the transaction that
 // stores it.
 type Created struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
 }
 
 // EventName implements events.Event. The name is stored with the event:
@@ -269,7 +269,7 @@ ALTER TABLE notifications ADD COLUMN event_id uuid UNIQUE;
 ```go
 func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
 	d, _ := events.DeliveryFrom(ctx)
-	return s.repo.CreateOnce(ctx, d.ID, fmt.Sprintf("order %d placed: %s", e.ID, e.Name))
+	return s.repo.CreateOnce(ctx, d.ID, fmt.Sprintf("order %s placed: %s", e.ID, e.Name))
 }
 
 func (r *repository) CreateOnce(ctx context.Context, eventID, name string) error {
@@ -440,7 +440,7 @@ with `eventstest.Deliver`; to show it is idempotent, deliver one message
 twice with `eventstest.DeliverMessage`:
 
 ```go
-msg, _ := events.NewMessage(orders.Created{ID: 7, Name: "Lamp"})
+msg, _ := events.NewMessage(orders.Created{ID: uuid.New(), Name: "Lamp"})
 for attempt := 1; attempt <= 2; attempt++ {
 	if err := eventstest.DeliverMessage(ctx, notifications.New(db), msg, attempt); err != nil {
 		t.Fatal(err)

@@ -7,8 +7,63 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Upgrading from v0.5.0
+
+What an application written on v0.5.0 must check, in the order it is most
+likely to hit:
+
+- **Lists in requests refuse `null`.** A required slice member (no
+  `omitempty`) that a client sends as `null` is 422 at the member; it was
+  accepted as an empty list. Tag it `nullable:"true"` where `null` must
+  stay accepted. An optional member (`omitempty`) that is `null` is absent,
+  as before.
+- **Lists in the document are not nullable.** `[array, null]` became
+  `array` everywhere: a generated TypeScript type is `T[]` instead of
+  `T[] | null` — regenerate the clients (`gosei gen api`). A nil slice in a
+  response is sent as `[]`, also inside items; a member that must be sent as
+  `null` says `nullable:"true"`.
+- **Unknown query parameters are refused** with 422 `invalid_argument` at
+  `query.<name>`. A client that sends a parameter the operation does not
+  declare (a cache buster, an obsolete `limit`) fails until the operation
+  declares it or the client stops sending it.
+- **Schema names** of types that started with their package name only
+  letter by letter get the prefix: `forms.FormSummaryResponse` is
+  `FormsFormSummaryResponse`, and its page `PageFormsFormSummaryResponse`.
+  Names that start with the package name as a word (`FormsListResponse`,
+  `HelloResponse`) do not change. Regenerated clients see the new names.
+- **`uuid.UUID` is `format: uuid`** in the document: a malformed UUID in a
+  body is 422 at the member instead of at `body`. A `format:"uuid"` tag
+  added as a workaround is no longer needed (it does no harm).
+- **gormdb logs expected refusals at DEBUG**: a unique, foreign key or
+  check violation is no longer an ERROR record; an alert or a log search
+  that counted them must look at the answers (409) instead.
+- **Generated modules have UUID keys and soft delete.** Modules generated
+  by v0.5.0 keep working unchanged and are never converted; `gosei gen
+  module` writes the new kind next to them. Code that took a generated
+  module as a template for its own key type (`int64`) need not change. A
+  frontend added later (`gosei add frontend`) calls a module of the new
+  kind only.
+- `gosei add` refreshes `AGENTS.md` of a v0.5.0 project to the current
+  text when it is still what v0.5.0 wrote.
+
 ### Added
 
+- `gosei gen module` and the first module of `gosei new` generate UUID
+  keys and soft delete, with every storage and with pages: the table has
+  `id uuid PRIMARY KEY DEFAULT gen_random_uuid()`, `created_at`,
+  `updated_at`, `deleted_at` and a partial index of the live rows newest
+  first; every query considers live rows only. The module is a complete
+  resource: list (newest first, the ID breaking ties), get, create, update
+  (`PATCH`, partial; one without any member is 409 `no_changes`,
+  `core.CodeNoChanges`) and delete (soft, 204), each declaring its codes.
+  The memory, pgx and GORM repositories behave identically, and the
+  generated tests — run against each — cover every operation and the soft
+  delete. The start pages (React, Vue, Svelte, Astro, flat and FSD) and
+  the server-rendered page list the newest five and show the start of each
+  UUID; the `schema.d.ts` of a new project follows. Modules generated
+  before are not converted.
+- `gormdb.Model`: the embeddable common part of a row — a UUID the database
+  generates, `CreatedAt`, `UpdatedAt` and `gorm.DeletedAt` (soft delete).
 - `web.Invalid(fieldErrors…)` and `web.FieldError(location, message,
   value)`: invalid input found in code — a rule the tags cannot express —
   answered exactly like a failed tag: 422 `invalid_argument`, detail
@@ -83,6 +138,41 @@ minor version may change the API.
 
 ### Changed
 
+- A module that uses another declares the dependency with an assertion in
+  its `module.go`, `var _ core.Users = (*users.Module)(nil)`: the last
+  step of "Using another module" in `docs/modules.md` and of "Let module A
+  use module B" in the project `AGENTS.md`. It checks the interface where
+  it is declared, and its import is the dependency when the interface
+  names no type of the provider — without it `archtest` refused a foreign
+  key that follows a real dependency. The message of
+  `foreign-key-direction` suggests it before "drop the key".
+- `web`: a query parameter an operation does not declare is refused as
+  invalid input, 422 `invalid_argument` at `query.<name>` ("unknown query
+  parameter"), like an unknown member of a body; it was ignored, so
+  `?pagesize=5` or `?limit=0` silently got the first page. Plain routes,
+  the probes, `/metrics` and the documentation take any query.
+- `web`: a list is not nullable unless its member says `nullable:"true"`
+  (`huma.DefaultArrayNullable = false`, set next to the `huma.NewError`
+  hook). `null` where a list is expected was accepted and skipped every
+  other check — a `[]T` with `minItems:"1"` let `null` through; it is
+  invalid input now (422 at the member). In the OpenAPI document every
+  slice was `[array, null]`; it is `array`, so a generated TypeScript type
+  is `T[]`. A nil slice in a response is sent as `[]` wherever the
+  document says array — also inside the items of a `web.Page`, which were
+  sent as `null`.
+- `web`: a `uuid.UUID` (and a pointer to one, an item of a list of them)
+  is a string of format `uuid` in the OpenAPI document, in bodies, path
+  and query parameters. A malformed UUID in a body is invalid input at its
+  member (`body.targetId`, "expected string to be RFC 4122 uuid"); it was
+  reported at `body`, with the error of the decoder and the whole body
+  quoted. `format:"uuid"` on such members is no longer needed.
+- `web`: the package name is a prefix of a schema name only on a word
+  boundary. A name is kept as it is when it starts with the package name
+  capitalised (or all upper-case) followed by an upper-case letter or
+  nothing; it was kept when it started with the package name letter by
+  letter, case-insensitively, so `FormSummaryResponse` of module `forms`
+  stayed unprefixed. It is `FormsFormSummaryResponse` now; names of
+  generated modules (`OrdersOrderResponse`, `HelloResponse`) do not change.
 - `gosei dev` names the addresses of the API and the database the
   application logged (`web.listening`, `db.connected`) instead of reading
   `WEB__*` and `DATABASE__*` from `.env`: the block names where the
@@ -96,6 +186,21 @@ minor version may change the API.
 
 ### Fixed
 
+- `gosei dev` stopped with `Ctrl+C` while it was starting the database
+  (or installing the dependencies of the frontend) exited with status 1
+  and the error of the interrupted command; an interrupt it handled ends
+  with status 0.
+- `gormdb` logged a query refused by a unique key, a foreign key or a
+  check at ERROR — an expected 409 of the business showed up as a failure.
+  Those, like a missing row, are logged at DEBUG now; other failures stay
+  at ERROR.
+- A test that sent requests with `http.DefaultClient` (concurrent ones,
+  typically) could stall about 5 s at the end, and fail with "runners did
+  not return within 5s": its transport keeps connections it opened and
+  never used, and the server counts such a connection as idle only five
+  seconds after accepting it. `goseitest.Run` (and so `webtest`) closes the
+  idle connections of `http.DefaultTransport` before stopping the
+  application, as `httptest.Server.Close` does.
 - Module names have one rule: lower-case letters and digits, starting with
   a letter, no underscores — an underscore would make the owner of a table
   ambiguous (`order_lines`: module `order_lines`, or a table of `order`?).

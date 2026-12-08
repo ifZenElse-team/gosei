@@ -19,7 +19,7 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// List returns one page of <%.EntityWords%>s.
+// List returns one page of <%.EntityWords%>s, newest first.
 func (h *Handler) List(ctx context.Context, in *ListInput) (*ListOutput, error) {
 	items, total, err := h.service.List(ctx, in.Limit(), in.Offset())
 	if err != nil {
@@ -50,12 +50,33 @@ func (h *Handler) Create(ctx context.Context, in *CreateInput) (*ItemOutput, err
 	return &ItemOutput{Body: toResponse(item)}, nil
 }
 
+// Update changes a <%.EntityWords%>: the members the request gives.
+func (h *Handler) Update(ctx context.Context, in *UpdateInput) (*ItemOutput, error) {
+	item, err := h.service.Update(ctx, in.ID, in.Body.changes())
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &ItemOutput{Body: toResponse(item)}, nil
+}
+
+// Delete deletes a <%.EntityWords%>. The answer has no body: 204 No Content.
+func (h *Handler) Delete(ctx context.Context, in *DeleteInput) (*struct{}, error) {
+	if err := h.service.Delete(ctx, in.ID); err != nil {
+		return nil, mapErr(err)
+	}
+	return nil, nil
+}
+
 // The error codes of the module. Clients branch on them, and module.go
 // declares them in the OpenAPI document (web.ErrorCodes): never rename one.
 // Give every code mapErr answers with a constant here.
 const (
-	// CodeNotFound answers a request for a <%.EntityWords%> that does not exist.
+	// CodeNotFound answers a request for a <%.EntityWords%> that does not exist, or
+	// no longer does.
 	CodeNotFound = "<%.EntitySnake%>_not_found"
+	// CodeNoChanges answers an update that gives nothing to change: a
+	// valid request refused, so 409, not invalid input.
+	CodeNoChanges = "no_changes"
 )
 
 // mapErr turns the errors of the service into API errors. Anything not
@@ -65,6 +86,8 @@ func mapErr(err error) error {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return web.NotFound(CodeNotFound, "no such <%.EntityWords%>")
+	case errors.Is(err, ErrNoChanges):
+		return web.Conflict(CodeNoChanges, "the update changes nothing: give at least one member to change")
 	default:
 		return err
 	}
