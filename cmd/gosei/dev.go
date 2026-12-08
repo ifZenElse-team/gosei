@@ -47,7 +47,14 @@ func newDevCommand(e env) *cobra.Command {
 
 Arguments after "--" are passed to the application.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return dev(cmd.Context(), args, e, noServices)
+			err := dev(cmd.Context(), args, e, noServices)
+			if err != nil && cmd.Context().Err() != nil {
+				// Ctrl+C is how the command ends, also in the middle of
+				// starting: what it interrupted — docker, npm — fails, and
+				// that is what the person asked for.
+				return nil
+			}
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&noServices, "no-services", false, "do not start the database and other services of compose.yaml")

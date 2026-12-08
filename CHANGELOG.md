@@ -80,6 +80,10 @@ minor version may change the API.
 
 ### Fixed
 
+- `gosei dev` stopped with `Ctrl+C` while it was starting the database
+  (or installing the dependencies of the frontend) exited with status 1
+  and the error of the interrupted command; an interrupt it handled ends
+  with status 0.
 - `gormdb` logged a query refused by a unique key, a foreign key or a
   check at ERROR — an expected 409 of the business showed up as a failure.
   Those, like a missing row, are logged at DEBUG now; other failures stay

@@ -482,6 +482,7 @@ has no `archtest` yet, it says so and how to upgrade.
 
 Runs everything the project needs in development, and stops it all on
 `Ctrl+C` — except the database, which is left running for the next time.
+Stopped so, also in the middle of starting, it exits with status 0.
 
 Once everything is up, it says where everything is and what to do next;
 then the log of the application follows:
