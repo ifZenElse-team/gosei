@@ -63,7 +63,7 @@ request or response type in Go shows up in the frontend's type check;
 
 | Module | Import path | Depends on |
 |--------|-------------|------------|
-| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/goseitest`, `/archtest`) | standard library only |
+| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/goseitest`, `/archtest`) | standard library only |
 | web    | `github.com/ifzenelse-team/gosei/web` (+ `/web/webtest`) | Fiber v3, Huma v2, Prometheus client |
 | data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`, `/data/outbox`) | pgx v5, goose v3 |
 | gormdb | `github.com/ifzenelse-team/gosei/data/gormdb` | GORM |
@@ -176,6 +176,23 @@ transaction of the publisher and delivers it at least once — per
 subscriber, with retries and backoff, safe with several instances — so
 handlers are idempotent. `go run . events status | retry` shows and
 re-queues failed deliveries. See [docs/events.md](docs/events.md).
+
+## Calling other services
+
+Another service is called through `httpclient`, one client per service,
+built in `main.go` from its configuration section and passed to the
+modules that call it:
+
+```go
+notifier := httpclient.New("notifier", cfg.Notifier) // NOTIFIER__BASE_URL, NOTIFIER__TIMEOUT, …
+app.Use(notifier, notifications.New(db, notifier))
+```
+
+It is a standard `*http.Client` that forwards `X-Request-Id` and the W3C
+`traceparent` from the context — of a request or of an event handler —
+logs every call, has a total timeout, retries only what is safe and
+follows no redirect. `httpclienttest` is a fake of the service for tests.
+See [docs/httpclient.md](docs/httpclient.md).
 
 ## Configuration
 
@@ -296,6 +313,7 @@ See [docs/data.md](docs/data.md).
 - [x] `data`: PostgreSQL with a choice of GORM or sqlc/pgx, migrations, transactions
 - [x] Module boundaries: a contract and a closed part per module, an architecture check
 - [x] Events between modules: an in-process bus and a transactional outbox
+- [x] Calls to other services: an HTTP client that forwards the request and trace IDs
 - [ ] `auth`, a message broker adapter, background jobs
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary

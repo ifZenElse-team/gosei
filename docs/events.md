@@ -285,6 +285,34 @@ system — record the event ID in a table of the module (`notifications_handled`
 in the transaction that decides to act, and pass it to the other system as
 an idempotency key when it accepts one.
 
+### Calling another service
+
+A handler calls another service through [the framework's
+client](httpclient.md), like a request does. The context of the handler
+carries the request and trace IDs of the publisher, and the call forwards
+them, so the logs of the other service join the request that published the
+event. Send the event ID as the idempotency key: the other service applies
+a delivery that comes twice once, and the key lets the client retry the
+`POST` when the service is briefly unavailable.
+
+```go
+func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
+	d, _ := events.DeliveryFrom(ctx)
+	req, err := httpclient.NewJSONRequest(ctx, http.MethodPost, "/notifications",
+		map[string]any{"order": e.ID, "text": "Order " + e.Name + " is placed"})
+	if err != nil {
+		return err
+	}
+	req.Header.Set(httpclient.HeaderIdempotencyKey, d.ID)
+	return s.notifier.DoJSON(req, nil) // an error fails the delivery: the outbox retries it
+}
+```
+
+The client retries within the delivery, for a few seconds at most
+(`<SERVICE>__TIMEOUT`); the outbox retries the delivery itself, for as long
+as `EVENTS__MAX_ATTEMPTS` allows. Keep the timeout of the client below
+`EVENTS__TIMEOUT`.
+
 ## How the outbox delivers
 
 `Publish` writes one row into `gosei_outbox_events` and one row per
