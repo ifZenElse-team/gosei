@@ -21,6 +21,7 @@ func (lists) Name() string { return "lists" }
 type ListsRequest struct {
 	Tags   []string `json:"tags" minItems:"1"`
 	Labels []string `json:"labels,omitempty" nullable:"true"`
+	Others []string `json:"others,omitempty" minItems:"1"`
 }
 
 type ListsEntry struct {
@@ -93,7 +94,8 @@ func TestArraysAreNotNullableUnlessTheTagSays(t *testing.T) {
 	}
 }
 
-// null is not a list: it does not get past minItems.
+// null is not a list: it does not get past minItems. An optional member
+// (omitempty) that is null is absent, as Huma takes any optional member.
 func TestNullIsRefusedWhereAListIsExpected(t *testing.T) {
 	c := webtest.New(t, []gosei.Module{lists{}})
 
@@ -103,6 +105,8 @@ func TestNullIsRefusedWhereAListIsExpected(t *testing.T) {
 	}
 	c.Post("/v1/lists", map[string]any{"tags": []string{}}).RequireStatus(http.StatusUnprocessableEntity)
 	c.Post("/v1/lists", map[string]any{"tags": []string{"a"}, "labels": nil}).RequireStatus(http.StatusOK)
+	c.Post("/v1/lists", map[string]any{"tags": []string{"a"}, "others": nil}).RequireStatus(http.StatusOK)
+	c.Post("/v1/lists", map[string]any{"tags": []string{"a"}, "others": []string{}}).RequireStatus(http.StatusUnprocessableEntity)
 }
 
 // A nil list in a response is sent as [] wherever the document says it is

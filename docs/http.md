@@ -105,13 +105,15 @@ any query.
 ### Lists
 
 A slice is an array in the OpenAPI document, never `null`, unless its member
-says `nullable:"true"`. In a request, `null` where a list is expected is
-invalid input like any other wrong type — it does not get past `minItems`:
+says `nullable:"true"`. In a request, `null` for a required list is invalid
+input like any other wrong type — it does not get past `minItems`. An
+optional member (`omitempty`) that is `null` is taken as absent, as Huma
+takes every optional member, a list or not:
 
 ```go
 type CreateFormRequest struct {
-	Fields []FieldRequest `json:"fields" minItems:"1"`                 // null: 422 at body.fields
-	Tags   []string       `json:"tags,omitempty" nullable:"true"`      // absent, null or a list
+	Fields []FieldRequest `json:"fields" minItems:"1"`            // null: 422 at body.fields
+	Tags   []string       `json:"tags,omitempty"`                 // absent or null: none
 }
 ```
 
