@@ -157,17 +157,17 @@ func (c *Clock) Now() time.Time {
 	return c.now
 }
 
-// After returns a channel that receives once the clock has been moved d
-// forward. A d of zero or less receives at once.
-func (c *Clock) After(d time.Duration) <-chan time.Time {
+// WakeAt returns a channel that receives once the clock has been moved to
+// t or later; at once if it shows t or later already.
+func (c *Clock) WakeAt(t time.Time) <-chan time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ch := make(chan time.Time, 1)
-	if d <= 0 {
+	if !t.After(c.now) {
 		ch <- c.now
 		return ch
 	}
-	c.waiters = append(c.waiters, waiter{at: c.now.Add(d), ch: ch})
+	c.waiters = append(c.waiters, waiter{at: t, ch: ch})
 	return ch
 }
 

@@ -295,7 +295,7 @@ func (r *Runner) run(loop context.Context) {
 
 		var timer <-chan time.Time
 		if !next.IsZero() {
-			timer = r.clock.After(next.Sub(now))
+			timer = r.clock.WakeAt(next)
 		}
 		select {
 		case <-r.wake:

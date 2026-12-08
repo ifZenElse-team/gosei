@@ -105,13 +105,16 @@ func TestClockMovesOnlyWhenTold(t *testing.T) {
 	if !c.Now().Equal(t0) {
 		t.Fatal(c.Now())
 	}
-	now := c.After(0)
-	soon := c.After(time.Minute)
-	later := c.After(time.Hour)
-	select {
-	case <-now:
-	default:
-		t.Error("After(0) did not fire at once")
+	now := c.WakeAt(t0)
+	past := c.WakeAt(t0.Add(-time.Hour))
+	soon := c.WakeAt(t0.Add(time.Minute))
+	later := c.WakeAt(t0.Add(time.Hour))
+	for _, ch := range []<-chan time.Time{now, past} {
+		select {
+		case <-ch:
+		default:
+			t.Error("a wake-up at or before now did not fire at once")
+		}
 	}
 	c.Advance(30 * time.Second)
 	select {

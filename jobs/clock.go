@@ -10,8 +10,11 @@ import "time"
 type Clock interface {
 	// Now returns the current time.
 	Now() time.Time
-	// After returns a channel that receives once d has passed.
-	After(d time.Duration) <-chan time.Time
+	// WakeAt returns a channel that receives once the clock shows t or
+	// later — at once if it already does. A wake-up is asked for a moment,
+	// not after a duration, so that a clock moved between computing the
+	// moment and asking for it cannot postpone it.
+	WakeAt(t time.Time) <-chan time.Time
 }
 
 // SystemClock returns the clock of the system.
@@ -19,5 +22,6 @@ func SystemClock() Clock { return systemClock{} }
 
 type systemClock struct{}
 
-func (systemClock) Now() time.Time                         { return time.Now() }
-func (systemClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+func (systemClock) Now() time.Time { return time.Now() }
+
+func (systemClock) WakeAt(t time.Time) <-chan time.Time { return time.After(time.Until(t)) }
