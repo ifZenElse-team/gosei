@@ -86,6 +86,10 @@ func TestRegistrationErrors(t *testing.T) {
 			jobs.On(r, ok)
 			jobs.Every(r, "nightly", "@daily", "", Send{})
 		}}}, `schedule "campaigns:nightly" has no time zone`},
+		{"the zone of the server", []gosei.Module{&worker{"campaigns", func(r *jobs.Registry) {
+			jobs.On(r, ok)
+			jobs.Every(r, "nightly", "@daily", "Local", Send{})
+		}}}, `schedule "campaigns:nightly" has no time zone ("Local")`},
 		{"a bad zone", []gosei.Module{&worker{"campaigns", func(r *jobs.Registry) {
 			jobs.On(r, ok)
 			jobs.Every(r, "nightly", "@daily", "Mars/Olympus", Send{})

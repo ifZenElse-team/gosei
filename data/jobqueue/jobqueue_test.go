@@ -87,6 +87,9 @@ var fast = jobqueue.Config{PollInterval: 200 * time.Millisecond, MinBackoff: 10 
 // queue, and returns the database and the queue.
 func start(t testing.TB, dbCfg data.Config, cfg jobqueue.Config, opts []jobqueue.Option, modules ...gosei.Module) (*data.DB, *jobqueue.Queue) {
 	t.Helper()
+	if dbCfg.MaxConns == 0 {
+		dbCfg.MaxConns = 4 // tests with several instances share the server with others
+	}
 	db := data.New(dbCfg)
 	q := jobqueue.New(db, cfg, opts...)
 	app := goseitest.New()
@@ -645,7 +648,9 @@ func TestSeveralInstancesRunEachJobOnce(t *testing.T) {
 	var queues []*jobqueue.Queue
 	var by [4]atomic.Int32 // runs by instance
 	for i := range 4 {
-		_, q := start(t, cfg, jobqueue.Config{Workers: 4, PollInterval: 100 * time.Millisecond}, nil, handles(func(ctx context.Context, s Send) error {
+		// A short timeout: an outcome the database failed to record is
+		// retried after a lease of 10s, not of 2m.
+		_, q := start(t, cfg, jobqueue.Config{Workers: 4, PollInterval: 100 * time.Millisecond, Timeout: 5 * time.Second}, nil, handles(func(ctx context.Context, s Send) error {
 			by[i].Add(1)
 			return got.handle(ctx, s)
 		}))
@@ -692,6 +697,7 @@ func TestSeveralInstancesRunEachJobOnce(t *testing.T) {
 func TestTheConcurrencyLimitHoldsAcrossInstances(t *testing.T) {
 	cfg := datatest.Config(t)
 	var running, peak, done atomic.Int32
+	release := make(chan struct{})
 	handle := func(ctx context.Context, s Send) error {
 		n := running.Add(1)
 		for {
@@ -700,37 +706,60 @@ func TestTheConcurrencyLimitHoldsAcrossInstances(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(15 * time.Millisecond)
+		if s.Batch < 3 {
+			<-release // the first three hold their places
+		} else {
+			time.Sleep(5 * time.Millisecond)
+		}
 		running.Add(-1)
 		done.Add(1)
 		return nil
 	}
 	var queues []*jobqueue.Queue
 	for range 3 {
-		_, q := start(t, cfg, jobqueue.Config{Workers: 10, PollInterval: time.Second}, nil, handles(handle, jobs.Concurrency(3)))
+		_, q := start(t, cfg, jobqueue.Config{Workers: 10, PollInterval: 50 * time.Millisecond}, nil, handles(handle, jobs.Concurrency(3)))
 		queues = append(queues, q)
 	}
+	for i := range 3 {
+		if err := queues[i].Enqueue(context.Background(), Send{Batch: i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for running.Load() < 3 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d jobs running, want 3", running.Load())
+		}
+		time.Sleep(time.Millisecond)
+	}
 	const n = 60
-	for i := range n {
+	for i := 3; i < n; i++ {
 		if err := queues[i%3].Enqueue(context.Background(), Send{Batch: i}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// Three instances look every 50ms and are woken by every enqueue:
+	// none starts a fourth job while three hold their places.
+	time.Sleep(200 * time.Millisecond)
+	if r := running.Load(); r != 3 || done.Load() != 0 {
+		t.Fatalf("%d running and %d done while the limit was taken", r, done.Load())
+	}
 	started := time.Now()
+	close(release)
 	wait(t, queues[0])
 	elapsed := time.Since(started)
 	if d := done.Load(); d != n {
 		t.Errorf("%d jobs done, want %d", d, n)
 	}
 	if p := peak.Load(); p != 3 {
-		t.Errorf("at most %d jobs ran at once, want exactly the limit, 3", p)
+		t.Errorf("at most %d jobs ran at once, want the limit, 3", p)
 	}
-	// 60 jobs of 15ms, 3 at a time, take at least 300ms; a finished job
-	// wakes the other instances, so it does not take poll intervals.
-	if elapsed > 5*time.Second {
-		t.Errorf("60 jobs took %s", elapsed)
+	// A finished job wakes the other instances, so the rest does not wait
+	// for poll intervals.
+	if elapsed > 10*time.Second {
+		t.Errorf("57 jobs took %s", elapsed)
 	}
-	t.Logf("60 jobs of 15ms, 3 at a time, on 3 instances: %s", elapsed)
+	t.Logf("57 jobs of 5ms, 3 at a time, on 3 instances: %s", elapsed)
 }
 
 // TestTheRateLimitHoldsAcrossInstances runs four instances on one clock,

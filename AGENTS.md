@@ -111,9 +111,9 @@ The repository holds several Go modules, tied together by `go.work`.
   projects run the check in `architecture_test.go`.
   `TestTwoModules` (`cmd/gosei`) builds the example of `docs/modules.md`
   from its code blocks (`<!-- file: … -->`, `<!-- excerpt: … -->`) in two
-  steps — two modules, then events and a third module after the line
-  `<!-- example: events -->` — runs the tests of the generated project
-  (the outbox ones included) and breaks it five ways; keep the guide and
+  steps — two modules, then events, a third module and its job after the
+  line `<!-- example: events -->` — runs the tests of the generated
+  project (those through the outbox and the queue of jobs included) and breaks it five ways; keep the guide and
   the test in step.
 - `events/` (core) is the model of events and the in-process bus;
   `data/outbox` is the transactional outbox, which uses the core's

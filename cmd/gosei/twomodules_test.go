@@ -83,8 +83,9 @@ func replace(t *testing.T, root, file string, pairs ...string) {
 // TestTwoModules builds the example of the guide for real: orders depends
 // on the contract of users and refers to its table; then orders publishes
 // orders.Created in the transaction of the order, and a third module,
-// notifications, reacts to it. The project builds and passes its tests, the
-// architecture test and the tests of the events included; then each way of
+// notifications, reacts to it by enqueueing a job that records the
+// notification. The project builds and passes its tests, the architecture
+// test and the tests through the outbox and the queue included; then each way of
 // breaking the boundaries fails with a message a person can act on.
 func TestTwoModules(t *testing.T) {
 	if testing.Short() {

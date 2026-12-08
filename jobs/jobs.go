@@ -293,8 +293,8 @@ func Every(r *Registry, name, spec, zone string, job Job) {
 		r.err = fmt.Errorf("jobs: schedule %q: %w", full, err)
 		return
 	}
-	if zone == "" {
-		r.err = fmt.Errorf("jobs: schedule %q has no time zone; name one, e.g. \"UTC\" or \"Europe/Moscow\"", full)
+	if zone == "" || zone == "Local" {
+		r.err = fmt.Errorf("jobs: schedule %q has no time zone (%q); name one, e.g. \"UTC\" or \"Europe/Moscow\": the zone of the server is not part of the code", full, zone)
 		return
 	}
 	loc, err := time.LoadLocation(zone)

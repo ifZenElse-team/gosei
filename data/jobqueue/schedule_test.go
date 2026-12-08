@@ -39,6 +39,7 @@ func newsletter(got *record, weekly bool) *worker {
 // function that stops it.
 func instance(t *testing.T, cfg data.Config, clock jobs.Clock, modules ...gosei.Module) (*data.DB, *jobqueue.Queue, func()) {
 	t.Helper()
+	cfg.MaxConns = 4
 	db := data.New(cfg)
 	q := jobqueue.New(db, jobqueue.Config{PollInterval: 100 * time.Millisecond}, jobqueue.WithClock(clock))
 	app := goseitest.New()
