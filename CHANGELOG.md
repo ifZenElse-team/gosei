@@ -7,8 +7,63 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Upgrading from v0.5.0
+
+What an application written on v0.5.0 must check, in the order it is most
+likely to hit:
+
+- **Lists in requests refuse `null`.** A required slice member (no
+  `omitempty`) that a client sends as `null` is 422 at the member; it was
+  accepted as an empty list. Tag it `nullable:"true"` where `null` must
+  stay accepted. An optional member (`omitempty`) that is `null` is absent,
+  as before.
+- **Lists in the document are not nullable.** `[array, null]` became
+  `array` everywhere: a generated TypeScript type is `T[]` instead of
+  `T[] | null` — regenerate the clients (`gosei gen api`). A nil slice in a
+  response is sent as `[]`, also inside items; a member that must be sent as
+  `null` says `nullable:"true"`.
+- **Unknown query parameters are refused** with 422 `invalid_argument` at
+  `query.<name>`. A client that sends a parameter the operation does not
+  declare (a cache buster, an obsolete `limit`) fails until the operation
+  declares it or the client stops sending it.
+- **Schema names** of types that started with their package name only
+  letter by letter get the prefix: `forms.FormSummaryResponse` is
+  `FormsFormSummaryResponse`, and its page `PageFormsFormSummaryResponse`.
+  Names that start with the package name as a word (`FormsListResponse`,
+  `HelloResponse`) do not change. Regenerated clients see the new names.
+- **`uuid.UUID` is `format: uuid`** in the document: a malformed UUID in a
+  body is 422 at the member instead of at `body`. A `format:"uuid"` tag
+  added as a workaround is no longer needed (it does no harm).
+- **gormdb logs expected refusals at DEBUG**: a unique, foreign key or
+  check violation is no longer an ERROR record; an alert or a log search
+  that counted them must look at the answers (409) instead.
+- **Generated modules have UUID keys and soft delete.** Modules generated
+  by v0.5.0 keep working unchanged and are never converted; `gosei gen
+  module` writes the new kind next to them. Code that took a generated
+  module as a template for its own key type (`int64`) need not change. A
+  frontend added later (`gosei add frontend`) calls a module of the new
+  kind only.
+- `gosei add` refreshes `AGENTS.md` of a v0.5.0 project to the current
+  text when it is still what v0.5.0 wrote.
+
 ### Added
 
+- `gosei gen module` and the first module of `gosei new` generate UUID
+  keys and soft delete, with every storage and with pages: the table has
+  `id uuid PRIMARY KEY DEFAULT gen_random_uuid()`, `created_at`,
+  `updated_at`, `deleted_at` and a partial index of the live rows newest
+  first; every query considers live rows only. The module is a complete
+  resource: list (newest first, the ID breaking ties), get, create, update
+  (`PATCH`, partial; one without any member is 409 `no_changes`,
+  `core.CodeNoChanges`) and delete (soft, 204), each declaring its codes.
+  The memory, pgx and GORM repositories behave identically, and the
+  generated tests — run against each — cover every operation and the soft
+  delete. The start pages (React, Vue, Svelte, Astro, flat and FSD) and
+  the server-rendered page list the newest five and show the start of each
+  UUID; the `schema.d.ts` of a new project follows. Modules generated
+  before are not converted.
+- `gormdb.Model`: the embeddable common part of a row — a UUID the database
+  generates, `CreatedAt`, `UpdatedAt` and `gorm.DeletedAt` (soft delete).
 - `web.Invalid(fieldErrors…)` and `web.FieldError(location, message,
   value)`: invalid input found in code — a rule the tags cannot express —
   answered exactly like a failed tag: 422 `invalid_argument`, detail

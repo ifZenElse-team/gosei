@@ -320,6 +320,20 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   types of every client.
 <%- end %>
 - Lists take `web.PageQuery` and return `web.Page[T]`.
+<%- if not .PreErrorCodes %>
+- A module from `gosei gen module` is a complete resource: list (newest
+  first), get, create, update (`PATCH`, partial: an absent member is left as
+  it is; one without any member is 409 `no_changes`) and delete (soft, 204).
+  Its key is a `uuid.UUID`: a string of format `uuid` in the API, checked
+  by the framework (a malformed one is 422 at `path.id`) — no `format` tag
+  needed. Keep new operations of a module in that style.
+- A slice in a DTO is never `null`: a required list refuses `null`, and a
+  nil slice in a response is sent as `[]`. Tag a member `nullable:"true"`
+  only when `null` means something.
+- A query parameter the operation does not declare is refused (422 at
+  `query.<name>`): add a `query` field for every parameter a client may
+  send.
+<%- end %>
 <% if ne .DB "none" %>
 **Data**
 <% if eq .DB "gorm" %>
@@ -349,6 +363,18 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   empty skeleton and prints its path. `gosei gen module` adds the migration
   of a new module's table the same way.
 - **Never edit a migration that has been applied anywhere.** Add a new one.
+<%- if not .PreErrorCodes %>
+- **Keys and soft delete.** A table of a generated module has
+  `id uuid PRIMARY KEY DEFAULT gen_random_uuid()`, `created_at`,
+  `updated_at` and `deleted_at`. A delete sets `deleted_at`; every query
+  considers live rows only (<% if eq .DB "gorm" %>the row embeds `gormdb.Model`, and GORM adds
+  `deleted_at IS NULL`<% else %>`WHERE … deleted_at IS NULL` in every statement<% end %>). A column
+  that must be unique gets a partial unique index,
+  `CREATE UNIQUE INDEX … WHERE deleted_at IS NULL`, and the repository
+  turns its refusal into an error of the service (409). Lists are ordered
+  `created_at DESC, id DESC`. A module generated before (integer keys, no
+  `deleted_at`) keeps its kind; do not convert it unless asked.
+<%- end %>
 <%- if .ModuleContracts %>
 - **A table belongs to the module it is named after**: `orders` or
   `orders_<anything>`. A migration changes the tables of one module. Name

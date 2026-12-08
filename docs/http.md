@@ -53,6 +53,22 @@ methods of `core.Handler`, in the closed part of the module
 (`internal/orders/internal/core/handler.go`; see [Modules and their
 boundaries](modules.md)).
 
+A generated module has the five operations of a resource:
+
+| Operation | Method and path | Success | Its own codes |
+|-----------|-----------------|---------|---------------|
+| `orders-list` | `GET /v1/orders?page=&pageSize=` | 200, a page, newest first | — |
+| `orders-get` | `GET /v1/orders/{id}` | 200 | 404 `order_not_found` |
+| `orders-create` | `POST /v1/orders` | 201 | — |
+| `orders-update` | `PATCH /v1/orders/{id}` | 200 | 404 `order_not_found`, 409 `no_changes` |
+| `orders-delete` | `DELETE /v1/orders/{id}` | 204, no body | 404 `order_not_found` |
+
+`{id}` is a UUID. The update is partial: a member that is absent (or
+`null`) is left as it is, and an update that gives no member at all is a
+valid request refused — 409 `no_changes`, not invalid input. The delete is
+soft (see [Data](data.md#keys-and-soft-delete)): afterwards the item is
+not found, not listed, and cannot be updated or deleted again (404).
+
 - `r.Group(prefix)` — the API under a path prefix. `r.API()` — without one.
 - Operations are tagged with the module name unless they set `Tags`.
 - `r.Fiber()` — the raw Fiber router, for what is not an API operation
@@ -73,9 +89,9 @@ type createInput struct {
 }
 
 type getInput struct {
-	ID     int64  `path:"id" minimum:"1"`
-	Expand string `query:"expand" enum:"items,customer"`
-	Tenant string `header:"X-Tenant"`
+	ID     uuid.UUID `path:"id"`
+	Expand string    `query:"expand" enum:"items,customer"`
+	Tenant string    `header:"X-Tenant"`
 }
 
 type orderOutput struct {
