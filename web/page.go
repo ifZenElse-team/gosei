@@ -52,7 +52,7 @@ func (q PageQuery) Offset() int {
 // a page without items is sent as "items": [], however it was built, and
 // the schema in the OpenAPI document says so.
 type Page[T any] struct {
-	Items    []T   `json:"items" nullable:"false"`
+	Items    []T   `json:"items"`
 	Total    int64 `json:"total" doc:"Total number of items across all pages"`
 	Page     int   `json:"page"`
 	PageSize int   `json:"pageSize"`

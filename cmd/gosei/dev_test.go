@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -287,5 +289,34 @@ func TestDevBannerTakesTheAddressesFromTheApplicationLog(t *testing.T) {
 	log.giveUp()
 	if got := out.String(); !strings.Contains(got, "has not logged web.listening") || !strings.HasSuffix(got, "level=WARN msg=something\n") {
 		t.Errorf("got:\n%s", got)
+	}
+}
+
+// Ctrl+C while gosei dev starts the database stops it with exit status 0:
+// the interrupt is what the person asked for, not a failure — although
+// the docker command it interrupted fails.
+func TestDevInterruptedWhileStartingIsNotAFailure(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/shop\n")
+	write(t, filepath.Join(dir, "main.go"), mainGo)
+	write(t, filepath.Join(dir, "compose.yaml"), "services: {}\n")
+	// A port nothing listens on: the database does not answer.
+	write(t, filepath.Join(dir, ".env"), "DATABASE__NAME=shop\nDATABASE__HOST=127.0.0.1\nDATABASE__PORT=1\n")
+
+	e, out := testEnv(dir)
+	e.home = t.TempDir()
+	e.lookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+	ctx, interrupt := context.WithCancel(context.Background())
+	e.run = func(ctx context.Context, c command) error {
+		if c.name != "docker" {
+			t.Errorf("unexpected command %s", c)
+			return nil
+		}
+		interrupt() // Ctrl+C while docker starts the database
+		<-ctx.Done()
+		return fmt.Errorf("%s: signal: interrupt", c)
+	}
+	if err := run(ctx, []string{"dev"}, e); err != nil {
+		t.Errorf("an interrupted gosei dev must succeed, got %v\n%s", err, out)
 	}
 }

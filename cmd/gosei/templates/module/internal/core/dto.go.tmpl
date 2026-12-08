@@ -3,6 +3,8 @@ package core
 import (
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/ifzenelse-team/gosei/web"
 )
 
@@ -17,18 +19,32 @@ import (
 
 // <%.Entity%>Response is how a <%.EntityWords%> looks in the API.
 type <%.Entity%>Response struct {
-	ID        int64     `json:"id"`
+	ID        uuid.UUID `json:"id"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 func toResponse(item *<%.Entity%>) <%.Entity%>Response {
-	return <%.Entity%>Response{ID: item.ID, Name: item.Name, CreatedAt: item.CreatedAt}
+	return <%.Entity%>Response{ID: item.ID, Name: item.Name, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt}
 }
 
 // Create<%.Entity%>Request is the body of the request that creates a <%.EntityWords%>.
 type Create<%.Entity%>Request struct {
 	Name string `json:"name" minLength:"1" maxLength:"200" doc:"Name of the <%.EntityWords%>"`
+}
+
+// Update<%.Entity%>Request is the body of the request that updates a <%.EntityWords%>:
+// a member that is absent (or null) is left as it is. At least one must be
+// given; an update without any is refused with 409 and the code
+// CodeNoChanges.
+type Update<%.Entity%>Request struct {
+	Name *string `json:"name,omitempty" minLength:"1" maxLength:"200" doc:"New name of the <%.EntityWords%>"`
+}
+
+// changes are the changes the request asks for.
+func (r Update<%.Entity%>Request) changes() Changes {
+	return Changes{Name: r.Name}
 }
 
 // Inputs and outputs of the operations. An input binds the parts of a
@@ -40,19 +56,30 @@ type ListInput struct {
 	web.PageQuery
 }
 
-// ListOutput is a page of <%.EntityWords%>s.
+// ListOutput is a page of <%.EntityWords%>s, newest first.
 type ListOutput struct {
 	Body web.Page[<%.Entity%>Response]
 }
 
 // GetInput is the input of the operation that gets one <%.EntityWords%>.
 type GetInput struct {
-	ID int64 `path:"id" minimum:"1"`
+	ID uuid.UUID `path:"id"`
 }
 
 // CreateInput is the input of the operation that creates a <%.EntityWords%>.
 type CreateInput struct {
 	Body Create<%.Entity%>Request
+}
+
+// UpdateInput is the input of the operation that updates a <%.EntityWords%>.
+type UpdateInput struct {
+	ID   uuid.UUID `path:"id"`
+	Body Update<%.Entity%>Request
+}
+
+// DeleteInput is the input of the operation that deletes a <%.EntityWords%>.
+type DeleteInput struct {
+	ID uuid.UUID `path:"id"`
 }
 
 // ItemOutput is one <%.EntityWords%>.

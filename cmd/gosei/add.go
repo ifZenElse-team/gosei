@@ -446,12 +446,18 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 	return nil
 }
 
-var createRequest = regexp.MustCompile(`type Create(\w+)Request struct \{\s*Name\s+string`)
+var (
+	createRequest = regexp.MustCompile(`type Create(\w+)Request struct \{\s*Name\s+string`)
+	// uuidResponse is the ID of the response of a module generated with
+	// UUID keys; a module generated before has an int64 one, and a list
+	// oldest first, which the calls of the start page do not fit.
+	uuidResponse = regexp.MustCompile(`\bID\s+uuid\.UUID\s+` + "`" + `json:"id"` + "`")
+)
 
 // demoModule finds a module of the project whose API the start page of the
 // frontend can call: one that still has the list-and-create API with a name
-// the module template generates. Modules are tried in the order main.go
-// registers them. It returns "" when there is none.
+// and a UUID the module template generates. Modules are tried in the order
+// main.go registers them. It returns "" when there is none.
 func demoModule(dir string, fsd bool) (module, entity string) {
 	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
 	if err != nil {
@@ -466,7 +472,7 @@ func demoModule(dir string, fsd bool) (module, entity string) {
 		if err != nil {
 			continue
 		}
-		if found := createRequest.FindSubmatch(dto); found != nil {
+		if found := createRequest.FindSubmatch(dto); found != nil && uuidResponse.Match(dto) {
 			if fsd && kebab(string(found[1])) == "api" {
 				continue // its entity slice would be named like shared/api
 			}

@@ -31,6 +31,7 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 <%- if not .PreErrorCodes %>
 | `httpclient.md` | call another service over HTTP |
 | `grpc.md` | serve gRPC, or call another service over gRPC |
+| `cache.md` | cache a query, a computed value or the answer of another service |
 <%- end %>
 | `data.md` | write a query, a migration or a transaction |
 | `testing.md` | write a test |
@@ -325,6 +326,18 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 <%- end %>
 - Lists take `web.PageQuery` and return `web.Page[T]`.
 <%- if not .PreErrorCodes %>
+- A module from `gosei gen module` is a complete resource: list (newest
+  first), get, create, update (`PATCH`, partial: an absent member is left as
+  it is; one without any member is 409 `no_changes`) and delete (soft, 204).
+  Its key is a `uuid.UUID`: a string of format `uuid` in the API, checked
+  by the framework (a malformed one is 422 at `path.id`) — no `format` tag
+  needed. Keep new operations of a module in that style.
+- A slice in a DTO is never `null`: a required list refuses `null`, and a
+  nil slice in a response is sent as `[]`. Tag a member `nullable:"true"`
+  only when `null` means something.
+- A query parameter the operation does not declare is refused (422 at
+  `query.<name>`): add a `query` field for every parameter a client may
+  send.
 - Call other services only through the framework's client
   (`httpclient.md`): one `httpclient.New("<service>", cfg.<Service>)` per
   service in `main.go`, registered with `app.Use` and passed to the
@@ -332,6 +345,15 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   uses. Never `http.DefaultClient`, `http.Get` or an `http.Client` of your
   own: they forward no request ID and have no timeout. Test the calls
   against `httpclienttest.New(t)`.
+- Cache only through the framework's cache (`cache.md`): one store in
+  `main.go`, a `cache.Of[T](store, "<module>", ttl)` view per module built
+  in its constructor, `GetOrLoad` to read. Never a map with a mutex of
+  your own. The database stays the source of truth: never cache what must
+  be exact (a balance, stock, a permission checked for a write), never
+  fill the cache inside a transaction, and delete what a write changes
+  with `db.AfterCommit` (`orm.AfterCommit` with GORM) — never before the
+  commit. Every entry has a time to live. Never cache per-user data under
+  a key that lacks the user, and never put a secret in a key or a value.
 <%- end %>
 <%- if .GRPC %>
 
@@ -387,6 +409,18 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   empty skeleton and prints its path. `gosei gen module` adds the migration
   of a new module's table the same way.
 - **Never edit a migration that has been applied anywhere.** Add a new one.
+<%- if not .PreErrorCodes %>
+- **Keys and soft delete.** A table of a generated module has
+  `id uuid PRIMARY KEY DEFAULT gen_random_uuid()`, `created_at`,
+  `updated_at` and `deleted_at`. A delete sets `deleted_at`; every query
+  considers live rows only (<% if eq .DB "gorm" %>the row embeds `gormdb.Model`, and GORM adds
+  `deleted_at IS NULL`<% else %>`WHERE … deleted_at IS NULL` in every statement<% end %>). A column
+  that must be unique gets a partial unique index,
+  `CREATE UNIQUE INDEX … WHERE deleted_at IS NULL`, and the repository
+  turns its refusal into an error of the service (409). Lists are ordered
+  `created_at DESC, id DESC`. A module generated before (integer keys, no
+  `deleted_at`) keeps its kind; do not convert it unless asked.
+<%- end %>
 <%- if .ModuleContracts %>
 - **A table belongs to the module it is named after**: `orders` or
   `orders_<anything>`. A migration changes the tables of one module. Name
@@ -602,12 +636,23 @@ response, input and output types in `dto.go`; the handler, a method of
 `Routes` in `module.go`; add its errors to `mapErr`; add a test. Check it
 with `gosei routes`.
 
-**Let module A use module B**: in `internal/b/api.go`, declare what A needs
+<% if .PreErrorCodes %>**Let module A use module B**: in `internal/b/api.go`, declare what A needs
 — a plain type and a method of `Module` that maps from the service (give
 `Module` the service in `New`). In A's `internal/core/`, declare an
 interface with only that method, keep it in the service and take it in A's
 `New`; in `main.go`, create B first and pass it to A. A test of A passes a
-stub of the interface. See `modules.md` for the full example.
+stub of the interface. See `modules.md` for the full example.<% else %>**Let module A use module B**: in `internal/b/api.go`, declare what A needs
+— a plain type and a method of `Module` that maps from the service (give
+`Module` the service in `New`). In A's `internal/core/`, declare an
+interface with only that method, keep it in the service and take it in A's
+`New`; in `main.go`, create B first and pass it to A. Last, in A's
+`module.go`, assert that B satisfies the interface:
+`var _ core.B = (*b.Module)(nil)`. It checks the interface where it is
+declared, and its import of B's root package is what declares the
+dependency — the only import of B when the methods of the interface name no
+type of B; without it the architecture test refuses a foreign key from A's
+tables to B's. A test of A passes a stub of the interface. See `modules.md`
+for the full example.<% end %>
 <%- if .Events %>
 
 **Let other modules react to module B**: declare the event in

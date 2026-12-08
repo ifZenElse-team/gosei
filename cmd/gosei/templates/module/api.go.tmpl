@@ -11,7 +11,7 @@ package <%.Name%>
 //
 //	// <%.Entity%> is a <%.EntityWords%> as other modules see it.
 //	type <%.Entity%> struct {
-//		ID   int64
+//		ID   uuid.UUID
 //		Name string
 //	}
 //
@@ -19,7 +19,7 @@ package <%.Name%>
 //	var ErrNotFound = core.ErrNotFound
 //
 //	// <%.Entity%> returns the <%.EntityWords%> with the ID, or ErrNotFound.
-//	func (m *Module) <%.Entity%>(ctx context.Context, id int64) (<%.Entity%>, error) {
+//	func (m *Module) <%.Entity%>(ctx context.Context, id uuid.UUID) (<%.Entity%>, error) {
 //		item, err := m.service.Get(ctx, id)
 //		if err != nil {
 //			return <%.Entity%>{}, err
@@ -29,8 +29,10 @@ package <%.Name%>
 //
 // (Module then keeps the service: add a service field and set it in New.)
 // The other module takes the contract in its constructor, through an
-// interface of its own with only what it uses, and main.go passes this
-// module to it:
+// interface of its own with only what it uses, asserts in its module.go
+// that this module satisfies that interface, X —
+// var _ core.X = (*<%.Name%>.Module)(nil), which also declares the
+// dependency — and main.go passes this module to it:
 //
 //	<%.EntityLower%>Module := <%.Name%>.New(…)
 //	app.Use(<%.EntityLower%>Module, other.New(…, <%.EntityLower%>Module))

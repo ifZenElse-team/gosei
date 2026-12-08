@@ -121,7 +121,9 @@ func TestTwoModules(t *testing.T) {
 		"type Service struct {\n\trepo Repository\n}", "type Service struct {\n\trepo  Repository\n\tusers Users\n}",
 		"func NewService(repo Repository) *Service {\n\treturn &Service{repo: repo}\n}", "func NewService(repo Repository, users Users) *Service {\n\treturn &Service{repo: repo, users: users}\n}")
 	replace(t, root, "internal/orders/module.go",
-		"func New(db *data.DB) *Module {\n\tservice := core.NewService(core.NewRepository(db))", "func New(db *data.DB, users core.Users) *Module {\n\tservice := core.NewService(core.NewRepository(db), users)")
+		"\t\"example.com/shop/internal/orders/internal/core\"\n", "\t\"example.com/shop/internal/orders/internal/core\"\n\t\"example.com/shop/internal/users\"\n",
+		"// New creates the module.\nfunc New(db *data.DB) *Module {\n\tservice := core.NewService(core.NewRepository(db))",
+		"// The users module is what main.go passes as core.Users.\nvar _ core.Users = (*users.Module)(nil)\n\n// New creates the module.\nfunc New(db *data.DB, users core.Users) *Module {\n\tservice := core.NewService(core.NewRepository(db), users)")
 	replace(t, root, "internal/orders/internal/core/handler_test.go",
 		"\t\"example.com/shop/internal/orders/internal/core\"\n", "\t\"example.com/shop/internal/orders/internal/core\"\n\t\"example.com/shop/internal/users\"\n",
 		"orders.New(db)", "orders.New(db, users.New(db))")
@@ -150,8 +152,8 @@ func TestTwoModules(t *testing.T) {
 		"\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n", "\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n\t\"github.com/ifzenelse-team/gosei/events/eventstest\"\n",
 		"orders.New(db, users.New(db))", "orders.New(db, users.New(db), &eventstest.Recorder{})")
 	replace(t, root, "internal/notifications/internal/core/service.go",
-		"\tCreate(ctx context.Context, item *Notification) error\n}",
-		"\tCreate(ctx context.Context, item *Notification) error\n\t// CreateOnce stores a notification of an event, once: a second call\n\t// with the same event ID does nothing.\n\tCreateOnce(ctx context.Context, eventID, name string) error\n}")
+		"\tDelete(ctx context.Context, id uuid.UUID) error\n}",
+		"\tDelete(ctx context.Context, id uuid.UUID) error\n\t// CreateOnce stores a notification of an event, once: a second call\n\t// with the same event ID does nothing.\n\tCreateOnce(ctx context.Context, eventID, name string) error\n}")
 	write(t, filepath.Join(root, "internal/notifications/internal/core/repository.go"),
 		read(t, filepath.Join(root, "internal/notifications/internal/core/repository.go"))+"\n"+
 			"func (r *repository) CreateOnce(ctx context.Context, eventID, name string) error {\n"+
@@ -254,7 +256,7 @@ func TestTwoModules(t *testing.T) {
 
 	// 2. A key against the dependency: users does not import orders.
 	reverse := filepath.Join(root, "migrations", "00006_add_last_order_to_users.sql")
-	write(t, reverse, "-- +goose Up\nALTER TABLE users ADD COLUMN last_order_id bigint REFERENCES orders (id);\n\n-- +goose Down\nALTER TABLE users DROP COLUMN last_order_id;\n")
+	write(t, reverse, "-- +goose Up\nALTER TABLE users ADD COLUMN last_order_id uuid REFERENCES orders (id);\n\n-- +goose Down\nALTER TABLE users DROP COLUMN last_order_id;\n")
 	architecture("migrations/00006_add_last_order_to_users.sql:2: foreign key users(last_order_id) → orders: users does not depend on orders",
 		"drop the key and keep the ID as a plain column")
 	if err := os.Remove(reverse); err != nil {

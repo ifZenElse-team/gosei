@@ -104,13 +104,15 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 	// The root package: the assembly imports the closed part; the
 	// contract starts empty, saying what goes there.
 	module := read(t, filepath.Join(dir, "internal", "orders", "module.go"))
-	for _, want := range []string{"package orders", `"example.com/shop/internal/orders/internal/core"`, "core.NewService(core.NewRepository())", "core.NewHandler(service)", "m.handler.List"} {
+	for _, want := range []string{"package orders", `"example.com/shop/internal/orders/internal/core"`, "core.NewService(core.NewRepository())", "core.NewHandler(service)", "m.handler.List",
+		`huma.Patch(api, "/{id}", m.handler.Update`, `"orders-update"`, "web.ErrorCodes(http.StatusConflict, core.CodeNoChanges)",
+		`huma.Delete(api, "/{id}", m.handler.Delete`, `"orders-delete"`, "op.DefaultStatus = http.StatusNoContent"} {
 		if !strings.Contains(module, want) {
 			t.Errorf("module.go lacks %q:\n%s", want, module)
 		}
 	}
 	api := read(t, filepath.Join(dir, "internal", "orders", "api.go"))
-	if !strings.HasPrefix(api, "package orders\n") || !strings.Contains(api, "the contract of the orders module") || !strings.Contains(api, "func (m *Module) Order(ctx context.Context, id int64) (Order, error)") {
+	if !strings.HasPrefix(api, "package orders\n") || !strings.Contains(api, "the contract of the orders module") || !strings.Contains(api, "func (m *Module) Order(ctx context.Context, id uuid.UUID) (Order, error)") {
 		t.Errorf("api.go:\n%s", api)
 	}
 	for _, line := range strings.Split(api, "\n")[1:] {
@@ -127,7 +129,7 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 	formtypes := filepath.Join(dir, "internal", "formtypes", "internal", "core")
 	for file, wants := range map[string][]string{
 		"handler.go":      {`"form_type_not_found"`, `"no such form type"`, "[]FormTypeResponse"},
-		"handler_test.go": {`"form_type_not_found"`, "core.FormTypeResponse"},
+		"handler_test.go": {"core.CodeNotFound", "core.FormTypeResponse"},
 		"service.go":      {`"formtypes: form type not found"`, "type FormType struct"},
 		"dto.go":          {`doc:"Name of the form type"`, "type CreateFormTypeRequest struct"},
 	} {
