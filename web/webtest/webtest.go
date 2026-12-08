@@ -60,8 +60,16 @@ func New(t testing.TB, modules []gosei.Module, opts ...web.Option) *Client {
 	server := web.New(web.Config{Host: "127.0.0.1"}, opts...)
 	app := goseitest.New()
 	app.Use(modules...).Use(server)
-	goseitest.Run(t, app)
+	return Run(t, app, server)
+}
 
+// Run runs an application assembled by the test — with a logger of its
+// own, say — whose server is server, listening on a local port (Host
+// "127.0.0.1" and Port 0 in its web.Config), and returns a client for it.
+// The application is stopped when the test ends.
+func Run(t testing.TB, app *gosei.App, server *web.Server) *Client {
+	t.Helper()
+	goseitest.Run(t, app)
 	return &Client{
 		t:       t,
 		baseURL: "http://" + server.Addr(),
@@ -109,7 +117,7 @@ func (c *Client) Cookies(path string) []*http.Cookie {
 }
 
 // With returns a copy of the client that sends the header with every
-// request.
+// request. With "Host" it sets the host the request names.
 func (c *Client) With(header, value string) *Client {
 	clone := *c
 	clone.header = c.header.Clone()
@@ -165,6 +173,9 @@ func (c *Client) Do(method, path string, body any) *Response {
 	}
 	for key, values := range c.header {
 		req.Header[key] = values
+	}
+	if host := c.header.Get("Host"); host != "" {
+		req.Host = host
 	}
 
 	res, err := c.http.Do(req)

@@ -49,6 +49,14 @@
 //   - The Go code of a module (tests left out) and the .sql files of its
 //     queries do not name a table of another module after FROM, JOIN, INTO
 //     or UPDATE.
+//   - The tables of the framework (gosei_*, created by the framework's own
+//     migrations, not the project's) belong to no module of the project and
+//     are not reported. A module refers to a user of the framework's
+//     accounts by ID: a foreign key to gosei_auth_users (id), with ON
+//     DELETE and ON UPDATE RESTRICT or NO ACTION, is allowed. Any other
+//     foreign key to a gosei_* table, and a query naming one, is a
+//     violation: those tables are the framework's, read through its Go
+//     API.
 //
 // # What it reads
 //
@@ -123,6 +131,7 @@ const (
 	RuleForeignTable        Rule = "foreign-table"
 	RuleCannotTell          Rule = "cannot-tell"
 	RuleDirective           Rule = "directive"
+	RuleFrameworkTable      Rule = "framework-table"
 )
 
 // Project is the analysis of one project.
@@ -898,6 +907,29 @@ func (a *analysis) result() *Project {
 	}
 	slices.SortFunc(tables, func(x, y Table) int { return strings.Compare(x.Name, y.Name) })
 
+	// Foreign keys to the tables of the framework.
+	for _, k := range a.schema.keys {
+		if !frameworkTable(k.to) || a.schema.tables[k.to] != nil {
+			continue
+		}
+		if k.to == frameworkUsers && (len(k.targets) == 0 || len(k.targets) == 1 && k.targets[0] == "id") {
+			for _, act := range []struct{ event, action string }{{"DELETE", k.onDelete}, {"UPDATE", k.onUpdate}} {
+				if act.action == "no action" || act.action == "restrict" {
+					continue
+				}
+				a.violate(Violation{Rule: RuleFrameworkTable, File: k.file, Line: k.line, Module: a.owner(k.from),
+					Message: fmt.Sprintf("foreign key %s(%s) → %s has ON %s %s: a reference to a user of the framework allows only RESTRICT or NO ACTION (the default); "+
+						"users are disabled or soft-deleted, never deleted by the framework. Leave the action out.",
+						k.from, strings.Join(k.columns, ", "), k.to, act.event, strings.ToUpper(act.action))})
+			}
+			continue
+		}
+		a.violate(Violation{Rule: RuleFrameworkTable, File: k.file, Line: k.line, Module: a.owner(k.from),
+			Message: fmt.Sprintf("foreign key %s(%s) → %s: the tables gosei_* are the framework's; a table of the project may refer only to a user, "+
+				"by REFERENCES %s (id). Keep other IDs of the framework as plain columns.",
+				k.from, strings.Join(k.columns, ", "), k.to, frameworkUsers)})
+	}
+
 	// Foreign keys between modules.
 	for _, k := range a.schema.keys {
 		from, to := a.owner(k.from), a.owner(k.to)
@@ -937,6 +969,11 @@ func (a *analysis) result() *Project {
 	// Tables named in the queries of a module.
 	for _, r := range a.refs {
 		if _, known := a.schema.tables[r.table]; !known {
+			if frameworkTable(r.table) {
+				a.violate(Violation{Rule: RuleFrameworkTable, File: r.file, Line: r.line, Module: r.module,
+					Message: fmt.Sprintf("%s names the table %q of the framework: the tables gosei_* are read and written by the framework alone, "+
+						"and may change with its version. Use its Go API (session.Module.User, Users, …) instead.", r.module, r.table)})
+			}
 			continue
 		}
 		owner := a.owner(r.table)
@@ -989,6 +1026,14 @@ func (a *analysis) result() *Project {
 	}
 	return p
 }
+
+// frameworkUsers is the table of the users of the framework's accounts,
+// which a table of the project may refer to.
+const frameworkUsers = "gosei_auth_users"
+
+// frameworkTable reports whether a table is named like a table of the
+// framework.
+func frameworkTable(table string) bool { return strings.HasPrefix(table, "gosei_") }
 
 // exported is a module name as the start of an exported Go identifier:
 // orders is Orders.

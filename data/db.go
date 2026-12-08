@@ -96,29 +96,39 @@ func New(cfg Config, opts ...Option) *DB {
 // Name implements gosei.Module.
 func (db *DB) Name() string { return "db" }
 
-// Init collects the migrations: the project's, then those of the modules
-// of the application that implement Migrator, in registration order.
+// Init collects the migrations: those of the modules that implement
+// BaseMigrator, the project's, then those of the other modules of the
+// application that implement Migrator, in registration order.
 func (db *DB) Init(app *gosei.App) error {
 	db.log = app.Logger()
 	db.migrations = nil
+	add := func(base bool) error {
+		for _, m := range app.Modules() {
+			p, ok := m.(Migrator)
+			if !ok {
+				continue
+			}
+			if _, isBase := m.(BaseMigrator); isBase != base {
+				continue
+			}
+			mm, err := newModuleMigrations(m.Name(), p.Migrations())
+			if err != nil {
+				return err
+			}
+			db.migrations = append(db.migrations, mm)
+		}
+		return nil
+	}
+	if err := add(true); err != nil {
+		return err
+	}
 	if db.hasProject {
 		if db.project == nil {
 			return errors.New("data: WithMigrations was given no file system; pass the embedded migrations directory, e.g. migrations.Files()")
 		}
 		db.migrations = append(db.migrations, migrationSet{table: projectTable, fsys: db.project})
 	}
-	for _, m := range app.Modules() {
-		p, ok := m.(Migrator)
-		if !ok {
-			continue
-		}
-		mm, err := newModuleMigrations(m.Name(), p.Migrations())
-		if err != nil {
-			return err
-		}
-		db.migrations = append(db.migrations, mm)
-	}
-	return nil
+	return add(false)
 }
 
 // Start opens the connection pool, checks that the database answers and

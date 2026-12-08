@@ -291,7 +291,8 @@ type foreignKey struct {
 	name     string // the name of the constraint, given or PostgreSQL's default
 	from, to string // tables
 	columns  []string
-	onDelete string // "no action" when not given
+	targets  []string // the referenced columns; none when not given (the primary key)
+	onDelete string   // "no action" when not given
 	onUpdate string
 	file     string
 	line     int // of REFERENCES
@@ -519,10 +520,15 @@ func (s *schema) references(file, table, constraint string, columns []string, li
 		cannotTell(why)
 		return
 	}
-	if isPunct(p.peek(), "(") {
-		p.skipGroup()
+	var targets []string
+	for _, el := range p.group() {
+		if len(el) == 1 && (el[0].kind == tokIdent || el[0].kind == tokQuoted) {
+			targets = append(targets, name(el[0]))
+		} else {
+			targets = append(targets, "?")
+		}
 	}
-	key := &foreignKey{name: constraint, from: table, to: target, columns: columns,
+	key := &foreignKey{name: constraint, from: table, to: target, columns: columns, targets: targets,
 		onDelete: "no action", onUpdate: "no action", file: file, line: line}
 	for !p.done() {
 		t := p.peek()

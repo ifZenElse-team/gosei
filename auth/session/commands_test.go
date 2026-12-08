@@ -1,0 +1,111 @@
+package session_test
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/auth/session"
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/data/datatest"
+	"github.com/ifzenelse-team/gosei/logger"
+)
+
+// users runs the "users" command of a fresh application on the database,
+// as the binary does: Init, no Start.
+func users(t *testing.T, cfg data.Config, stdin string, args ...string) (string, error) {
+	t.Helper()
+	var out, log bytes.Buffer
+	db := data.New(cfg)
+	var in io.Reader = strings.NewReader(stdin)
+	app := gosei.New(gosei.Config{Name: "test", ShutdownTimeout: 5 * time.Second},
+		gosei.WithStdout(&out), gosei.WithLogger(logger.New(logger.Config{Output: &log})))
+	app.Use(db, session.New(db, session.Config{}, session.WithInput(in)))
+	err := app.Execute(context.Background(), append([]string{"users"}, args...))
+	if strings.Contains(log.String(), "--password") {
+		t.Errorf("the log mentions the password: %s", log.String())
+	}
+	return out.String(), err
+}
+
+func TestUsersCommandBeforeTheTablesExist(t *testing.T) {
+	_, err := users(t, datatest.Config(t), "", "list")
+	if err == nil || !strings.Contains(err.Error(), "migrate up") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestUsersCommand(t *testing.T) {
+	cfg := datatest.Config(t)
+	// The tables: the application starts once, as before the first command.
+	f := setupOn(t, data.New(cfg), newClock(), dev())
+
+	out, err := users(t, cfg, "", "create", "root@example.com", "--role", "admin,ops", "--role", "billing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`Password: (\S+)\n`).FindStringSubmatch(out)
+	if !strings.Contains(out, "Created root@example.com") || !strings.Contains(out, "admin, billing, ops") || m == nil {
+		t.Fatalf("create: %s", out)
+	}
+	generated := m[1]
+	if len(generated) < session.MinPasswordLength {
+		t.Errorf("generated password of %d characters", len(generated))
+	}
+	signIn(f.c, "root@example.com", generated).RequireStatus(200)
+
+	// A password from the standard input is not printed.
+	chosen := "a password chosen by the operator"
+	out, err = users(t, cfg, chosen+"\n", "create", "ann@example.com", "--password-stdin")
+	if err != nil || strings.Contains(out, chosen) || strings.Contains(out, "Password:") {
+		t.Fatalf("create --password-stdin: %v %s", err, out)
+	}
+	signIn(f.c.NewBrowser(), "ann@example.com", chosen).RequireStatus(200)
+
+	if _, err := users(t, cfg, "short\n", "create", "bob@example.com", "--password-stdin"); err == nil || !strings.Contains(err.Error(), "at least 15") {
+		t.Errorf("a short password: %v", err)
+	}
+	if _, err := users(t, cfg, "", "create", "ROOT@example.com"); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("a taken address: %v", err)
+	}
+
+	out, err = users(t, cfg, "", "list")
+	if err != nil || !strings.Contains(out, "EMAIL") || !strings.Contains(out, "ann@example.com") || !strings.Contains(out, "root@example.com") {
+		t.Errorf("list: %v %s", err, out)
+	}
+
+	ann := f.c.NewBrowser()
+	signIn(ann, "ann@example.com", chosen).RequireStatus(200)
+	if out, err = users(t, cfg, "", "disable", "ann@example.com"); err != nil || !strings.Contains(out, "Disabled") {
+		t.Errorf("disable: %v %s", err, out)
+	}
+	ann.Get("/v1/notes").RequireUnauthenticated()
+	if out, err = users(t, cfg, "", "enable", "ann@example.com"); err != nil || !strings.Contains(out, "Enabled") {
+		t.Errorf("enable: %v %s", err, out)
+	}
+	out, err = users(t, cfg, "", "set-password", "ann@example.com")
+	if err != nil || !regexp.MustCompile(`Password: \S{24}\n`).MatchString(out) {
+		t.Errorf("set-password: %v %s", err, out)
+	}
+	signIn(f.c.NewBrowser(), "ann@example.com", chosen).RequireProblem(401, "invalid_credentials")
+	if out, err = users(t, cfg, "", "set-roles", "ann@example.com", "editor", "viewer"); err != nil || !strings.Contains(out, "editor, viewer") {
+		t.Errorf("set-roles: %v %s", err, out)
+	}
+	if out, err = users(t, cfg, "", "set-roles", "ann@example.com"); err != nil || !strings.Contains(out, "(none)") {
+		t.Errorf("set-roles to none: %v %s", err, out)
+	}
+	if _, err := users(t, cfg, "", "disable", "nobody@example.com"); err == nil || !strings.Contains(err.Error(), "no such user") {
+		t.Errorf("an unknown user: %v", err)
+	}
+	if _, err := users(t, cfg, ""); err == nil {
+		t.Error("no action accepted")
+	}
+	if _, err := users(t, cfg, "", "create"); err == nil || !strings.Contains(err.Error(), "e-mail") {
+		t.Errorf("create without an address: %v", err)
+	}
+}
