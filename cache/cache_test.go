@@ -291,6 +291,31 @@ func TestFailuresAreLoggedOnChangeNotPerCall(t *testing.T) {
 	}
 }
 
+func TestAFlappingStoreIsLoggedOnceAMinute(t *testing.T) {
+	clock := cachetest.NewClock()
+	store := &breakable{Memory: cache.NewMemory(cache.MemoryConfig{}, cache.WithClock(clock.Now))}
+	rec := registered(t, store)
+	c := cache.Of[int](store, "flaps", time.Minute)
+	load := func(context.Context) (int, error) { return 1, nil }
+	for range 10 { // down and up every two seconds
+		store.broken.Store(true)
+		mustLoad(t, c, load)
+		clock.Advance(cache.RetryAfter)
+		store.broken.Store(false)
+		mustLoad(t, c, load)
+		clock.Advance(cache.RetryAfter)
+	}
+	if u, a := rec.count("cache.unavailable"), rec.count("cache.available"); u != 1 || a != 1 {
+		t.Fatalf("%d cache.unavailable and %d cache.available records in 20 seconds of flapping; want 1 and 1", u, a)
+	}
+	clock.Advance(cache.LogInterval)
+	store.broken.Store(true)
+	mustLoad(t, c, load)
+	if n := rec.count("cache.unavailable"); n != 2 {
+		t.Fatalf("%d cache.unavailable records a LogInterval later; want 2", n)
+	}
+}
+
 func TestCancelledCallerIsNotAStoreFailure(t *testing.T) {
 	clock := cachetest.NewClock()
 	store := &breakable{Memory: cache.NewMemory(cache.MemoryConfig{}, cache.WithClock(clock.Now))}

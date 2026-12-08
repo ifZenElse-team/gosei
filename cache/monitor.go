@@ -63,9 +63,10 @@ const (
 //
 //   - cache.unavailable (warn), when an operation of the store fails while
 //     it was working, then at most once a LogInterval while it keeps
-//     failing, with the failures since the last record;
-//   - cache.available (info), when it works again, with the failures and
-//     how long it was down;
+//     failing — or keeps failing and working again —, with the failures
+//     since the last record;
+//   - cache.available (info), when it works again after a
+//     cache.unavailable, with the failures and how long it was down;
 //   - cache.failed (warn), for a value that does not encode or decode, or a
 //     key that is invalid, at most once a LogInterval per namespace and
 //     kind, with the number of records left out.
@@ -84,8 +85,9 @@ type Monitor struct {
 	namespaces map[string]*counters
 	down       bool
 	downSince  time.Time
-	failures   int // since the last record
-	total      int // since the store went down
+	announced  bool // cache.unavailable was logged since the store went down
+	failures   int  // since the last record
+	total      int  // since the store went down
 	lastLog    time.Time
 	misuses    map[string]*limit
 }
@@ -153,21 +155,22 @@ func (m *Monitor) storeFailed(ctx context.Context, c *counters, ns, op string, e
 	}
 	c.errors.Add(1)
 	now := m.now()
-	m.retryAt.Store(now.Add(RetryAfter).UnixNano())
 
 	m.mu.Lock()
+	m.retryAt.Store(now.Add(RetryAfter).UnixNano())
 	m.failures++
 	m.total++
-	first := !m.down
-	if first {
-		m.down, m.downSince = true, now
+	if !m.down {
+		m.down, m.downSince, m.announced = true, now, false
 	}
-	if !first && now.Sub(m.lastLog) < LogInterval {
+	// At most one record a LogInterval, also when the store keeps going
+	// down and up.
+	if now.Sub(m.lastLog) < LogInterval {
 		m.mu.Unlock()
 		return
 	}
 	failures := m.failures
-	m.failures, m.lastLog = 0, now
+	m.failures, m.lastLog, m.announced = 0, now, true
 	m.mu.Unlock()
 
 	m.log.Load().WarnContext(ctx, "cache.unavailable",
@@ -178,19 +181,23 @@ func (m *Monitor) storeWorked(ctx context.Context) {
 	if m.retryAt.Load() == 0 {
 		return
 	}
+	now := m.now()
 	m.mu.Lock()
-	if !m.down {
+	// A call that started before the failure may succeed after it; only a
+	// success once the store is tried again counts.
+	if !m.down || now.UnixNano() < m.retryAt.Load() {
 		m.mu.Unlock()
 		return
 	}
-	now := m.now()
-	total, since := m.total, m.downSince
+	total, since, announced := m.total, m.downSince, m.announced
 	m.down, m.failures, m.total = false, 0, 0
 	m.retryAt.Store(0)
 	m.mu.Unlock()
 
-	m.log.Load().InfoContext(ctx, "cache.available",
-		"failures", total, "down_ms", now.Sub(since).Milliseconds())
+	if announced {
+		m.log.Load().InfoContext(ctx, "cache.available",
+			"failures", total, "down_ms", now.Sub(since).Milliseconds())
+	}
 }
 
 // misuse records a failure that is not the store's: a value that does not
