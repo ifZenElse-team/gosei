@@ -63,10 +63,11 @@ request or response type in Go shows up in the frontend's type check;
 
 | Module | Import path | Depends on |
 |--------|-------------|------------|
-| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/goseitest`, `/archtest`) | standard library only |
+| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/cache`, `/goseitest`, `/archtest`) | standard library only |
 | web    | `github.com/ifzenelse-team/gosei/web` (+ `/web/webtest`) | Fiber v3, Huma v2, Prometheus client |
 | data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`, `/data/outbox`) | pgx v5, goose v3 |
 | gormdb | `github.com/ifzenelse-team/gosei/data/gormdb` | GORM |
+| redis  | `github.com/ifzenelse-team/gosei/cache/redis` | go-redis v9 |
 | CLI    | `github.com/ifzenelse-team/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
 Every module requires Go 1.27 or newer. The CLI only generates and runs
@@ -194,6 +195,29 @@ logs every call, has a total timeout, retries only what is safe and
 follows no redirect. `httpclienttest` is a fake of the service for tests.
 See [docs/httpclient.md](docs/httpclient.md).
 
+## Cache
+
+One store per application, chosen in `main.go` — in memory, or Redis when
+the instances must share it — and a typed view per module, with its own
+namespace and a time to live:
+
+```go
+store := cache.NewMemory(cfg.Cache) // or redis.New(cfg.Cache): CACHE__ADDRESS, …
+app.Use(db, store, segments.New(db, store))
+
+// in the module
+sizes := cache.Of[int](store, "segments", 10*time.Minute)
+n, err := sizes.GetOrLoad(ctx, id, func(ctx context.Context) (int, error) {
+	return repo.CountMembers(ctx, id)
+})
+```
+
+`GetOrLoad` shares one load among concurrent callers of a key and falls
+back to the source when the store fails; the module deletes what it
+changed with `db.AfterCommit`. Hits, misses and loads per namespace are
+in `/metrics`; `cachetest` has a clock for the time to live. See
+[docs/cache.md](docs/cache.md).
+
 ## Configuration
 
 `config.Load` fills a typed struct from the environment. Variable names follow
@@ -314,6 +338,7 @@ See [docs/data.md](docs/data.md).
 - [x] Module boundaries: a contract and a closed part per module, an architecture check
 - [x] Events between modules: an in-process bus and a transactional outbox
 - [x] Calls to other services: an HTTP client that forwards the request and trace IDs
+- [x] Cache: in memory or on Redis, a typed view per module, load-through
 - [ ] `auth`, a message broker adapter, background jobs
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
@@ -327,6 +352,7 @@ The repository holds several Go modules, tied together by `go.work`.
 
 ```sh
 make db     # PostgreSQL for the data tests (Docker)
+make redis  # Redis for the tests of the cache store (Docker)
 make test   # go test -race in every module
 make lint   # golangci-lint in every module
 make gate   # formatting, tests and lint: run before every commit

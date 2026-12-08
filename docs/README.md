@@ -11,6 +11,7 @@ one configuration, and modules that keep their boundaries.
 | [Configuration](configuration.md) | typed configuration from the environment and `.env` files |
 | [HTTP](http.md) | routes, typed operations, OpenAPI, errors, pagination, middleware, probes and metrics |
 | [Calling other services](httpclient.md) | the HTTP client for another service: forwarded request and trace IDs, logging, timeouts, safe retries, the fake service for tests |
+| [Cache](cache.md) | one cache store per application, in memory or on Redis; a typed view per module, `GetOrLoad`, time to live, invalidation after the commit and through events, failures, metrics, testing |
 | [Data](data.md) | PostgreSQL: connection, migrations, transactions, pgx/sqlc and GORM |
 | [Testing](testing.md) | running an application in a test, HTTP tests, tests against a real database |
 | [Frontend](frontend.md) | React, Vue or Svelte next to the API: development, the build embedded into the binary |

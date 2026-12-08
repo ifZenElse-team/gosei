@@ -183,6 +183,32 @@ if sent.Header.Get("X-Request-Id") != "test-request-1" { … }
 [Calling other services](httpclient.md#testing) has a test of a call made
 from an event handler.
 
+## A cache
+
+The in-memory store is the store of tests. `cachetest.New()` returns one
+on a clock the test moves, so a test of a time to live does not sleep:
+
+```go
+db := datatest.DB(t, migrations.Files())
+store, clock := cachetest.New()
+c := webtest.New(t, []gosei.Module{db, store, segments.New(db, store)})
+
+c.Get("/v1/segments/s-1/size").RequireStatus(http.StatusOK)
+c.Get("/v1/segments/s-1/size").RequireStatus(http.StatusOK)
+stats := cache.Of[int](store, "segments", time.Minute).Stats() // views of a namespace share its counters
+if stats.Loads != 1 || stats.Hits != 1 { … }
+
+clock.Advance(11 * time.Minute) // past the time to live
+```
+
+- Assert on `Stats()` — hits, misses, loads — not on timing.
+- `cachetest.Failing(nil)` is a store that always fails: a module built on
+  it must still answer, from the source.
+- `cachetest.RunStoreTests(t, open)` checks a `cache.Store`
+  implementation; both stores of the framework pass it.
+
+[Cache](cache.md#testing) has the whole test.
+
 ## The architecture test
 
 A generated project has `architecture_test.go` at its root:

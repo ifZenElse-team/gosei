@@ -52,6 +52,34 @@ minor version may change the API.
   context.
 - The server takes the trace ID of a valid W3C `traceparent` of a request
   into its context (`trace_id` in its log records).
+- Package `cache` (core): one cache store per application and a typed,
+  namespaced view per module. `cache.Of[T](store, namespace, ttl)` gives
+  `Get`, `Set`, `Delete` and `GetOrLoad`, which shares one load among
+  concurrent callers of a key in the process, loads from the source when
+  the store fails, does not cache a load error unless
+  `cache.WithNotFound(err, ttl)` asks for the absence to be remembered,
+  and keeps a load running across a `Set` or `Delete` of its key from
+  storing. Values are JSON, every caller gets a copy; every entry has a
+  time to live, with up to a tenth of jitter. `cache.NewMemory(cfg)` is the
+  in-memory store (`CACHE__MAX_ENTRIES`, `CACHE__MAX_BYTES`, least
+  recently used first), per instance. Failures of the store are logged on
+  a change of state (`cache.unavailable`, `cache.available`) and the
+  views skip a failed store for a second. `cachetest`: a clock, a failing
+  store, and `RunStoreTests` for any store. Guide page `docs/cache.md`;
+  the `AGENTS.md` of a project says to cache only through it.
+- Module `github.com/ifzenelse-team/gosei/cache/redis`: the cache store on
+  Redis, shared by every instance, chosen in `main.go` instead of the
+  in-memory one (`CACHE__ADDRESS`, `CACHE__PASSWORD`, `CACHE__PREFIX` —
+  the application name by default — `CACHE__TLS`, timeouts). It starts
+  without the server and is not a readiness check.
+- `web` serves the statistics of the cache stores at `/metrics`:
+  `cache_hits_total`, `cache_misses_total`, `cache_loads_total`,
+  `cache_load_errors_total`, `cache_errors_total` by store and namespace,
+  `cache_available` by store.
+- `data.DB.AfterCommit(ctx, fn)` and `gormdb.DB.AfterCommit(ctx, fn)`: run
+  `fn` once the transaction is committed at the outermost `Tx`, never
+  after a rollback, at once outside a transaction — to delete what a
+  cache holds of a changed row.
 
 ### Changed
 

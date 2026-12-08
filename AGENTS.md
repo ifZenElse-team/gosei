@@ -17,10 +17,12 @@ The repository holds several Go modules, tied together by `go.work`.
 
 | Directory | Go module | Depends on |
 |-----------|-----------|-----------|
-| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
+| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `cache/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
 | `web/` (+ `web/webtest`, `web/view`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
 | `data/` (+ `data/datatest`, `data/outbox`) | `…/gosei/data` | pgx v5, goose v3 |
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
+| `cache/redis/` | `…/gosei/cache/redis` | go-redis v9 |
+| `integration/` | `…/gosei/integration`, tests only, never released | all of the above |
 | `cmd/gosei/` | `…/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
 - `cmd/gosei/templates/` — templates of generated projects, modules and
@@ -122,6 +124,19 @@ The repository holds several Go modules, tied together by `go.work`.
   (`logger.HeaderRequestID`, `logger.HeaderTraceparent`) are declared in
   `logger`, which both the server of `web` (reading them) and the client
   (writing them) use: never spell them anew in either.
+- `cache/` (core) is the cache: the `Store` interface, the typed view
+  `cache.Of[T]` with `GetOrLoad`, the `Monitor` (statistics, logging,
+  skipping a failed store) and the in-memory store; `cache/cachetest` the
+  clock, the failing store and `RunStoreTests`, the behaviour every store
+  must have, which the tests of both stores run — a change of behaviour
+  goes there, once. `cache/redis` is the store on Redis. The web module
+  serves the statistics of every module implementing `cache.Monitored` as
+  metrics (`web/cache.go`), the way it finds readiness checks; the core
+  has no Prometheus dependency.
+- `integration/` is a Go module of tests that run several modules of the
+  repository together (web, data and the cache stores). It is in
+  `go.work` and `MODULES`, not in `DIRS` of the release script: it is
+  never released.
 - `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
   by gosei v0.4.0. Never regenerate them with the current CLI: they are the
   proof that projects of the old layout keep working.
@@ -132,6 +147,7 @@ The repository holds several Go modules, tied together by `go.work`.
 ```sh
 make gate       # the gate: fmt-check, test, lint (below)
 make db         # start PostgreSQL for the data tests (Docker)
+make redis      # start Redis for the tests of the cache store (Docker)
 make test       # go test -race in every module
 make lint       # golangci-lint in every module
 make fmt        # gofmt -w
@@ -141,7 +157,11 @@ make fmt-check  # fail when a Go file is not gofmt-ed, naming it
 `make test` sets `GOSEI_TEST_DATABASE_URL` to the server `make db` starts.
 Without a reachable server the database tests **skip**, they do not fail —
 when you touch `data/`, `data/gormdb/` or the templates, make sure they
-actually ran (`go test -v` shows `SKIP`).
+actually ran (`go test -v` shows `SKIP`). Likewise `make test` sets
+`GOSEI_TEST_REDIS_ADDRESS` to the server `make redis` starts
+(`gosei-test-redis`, `127.0.0.1:56379`); without a server answering there
+the Redis tests of `cache/redis` and `integration/` skip — when you touch
+`cache/`, make sure they ran.
 
 To work in one module: `cd web && go test ./...`.
 
@@ -324,9 +344,9 @@ Go module proxy keeps a published version forever.
 2. After it is merged, on an up-to-date `main`:
    `scripts/release.sh tag vX.Y.Z` creates and pushes one tag per module —
    `vX.Y.Z`, `web/vX.Y.Z`, `data/vX.Y.Z`, `data/gormdb/vX.Y.Z`,
-   `cmd/gosei/vX.Y.Z`. It refuses to run off `main`, on a dirty tree, or
-   when a module still requires another at a different version. After
-   pushing, it asks the module proxy for every module at the new version
+   `cache/redis/vX.Y.Z`, `cmd/gosei/vX.Y.Z`. It refuses to run off
+   `main`, on a dirty tree, or when a module still requires another at a
+   different version. After pushing, it asks the module proxy for every module at the new version
    and waits until each is served: a version the proxy has never been asked
    for does not exist for the first user.
 3. Verify from a clean directory, without `GOSEI_LOCAL` and outside the
