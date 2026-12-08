@@ -5,9 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -80,7 +80,7 @@ nothing is asked: the flags and their defaults are used as they are.`,
 	f.StringVar(&o.Frontend, "frontend", feNone, "frontend: none; react, vue or svelte (a Vite application in frontend/); astro (a static site in frontend/); or templates (pages rendered by the application with Go templates and htmx)")
 	f.BoolVar(&o.FSD, "fsd", false, "lay the frontend (react, vue or svelte) out by Feature-Sliced Design — layers app, pages, features, entities, shared — instead of one App component")
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
-	f.BoolVar(&o.Git, "git", true, "initialize a git repository")
+	f.BoolVar(&o.Git, "git", true, "initialize a git repository, with a first commit when git has user.name and user.email")
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
 	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
 	f.BoolVarP(&o.Yes, "yes", "y", false, "ask nothing, use the flags and defaults")
@@ -306,6 +306,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	// 9. Git.
 	err = ask(e, huh.NewConfirm().
 		Title(title("Initialize a git repository?", "")).
+		Description("With a first commit of the generated project, when git knows your user.name and user.email.").
 		Value(&o.Git))
 	if err != nil {
 		return err
@@ -477,14 +478,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	}
 
 	if o.Git {
-		if reason := gitSkipReason(ctx, project); reason != "" {
-			u.skipped("Git repository", reason)
-		} else if err := u.step("Initializing a git repository", "Initialized a git repository", func() (string, error) {
-			return "", gitInit(ctx, project)
-		}); err != nil {
-			// A convenience that failed is not a reason to fail the command.
-			u.note("\"git init\" failed: " + err.Error())
-		}
+		gitRepository(ctx, project, u)
 	}
 
 	var commands []string
@@ -680,26 +674,69 @@ func frameworkPins(cliVersion, db string) []string {
 	return pins
 }
 
-// gitSkipReason tells why "git init" should not be run for the project, or
-// "" when it should: creating a repository is a convenience, skipped when
-// git is missing or the project already lives inside a repository.
+// gitRepository creates the repository of the project, with a first commit
+// of what was generated: the working tree is clean and there is a base to
+// diff against. The commit is made only with the identity the user has
+// configured for git; without one, the repository is left without a commit
+// and a note says how to make it — an identity is never invented. Creating
+// a repository is a convenience: nothing here fails the command.
+func gitRepository(ctx context.Context, project env, u *ui) {
+	if reason := gitSkipReason(ctx, project); reason != "" {
+		u.skipped("Git repository", reason)
+		return
+	}
+	git := func(args ...string) (string, error) {
+		var out, errs bytes.Buffer
+		err := project.exec(ctx, command{dir: project.dir, name: "git", args: args, stdout: &out, stderr: &errs})
+		if err != nil {
+			if msg := strings.TrimSpace(errs.String()); msg != "" {
+				err = fmt.Errorf("%w\n%s", err, msg)
+			}
+		}
+		return strings.TrimSpace(out.String()), err
+	}
+
+	if err := u.step("Initializing a git repository", "Initialized a git repository", func() (string, error) {
+		_, err := git("init", "--quiet")
+		return "", err
+	}); err != nil {
+		u.note("\"git init\" failed: " + err.Error())
+		return
+	}
+
+	// git would make up an identity from the name of the machine; the
+	// commit is the user's, so it is made only under the user's own.
+	name, _ := git("config", "--get", "user.name")
+	email, _ := git("config", "--get", "user.email")
+	if name == "" || email == "" {
+		u.note("No first commit: git has no user.name and user.email configured.")
+		u.note("Set them (git config --global user.name …, user.email …), then: git add -A && git commit -m \"Initial commit\"")
+		return
+	}
+	if err := u.step("Committing the generated project", "Made the first commit", func() (string, error) {
+		if _, err := git("add", "--all"); err != nil {
+			return "", err
+		}
+		_, err := git("commit", "--quiet", "--message", "Initial commit")
+		return "Initial commit", err
+	}); err != nil {
+		u.note("\"git commit\" failed; the repository has no commit yet: " + err.Error())
+	}
+}
+
+// gitSkipReason tells why no repository should be created for the project,
+// or "" when one should: it is skipped when git is missing or the project
+// already lives inside a repository.
 func gitSkipReason(ctx context.Context, project env) string {
-	if _, err := exec.LookPath("git"); err != nil {
+	if !project.has("git") {
 		return "git is not installed"
 	}
-	inside := exec.CommandContext(ctx, "git", "rev-parse", "--is-inside-work-tree")
-	inside.Dir = project.dir
-	if out, err := inside.Output(); err == nil && strings.TrimSpace(string(out)) == "true" {
+	var out bytes.Buffer
+	err := project.exec(ctx, command{dir: project.dir, name: "git", args: []string{"rev-parse", "--is-inside-work-tree"}, stdout: &out, stderr: io.Discard})
+	if err == nil && strings.TrimSpace(out.String()) == "true" {
 		return "the directory is already inside a repository"
 	}
 	return ""
-}
-
-func gitInit(ctx context.Context, project env) error {
-	init := exec.CommandContext(ctx, "git", "init", "--quiet")
-	init.Dir = project.dir
-	init.Stdout, init.Stderr = project.stderr, project.stderr
-	return init.Run()
 }
 
 // resolve makes a path given by the user relative to the working directory
