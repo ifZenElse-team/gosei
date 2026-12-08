@@ -1,0 +1,13 @@
+# The gRPC contracts of the project: the .proto files in proto/, one
+# directory per module and version (proto/<module>/v1/<module>.proto).
+# "buf lint" checks them against the standard rules, "buf breaking
+# --against <git reference>" refuses a change that breaks a client.
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

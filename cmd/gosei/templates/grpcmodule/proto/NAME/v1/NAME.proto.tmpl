@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+// The gRPC contract of the <%.Name%> module: the operations of its HTTP API
+// (internal/<%.Name%>/module.go), served by
+// internal/<%.Name%>/internal/core/grpc.go over the same service.
+//
+// "gosei gen proto" writes the Go code next to this file; commit both.
+// Another application gets the code by requiring this module
+// (<%.Module%>) and importing <%.Module%>/proto/<%.Name%>/v1.
+package <%.Name%>.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "<%.Module%>/proto/<%.Name%>/v1;<%.Name%>v1";
+
+// <%.Entity%>Service manages <%.EntityWords%>s. Errors carry their errorCode as the
+// reason of a google.rpc.ErrorInfo.
+service <%.Entity%>Service {
+  // List returns one page of <%.EntityWords%>s, oldest first.
+  rpc List(ListRequest) returns (ListResponse);
+  // Get returns one <%.EntityWords%>: NOT_FOUND with the errorCode
+  // <%.EntitySnake%>_not_found when there is none with the ID.
+  rpc Get(GetRequest) returns (GetResponse);
+  // Create creates a <%.EntityWords%>: INVALID_ARGUMENT with a field violation
+  // for a name that is empty or longer than 200 characters.
+  rpc Create(CreateRequest) returns (CreateResponse);
+}
+
+// <%.Entity%> is a <%.EntityWords%>.
+message <%.Entity%> {
+  int64 id = 1;
+  string name = 2;
+  google.protobuf.Timestamp create_time = 3;
+}
+
+message ListRequest {
+  // The page, from 1; 0 is the first.
+  int32 page = 1;
+  // Items per page, at most 100; 0 is 20.
+  int32 page_size = 2;
+}
+
+message ListResponse {
+  repeated <%.Entity%> items = 1;
+  // The number of items across all pages.
+  int64 total = 2;
+  int32 page = 3;
+  int32 page_size = 4;
+}
+
+message GetRequest {
+  int64 id = 1;
+}
+
+message GetResponse {
+  <%.Entity%> item = 1;
+}
+
+message CreateRequest {
+  string name = 1;
+}
+
+message CreateResponse {
+  <%.Entity%> item = 1;
+}

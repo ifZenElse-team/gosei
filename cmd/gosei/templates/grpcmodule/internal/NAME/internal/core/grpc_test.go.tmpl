@@ -1,0 +1,95 @@
+package core_test
+
+import (
+	"testing"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/ifzenelse-team/gosei"
+<%- if .OwnMigrations %>
+	"github.com/ifzenelse-team/gosei/data"
+<%- end %>
+<%- if ne .DB "none" %>
+	"github.com/ifzenelse-team/gosei/data/datatest"
+<%- end %>
+<%- if eq .DB "gorm" %>
+	"github.com/ifzenelse-team/gosei/data/gormdb"
+<%- end %>
+	"github.com/ifzenelse-team/gosei/rpc"
+	"github.com/ifzenelse-team/gosei/rpc/rpctest"
+
+	"<%.Module%>/internal/<%.Name%>"
+<%- if .ProjectMigrations %>
+	"<%.Module%>/migrations"
+<%- end %>
+	<%.Name%>v1 "<%.Module%>/proto/<%.Name%>/v1"
+)
+
+// grpcClient runs the module in a real application with a gRPC server —
+// assembled by its New, as main.go does — and returns a client of its
+// service.
+func grpcClient(t *testing.T) <%.Name%>v1.<%.Entity%>ServiceClient {
+	t.Helper()
+<%- if eq .DB "pgx" %>
+<%- if .ProjectMigrations %>
+	db := datatest.DB(t, migrations.Files())
+<%- else %>
+	db := data.New(datatest.Config(t))
+<%- end %>
+	c := rpctest.New(t, []gosei.Module{db, <%.Name%>.New(db)})
+<%- else if eq .DB "gorm" %>
+<%- if .ProjectMigrations %>
+	db := datatest.DB(t, migrations.Files())
+<%- else %>
+	db := data.New(datatest.Config(t))
+<%- end %>
+	orm := gormdb.New(db)
+	c := rpctest.New(t, []gosei.Module{db, orm, <%.Name%>.New(orm)})
+<%- else %>
+	c := rpctest.New(t, []gosei.Module{<%.Name%>.New()})
+<%- end %>
+	return <%.Name%>v1.New<%.Entity%>ServiceClient(c.Conn)
+}
+
+func TestGRPCCreateGetAndList(t *testing.T) {
+	client := grpcClient(t)
+
+	created, err := client.Create(t.Context(), &<%.Name%>v1.CreateRequest{Name: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := created.GetItem()
+	if item.GetId() == 0 || item.GetName() != "first" || !item.GetCreateTime().IsValid() {
+		t.Fatalf("created: %v", item)
+	}
+
+	got, err := client.Get(t.Context(), &<%.Name%>v1.GetRequest{Id: item.GetId()})
+	if err != nil || got.GetItem().GetName() != "first" || !got.GetItem().GetCreateTime().AsTime().Equal(item.GetCreateTime().AsTime()) {
+		t.Fatalf("got %v, %v; want %v", got.GetItem(), err, item)
+	}
+
+	if _, err := client.Create(t.Context(), &<%.Name%>v1.CreateRequest{Name: "second"}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := client.List(t.Context(), &<%.Name%>v1.ListRequest{Page: 2, PageSize: 1})
+	if err != nil || page.GetTotal() != 2 || len(page.GetItems()) != 1 || page.GetItems()[0].GetName() != "second" {
+		t.Fatalf("page: %v, %v", page, err)
+	}
+}
+
+func TestGRPCErrors(t *testing.T) {
+	client := grpcClient(t)
+
+	// The errors are those of the HTTP API, carried as gRPC statuses.
+	_, err := client.Get(t.Context(), &<%.Name%>v1.GetRequest{Id: 42})
+	if d, _ := rpc.Problem(err); status.Code(err) != codes.NotFound || d.Code != "<%.EntitySnake%>_not_found" {
+		t.Fatalf("a missing <%.EntityWords%>: %v (%+v)", err, d)
+	}
+
+	_, err = client.Create(t.Context(), &<%.Name%>v1.CreateRequest{Name: ""})
+	d, _ := rpc.Problem(err)
+	if status.Code(err) != codes.InvalidArgument || d.Code != "invalid_argument" || len(d.Fields) != 1 || d.Fields[0].Location != "name" {
+		t.Fatalf("an empty name: %v (%+v)", err, d)
+	}
+}
