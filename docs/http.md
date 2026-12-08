@@ -360,7 +360,10 @@ In this order:
 1. **Request id.** `X-Request-Id` from the client is kept when it is 8–128
    characters of letters, digits, `-` and `_`; otherwise one is generated.
    It is in the response header, in the context (so in every log record) and
-   in error bodies.
+   in error bodies. The trace ID of a valid W3C `traceparent` goes into the
+   context as well (`trace_id`); without one the request has no trace ID.
+   A call to another service through [the client](httpclient.md) forwards
+   both.
 2. **Access log.** One `http.request.completed` record per request: method,
    path, status, latency, size, client address, user agent, `slow` when over
    the threshold. 5xx are logged as errors, everything else as info. An

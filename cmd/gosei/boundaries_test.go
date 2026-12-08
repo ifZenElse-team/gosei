@@ -177,8 +177,8 @@ func TestDocumentsWithoutErrorCodesAreUpdated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "web.ErrorCodes") {
-		t.Fatal("the rendering of v0.5.0 must not describe web.ErrorCodes")
+	if strings.Contains(string(content), "web.ErrorCodes") || strings.Contains(string(content), "httpclient") {
+		t.Fatal("the rendering of v0.5.0 must not describe web.ErrorCodes or httpclient")
 	}
 	write(t, filepath.Join(root, "AGENTS.md"), string(content))
 	e, out := r.env(root)
@@ -189,7 +189,8 @@ func TestDocumentsWithoutErrorCodesAreUpdated(t *testing.T) {
 		t.Errorf("the documents must be recognised:\n%s", out)
 	}
 	has(t, root, "AGENTS.md", "frontend/", "`web.Invalid(web.FieldError(\"body.slug\", message, value), …)`",
-		"`web.ErrorCodes(http.StatusNotFound, core.CodeNotFound)`")
+		"`web.ErrorCodes(http.StatusNotFound, core.CodeNotFound)`",
+		"| `httpclient.md` |", "Never `http.DefaultClient`")
 }
 
 // README.md and AGENTS.md written before events were described are still

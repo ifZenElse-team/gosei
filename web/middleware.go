@@ -22,6 +22,11 @@ import (
 // generates one otherwise. The id is put into the request context (the
 // logger picks it up), the request headers (a proxy forwards it upstream)
 // and the response headers (the client can quote it to support).
+//
+// The trace ID of a valid W3C traceparent goes into the context too, so
+// that the records of the request carry trace_id and the calls it makes
+// through package httpclient carry the trace on. Without one, the request
+// has no trace ID: the server does not start traces.
 func requestID() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		id := c.Get(HeaderRequestID)
@@ -30,7 +35,11 @@ func requestID() fiber.Handler {
 		}
 		c.Request().Header.Set(HeaderRequestID, id)
 		c.Set(HeaderRequestID, id)
-		c.SetContext(logger.WithRequestID(c.Context(), id))
+		ctx := logger.WithRequestID(c.Context(), id)
+		if trace, ok := logger.TraceIDFromTraceparent(c.Get(logger.HeaderTraceparent)); ok {
+			ctx = logger.WithTraceID(ctx, trace)
+		}
+		c.SetContext(ctx)
 		return c.Next()
 	}
 }

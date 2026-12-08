@@ -28,6 +28,9 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 <%- end %>
 | `configuration.md` | add or change a setting |
 | `http.md` | add a route, an error, pagination, middleware |
+<%- if not .PreErrorCodes %>
+| `httpclient.md` | call another service over HTTP |
+<%- end %>
 | `data.md` | write a query, a migration or a transaction |
 | `testing.md` | write a test |
 | `frontend.md` | work on a JavaScript frontend (React, Vue, Svelte, Astro), or on how it is served and built |
@@ -320,6 +323,15 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   types of every client.
 <%- end %>
 - Lists take `web.PageQuery` and return `web.Page[T]`.
+<%- if not .PreErrorCodes %>
+- Call other services only through the framework's client
+  (`httpclient.md`): one `httpclient.New("<service>", cfg.<Service>)` per
+  service in `main.go`, registered with `app.Use` and passed to the
+  modules that call it, each of which declares an interface with what it
+  uses. Never `http.DefaultClient`, `http.Get` or an `http.Client` of your
+  own: they forward no request ID and have no timeout. Test the calls
+  against `httpclienttest.New(t)`.
+<%- end %>
 <% if ne .DB "none" %>
 **Data**
 <% if eq .DB "gorm" %>

@@ -1,0 +1,287 @@
+# Calling other services
+
+Modules of one application call each other through their contracts, never
+over HTTP ([Modules and their boundaries](modules.md)). Another *service* —
+a notifier, an analytics collector, a payment provider — is called over
+HTTP, through the client of package
+`github.com/ifzenelse-team/gosei/httpclient` (the core: standard library
+only).
+
+An `httpclient.Client` is a standard `*http.Client` whose every call:
+
+- **forwards the IDs of its context**: the request ID as `X-Request-Id` and
+  the trace ID as a W3C `traceparent` — the headers the server of an
+  application reads (see [HTTP](http.md#what-every-request-gets)). Called
+  while serving a request, the call carries the ID of that request; called
+  from an event handler, the ID of the request that published the event.
+  The logs of both services join on `request_id`;
+- **names the application** in `User-Agent`: `shop (gosei)`;
+- **is logged**, one record per attempt, in the shape of the access log;
+- **has a total timeout**, `10s` by default, on top of the deadline of its
+  context;
+- **is retried when that is safe**, and only then;
+- **follows no redirect**.
+
+## Wiring
+
+One client per remote service, constructed in `main.go` from a section of
+the configuration, registered with the application and passed to the
+modules that call the service:
+
+```go
+// config.go
+type Config struct {
+	App      gosei.Config
+	Web      web.Config
+	Database data.Config
+	Events   outbox.Config
+	Notifier httpclient.Config // NOTIFIER__BASE_URL, NOTIFIER__TIMEOUT, NOTIFIER__MAX_ATTEMPTS
+}
+```
+
+```go
+// main.go
+db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
+app.Use(db)
+
+notifier := httpclient.New("notifier", cfg.Notifier)
+app.Use(notifier) // before the modules that call it: it stops after them
+
+bus := outbox.New(db, cfg.Events)
+app.Use(orders.New(db, bus), notifications.New(db, notifier))
+app.Use(bus)
+app.Use(web.New(cfg.Web))
+```
+
+```sh
+# .env
+NOTIFIER__BASE_URL=http://notifier:8080
+```
+
+Registered with `app.Use`, the client logs through the application logger,
+takes the name of the application for `User-Agent`, refuses to start with
+an invalid base URL (`init httpclient.notifier: …`), and closes its idle
+connections when the application stops. It starts no goroutine of its own.
+Not registered — in a unit test — it works the same and logs nothing. Its
+name, `"notifier"`, is in the name of the module (`httpclient.notifier`)
+and in every log record (`client`).
+
+The base URL comes from the configuration only. A request whose URL has no
+host goes to the base URL, its path appended to the path of the base URL
+(`http://notifier:8080/api` + `/send` → `http://notifier:8080/api/send`);
+an absolute URL goes where it says. Never build the URL of a call from the
+input of a request.
+
+### Configuration
+
+| Variable (section `Notifier`) | Default | |
+|---|---|---|
+| `NOTIFIER__BASE_URL` | none | base URL of the service: `http` or `https`, a host, at most a path |
+| `NOTIFIER__TIMEOUT` | `10s` | total time of one call: every attempt, the waits between them, reading the answer |
+| `NOTIFIER__MAX_ATTEMPTS` | `3` | attempts of a call that is safe to retry; `1` turns retries off |
+
+The zero value takes these defaults, so a test can pass
+`httpclient.Config{BaseURL: …}`.
+
+## A module that calls a service
+
+The module takes the client in its constructor; its service declares an
+interface with only what it uses, like any other dependency:
+
+```go
+// internal/notifications/module.go
+func New(db *data.DB, notifier core.Notifier) *Module {
+	return &Module{service: core.NewService(core.NewRepository(db), notifier)}
+}
+```
+
+```go
+// internal/notifications/internal/core/service.go
+
+// Notifier is the notifier service. *httpclient.Client implements it.
+type Notifier interface {
+	DoJSON(req *http.Request, out any) error
+}
+
+type sendRequest struct {
+	To      string `json:"to"`
+	Message string `json:"message"`
+}
+
+type sendResponse struct {
+	ID string `json:"id"`
+}
+
+// Send asks the notifier to send a message now, from a request.
+func (s *Service) Send(ctx context.Context, to, message string) (string, error) {
+	req, err := httpclient.NewJSONRequest(ctx, http.MethodPost, "/notifications", sendRequest{To: to, Message: message})
+	if err != nil {
+		return "", err
+	}
+	var out sendResponse
+	if err := s.notifier.DoJSON(req, &out); err != nil {
+		return "", fmt.Errorf("send a notification: %w", err)
+	}
+	return out.ID, nil
+}
+```
+
+`httpclient.NewJSONRequest(ctx, method, path, body)` encodes the body to
+JSON (`nil` sends none); set more headers on the request before sending
+it. `client.DoJSON(req, &out)` sends it and decodes a `2xx` answer into
+`out` (`nil` discards the body). Any other status is a
+`*httpclient.StatusError` with the method, the URL (without its query), the
+status and the first 512 bytes of the body:
+
+```go
+var se *httpclient.StatusError
+if errors.As(err, &se) && se.Status == http.StatusNotFound {
+	return ErrNoSuchRecipient
+}
+```
+
+For anything else use the client as the `*http.Client` it is — `Do`,
+`Get`, `Post` — and close the body of the answer as usual.
+
+### From an event handler
+
+An event handler that calls a service runs with the context of its
+delivery: the call forwards the request ID of the request that published
+the event. A handler may run more than once for one event
+([Events](events.md#idempotency)), so send the ID of the event as the
+idempotency key: a service that honours `Idempotency-Key` applies the
+call once, and the key makes the `POST` safe to retry.
+
+```go
+// OrderCreated sends the notification of a new order.
+func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
+	d, _ := events.DeliveryFrom(ctx)
+	req, err := httpclient.NewJSONRequest(ctx, http.MethodPost, "/notifications",
+		sendRequest{To: e.Email, Message: "Order " + e.Name + " is placed"})
+	if err != nil {
+		return err
+	}
+	req.Header.Set(httpclient.HeaderIdempotencyKey, d.ID)
+	return s.notifier.DoJSON(req, nil)
+}
+```
+
+A call that fails fails the handler, and the outbox delivers the event
+again later; the retries of the client are the short ones, inside one
+delivery.
+
+### A third-party SDK
+
+The embedded `*http.Client` goes wherever a library wants one, and keeps
+everything above:
+
+```go
+analytics := httpclient.New("analytics", cfg.Analytics)
+app.Use(analytics)
+sdk := analyticssdk.New(analyticssdk.WithHTTPClient(analytics.Client))
+```
+
+`analytics.Transport` is the `http.RoundTripper`, for a library that takes
+only that.
+
+## What every call gets
+
+**IDs.** `X-Request-Id` is the request ID of the context
+(`logger.RequestID(ctx)`). `traceparent` is sent when the trace ID of the
+context is a W3C trace ID — 32 lower-case hexadecimal digits — which is
+what the server takes from an incoming `traceparent`; every call gets a new
+parent ID and the sampled flag. A header the caller sets itself is kept.
+
+**A log record per attempt**, with the IDs of the context at the top
+level like every record:
+
+| Record | Level | |
+|---|---|---|
+| `http.client.completed` | info; error for a 5xx | an answer: `status` |
+| `http.client.failed` | error; warn when the caller cancelled | no answer: `error` |
+| either | warn | an attempt that is retried: `retry_in_ms` |
+
+Every record has `client`, `method`, `host`, `path` — without the query,
+which may carry a token — `latency_ms` and `attempt`. Headers and bodies
+are never logged. A 4xx is logged as info, as in the access log: what it
+means is for the caller to decide.
+
+**Timeouts.** `TIMEOUT` bounds the whole call, retries and reading the
+body included; the deadline of the context, when it is earlier, wins. A
+connection is opened within 5 seconds, a TLS handshake within 5 seconds;
+up to 16 idle connections per host are kept for 90 seconds.
+
+**Retries.** On by default: up to `MAX_ATTEMPTS` attempts in all, after a
+wait that doubles from 100 ms up to 2 s, with jitter. A call is retried
+when it is safe:
+
+| The attempt ended with | Retried when |
+|---|---|
+| no connection (refused, unreachable) | always: nothing was sent |
+| a connection that broke | the request is idempotent |
+| `502`, `503`, `504`, `429` | the request is idempotent; after `Retry-After` when the answer has one |
+| anything else (`2xx`, `4xx`, `500`, a timeout) | never |
+
+A request is idempotent when its method is `GET`, `HEAD`, `OPTIONS`,
+`TRACE`, `PUT` or `DELETE`, or when it has an `Idempotency-Key` header. A
+request with a body is retried only when the body can be sent again
+(`GetBody`; `NewJSONRequest` and `http.NewRequest` with a `bytes` or
+`strings` reader set it). A retry never waits past the deadline: when the
+wait — `Retry-After` included — would end after it, the call returns the
+last answer at once. The answer of the last attempt is what the caller
+gets: a `503` after three attempts is a `503`, not an error.
+
+**No redirects.** A `3xx` is returned as the answer (`DoJSON` makes it a
+`StatusError`). Services do not redirect each other, and following a
+redirect to another host would send it the forwarded headers — and any
+credentials a caller set; a redirect is a misconfiguration to see, not to
+follow.
+
+**No metrics.** The client does not count calls in Prometheus: the core
+has no dependency, and the records above carry what a metric would.
+
+## Testing
+
+`httpclienttest.New(t)` stands up a fake of the service — an `httptest`
+server, closed when the test ends — that answers as scripted and records
+every request:
+
+```go
+func TestNewOrderSendsANotification(t *testing.T) {
+	notifier := httpclienttest.New(t)
+	notifier.On("POST /notifications", httpclienttest.JSON(http.StatusAccepted, map[string]string{"id": "n-1"}))
+
+	client := httpclient.New("notifier", notifier.Config())
+	db := datatest.DB(t, migrations.Files())
+	bus := outbox.New(db, outbox.Config{})
+	c := webtest.New(t, []gosei.Module{db, client, orders.New(db, bus), notifications.New(db, client), bus})
+
+	res := c.With(web.HeaderRequestID, "test-request-1").
+		Post("/v1/orders", map[string]any{"name": "Lamp", "email": "a@example.com"}).
+		RequireStatus(http.StatusCreated)
+
+	sent := notifier.Wait(t, 1)[0] // the handler calls in the background
+	if sent.Header.Get("X-Request-Id") != "test-request-1" || sent.Header.Get("Idempotency-Key") == "" {
+		t.Errorf("headers %v", sent.Header)
+	}
+	var body struct{ To string }
+	sent.JSON(t, &body)
+	if body.To != "a@example.com" {
+		t.Errorf("sent %s", sent.Body)
+	}
+}
+```
+
+- `On(pattern, responses...)` scripts the answers to the requests matching
+  an `http.ServeMux` pattern (`"POST /notifications/{slug}"`), one per
+  request, the last one repeated: `On("GET /status",
+  httpclienttest.Status(503), httpclienttest.Status(200))` fails once,
+  then succeeds. Scripting a pattern again starts it over. A request that
+  matches nothing is answered `404` and recorded all the same.
+- A `Response` has `Status`, `Header`, `Body` and `Delay` (to test a
+  timeout); `JSON(status, v)` and `Status(status)` build the usual ones.
+- `Requests()` returns what was received — `Method`, `Path`, `Query`,
+  `Header`, `Body` — and `Wait(t, n)` waits up to 10 seconds for `n`
+  requests, for calls made by event handlers.
+- `notifier.Config()` is the configuration of a client of the fake. A test
+  of a failure that does not want the retries sets `MaxAttempts: 1`.
