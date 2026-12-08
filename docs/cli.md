@@ -621,12 +621,15 @@ application starts.
 
 ## Commands of the application
 
-`gosei routes`, `gosei openapi`, `gosei migrate` and `gosei events` run
-the corresponding command of the application binary in the project
-directory — `gosei routes` is `go run . routes`. See [HTTP](http.md#openapi),
-[Data](data.md#migrations) and [Events](events.md#failures-and-the-events-command).
-`gosei events` works in an application that registers the outbox of
-events (`outbox.New`); without it the binary has no `events` command.
+`gosei routes`, `gosei openapi`, `gosei migrate`, `gosei events` and
+`gosei jobs` run the corresponding command of the application binary in
+the project directory — `gosei routes` is `go run . routes`. See
+[HTTP](http.md#openapi), [Data](data.md#migrations),
+[Events](events.md#failures-and-the-events-command) and
+[Jobs](jobs.md#the-jobs-command). `gosei events` works in an application
+that registers the outbox of events (`outbox.New`), `gosei jobs` in one
+that registers the queue of jobs (`jobqueue.New`); without them the binary
+has no such command.
 
 ```sh
 gosei openapi -o api.yaml
@@ -637,4 +640,8 @@ gosei migrate down billing    # the last migration of a module that ships its ow
 gosei events status           # the deliveries of events, per subscriber, and the failed ones
 gosei events retry            # deliver the failed deliveries again
 gosei events retry notifications   # … those of one module
+gosei jobs status             # the jobs of every kind, the schedules, the failed jobs
+gosei jobs retry              # run the failed jobs again
+gosei jobs retry campaigns.send    # … those of one kind; or give the ID of one job
+gosei jobs cancel 120501      # cancel a job that waits
 ```

@@ -8,6 +8,7 @@ one configuration, and modules that keep their boundaries.
 | [Application and modules](application.md) | `gosei.App`, the module lifecycle, hooks, extension points, health checks, commands of the application binary, logging |
 | [Modules and their boundaries](modules.md) | the shape of a module, its contract, one module using another, who owns which table, foreign keys between modules, the architecture check |
 | [Events](events.md) | events between modules: declaring, subscribing, publishing; the in-process bus and the transactional outbox, their guarantees, idempotent handlers, the `events` command |
+| [Jobs](jobs.md) | background jobs: declaring, enqueueing, limits, delays, schedules (cron, time zones, missed ticks); the in-memory runner and the durable queue, their guarantees, progress of a group, the `jobs` command |
 | [Configuration](configuration.md) | typed configuration from the environment and `.env` files |
 | [HTTP](http.md) | routes, typed operations, OpenAPI, errors, pagination, middleware, probes and metrics |
 | [Calling other services](httpclient.md) | the HTTP client for another service: forwarded request and trace IDs, logging, timeouts, safe retries, the fake service for tests |

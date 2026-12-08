@@ -1,0 +1,598 @@
+# Jobs
+
+A request that has to do slow work, or work that may fail and must be
+retried — send campaign 42 to 200 000 subscribers, build the weekly
+newsletter, call a payment provider — does not do it itself. It hands the
+work to the background as **jobs**: the job is stored, the request
+answers, and workers run the job, retry it when it fails, and keep it
+across restarts and instances.
+
+Package `github.com/ifzenelse-team/gosei/jobs` (the core) holds the model,
+the cron syntax and an in-memory runner; package
+`github.com/ifzenelse-team/gosei/data/jobqueue` holds the durable queue on
+PostgreSQL. [Modules and their
+boundaries](modules.md#reacting-to-another-module-events) has a complete
+example in which an event handler enqueues a job.
+
+## Event or job?
+
+| | Publish an event | Enqueue a job |
+|---|---|---|
+| Says | something happened | this must be done |
+| Who decides what follows | each subscriber | whoever enqueues |
+| Handlers | any number, each subscriber its own | exactly one, in the module that executes the job |
+| Dependency | subscriber → publisher | whoever enqueues → the module that executes |
+| Timing | as soon as possible | now, at a given time, or on a schedule |
+| Limits | none | attempts, timeout, concurrency, rate |
+
+They compose. An event handler that has slow work to do enqueues a job in
+its own transaction; a job that changes something publishes an event in
+its transaction. With the outbox and the queue both on the database, each
+step is committed with what caused it, or not at all.
+
+## Declaring a job
+
+A job is a Go value type with a stable name, declared by the module that
+executes it. When only that module enqueues it, it stays in the closed
+part (`internal/core`); when other modules enqueue it, it goes into the
+contract, `api.go`:
+
+```go
+// Send sends one batch of a campaign.
+type Send struct {
+	Campaign int64 `json:"campaign"`
+	Batch    int   `json:"batch"`
+}
+
+// JobName implements jobs.Job. The name is stored with every job: never
+// change it.
+func (Send) JobName() string { return "campaigns.send" }
+```
+
+- **The name is what counts**, not the Go type: it is stored with the job
+  and matched against the handlers. A name is lower-case words separated
+  by dots, the module first.
+- **It carries IDs**, not whole objects: the handler loads what it needs.
+  It is encoded to JSON.
+- **It only ever gains fields.** A stored job is decoded by the code of a
+  later version — a job enqueued before a deployment runs after it.
+
+## Handling jobs
+
+The module that executes a job implements `jobs.Worker` and registers a
+typed handler with `jobs.On`, with the settings of the kind:
+
+```go
+// Jobs implements jobs.Worker: the jobs the module executes.
+func (m *Module) Jobs(r *jobs.Registry) {
+	jobs.On(r, m.service.Send,
+		jobs.Rate(100, time.Second), // the mail provider's limit
+		jobs.Concurrency(8),
+		jobs.MaxAttempts(5),
+		jobs.Timeout(2*time.Minute),
+	)
+	jobs.Every(r, "weekly", "0 9 * * MON", "Europe/Moscow", Weekly{})
+}
+```
+
+| Setting | Default | |
+|---|---|---|
+| `jobs.MaxAttempts(n)` | `JOBS__MAX_ATTEMPTS` | attempts before the job is parked as failed |
+| `jobs.Timeout(d)` | `JOBS__TIMEOUT` | time given to one attempt; its context is cancelled after it |
+| `jobs.Concurrency(n)` | no limit | at most n jobs of the kind run at once, across all instances |
+| `jobs.Rate(n, per)` | no limit | at most n jobs of the kind start in any period of length `per`, across all instances |
+
+A kind of job has **one handler in the application**. A second `jobs.On`
+for the same name — in the same module or another — a pointer type, an
+invalid name or an invalid setting fail the start of the application with
+an error that says which.
+
+The handler gets a context of its own, not the one of the request that
+enqueued the job. It carries:
+
+- the request, trace and user IDs of whoever enqueued, for the logs;
+- `jobs.InfoFrom(ctx)`: the job ID, the kind, the attempt (1, 2, …), the
+  group, when the job was due (`RunAt` — for a schedule, the tick) and
+  when it was enqueued;
+- the deadline of the timeout.
+
+A handler that returns an error, or panics, has failed; it is retried
+after a backoff that doubles from `JOBS__MIN_BACKOFF` up to
+`JOBS__MAX_BACKOFF`, with jitter (a random wait between half of it and all
+of it), and parked after its last attempt.
+
+### Idempotency
+
+A job runs **at least once**. After a crash, a lost connection or a
+handler that outlived its lease, a job that has already done its work runs
+again. Handlers must be idempotent: running a job twice must have the
+effect of running it once.
+
+The job ID, the same on every attempt, is the key. Store it with the
+effect, under a unique constraint, in the same transaction:
+
+```go
+func (s *Service) Send(ctx context.Context, j campaigns.Send) error {
+	info, _ := jobs.InfoFrom(ctx)
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		done, err := s.repo.MarkBatchSent(ctx, info.ID) // INSERT … ON CONFLICT DO NOTHING
+		if err != nil || done {
+			return err
+		}
+		return s.mailer.SendBatch(ctx, j.Campaign, j.Batch)
+	})
+}
+```
+
+When the effect is outside your database — a mail provider — pass a key
+derived from the job (the campaign and the recipient) to the provider as
+its idempotency key when it accepts one, so that a second attempt is not a
+second e-mail.
+
+## Enqueueing
+
+A module takes a `jobs.Enqueuer` in its constructor, like any dependency,
+and enqueues:
+
+```go
+err := queue.Enqueue(ctx, campaigns.Send{Campaign: 42, Batch: 7},
+	jobs.Group("campaign-42"),
+)
+```
+
+| Option | |
+|---|---|
+| `jobs.After(d)` | the job is due d after it is enqueued |
+| `jobs.At(t)` | the job is due at t ("send at 09:00 on Monday"); a time in the past means now |
+| `jobs.Unique(key)` | a job of the same kind with the same key is not enqueued again while the first one is kept |
+| `jobs.Group(key)` | the job belongs to a group whose progress can be read (below) |
+
+`Enqueue` returns once the job is stored (or queued), not when it has
+run. It fails when the job has an invalid name, does not encode to JSON,
+or is of a kind no module of the application handles.
+
+**Enqueue in the transaction of the change.** With the durable queue,
+`Enqueue` writes into the transaction the context carries — of `db.Tx`,
+or of `orm.Tx` in a GORM project — so the job is committed with the
+change or not at all:
+
+```go
+func (s *Service) Start(ctx context.Context, id int64) error {
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		if err := s.repo.MarkStarted(ctx, id); err != nil {
+			return err
+		}
+		return s.queue.Enqueue(ctx, Prepare{Campaign: id}, jobs.Unique(fmt.Sprint("campaign-", id)))
+	})
+}
+```
+
+Without a transaction in the context, it is stored at once.
+
+**Uniqueness.** The key holds per kind, for as long as a job with it is
+in the table: waiting, running, failed, or done and not yet deleted by
+the retention (`JOBS__RETENTION`). A second `Enqueue` with the key does
+nothing and is not an error. Use it for "the same logical work": the
+campaign that is started, the event that asked for the work
+(`jobs.Unique(events.DeliveryFrom(ctx).ID)`), the tick of a schedule.
+
+### Splitting large work
+
+Sending a campaign to 200 000 subscribers is not one job — a job that
+fails at subscriber 150 000 would start again from the first. Split it:
+
+1. the request marks the campaign as started and enqueues one job,
+   `campaigns.prepare`, in the same transaction;
+2. `campaigns.prepare` enqueues one `campaigns.send` per batch of, say,
+   500 subscribers, all with `jobs.Group("campaign-42")`, in one
+   transaction (`jobs.Unique` per batch makes a retry of the preparation
+   harmless);
+3. each `campaigns.send` sends its batch, under the rate limit of the
+   provider, and is retried alone when it fails.
+
+Enqueueing one job is one statement; enqueueing many in one transaction
+costs one round trip each (see the numbers below).
+
+### Progress
+
+`jobs.Tracker` reports how far a group has come; both implementations
+satisfy it, so a module takes it in its constructor:
+
+```go
+c, err := tracker.Progress(ctx, "campaign-42")
+// c.Done = 120000, c.Total() = 200000: "sent 120 000 of 200 000"
+```
+
+`jobs.Counts` has `Pending` (waiting for its first attempt, perhaps for a
+later time), `Running`, `Retrying`, `Failed` (parked), `Done` and
+`Cancelled`. Finished jobs are counted until the retention deletes them;
+keep `JOBS__RETENTION` longer than anyone looks at the progress.
+
+## Schedules
+
+A module declares its recurring work next to its handlers:
+
+```go
+jobs.Every(r, "weekly", "0 9 * * MON", "Europe/Moscow", newsletter.Build{})
+```
+
+At every time the cron expression fires in the time zone, the job is
+enqueued — once, whatever the number of instances. The schedule is named
+`<module>:<name>` (`newsletter:weekly`); the name is stored, so renaming
+it makes a new schedule. The job must be handled by a module of the
+application; an invalid expression or zone fails the start.
+
+### The cron syntax
+
+Five fields: minute, hour, day of the month, month, day of the week.
+
+```
+┌───────────── minute        0–59
+│ ┌─────────── hour          0–23
+│ │ ┌───────── day of month  1–31
+│ │ │ ┌─────── month         1–12 or JAN–DEC
+│ │ │ │ ┌───── day of week   0–7 or SUN–SAT (0 and 7 are Sunday)
+│ │ │ │ │
+0 9 * * MON
+```
+
+| Form | Example | Means |
+|---|---|---|
+| `*` | `* * * * *` | every value: every minute |
+| value | `30 2 * * *` | 02:30 every day |
+| range | `0 9 * * MON-FRI` | 09:00 on weekdays |
+| list | `0 9,18 * * *` | 09:00 and 18:00 |
+| step | `*/15 * * * *` | every 15 minutes |
+| range with step | `0 8-20/4 * * *` | 08:00, 12:00, 16:00, 20:00 |
+| value with step | `5/20 * * * *` | minutes 5, 25, 45 |
+| names | `0 0 1 JAN,JUL *` | midnight on January 1st and July 1st |
+
+Shortcuts: `@yearly` (`@annually`), `@monthly`, `@weekly` (Sunday
+midnight), `@daily` (`@midnight`), `@hourly`. Names are not case
+sensitive. When both the day of the month and the day of the week are
+restricted, a day matches when either does (`0 0 13 * FRI`: the 13th and
+every Friday), as in every cron; when one of them is `*`, both must
+match. An expression that can never fire (`0 0 30 2 *`) is an error.
+
+### Time zones
+
+The expression is matched against the wall clock of the zone: a schedule
+at `0 9 * * MON` in `Europe/Moscow` fires at 09:00 Moscow time every
+Monday. The zone is required — `"UTC"` for none — and must be in the zone
+database of the system, or of the binary with `import _ "time/tzdata"`
+in `main.go` (a container image without one needs that).
+
+When the clocks change:
+
+- **a time skipped when the clocks go forward** fires once, at the moment
+  they jump: `30 2 * * *` fires at 03:00 on the day the clocks go from
+  02:00 to 03:00; every matching time inside the gap fires that once;
+- **a time that occurs twice when the clocks go back** fires once, at its
+  first occurrence: `30 2 * * *` fires at 02:30 summer time and not again
+  an hour later, and `*/15 * * * *` does not fire during the repeated
+  hour.
+
+### Missed ticks
+
+A tick that passes while no instance of the application runs is
+**enqueued late, once: the latest missed tick, not every one.** Down from
+Sunday to Wednesday, a weekly Monday newsletter is built once on
+Wednesday, with `jobs.InfoFrom(ctx).RunAt` set to Monday 09:00; down for
+three weeks, it is still built once, for the latest Monday. The scheduler
+logs the ticks it skipped (`jobs.schedule.missed`). A handler that must
+not run late compares `RunAt` with the time and returns early.
+
+- A schedule added to the code starts with the first tick after the
+  first instance with it starts: ticks before it existed are not missed.
+- A schedule whose expression or zone changes starts again from the first
+  tick of the new one.
+- **A schedule removed from the code no longer fires.** Its row stays in
+  `gosei_jobs_schedules`, read by no instance.
+
+## Two implementations
+
+`main.go` chooses; a module cannot tell which it has.
+
+| | `jobs.Runner` (core) | `jobqueue.Queue` (data) |
+|---|---|---|
+| Needs | nothing | PostgreSQL |
+| Stored | in memory | in `gosei_jobs`, in the transaction of whoever enqueues |
+| Rolled back with the transaction of whoever enqueues | **no**: queued at once | yes |
+| Runs a job | until the process stops: what is queued, running or failed then is lost | **at least once**: retried, survives a crash |
+| Retries, parking, delays, uniqueness, groups | in the process | across instances and restarts |
+| Concurrency and rate limits | per process | across all instances |
+| Several instances | each runs what it enqueued, and its own schedules | the instances share the jobs; a tick is enqueued once |
+| Missed ticks | not remembered | the latest runs once |
+| Commands | none | `jobs status`, `jobs retry`, `jobs cancel` |
+| For | applications without a database, tests | everything that must not be lost |
+
+### Wiring
+
+With the durable queue:
+
+```go
+db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
+app.Use(db)
+
+queue := jobqueue.New(db, cfg.Jobs)
+app.Use(
+	campaigns.New(db, queue),
+	newsletter.New(db),
+	// gosei:modules — `gosei gen module` adds new modules above this line
+)
+
+// The workers go after the modules whose handlers they run, so that
+// they stop before them.
+app.Use(queue)
+
+app.Use(web.New(cfg.Web, web.WithVersion("0.1.0")))
+```
+
+and a section in `config.go`:
+
+```go
+type Config struct {
+	App      gosei.Config
+	Web      web.Config
+	Database data.Config
+	Jobs     jobqueue.Config // JOBS__WORKERS, JOBS__MAX_ATTEMPTS, …
+}
+```
+
+With the runner, `queue := jobs.NewRunner(cfg.Jobs)` and
+`Jobs jobs.RunnerConfig`; the rest is the same. With events too,
+register the outbox and the queue together after the modules:
+`app.Use(bus, queue)`.
+
+On shutdown the HTTP server stops first; then the queue stops claiming
+and waits for the running jobs up to `APP__SHUTDOWN_TIMEOUT`, then
+cancels their context. A job that did not finish runs again when its lease
+runs out (the durable queue) or is lost (the runner, which logs
+`jobs.lost` with the number of queued jobs).
+
+### Configuration
+
+| Variable (section `Jobs`) | Default | |
+|---|---|---|
+| **Durable queue** | | |
+| `JOBS__WORKERS` | `10` | jobs handled at once by one instance |
+| `JOBS__TIMEOUT` | `1m` | time given to one attempt, unless the kind sets its own; a claimed job is retried after twice this time if the instance dies |
+| `JOBS__MAX_ATTEMPTS` | `10` | attempts before a job is parked as failed, unless the kind sets its own |
+| `JOBS__MIN_BACKOFF` | `1s` | wait before the first retry; doubles with every attempt, with jitter |
+| `JOBS__MAX_BACKOFF` | `10m` | the longest wait between two attempts |
+| `JOBS__POLL_INTERVAL` | `10s` | how often the queue looks for work when nothing wakes it |
+| `JOBS__RETENTION` | `168h` | finished (done, cancelled) jobs are deleted after this time |
+| **Runner** | | |
+| `JOBS__WORKERS` | `8` | jobs handled at once |
+| `JOBS__TIMEOUT`, `JOBS__MAX_ATTEMPTS`, `JOBS__MIN_BACKOFF`, `JOBS__MAX_BACKOFF` | as above | |
+| `JOBS__RETENTION` | `1h` | finished jobs are forgotten after this time |
+
+The zero value of both configurations takes these defaults.
+
+## How the durable queue works
+
+`Enqueue` inserts one row into `gosei_jobs` in the transaction of the
+caller and sends a PostgreSQL notification, delivered when the
+transaction commits. A job with a uniqueness key that a row of the same
+kind already has is not inserted (`ON CONFLICT DO NOTHING` on a partial
+unique index).
+
+Every instance listens for the notification (`LISTEN`) and looks for work
+every `JOBS__POLL_INTERVAL` besides, or earlier when a job falls due. It
+**claims in batches**: one statement takes as many due jobs as it has
+free workers, oldest due first, with `FOR UPDATE SKIP LOCKED` — instances
+never take the same job and never wait for each other — marks them
+running, counts the attempt and sets a **lease** of twice the timeout of
+the kind. Each job runs in its own goroutine, outside any transaction of
+the queue; its outcome is recorded afterwards, only if the row is still
+the attempt that was claimed. If the instance dies in between, nothing is
+recorded, the lease runs out and another instance claims the job again.
+An attempt that never finished counts, so a job that crashes the process
+every time is parked like any other failure.
+
+**Limits across instances.** A kind with a concurrency or rate limit is
+claimed in a transaction of its own that first locks the row of the kind
+in `gosei_jobs_limits`; the instances therefore apply the limit one after
+another, and it holds across all of them.
+
+- *Concurrency*: the jobs of the kind that are running with a lease that
+  has not run out are counted; at most the rest is claimed. A finished
+  job of such a kind notifies the other instances, so a freed place is
+  taken at once.
+- *Rate*: the row keeps the claim times of the last period; a claim takes
+  at most the limit minus those. This is a sliding window: in **any**
+  period of length `per`, at most `n` jobs of the kind are claimed —
+  not merely per calendar second. A job starts right after its claim
+  (within milliseconds, more on a loaded machine); the limit counts
+  claims.
+
+Each instance uses its own clock for due times, leases and rate windows:
+keep the clocks of the servers in step (NTP), as for anything else.
+
+**Schedules.** Every schedule has a row in `gosei_jobs_schedules` with its
+next tick not yet enqueued. The scheduler of every instance reads the rows
+of its schedules; when a tick has come, it moves the row to the following
+tick — only if nobody moved it meanwhile — and enqueues the job in the
+same transaction. The instance that moves the row enqueues the tick; the
+others find it moved. The uniqueness key of the job,
+`schedule:<name>@<tick>`, makes a second enqueue of one tick impossible
+even so.
+
+**Retention.** Jobs that are done or cancelled are deleted after
+`JOBS__RETENTION`; failed jobs stay until they are retried or cancelled.
+
+The tables belong to the framework; see [Data](data.md#the-queue-of-jobs).
+
+### What is guaranteed
+
+With the durable queue:
+
+- a job enqueued in a transaction is stored if and only if the
+  transaction commits;
+- every stored job of a kind the application handles runs until it
+  succeeds, is parked after its last attempt, or is cancelled — across
+  crashes and restarts;
+- without failures, every job runs exactly once, whatever the number of
+  instances;
+- the concurrency and rate limits of a kind hold across all instances of
+  one version of the application;
+- every tick of a schedule is enqueued at most once; of the ticks missed
+  while no instance ran, the latest is enqueued once.
+
+### What is not guaranteed
+
+- **Exactly once.** At least once with the durable queue (a job may run
+  again after it did its work — make handlers idempotent); at most once
+  with the runner.
+- **An order.** Jobs are claimed oldest due first, but run concurrently,
+  and a retry comes after the jobs that fell due since.
+- **Punctuality.** A job runs when it is due *and* a worker is free *and*
+  the limits of its kind allow; a tick runs late when no instance was
+  running.
+- **Limits during a rolling deployment**, when two versions declare a kind
+  with different limits: each version claims by its own.
+- **Cancelling a running job.** `jobs cancel` refuses it.
+- **A job of a kind the application does not handle** is left alone: no
+  instance of this application claims it, and `jobs status` lists it.
+
+## Logs
+
+Every step is logged with the kind, the job ID and the attempt — never
+the payload:
+
+| Record | Level | |
+|---|---|---|
+| `jobs.enqueued` | debug | a job was stored (or queued), with when it is due |
+| `jobs.done` | info | a job succeeded, with its duration |
+| `jobs.retry` | warn | a job failed and will be retried, with the error and the wait |
+| `jobs.parked` | error | a job failed for the last time; it waits for `jobs retry` |
+| `jobs.scheduled` | info | a schedule enqueued a tick |
+| `jobs.schedule.missed` | warn | a schedule skipped ticks missed while no instance ran |
+| `jobs.queue.failed` | warn | the queue could not reach the database; it tries again |
+| `jobs.lost` | warn | the runner stopped with jobs still queued |
+
+## The `jobs` command
+
+The application binary has the `jobs` command when it registers the
+durable queue, and `gosei jobs` runs it in the project:
+
+```
+$ gosei jobs status
+KIND                  PENDING  RUNNING  RETRYING  FAILED  DONE
+campaigns.send        79500    10       12        3       120475
+notifications.notify  0        0        0         0       41
+
+Schedules:
+SCHEDULE           CRON         ZONE           JOB              NEXT RUN                 LAST RUN
+newsletter:weekly  0 9 * * MON  Europe/Moscow  newsletter.build  2026-12-14 06:00:00 UTC  2026-12-07 06:00:00 UTC
+
+Jobs with errors, newest first:
+ID      KIND            STATE     ATTEMPTS  NEXT ATTEMPT         LAST ERROR
+120501  campaigns.send  retrying  2         2026-12-08 10:15:03  smtp: 421 too many connections
+120377  campaigns.send  failed    5         -                    smtp: 550 mailbox unavailable
+
+$ gosei jobs retry campaigns.send
+re-queued 3 failed jobs of campaigns.send
+
+$ gosei jobs cancel 120501
+cancelled job 120501
+```
+
+- `PENDING` waits for its first attempt (perhaps for a later time),
+  `RUNNING` is claimed, `RETRYING` failed at least once and will be tried
+  again, `FAILED` is parked, `DONE` succeeded and is not yet deleted.
+  `LAST ERROR` is the first line of the error, cut at 80 characters; the
+  log has all of it. Times are in UTC.
+- `jobs retry` runs every failed job again, from attempt 1;
+  `jobs retry <kind>` those of one kind, `jobs retry <id>` one job. Fix
+  the cause first.
+- `jobs cancel <id>` cancels a job that waits — pending, retrying or
+  failed. A running job cannot be cancelled.
+- A kind the application no longer handles is listed as
+  `(not handled in this application)`.
+
+The command connects to the database itself, like `migrate`; it works
+while the application runs.
+
+## Testing
+
+**A module that enqueues**: give it a `jobstest.Recorder` and assert what
+it enqueued, with the options:
+
+```go
+rec := &jobstest.Recorder{}
+c := webtest.New(t, []gosei.Module{db, campaigns.New(db, rec)})
+c.Post("/v1/campaigns/42/start", nil).RequireStatus(http.StatusAccepted)
+
+prepared := jobstest.Enqueued[campaigns.Prepare](rec)
+if len(prepared) != 1 || rec.Calls()[0].Options.Unique != "campaign-42" { … }
+```
+
+The recorder checks every job as a real implementation does — a valid
+name, an encoding to JSON — and runs nothing.
+
+**A handler**: run it synchronously with `jobstest.Run`; to show it is
+idempotent, run one job twice with `jobstest.RunWith` and one `jobs.Info`:
+
+```go
+for attempt := 1; attempt <= 2; attempt++ {
+	err := jobstest.RunWith(ctx, campaigns.New(db, rec), campaigns.Send{Campaign: 42, Batch: 7},
+		jobs.Info{ID: 99, Attempt: attempt})
+	…
+}
+// the batch was sent once
+```
+
+**Delays and schedules**: give the runner (or the queue) a
+`jobstest.Clock` and move it — no sleeping:
+
+```go
+clock := jobstest.NewClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)) // a Sunday
+runner := jobs.NewRunner(jobs.RunnerConfig{}, jobs.WithClock(clock))
+goseitest.Run(t, goseitest.New().Use(newsletter.New(db), runner))
+
+clock.Set(time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)) // Monday 09:00 in Moscow
+if err := runner.Wait(ctx); err != nil { … }
+// the newsletter was built once
+```
+
+`jobqueue.WithClock(clock)` does the same for the durable queue; every
+instance in a test shares one clock.
+
+**Everything, through the database**: run the application with the real
+queue and wait until it has done everything with `Wait`:
+
+```go
+db := datatest.DB(t, migrations.Files())
+queue := jobqueue.New(db, jobqueue.Config{})
+c := webtest.New(t, []gosei.Module{db, campaigns.New(db, queue), queue})
+…
+ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+if err := queue.Wait(ctx); err != nil {
+	t.Fatal(err)
+}
+```
+
+`Wait` (of both implementations) returns when no job is running, due or
+waiting for a retry, and no schedule is due; a job enqueued for later
+that is not yet due, or a parked one, is not waited for. A test of
+failures sets `jobqueue.Config{MaxAttempts: 2, MinBackoff: time.Millisecond}`
+so that it does not wait for the real backoff.
+
+## Throughput
+
+Measured on the development machine of the repository (Apple M-series
+laptop, PostgreSQL 17 in Docker on the same machine), with
+`go test -run '^$' -bench Throughput -benchtime 1x ./jobqueue/` in
+`data/`: 50 000 trivial jobs, enqueued in transactions of 1 000, then
+drained by 10 workers per instance.
+
+THROUGHPUT_TABLE
+
+What bounds it: every job costs one statement to enqueue and one to
+record its outcome; claiming is one statement per batch. A real handler
+— sending an e-mail — takes far longer than these statements, so with
+real work the number of workers (`JOBS__WORKERS` × instances), the limits
+of the kind and the database pool (`DATABASE__MAX_CONNS`, which must
+exceed the workers) decide.
