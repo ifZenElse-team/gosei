@@ -165,13 +165,12 @@ func (q *Queue) scheduleList(ctx context.Context, out io.Writer) error {
 	for _, name := range names {
 		s := q.schedules[name]
 		r, ok := stored[name]
-		next, last := "-", "-"
-		switch {
-		case ok && r.next != nil:
-			next = r.next.In(time.UTC).Format(timeFormat) + " UTC"
-		default: // not yet registered by a running instance
-			next = s.Next(q.clock.Now()).UTC().Format(timeFormat) + " UTC"
+		// Not yet registered by a running instance: its first tick.
+		next := s.Next(q.clock.Now()).UTC().Format(timeFormat) + " UTC"
+		if ok && r.next != nil {
+			next = r.next.UTC().Format(timeFormat) + " UTC"
 		}
+		last := "-"
 		if ok && r.last != nil {
 			last = r.last.UTC().Format(timeFormat) + " UTC"
 		}

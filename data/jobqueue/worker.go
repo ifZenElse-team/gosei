@@ -137,11 +137,11 @@ func (q *Queue) claim(ctx context.Context, free int) (claimResult, error) {
 		free -= len(got)
 	}
 	if free > 0 && len(q.free) > 0 {
-		rows, err := q.db.Pool().Query(ctx, claimDue, q.clock.Now(), q.free, free, q.freeLeases)
-		if err != nil {
-			return res, wrap("claim jobs", err)
-		}
-		got, err := q.scan(rows)
+		var got []*claimed
+		err := q.unflushed(ctx, claimDue, []any{q.clock.Now(), q.free, free, q.freeLeases}, func(rows pgx.Rows) (err error) {
+			got, err = q.scan(rows)
+			return err
+		})
 		if err != nil {
 			return res, wrap("claim jobs", err)
 		}
@@ -156,6 +156,9 @@ func (q *Queue) claim(ctx context.Context, free int) (claimResult, error) {
 func (q *Queue) claimLimited(ctx context.Context, k *jobs.Kind, free int) (got []*claimed, blocked bool, next time.Time, err error) {
 	err = pgx.BeginFunc(ctx, q.db.Pool(), func(tx pgx.Tx) error {
 		got, blocked, next = nil, false, time.Time{}
+		if _, err := tx.Exec(ctx, unflushedCommit); err != nil {
+			return err
+		}
 		var starts []time.Time
 		err := tx.QueryRow(ctx, `SELECT starts FROM gosei_jobs_limits WHERE kind = $1 FOR UPDATE`, k.Name).Scan(&starts)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -284,41 +287,25 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 		cancel()
 	}
 
-	// Recorded even when the handlers were cancelled at shutdown.
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	now := q.clock.Now()
-	// A finished job of a kind with a concurrency limit frees a place:
-	// the other instances are told.
-	notify := k.Concurrency > 0
-	if err == nil {
-		q.record(rctx, attrs, notify, `UPDATE gosei_jobs SET state = 'done', finished_at = $3, last_error = NULL
-			WHERE id = $1 AND attempts = $2 AND state = 'running'`, c.id, c.attempt, now)
+	o := &outcome{id: c.id, attempt: c.attempt, at: q.clock.Now(), attrs: attrs,
+		// A finished job of a kind with a concurrency limit frees a place:
+		// the other instances are told.
+		notify: k.Concurrency > 0}
+	switch {
+	case err == nil:
+		o.state = "done"
 		q.log.InfoContext(ctx, "jobs.done", append(attrs, "duration", time.Since(started))...)
-		return
-	}
-	msg := relay.FirstLine(err.Error())
-	if c.attempt >= maxAttempts {
-		q.record(rctx, attrs, notify, `UPDATE gosei_jobs SET state = 'failed', attempts = $2, finished_at = $3, last_error = $4
-			WHERE id = $1 AND attempts >= $2 AND state = 'running'`, c.id, c.attempt, now, msg)
+	case c.attempt >= maxAttempts:
+		msg := relay.FirstLine(err.Error())
+		o.state, o.err = "failed", &msg
 		q.log.ErrorContext(ctx, "jobs.parked", append(attrs, "err", err)...)
-		return
+	default:
+		msg := relay.FirstLine(err.Error())
+		wait := jobs.Backoff(q.cfg.MinBackoff, q.cfg.MaxBackoff, c.attempt, rand.Float64)
+		o.state, o.err, o.at = "pending", &msg, o.at.Add(wait)
+		q.log.WarnContext(ctx, "jobs.retry", append(attrs, "retry_in", wait, "err", err)...)
 	}
-	wait := jobs.Backoff(q.cfg.MinBackoff, q.cfg.MaxBackoff, c.attempt, rand.Float64)
-	q.record(rctx, attrs, notify, `UPDATE gosei_jobs SET state = 'pending', run_at = $3, last_error = $4
-		WHERE id = $1 AND attempts = $2 AND state = 'running'`, c.id, c.attempt, now.Add(wait), msg)
-	q.log.WarnContext(ctx, "jobs.retry", append(attrs, "retry_in", wait, "err", err)...)
-}
-
-// record stores the outcome of an attempt. When it fails the lease runs
-// out and the job is tried again.
-func (q *Queue) record(ctx context.Context, attrs []any, notify bool, sql string, args ...any) {
-	if notify {
-		sql = "WITH j AS (" + sql + " RETURNING 1) SELECT pg_notify('" + notifyChannel + "', '') FROM j"
-	}
-	if _, err := q.db.Pool().Exec(ctx, sql, args...); err != nil {
-		q.log.ErrorContext(ctx, "jobs.queue.failed", append(attrs, "err", wrap("record the outcome of a job", err))...)
-	}
+	q.outcomes <- o
 }
 
 // clean deletes finished jobs older than the retention, at start and then
@@ -348,4 +335,49 @@ func (q *Queue) prune(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// unflushedCommit makes a transaction of the queue commit without waiting
+// for its commit to reach the disk. A crash of the database server may
+// lose the last such commits — claims and outcomes of a fraction of a
+// second — and that is safe: a lost claim leaves the job to be claimed
+// again, a lost outcome leaves it running until its lease runs out, so it
+// runs again; at least once holds. In return a claim or an outcome costs
+// no flush of the write-ahead log, which bounds the throughput on a slow
+// disk. Enqueue does not use it: it writes in the caller's transaction.
+const unflushedCommit = "SET LOCAL synchronous_commit = off"
+
+// unflushed runs sql in a transaction of its own with unflushedCommit, in
+// one round trip, and hands its rows to scan (which may be nil).
+func (q *Queue) unflushed(ctx context.Context, sql string, args []any, scan func(pgx.Rows) error) error {
+	b := &pgx.Batch{}
+	b.Queue("BEGIN")
+	b.Queue(unflushedCommit)
+	b.Queue(sql, args...)
+	b.Queue("COMMIT")
+	br := q.db.Pool().SendBatch(ctx, b)
+	defer func() { _ = br.Close() }()
+	for range 2 {
+		if _, err := br.Exec(); err != nil {
+			return err
+		}
+	}
+	rows, err := br.Query()
+	if err != nil {
+		return err
+	}
+	if scan != nil {
+		err = scan(rows)
+	}
+	rows.Close()
+	if err == nil {
+		err = rows.Err()
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := br.Exec(); err != nil {
+		return err
+	}
+	return br.Close()
 }

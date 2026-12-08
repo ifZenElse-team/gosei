@@ -132,6 +132,8 @@ type Queue struct {
 	cancel   context.CancelFunc // ends the handlers still running
 	loops    sync.WaitGroup
 	handlers sync.WaitGroup
+	outcomes chan *outcome // to the recorder
+	recorder sync.WaitGroup
 }
 
 var (
@@ -301,6 +303,8 @@ func (q *Queue) Start(context.Context) error {
 	loops, stop := context.WithCancel(context.Background())
 	handlers, cancel := context.WithCancel(context.Background())
 	q.stop, q.cancel = stop, cancel
+	q.outcomes = make(chan *outcome, 2*q.cfg.Workers)
+	q.recorder.Go(q.recordLoop)
 
 	q.loops.Go(func() { q.clean(loops) })
 	if len(q.names) == 0 {
@@ -330,13 +334,25 @@ func (q *Queue) Stop(ctx context.Context) error {
 	}
 	stop()
 	done := make(chan struct{})
-	go func() { q.loops.Wait(); q.handlers.Wait(); close(done) }()
+	go func() {
+		q.loops.Wait()
+		q.handlers.Wait()
+		close(q.outcomes) // nobody sends any more
+		q.recorder.Wait()
+		close(done)
+	}()
 	select {
 	case <-done:
 		cancel()
 		return nil
 	case <-ctx.Done():
 		cancel()
+		// The cancelled handlers return; their outcomes are recorded, if
+		// the database allows it within a moment.
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
 		return errors.New("jobqueue: jobs were still running at the shutdown deadline and were cancelled; they will be retried")
 	}
 }

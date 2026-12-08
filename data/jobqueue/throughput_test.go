@@ -18,16 +18,17 @@ import (
 )
 
 // BenchmarkThroughput enqueues 50 000 trivial jobs, in transactions of
-// 1 000, then measures how fast 1 and 4 instances (10 workers each) drain
-// them. Run it with
+// 1 000, then measures how fast 1 and 4 instances, with 10 (the default)
+// and with 100 workers each, drain them. Run it with
 //
 //	go test -run '^$' -bench Throughput -benchtime 1x ./jobqueue/
 //
 // It reports enqueued/s and ran/s.
 func BenchmarkThroughput(b *testing.B) {
 	const total, perTx = 50_000, 1_000
-	for _, instances := range []int{1, 4} {
-		b.Run(fmt.Sprintf("instances=%d", instances), func(b *testing.B) {
+	for _, run := range []struct{ instances, workers int }{{1, 10}, {4, 10}, {1, 100}, {4, 100}} {
+		instances := run.instances
+		b.Run(fmt.Sprintf("instances=%d/workers=%d", instances, run.workers), func(b *testing.B) {
 			for b.Loop() {
 				cfg := datatest.Config(b)
 				var ran atomic.Int64
@@ -66,7 +67,7 @@ func BenchmarkThroughput(b *testing.B) {
 				var queues []*jobqueue.Queue
 				for range instances {
 					db := data.New(cfg)
-					q := jobqueue.New(db, jobqueue.Config{})
+					q := jobqueue.New(db, jobqueue.Config{Workers: run.workers})
 					app := goseitest.New()
 					app.Use(db, handles(handle), q)
 					goseitest.Run(b, app)
@@ -83,7 +84,7 @@ func BenchmarkThroughput(b *testing.B) {
 				}
 				b.ReportMetric(total/enqueued.Seconds(), "enqueued/s")
 				b.ReportMetric(total/drained.Seconds(), "ran/s")
-				b.Logf("%d instances: enqueued %d in %s, ran them in %s", instances, total, enqueued, drained)
+				b.Logf("%d instances of %d workers: enqueued %d in %s, ran them in %s", instances, run.workers, total, enqueued, drained)
 			}
 		})
 	}

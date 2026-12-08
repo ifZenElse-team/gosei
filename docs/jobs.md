@@ -384,11 +384,21 @@ free workers, oldest due first, with `FOR UPDATE SKIP LOCKED` — instances
 never take the same job and never wait for each other — marks them
 running, counts the attempt and sets a **lease** of twice the timeout of
 the kind. Each job runs in its own goroutine, outside any transaction of
-the queue; its outcome is recorded afterwards, only if the row is still
-the attempt that was claimed. If the instance dies in between, nothing is
-recorded, the lease runs out and another instance claims the job again.
-An attempt that never finished counts, so a job that crashes the process
-every time is parked like any other failure.
+the queue. Its outcome is recorded afterwards, only if the row is still
+the attempt that was claimed — **in batches**: the outcomes that finish
+while one batch is written go together into the next statement. If the
+instance dies in between, nothing is recorded, the lease runs out and
+another instance claims the job again. An attempt that never finished
+counts, so a job that crashes the process every time is parked like any
+other failure.
+
+Claims and outcomes are committed without waiting for the write-ahead log
+to reach the disk (`synchronous_commit = off`, for those transactions
+only). A crash of the database server may lose the last fraction of a
+second of them, which is safe: a lost claim leaves the job to be claimed
+again, a lost outcome leaves it running until its lease runs out, and it
+runs again. `Enqueue` writes in the caller's transaction, with the
+caller's settings.
 
 **Limits across instances.** A kind with a concurrency or rate limit is
 claimed in a transaction of its own that first locks the row of the kind
