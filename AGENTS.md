@@ -17,8 +17,9 @@ The repository holds several Go modules, tied together by `go.work`.
 
 | Directory | Go module | Depends on |
 |-----------|-----------|-----------|
-| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
+| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `problem/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
 | `web/` (+ `web/webtest`, `web/view`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
+| `rpc/` (+ `rpc/rpctest`) | `…/gosei/rpc` | grpc-go, protobuf, Prometheus client (tests: `web`) |
 | `data/` (+ `data/datatest`, `data/outbox`) | `…/gosei/data` | pgx v5, goose v3 |
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
 | `cmd/gosei/` | `…/gosei/cmd/gosei` | Cobra, huh, fsnotify |
@@ -122,6 +123,25 @@ The repository holds several Go modules, tied together by `go.work`.
   (`logger.HeaderRequestID`, `logger.HeaderTraceparent`) are declared in
   `logger`, which both the server of `web` (reading them) and the client
   (writing them) use: never spell them anew in either.
+- `problem/` (core) is the error model as a transport reads it:
+  `problem.Details` (status, errorCode, detail, field errors) behind the
+  interface `problem.Carrier`. `*web.Problem` implements it
+  (`web/problemdetails.go`), and the gRPC server of `rpc` reads nothing
+  else, so `rpc` does not import `web`. The codes derived from a status
+  exist twice, `problem.CodeFor` and `web`'s `codeForStatus`;
+  `TestDerivedCodesAgreeWithTheCore` keeps them equal.
+- `rpc/` is the gRPC server (a module, `ServiceProvider`), its
+  interceptors in the order of web's middleware, the status table
+  (`CodeFor`, `StatusOf`), the health service, and the client
+  (`NewClient`); `rpc/rpctest` runs a server in a test and fakes a remote
+  service. It takes the metric registry of the HTTP server through the
+  optional interface `MetricsRegisterer` (`Registerer()`), found with
+  `gosei.Find` in `Start`. Its tests use `web` (the `/metrics`, the chain
+  of an HTTP request into a gRPC call), so `web` is in its `go.mod`.
+  In the CLI, `templates/grpc` (buf.yaml, buf.gen.yaml) is what a project
+  with gRPC gets, `templates/grpcmodule` what `gosei gen module --grpc`
+  adds to a module, rendered at the root of the project; the shared
+  project templates carry the server behind `.GRPC`.
 - `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
   by gosei v0.4.0. Never regenerate them with the current CLI: they are the
   proof that projects of the old layout keep working.
@@ -139,6 +159,13 @@ make fmt-check  # fail when a Go file is not gofmt-ed, naming it
 ```
 
 `make test` sets `GOSEI_TEST_DATABASE_URL` to the server `make db` starts.
+The end-to-end test of gRPC (`TestNewProjectWithGRPCPassesItsTests`) also
+needs `buf` on the `PATH` and skips without it:
+`go install github.com/bufbuild/buf/cmd/buf@v1.76.0`. The protoc plugins
+are not installed: generated projects run them as tools of their own
+`go.mod`. `grpcurl` (`go install
+github.com/fullstorydev/grpcurl/cmd/grpcurl@latest`) is for trying a
+server by hand.
 Without a reachable server the database tests **skip**, they do not fail —
 when you touch `data/`, `data/gormdb/` or the templates, make sure they
 actually ran (`go test -v` shows `SKIP`).
@@ -323,7 +350,7 @@ Go module proxy keeps a published version forever.
    Open a pull request.
 2. After it is merged, on an up-to-date `main`:
    `scripts/release.sh tag vX.Y.Z` creates and pushes one tag per module —
-   `vX.Y.Z`, `web/vX.Y.Z`, `data/vX.Y.Z`, `data/gormdb/vX.Y.Z`,
+   `vX.Y.Z`, `web/vX.Y.Z`, `rpc/vX.Y.Z`, `data/vX.Y.Z`, `data/gormdb/vX.Y.Z`,
    `cmd/gosei/vX.Y.Z`. It refuses to run off `main`, on a dirty tree, or
    when a module still requires another at a different version. After
    pushing, it asks the module proxy for every module at the new version

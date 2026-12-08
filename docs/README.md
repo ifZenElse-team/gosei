@@ -11,6 +11,7 @@ one configuration, and modules that keep their boundaries.
 | [Configuration](configuration.md) | typed configuration from the environment and `.env` files |
 | [HTTP](http.md) | routes, typed operations, OpenAPI, errors, pagination, middleware, probes and metrics |
 | [Calling other services](httpclient.md) | the HTTP client for another service: forwarded request and trace IDs, logging, timeouts, safe retries, the fake service for tests |
+| [gRPC](grpc.md) | serving the modules over gRPC next to HTTP: contracts in `proto/` and buf, the error model and its status table, health and reflection, the client of another service, testing |
 | [Data](data.md) | PostgreSQL: connection, migrations, transactions, pgx/sqlc and GORM |
 | [Testing](testing.md) | running an application in a test, HTTP tests, tests against a real database |
 | [Frontend](frontend.md) | React, Vue or Svelte next to the API: development, the build embedded into the binary |

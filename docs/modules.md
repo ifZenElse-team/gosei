@@ -53,6 +53,28 @@ The OpenAPI document names the schemas of `core` after the module —
 `OrdersCreateOrderRequest`, as when the types were in `package orders` —
 so that every module may call its closed part `core`.
 
+### A module with both transports
+
+A module of a project that serves gRPC (`gosei gen module orders --grpc`)
+has three more files, and one at the root of the project:
+
+```
+internal/orders/
+  grpc.go              package orders: Services — registers the gRPC handler
+  internal/core/
+    grpc.go            the gRPC handler and the mapping between messages and the model
+    grpc_test.go       tests through the gRPC API
+proto/orders/v1/
+  orders.proto         the gRPC contract, with its generated code next to it
+```
+
+Both handlers are thin: `handler.go` and `grpc.go` in `core` call the same
+`Service` and return the same errors through the same `mapErr`, so a rule
+lives once, in the service. The gRPC contract sits in `proto/` at the root,
+not in `internal/`, because the clients in other applications import its
+generated code; it is a contract with other *services*, like the HTTP API,
+not with other modules — those still use `api.go`. See [gRPC](grpc.md).
+
 ### The name of a module
 
 A module name is lower-case letters and digits, starting with a letter:

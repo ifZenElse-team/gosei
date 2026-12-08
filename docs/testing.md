@@ -59,6 +59,31 @@ The response: `Status`, `Header`, `Body`, and
 Assert on `errorCode`, not on `detail`: the code is the contract, the text
 is for people.
 
+## A module through gRPC
+
+A module that serves gRPC is tested the same way, through
+`rpctest.New(t, modules, options...)`: an application from the modules plus
+a gRPC server on a free local port, and a connection to it for the
+generated client.
+
+```go
+// internal/orders/internal/core/grpc_test.go
+func TestGRPCErrors(t *testing.T) {
+	c := rpctest.New(t, []gosei.Module{orders.New()})
+	client := ordersv1.NewOrderServiceClient(c.Conn)
+
+	_, err := client.Get(t.Context(), &ordersv1.GetRequest{Id: 42})
+	if d, _ := rpc.Problem(err); status.Code(err) != codes.NotFound || d.Code != "order_not_found" {
+		t.Fatalf("%v (%+v)", err, d)
+	}
+}
+```
+
+`c.Conn`, `c.Server`, `c.App`; `rpc.Problem(err)` reads the errorCode and
+the field violations out of the status. A module generated with `--grpc`
+has this test, against the same storage as its HTTP tests. See
+[gRPC](grpc.md#testing).
+
 ## With a database
 
 ```go
@@ -182,6 +207,12 @@ if sent.Header.Get("X-Request-Id") != "test-request-1" { … }
 
 [Calling other services](httpclient.md#testing) has a test of a call made
 from an event handler.
+
+A service called over gRPC through `rpc.NewClient` is faked by
+`rpctest.NewFake(t)`: `On(fullMethod, rpctest.Reply(msg))` or
+`rpctest.Fail(err)` scripts the answers, `Calls()` and `Wait(t, n)` return
+what was received — the method, the metadata with `x-request-id`, the
+request to `Decode`. See [gRPC](grpc.md#testing).
 
 ## The architecture test
 

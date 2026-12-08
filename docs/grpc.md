@@ -1,0 +1,538 @@
+# gRPC
+
+An application serves its modules over gRPC next to its HTTP API, and calls
+the gRPC services of other applications, through the module
+`github.com/ifzenelse-team/gosei/rpc` (package `rpc`). It is a Go module of
+its own: an application without gRPC carries none of its dependencies
+(`google.golang.org/grpc`, `google.golang.org/protobuf`).
+
+The package is named `rpc`, not `grpc`, so that it does not shadow
+`google.golang.org/grpc` in a file that needs both — a streaming handler,
+whose signature names `grpc.ServerStreamingServer`:
+
+```go
+import (
+	"google.golang.org/grpc"
+
+	"github.com/ifzenelse-team/gosei/rpc"
+)
+```
+
+## When gRPC, when HTTP
+
+- **HTTP** is the API of the application for browsers, frontends, partners
+  and anything that is not written against generated code: it is
+  documented by OpenAPI, typed by `schema.d.ts`, readable with `curl`.
+- **gRPC** is for calls between services: a typed contract in a `.proto`
+  file, generated clients in any language, deadlines that travel with the
+  call, streaming.
+
+One module may offer both. Both call the same service and return the same
+errors; neither holds logic of its own.
+
+Modules of one application never call each other over gRPC: they use each
+other's contract in Go ([Modules and their boundaries](modules.md)).
+
+## Setting it up
+
+New projects have no gRPC unless asked:
+
+```sh
+gosei new shop --db pgx --grpc     # or answer "yes" to the gRPC step of the wizard
+gosei add grpc                     # in an existing project
+```
+
+Either writes:
+
+```go
+// config.go
+type Config struct {
+	App  gosei.Config
+	Web  web.Config
+	GRPC rpc.Config // GRPC__HOST, GRPC__PORT, …
+}
+```
+
+```go
+// main.go
+app.Use(
+	orders.New(db),
+	// gosei:modules — `gosei gen module` adds new modules above this line
+)
+
+// The gRPC server serves the services of the modules (their Services
+// method) on its own port, next to the HTTP API.
+app.Use(rpc.New(cfg.GRPC))
+
+// The server goes last: on shutdown it stops accepting requests before
+// the modules it serves are stopped.
+app.Use(web.New(cfg.Web, web.WithVersion("0.1.0")))
+```
+
+```sh
+# .env.example
+GRPC__HOST=127.0.0.1
+GRPC__PORT=9090
+GRPC__REFLECTION=true
+```
+
+and `buf.yaml` and `buf.gen.yaml` at the root of the project (see
+[Contracts and generated code](#contracts-and-generated-code)).
+
+`gosei add grpc` does not rewrite the existing modules; a module gets a gRPC
+service with `gosei gen module <name> --grpc`, or by hand as below.
+
+The gRPC server listens on a port of its own. HTTP and gRPC on one port is
+not supported: that takes an HTTP/2 server that hands gRPC streams and plain
+requests to different handlers, and the HTTP server of gosei (Fiber, on
+fasthttp) speaks HTTP/1.1 only — there is no cleartext HTTP/2 (h2c) to
+share. Two ports are also what a mesh or a load balancer expects.
+
+### Configuration
+
+| Variable (section `GRPC`) | Default | |
+|---|---|---|
+| `GRPC__HOST` | `0.0.0.0` | address to listen on |
+| `GRPC__PORT` | `9090` | port; `0` picks a free one |
+| `GRPC__MAX_RECV_MSG_SIZE` | `4194304` | largest message received, in bytes; a larger one is refused with `RESOURCE_EXHAUSTED` |
+| `GRPC__MAX_SEND_MSG_SIZE` | `4194304` | largest message sent, in bytes |
+| `GRPC__KEEPALIVE_MIN_TIME` | `1m` | shortest interval between the keep-alive pings of a client; a client pinging more often is disconnected |
+| `GRPC__KEEPALIVE_TIME` | `2h` | idle time after which the server pings a client |
+| `GRPC__KEEPALIVE_TIMEOUT` | `20s` | time the server waits for the answer to its ping |
+| `GRPC__SLOW_THRESHOLD` | `2s` | calls slower than this get `slow=true` in the access log |
+| `GRPC__HEALTH_TIMEOUT` | `2s` | time allowed for the checks of one health check |
+| `GRPC__REFLECTION` | `false` | serve server reflection (see [Health and reflection](#health-and-reflection)) |
+
+The zero value of `rpc.Config` listens on a free port with the limits of
+grpc-go, which is what a test wants. The server has no TLS, like the HTTP
+server: TLS is terminated in front of it (a proxy, an ingress, a mesh).
+
+## A module that serves gRPC
+
+`gosei gen module orders --grpc` generates the whole of it; this is what it
+writes. A module serves gRPC by implementing `rpc.ServiceProvider`. The
+server finds such modules among those of the application and hands each a
+registrar — a `grpc.ServiceRegistrar` — to register the generated services
+on:
+
+```go
+// internal/orders/grpc.go
+package orders
+
+import (
+	"github.com/ifzenelse-team/gosei/rpc"
+
+	"example.com/shop/internal/orders/internal/core"
+	ordersv1 "example.com/shop/proto/orders/v1"
+)
+
+// Services implements rpc.ServiceProvider.
+func (m *Module) Services(r *rpc.Registrar) {
+	ordersv1.RegisterOrderServiceServer(r, core.NewGRPCHandler(m.handler))
+}
+```
+
+The handler sits in the closed part next to `handler.go`, and is to gRPC
+what `handler.go` is to HTTP: it translates and calls the **same service**.
+It is the one place that maps between the messages of the contract and the
+domain model:
+
+```go
+// internal/orders/internal/core/grpc.go
+type GRPCHandler struct {
+	ordersv1.UnimplementedOrderServiceServer
+
+	service *Service
+}
+
+func NewGRPCHandler(h *Handler) *GRPCHandler {
+	return &GRPCHandler{service: h.service}
+}
+
+func (g *GRPCHandler) Get(ctx context.Context, in *ordersv1.GetRequest) (*ordersv1.GetResponse, error) {
+	if in.GetId() < 1 {
+		return nil, web.Invalid(web.FieldError("id", "expected number >= 1", in.GetId()))
+	}
+	item, err := g.service.Get(ctx, in.GetId())
+	if err != nil {
+		return nil, mapErr(err) // the mapErr of handler.go: web.NotFound(CodeNotFound, …)
+	}
+	return &ordersv1.GetResponse{Item: toMessage(item)}, nil
+}
+
+func toMessage(item *Order) *ordersv1.Order {
+	return &ordersv1.Order{Id: item.ID, Name: item.Name, CreateTime: timestamppb.New(item.CreatedAt)}
+}
+```
+
+A message has no struct tags, so what the tags of `dto.go` check for HTTP
+(`minLength`, `minimum`, …) the handler checks itself, with the same rules
+and the same answer, `web.Invalid`, naming the field of the message.
+
+Without the generator, the same three steps: a `.proto` in
+`proto/<module>/v1/`, `gosei gen proto`, and a `Services` method.
+
+### Contracts and generated code
+
+The contracts live in `proto/` at the root of the project, one directory per
+module and major version, and their generated code next to them:
+
+```
+buf.yaml                          the module of contracts: proto/, lint and breaking rules
+buf.gen.yaml                      the generation: protoc-gen-go and protoc-gen-go-grpc
+proto/orders/v1/orders.proto      the contract of the orders module
+proto/orders/v1/orders.pb.go      generated: the messages
+proto/orders/v1/orders_grpc.pb.go generated: the client and the server interface
+```
+
+```proto
+syntax = "proto3";
+
+package orders.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "example.com/shop/proto/orders/v1;ordersv1";
+
+service OrderService {
+  rpc List(ListRequest) returns (ListResponse);
+  rpc Get(GetRequest) returns (GetResponse);
+  rpc Create(CreateRequest) returns (CreateResponse);
+}
+```
+
+The contracts are not in `internal/`, on purpose: the generated package is
+imported by the module itself and by **the clients in other applications**.
+Another service gets the stubs by requiring the Go module of this
+application and importing the package:
+
+```sh
+go get example.com/shop@v1.4.0
+```
+
+```go
+import ordersv1 "example.com/shop/proto/orders/v1"
+```
+
+Only the imported package and what it imports are compiled into the client.
+A service in another language generates its own code from the `.proto`
+files.
+
+The generation is `buf generate` with the project's `buf.gen.yaml`:
+
+```sh
+gosei gen proto           # regenerate the code of every contract
+gosei gen proto --check   # in CI: fail when the committed code is stale
+buf lint                  # the standard rules of buf
+buf breaking --against '.git#branch=main'   # refuse a change that breaks a client
+```
+
+The generated code is committed, like `schema.d.ts`. Never edit it. A change
+that would break clients is a new version — `proto/orders/v2` next to `v1` —
+not an edit of `v1`.
+
+Only `buf` is installed (`go install github.com/bufbuild/buf/cmd/buf@v1.76.0`,
+or see [its installation](https://buf.build/docs/cli/installation/)). The
+plugins are tools of the project's own Go module — the `tool` lines of
+`go.mod`, run as `go tool protoc-gen-go` — so their versions are pinned in
+`go.mod` and `go.sum`, `protoc-gen-go` is always the version of the protobuf
+runtime the project builds with, and generation works offline once the
+modules are in the Go module cache.
+
+## Errors
+
+A gRPC handler returns the same errors as an HTTP handler, and the server
+answers them in one error model:
+
+| What the handler returns | gRPC code | message | details |
+|---|---|---|---|
+| `web.BadRequest` (400) | `INVALID_ARGUMENT` | the detail | `ErrorInfo` |
+| `web.Unauthorized` (401) | `UNAUTHENTICATED` | the detail | `ErrorInfo` |
+| `web.Forbidden` (403) | `PERMISSION_DENIED` | the detail | `ErrorInfo` |
+| `web.NotFound` (404), 410 | `NOT_FOUND` | the detail | `ErrorInfo` |
+| 405, 501 | `UNIMPLEMENTED` | the detail | `ErrorInfo` |
+| `web.Conflict` (409), 412 | `FAILED_PRECONDITION` | the detail | `ErrorInfo` |
+| 413, 429 | `RESOURCE_EXHAUSTED` | the detail | `ErrorInfo` |
+| `web.Invalid` (422) | `INVALID_ARGUMENT` | `validation failed` | `ErrorInfo`, `BadRequest` |
+| 499, `context.Canceled` | `CANCELLED` | the detail | `ErrorInfo` |
+| 503 | `UNAVAILABLE` | the detail | `ErrorInfo` |
+| 504, `context.DeadlineExceeded` | `DEADLINE_EXCEEDED` | the detail | `ErrorInfo` |
+| any other 4xx | `UNKNOWN` | the detail | `ErrorInfo` |
+| any other 5xx | `INTERNAL` | `internal error` | `ErrorInfo` |
+| any other error | `INTERNAL` | `internal error` | `ErrorInfo` |
+| a `status.Error` of grpc-go | as it is | as it is | as they are |
+
+- **`ErrorInfo`** (`google.rpc.ErrorInfo`) carries the `errorCode` as its
+  `reason` — `order_not_found`, or the code derived from the status — and
+  the name of the application as its `domain`. A client branches on the
+  reason, as a frontend branches on `errorCode`.
+- **`BadRequest`** (`google.rpc.BadRequest`) has one field violation per
+  field error of `web.Invalid`: `field` is its location, `description` its
+  message.
+- **`RequestInfo`** (`google.rpc.RequestInfo`) carries the request ID.
+- The text of an error that is not a problem, and the detail of a server
+  error, stay in the log; the client gets `internal error`.
+- A call whose deadline passed, or that its client cancelled, is answered
+  and logged as `DEADLINE_EXCEEDED` or `CANCELLED` even when the handler
+  returns the error of an interrupted query.
+
+409 is a valid request refused because of the current state of things —
+what `FAILED_PRECONDITION` means; whether that state is "already exists" or
+"already shipped" is told by the `errorCode`, not by the gRPC code.
+
+`rpc.CodeFor(httpStatus)` is the table; `rpc.StatusOf(err, domain,
+requestID)` the status an error is answered with.
+
+### The error model
+
+The errors of `web` carry their status, code, detail and field errors as
+`problem.Details` (package `github.com/ifzenelse-team/gosei/problem`, in the
+core): `*web.Problem` implements `problem.Carrier`, and that interface is
+all the gRPC server reads. So `rpc` does not depend on `web`.
+
+A service that serves gRPC alone, without the web module, returns the
+errors of package `problem` — the same constructors at the same statuses:
+
+```go
+problem.NotFound("order_not_found", "no such order")
+problem.Conflict("order_already_paid", "the order is already paid")
+problem.Invalid(problem.FieldError("name", "expected length >= 1", ""))
+```
+
+The HTTP server answers only the errors of `web` with their status: in an
+application with HTTP, return those — they serve both transports.
+
+## What every call gets
+
+The interceptors of the server mirror the middleware of the HTTP server, in
+the same order, for unary calls and for every kind of stream:
+
+1. **Request ID and trace ID.** `x-request-id` and `traceparent` of the
+   incoming metadata — the HTTP headers of package `logger`, lower-cased as
+   metadata keys are (`rpc.MetadataRequestID`, `rpc.MetadataTraceparent`) —
+   go into the context of the call, so every log record carries
+   `request_id` and `trace_id`. A missing or malformed request ID is
+   replaced by a new one; the trace ID of a valid W3C traceparent is taken,
+   and none is made up. The request ID is answered in the response header
+   `x-request-id`.
+2. **Access log.** One record per call, `grpc.request.completed`:
+   `grpc_service`, `grpc_method`, `type` (`unary`, `server_stream`,
+   `client_stream`, `bidi_stream`), `code`, `latency_ms`, `peer`,
+   `user_agent`, `slow` past the threshold, and `error` — never messages or
+   metadata. `INTERNAL`, `UNKNOWN`, `DATA_LOSS` and `UNAVAILABLE` are
+   errors, `DEADLINE_EXCEEDED` a warning, everything else — a refused
+   request, a cancelled call — information.
+3. **Metrics.** `grpc_requests_total{grpc_service, grpc_method, code}`,
+   `grpc_request_duration_seconds{grpc_service, grpc_method}`,
+   `grpc_requests_in_flight` and `grpc_panics_recovered_total`, with the
+   label `service` like the HTTP metrics. They are on the `/metrics` of the
+   HTTP server of the same application: the gRPC server finds a module
+   with `Registerer() prometheus.Registerer` (`rpc.MetricsRegisterer`, which
+   `web.Server` has) and registers with it when it starts. Without a web
+   server they are counted and not served.
+4. **Recovery.** A panic in a handler is logged (`grpc.panic.recovered`,
+   with the stack), counted, and answered `INTERNAL`; the server goes on.
+
+Identity and access checks go after these: `rpc.WithUnaryInterceptors` and
+`rpc.WithStreamInterceptors` add interceptors that run after the built-in
+chain, see the IDs in the context, and have their errors answered in the
+error model (`web.Unauthorized` is `UNAUTHENTICATED`), logged and counted.
+
+```go
+app.Use(rpc.New(cfg.GRPC, rpc.WithUnaryInterceptors(tenantFromMetadata)))
+```
+
+### Health and reflection
+
+The standard health service `grpc.health.v1.Health` is always served. It is
+fed by the modules that implement `gosei.HealthChecker`, the checks of
+`/readyz`:
+
+| `service` asked for | Status |
+|---|---|
+| `""` | the application: `SERVING` when every check passes |
+| a module name (`db`) | that module's check; a module without one is `SERVING` |
+| a served gRPC service (`orders.v1.OrderService`) | the application |
+| anything else | `NOT_FOUND` |
+
+`Check`, `List` and `Watch` (which checks again every five seconds) are
+served; while the server stops, everything is `NOT_SERVING`.
+
+Server reflection — the list of services and their messages, for `grpcurl`
+and similar tools — is served when `GRPC__REFLECTION` is on. It is off by
+default, like the API documentation of the HTTP server (`WEB__DOCS`), and
+`.env.example` turns both on for local development:
+
+```sh
+grpcurl -plaintext 127.0.0.1:9090 list
+grpcurl -plaintext -d '{"id": 1}' 127.0.0.1:9090 orders.v1.OrderService/Get
+grpcurl -plaintext 127.0.0.1:9090 grpc.health.v1.Health/Check
+```
+
+`gosei grpc-methods` lists the methods the application serves, with the
+module of each.
+
+### Lifecycle
+
+`Init` builds the server and collects the services; `Start` binds the port
+(a busy port fails the start of the application) and logs `grpc.listening`
+with the address, which `gosei dev` shows in its banner; `Run` serves. On
+shutdown the server refuses new calls, waits for the calls in flight for as
+long as the shutdown timeout of the application (`APP__SHUTDOWN_TIMEOUT`)
+allows, and cancels what is left. Register it after the modules it serves,
+so that it stops before them.
+
+## Calling another service
+
+A module calls the gRPC service of another application through an
+`rpc.Client`, the sibling of `httpclient.Client`:
+
+```go
+// config.go
+type Config struct {
+	App    gosei.Config
+	Web    web.Config
+	Orders rpc.ClientConfig // ORDERS__TARGET, ORDERS__INSECURE, …
+}
+```
+
+```go
+// main.go
+orders := rpc.NewClient("orders", cfg.Orders)
+app.Use(orders) // before the modules that call it: it stops after them
+app.Use(shipping.New(db, ordersv1.NewOrderServiceClient(orders)))
+```
+
+```sh
+# .env
+ORDERS__TARGET=orders:9090
+ORDERS__INSECURE=true
+```
+
+The client is a `grpc.ClientConnInterface`, so a generated client takes it
+as it is; the module declares what it uses as an interface, the generated
+client's or a narrower one of its own. Every call:
+
+- **forwards the IDs of its context** as `x-request-id` and `traceparent` —
+  from an HTTP handler, a gRPC handler or an event handler alike, since all
+  of them have the IDs in their context; the logs of both services join on
+  `request_id`;
+- **gets a deadline** of `ORDERS__TIMEOUT` (`10s`) when it is unary and its
+  context has none; a stream lives as long as its context;
+- **is logged** — `grpc.client.completed`, or `grpc.client.failed` for
+  `INTERNAL`, `UNKNOWN`, `DATA_LOSS`, `UNAVAILABLE` and
+  `DEADLINE_EXCEEDED` (errors) and `CANCELLED` (a warning) — with `client`,
+  `grpc_service`, `grpc_method`, `code`, `latency_ms`, never messages. A
+  `NOT_FOUND` is an answer like any other.
+
+**A call is not retried.** grpc-go resends on its own only a call that never
+reached the server (transparent retry); anything else may have been applied,
+and whether a method is safe to repeat is known to its caller, not to a
+client of every method.
+
+**TLS is the default**, verified against the certificate authorities of the
+system or of `CA_FILE`. Plaintext is the deliberate setting `INSECURE=true`
+— for a server on the same machine or in the same pod, or behind a mesh
+that encrypts the traffic itself — and a client configured both ways is
+refused when the application starts. A TLS client never falls back to
+plaintext.
+
+| Variable (section `Orders`) | Default | |
+|---|---|---|
+| `ORDERS__TARGET` | none | `host:port`, or a gRPC target such as `dns:///orders:9090` |
+| `ORDERS__TIMEOUT` | `10s` | deadline of a unary call whose context has none |
+| `ORDERS__INSECURE` | `false` | plaintext, without TLS |
+| `ORDERS__CA_FILE` | none | PEM of the authorities that sign the server's certificate |
+
+Registered with `app.Use`, the client logs through the application logger,
+refuses to start without a target, and closes its connection when the
+application stops. Not registered — in a unit test — it works the same,
+logs nothing and is closed with `Close`. Its module name is
+`grpcclient.orders`.
+
+### Errors of the other service
+
+`rpc.Problem(err)` turns the status a call returned back into the error
+model:
+
+```go
+res, err := m.orders.Get(ctx, &ordersv1.GetRequest{Id: id})
+if d, ok := rpc.Problem(err); ok && d.Code == "order_not_found" {
+	return nil, web.NotFound(CodeUnknownOrder, "the order of the shipment does not exist")
+}
+if err != nil {
+	return nil, err // an internal error of this service
+}
+```
+
+`d.Code` is the reason of the `ErrorInfo` (or, from a server that sends
+none, the code derived from the gRPC code), `d.Status` the HTTP status of
+the class of the code (`404` for `NOT_FOUND`, `422` for `INVALID_ARGUMENT`
+with field violations), `d.Detail` the message and `d.Fields` the field
+violations. `rpc.RequestID(err)` is the request ID of the other service's
+answer.
+
+## Testing
+
+`rpctest.New` runs an application with a gRPC server for the duration of a
+test and gives it a connection — the sibling of `webtest.New`:
+
+```go
+func grpcClient(t *testing.T) ordersv1.OrderServiceClient {
+	db := datatest.DB(t, migrations.Files())
+	c := rpctest.New(t, []gosei.Module{db, orders.New(db)})
+	return ordersv1.NewOrderServiceClient(c.Conn)
+}
+
+func TestGRPCErrors(t *testing.T) {
+	client := grpcClient(t)
+	_, err := client.Get(t.Context(), &ordersv1.GetRequest{Id: 42})
+	if d, _ := rpc.Problem(err); status.Code(err) != codes.NotFound || d.Code != "order_not_found" {
+		t.Fatalf("%v (%+v)", err, d)
+	}
+}
+```
+
+Add `web.New(web.Config{Host: "127.0.0.1"})` to the modules to test both
+transports of one application. `rpctest.Dial(t, addr)` connects to any
+server in plaintext.
+
+For a module that calls another service, `rpctest.NewFake` is a fake of
+that service — the sibling of `httpclienttest`. It needs no generated code
+of the service: it takes any method, answers as scripted and records every
+call:
+
+```go
+remote := rpctest.NewFake(t)
+remote.On(ordersv1.OrderService_Get_FullMethodName,
+	rpctest.Reply(&ordersv1.GetResponse{Item: &ordersv1.Order{Id: 7, Name: "lamp"}}),
+)
+remote.On(ordersv1.OrderService_Create_FullMethodName,
+	rpctest.Fail(web.Invalid(web.FieldError("name", "expected length >= 1", ""))),
+)
+
+client := rpc.NewClient("orders", remote.Config())
+c := webtest.New(t, []gosei.Module{client, shipping.New(ordersv1.NewOrderServiceClient(client))})
+c.Post("/v1/shipments", map[string]any{"orderId": 7}).RequireStatus(http.StatusCreated)
+
+call := remote.Wait(t, 1)[0]
+var req ordersv1.GetRequest
+call.Decode(t, &req)
+// call.Method, call.Metadata.Get("x-request-id"), req.GetId()
+```
+
+`rpctest.Fail` answers an error the way the server of an application does:
+`web.NotFound("order_not_found", …)` arrives as `NOT_FOUND` with its
+`ErrorInfo`. A `Response` with a `Delay` holds the answer back to test
+deadlines. The fake answers unary calls.
+
+## What is not supported
+
+- gRPC and HTTP on one port (see [Setting it up](#setting-it-up)).
+- grpc-gateway, transcoding of gRPC to JSON, gRPC-Web and Connect.
+- Authentication: the place for it is `rpc.WithUnaryInterceptors` and
+  `rpc.WithStreamInterceptors`.
+- TLS on the server, load balancing beyond what grpc-go does with a target,
+  xDS, OpenTelemetry.
+- Helpers for streams beyond the interceptors, which handle every kind of
+  stream; the fake of `rpctest` answers unary calls only.

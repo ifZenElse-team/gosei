@@ -172,6 +172,14 @@ func mapErr(err error) error {
 `web.ErrorCode(err)` returns the code an error is (or would be) reported
 with.
 
+The same errors serve gRPC: the gRPC server of an application answers
+`web.NotFound("order_not_found", …)` with `NOT_FOUND` and the errorCode in a
+`google.rpc.ErrorInfo`, `web.Invalid` with `INVALID_ARGUMENT` and a
+`google.rpc.BadRequest` of the field errors. A `*web.Problem` carries its
+status, code, detail and field errors as `problem.Details` (package
+`problem` of the core), which is all a transport reads. The table of
+statuses and gRPC codes is in [gRPC](grpc.md#errors).
+
 Note: importing `web` sets Huma's package-level `huma.NewError` hook, so
 that validation errors and the error schema in the OpenAPI document use this
 shape. The hook is stateless, but it is process-wide.
