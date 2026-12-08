@@ -98,11 +98,11 @@ func TestRoutesCommand(t *testing.T) {
 		got = append(got, strings.Fields(line))
 	}
 	want := [][]string{
-		{"METHOD", "PATH", "OPERATION", "TAGS"},
-		{"GET", "/v1/alpha/items", "get-v1-alpha-items", "[alpha]"},
-		{"GET", "/v1/beta/items", "get-v1-beta-items", "[beta]"},
-		{"POST", "/v1/notes", "post-v1-notes", "[custom]"},
-		{"GET", "/v1/notes/{id}", "get-v1-notes-by-id", "[notes]"},
+		{"METHOD", "PATH", "OPERATION", "TAGS", "ACCESS"},
+		{"GET", "/v1/alpha/items", "get-v1-alpha-items", "[alpha]", "public"},
+		{"GET", "/v1/beta/items", "get-v1-beta-items", "[beta]", "public"},
+		{"POST", "/v1/notes", "post-v1-notes", "[custom]", "public"},
+		{"GET", "/v1/notes/{id}", "get-v1-notes-by-id", "[notes]", "public"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got:\n%s", strings.Join(lines, "\n"))

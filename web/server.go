@@ -50,6 +50,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/auth"
 )
 
 // RouteProvider is implemented by modules that have HTTP routes.
@@ -75,7 +76,10 @@ func (r *Router) Group(prefix string) huma.API {
 
 // Fiber returns the underlying Fiber router, for what is not an API
 // operation: static files, websockets, server-rendered pages. Routes
-// registered here are not part of the OpenAPI document.
+// registered here are not part of the OpenAPI document. Every route
+// registered on it has its access checked like an operation: declare it
+// with an Access before the handlers (see Access); a route that declares
+// none gets the default.
 func (r *Router) Fiber() fiber.Router { return r.fiber }
 
 // Option customises a Server.
@@ -114,6 +118,15 @@ func WithViews(views fiber.Views) Option {
 	return func(s *Server) { s.views = views }
 }
 
+// WithSignInPage names the page of the application where a person signs
+// in. A browser that opens a plain route for signed-in users without an
+// identity is redirected there, with the path it asked for in the query
+// parameter "next" (see LocalPath), instead of getting a 401. Without it,
+// the browser gets the error page.
+func WithSignInPage(path string) Option {
+	return func(s *Server) { s.signInPage = path }
+}
+
 // Server is the HTTP server module.
 type Server struct {
 	cfg        Config
@@ -123,6 +136,11 @@ type Server struct {
 	middleware []fiber.Handler
 	frontend   fs.FS
 	views      fiber.Views
+	signInPage string
+
+	authenticators []auth.Authenticator
+	cookieAuth     bool     // an authenticator reads a cookie
+	docsPaths      []string // the routes Huma registers for the documentation
 
 	log             *slog.Logger
 	app             *fiber.App
@@ -156,6 +174,12 @@ func (s *Server) Init(app *gosei.App) error {
 	s.log = app.Logger()
 	s.shutdownTimeout = app.Config().ShutdownTimeout
 	s.metrics = newMetrics(name)
+	if err := s.collectAuthenticators(app); err != nil {
+		return err
+	}
+	if s.signInPage != "" && LocalPath(s.signInPage) != s.signInPage {
+		return fmt.Errorf("web: WithSignInPage(%q): the sign-in page must be a path of this site, like /sign-in", s.signInPage)
+	}
 
 	s.app = fiber.New(fiber.Config{
 		AppName:      name,
@@ -186,13 +210,20 @@ func (s *Server) Init(app *gosei.App) error {
 	s.app.Get(PathReady, s.ready(healthChecks(app)))
 	s.app.Get(PathMetrics, s.metrics.handler())
 
+	// Who sends the request, for everything but the probes: application
+	// middleware already sees the identity.
+	s.app.Use(s.identify())
+
 	for _, mw := range s.middleware {
 		s.app.Use(mw)
 	}
 
-	s.api = newHumaAPI(s.app, s.humaConfig())
+	humaCfg := s.humaConfig()
+	s.docsPaths = []string{humaCfg.DocsPath, humaCfg.OpenAPIPath, humaCfg.SchemasPath}
+	s.api = newHumaAPI(s.app, humaCfg, s.operationGuard)
 	documentProblem(s.api.OpenAPI())
-	s.api.OpenAPI().OnAddOperation = append(s.api.OpenAPI().OnAddOperation, documentErrors)
+	s.documentSchemes(s.api.OpenAPI())
+	s.api.OpenAPI().OnAddOperation = append(s.api.OpenAPI().OnAddOperation, s.documentErrors)
 	for _, m := range app.Modules() {
 		p, ok := m.(RouteProvider)
 		if !ok {
@@ -205,7 +236,7 @@ func (s *Server) Init(app *gosei.App) error {
 				op.Tags = []string{tag}
 			}
 		})
-		p.Routes(&Router{api: group, fiber: s.app})
+		p.Routes(&Router{api: group, fiber: guardedRouter{r: s.app, s: s}})
 	}
 
 	// Last, so that it sees only what no route has answered.
@@ -214,6 +245,32 @@ func (s *Server) Init(app *gosei.App) error {
 	} else if s.frontend != nil {
 		s.log.Info("web.frontend.not_built", "hint", "the frontend has no index.html and is not served")
 		s.app.Use(frontendNotBuilt)
+	}
+	return nil
+}
+
+// collectAuthenticators finds the modules that implement
+// auth.Authenticator, in registration order.
+func (s *Server) collectAuthenticators(app *gosei.App) error {
+	s.authenticators, s.cookieAuth = nil, false
+	seen := map[string]bool{}
+	for _, m := range app.Modules() {
+		a, ok := m.(auth.Authenticator)
+		if !ok {
+			continue
+		}
+		sc := a.Scheme()
+		if err := sc.Validate(); err != nil {
+			return fmt.Errorf("web: module %q: %w", m.Name(), err)
+		}
+		if seen[sc.Name] {
+			return fmt.Errorf("web: two authenticators have the scheme %q; each way of signing in is registered once", sc.Name)
+		}
+		seen[sc.Name] = true
+		s.authenticators = append(s.authenticators, a)
+		if sc.In == auth.InCookie {
+			s.cookieAuth = true
+		}
 	}
 	return nil
 }
@@ -324,7 +381,7 @@ func (s *Server) openapiCommand(_ context.Context, out io.Writer, args []string)
 }
 
 func (s *Server) routesCommand(_ context.Context, out io.Writer, _ []string) error {
-	type row struct{ method, path, id, tags string }
+	type row struct{ method, path, id, tags, access string }
 	var rows []row
 	for path, item := range s.api.OpenAPI().Paths {
 		for method, op := range map[string]*huma.Operation{
@@ -332,7 +389,7 @@ func (s *Server) routesCommand(_ context.Context, out io.Writer, _ []string) err
 			"DELETE": item.Delete, "HEAD": item.Head, "OPTIONS": item.Options,
 		} {
 			if op != nil {
-				rows = append(rows, row{method, path, op.OperationID, fmt.Sprint(op.Tags)})
+				rows = append(rows, row{method, path, op.OperationID, fmt.Sprint(op.Tags), s.ruleFor(op).String()})
 			}
 		}
 	}
@@ -344,9 +401,9 @@ func (s *Server) routesCommand(_ context.Context, out io.Writer, _ []string) err
 	})
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "METHOD\tPATH\tOPERATION\tTAGS")
+	fmt.Fprintln(w, "METHOD\tPATH\tOPERATION\tTAGS\tACCESS")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.method, r.path, r.id, r.tags)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.method, r.path, r.id, r.tags, r.access)
 	}
 	return w.Flush()
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/validation"
 	"github.com/gofiber/fiber/v3"
 
+	"github.com/ifzenelse-team/gosei/auth"
 	"github.com/ifzenelse-team/gosei/logger"
 )
 
@@ -230,6 +231,9 @@ func missingMember(msg string) (string, bool) {
 // the request id and the default code, and keeps the internals of server
 // errors out of the response.
 func (s *Server) finishProblem(ctx huma.Context, _ string, v any) (any, error) {
+	if refusal, ok := v.(*auth.Error); ok {
+		v = newProblem(refusal.GetStatus(), refusal.Code(), refusal.Error())
+	}
 	p, ok := v.(*Problem)
 	if !ok {
 		return v, nil
@@ -285,9 +289,14 @@ func problemFor(err error) *Problem {
 	var (
 		fe         *fiber.Error
 		given      *Problem
+		refusal    *auth.Error
 		withStatus huma.StatusError
 	)
 	switch {
+	case errors.As(err, &refusal):
+		// No identity, or not the role: from a check of access, an
+		// authenticator, or auth.Require in a handler.
+		status, code, detail = refusal.GetStatus(), refusal.Code(), refusal.Error()
 	case errors.As(err, &given):
 		// A plain handler returned web.NotFound(…), web.Invalid(…) and the
 		// like.
