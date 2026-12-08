@@ -32,6 +32,15 @@ minor version may change the API.
 
 ### Changed
 
+- `web`: a list is not nullable unless its member says `nullable:"true"`
+  (`huma.DefaultArrayNullable = false`, set next to the `huma.NewError`
+  hook). `null` where a list is expected was accepted and skipped every
+  other check — a `[]T` with `minItems:"1"` let `null` through; it is
+  invalid input now (422 at the member). In the OpenAPI document every
+  slice was `[array, null]`; it is `array`, so a generated TypeScript type
+  is `T[]`. A nil slice in a response is sent as `[]` wherever the
+  document says array — also inside the items of a `web.Page`, which were
+  sent as `null`.
 - `web`: a `uuid.UUID` (and a pointer to one, an item of a list of them)
   is a string of format `uuid` in the OpenAPI document, in bodies, path
   and query parameters. A malformed UUID in a body is invalid input at its

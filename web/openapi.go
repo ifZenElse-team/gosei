@@ -24,7 +24,7 @@ func (s *Server) humaConfig() huma.Config {
 	cfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[uuid.UUID](), reflect.TypeFor[uuidString]())
 	// No "$schema" member injected into response bodies.
 	cfg.CreateHooks = nil
-	cfg.Transformers = append(cfg.Transformers, s.finishProblem)
+	cfg.Transformers = append(cfg.Transformers, s.finishProblem, s.lists.transform)
 	for _, url := range s.servers {
 		cfg.Servers = append(cfg.Servers, &huma.Server{URL: url})
 	}

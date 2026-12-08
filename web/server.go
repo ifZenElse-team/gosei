@@ -128,6 +128,7 @@ type Server struct {
 	app             *fiber.App
 	api             huma.API
 	metrics         *metrics
+	lists           listFiller
 	shutdownTimeout time.Duration
 
 	ln      net.Listener

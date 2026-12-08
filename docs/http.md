@@ -96,6 +96,27 @@ JSON body. Validation tags (`minLength`, `maximum`, `enum`, `format`,
 `pattern`, `required`, …) are Huma's — see its documentation. Unknown body
 fields are rejected.
 
+### Lists
+
+A slice is an array in the OpenAPI document, never `null`, unless its member
+says `nullable:"true"`. In a request, `null` where a list is expected is
+invalid input like any other wrong type — it does not get past `minItems`:
+
+```go
+type CreateFormRequest struct {
+	Fields []FieldRequest `json:"fields" minItems:"1"`                 // null: 422 at body.fields
+	Tags   []string       `json:"tags,omitempty" nullable:"true"`      // absent, null or a list
+}
+```
+
+In a response, a nil slice is sent as `[]` wherever the document says the
+member is an array — in the body, in the items of a list, behind a pointer,
+in the values of a map — so a client generated from the document (with
+`items: T[]`, not `T[] | null`) can rely on it. A member tagged
+`nullable:"true"` is sent as `null`, one tagged `omitempty` is left out;
+a type that writes its own JSON (`MarshalJSON`) is written as it says.
+The value the handler returned is not changed.
+
 Keep API types separate from domain types, and keep them together: by
 convention a module has a `dto.go` (in `internal/core/`) with its request
 bodies (`CreateOrderRequest`), its responses (`OrderResponse`), the input
@@ -172,9 +193,11 @@ func mapErr(err error) error {
 `web.ErrorCode(err)` returns the code an error is (or would be) reported
 with.
 
-Note: importing `web` sets Huma's package-level `huma.NewError` hook, so
-that validation errors and the error schema in the OpenAPI document use this
-shape. The hook is stateless, but it is process-wide.
+Note: importing `web` sets two package-level settings of Huma: the
+`huma.NewError` hook, so that validation errors and the error schema in the
+OpenAPI document use this shape, and `huma.DefaultArrayNullable = false`
+(below, [Lists](#lists)). Both are stateless, but process-wide: they apply
+to every Huma API of the process.
 
 ### Invalid input
 
