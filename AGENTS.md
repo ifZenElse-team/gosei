@@ -139,13 +139,16 @@ The repository holds several Go modules, tied together by `go.work`.
   (`logger.HeaderRequestID`, `logger.HeaderTraceparent`) are declared in
   `logger`, which both the server of `web` (reading them) and the client
   (writing them) use: never spell them anew in either.
-- `problem/` (core) is the error model as a transport reads it:
-  `problem.Details` (status, errorCode, detail, field errors) behind the
-  interface `problem.Carrier`. `*web.Problem` implements it
-  (`web/problemdetails.go`), and the gRPC server of `rpc` reads nothing
-  else, so `rpc` does not import `web`. The codes derived from a status
-  exist twice, `problem.CodeFor` and `web`'s `codeForStatus`;
-  `TestDerivedCodesAgreeWithTheCore` keeps them equal.
+- `problem/` (core) is the one error model: `problem.Details` (status,
+  errorCode, detail, field errors) behind the interface `problem.Carrier`,
+  the constructors, and the table of the codes derived from a status
+  (`problem.CodeFor`, which `web` uses). `*web.Problem` implements the
+  interface (`web/problemdetails.go`); web's constructors build on
+  `problem.New` and return a `*Problem`, which applications inspect. The
+  HTTP server answers any `problem.Carrier` with its status — `problemFor`
+  for plain routes, the `huma.NewError` hook for operations, `ErrorCode` —
+  and the gRPC server of `rpc` reads nothing else, so `rpc` does not
+  import `web`.
 - `rpc/` is the gRPC server (a module, `ServiceProvider`), its
   interceptors in the order of web's middleware, the status table
   (`CodeFor`, `StatusOf`), the health service, and the client

@@ -16,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/ifzenelse-team/gosei/logger"
+	"github.com/ifzenelse-team/gosei/problem"
 )
 
 // requestID takes X-Request-Id from the client when it looks sane and
@@ -158,7 +159,7 @@ func (s *Server) clientIP(c fiber.Ctx) string {
 
 // statusClientClosedRequest is the status of a request whose client went
 // away before the answer (the nginx convention).
-const statusClientClosedRequest = 499
+const statusClientClosedRequest = problem.StatusClientClosedRequest
 
 // responseStatus is the final status of a request as seen from a
 // middleware. Fiber hands a returned error to the error handler only after

@@ -9,10 +9,15 @@
 // web.Invalid, …) carry problem details, so a service returns the same
 // error to both transports.
 //
-// The constructors of this package are for an application without the web
-// module — a service that serves gRPC alone. The HTTP server answers only
-// the errors of the web module with their status: in an application with
-// HTTP, return those.
+// This package is the one error model of gosei: its constructors and the
+// table of the codes derived from a status (CodeFor) are the ones both
+// transports use. The HTTP server answers an error of this package exactly
+// like the error of web with the same status — web.NotFound is
+// problem.NotFound as a *web.Problem —, and the gRPC server answers both.
+// An application of the web module keeps using web's constructors, whose
+// *web.Problem it may inspect; a service without the web module (gRPC
+// alone) and code that must not import it (a service layer, a library)
+// use these.
 package problem
 
 import (

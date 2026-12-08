@@ -14,3 +14,14 @@ func (p *Problem) ProblemDetails() problem.Details {
 	}
 	return d
 }
+
+// problemOf is the Problem of problem details: how an error of package
+// problem is answered over HTTP, exactly like the error of web with the same
+// status, code, detail and field errors.
+func problemOf(d problem.Details) *Problem {
+	p := newProblem(d.Status, d.Code, d.Detail)
+	for _, f := range d.Fields {
+		p.Errors = append(p.Errors, FieldError(f.Location, f.Message, f.Value))
+	}
+	return p
+}

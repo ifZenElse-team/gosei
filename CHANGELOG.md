@@ -66,9 +66,14 @@ likely to hit:
   a record per call, no retries; `rpc.Problem(err)` turns its status back
   into the error model. `rpctest.New` runs an application with the server
   in a test; `rpctest.NewFake` is a scripted fake of a remote service.
-- Package `problem` in the core: the error model as a transport reads it
-  (`problem.Details`, `problem.Carrier`), which `*web.Problem` implements,
-  and constructors for a service without the web module.
+- Package `problem` in the core: the one error model of both transports —
+  `problem.Details`, `problem.Carrier` (which `*web.Problem` implements),
+  the constructors (`problem.NotFound`, `problem.Invalid`, …) and the table
+  of the codes derived from a status (`problem.CodeFor`). The HTTP server
+  answers an error of package `problem` like the error of `web` with the
+  same status — from an operation and from a plain route, in the
+  response, the access log, the metrics and `web.ErrorCode` — instead of
+  as a 500. The constructors of `web` are unchanged for applications.
   `logger.ValidRequestID`.
 - `gosei new --grpc` (a step of the wizard, default no; `--grpc-port`),
   `gosei add grpc`, `gosei gen module <name> --grpc` (a `.proto` of the

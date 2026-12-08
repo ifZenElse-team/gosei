@@ -335,24 +335,33 @@ what `FAILED_PRECONDITION` means; whether that state is "already exists" or
 `rpc.CodeFor(httpStatus)` is the table; `rpc.StatusOf(err, domain,
 requestID)` the status an error is answered with.
 
-### The error model
+### One error model, two packages
 
-The errors of `web` carry their status, code, detail and field errors as
-`problem.Details` (package `github.com/ifzenelse-team/gosei/problem`, in the
-core): `*web.Problem` implements `problem.Carrier`, and that interface is
-all the gRPC server reads. So `rpc` does not depend on `web`.
+There is one error model: package `github.com/ifzenelse-team/gosei/problem`
+of the core holds it — `problem.Details` (status, errorCode, detail, field
+errors), the interface `problem.Carrier` of every error that has them, the
+constructors and the table of the codes derived from a status. The web
+module builds on it:
 
-A service that serves gRPC alone, without the web module, returns the
-errors of package `problem` — the same constructors at the same statuses:
+| Kind of application or code | Return | Why |
+|---|---|---|
+| a handler or a service of an application with the web module | `web.NotFound`, `web.Conflict`, `web.Invalid`, … | they are `problem.New`… as a `*web.Problem`, the type `errors.As`, `webtest`'s `Problem()` and `web.ErrorCodes` work with |
+| a service that serves gRPC alone, without the web module | `problem.NotFound`, `problem.Conflict`, `problem.Invalid`, … | no Fiber or Huma in the binary |
+| code that must not depend on the web module (a shared library) | `problem.…` | the same |
+
+Both are answered alike by both transports. The HTTP server answers an
+error of package `problem` exactly like the error of `web` with the same
+status, code, detail and field errors — from an operation and from a
+plain route, in the response, the access log and the metrics: a
+`problem.NotFound("item_not_found", …)` is a 404 with that `errorCode`, not
+a 500. The gRPC server reads nothing but `problem.Carrier`, so `rpc` does not
+depend on `web`.
 
 ```go
 problem.NotFound("order_not_found", "no such order")
 problem.Conflict("order_already_paid", "the order is already paid")
 problem.Invalid(problem.FieldError("name", "expected length >= 1", ""))
 ```
-
-The HTTP server answers only the errors of `web` with their status: in an
-application with HTTP, return those — they serve both transports.
 
 ## What every call gets
 
