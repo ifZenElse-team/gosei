@@ -32,6 +32,13 @@ minor version may change the API.
 
 ### Changed
 
+- `web`: the package name is a prefix of a schema name only on a word
+  boundary. A name is kept as it is when it starts with the package name
+  capitalised (or all upper-case) followed by an upper-case letter or
+  nothing; it was kept when it started with the package name letter by
+  letter, case-insensitively, so `FormSummaryResponse` of module `forms`
+  stayed unprefixed. It is `FormsFormSummaryResponse` now; names of
+  generated modules (`OrdersOrderResponse`, `HelloResponse`) do not change.
 - `gosei dev` names the addresses of the API and the database the
   application logged (`web.listening`, `db.connected`) instead of reading
   `WEB__*` and `DATABASE__*` from `.env`: the block names where the

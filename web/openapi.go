@@ -58,8 +58,9 @@ func documentProblem(doc *huma.OpenAPI) {
 // Huma uses the bare Go type name and panics when two packages declare the
 // same one — which is the normal state of a modular monolith, where every
 // module has its own CreateRequest. So the name is prefixed with the package
-// name, unless it already starts with it: orders.CreateRequest becomes
-// OrdersCreateRequest, while template.TemplateResponse stays as it is.
+// name, unless it already starts with it as a word (withPackage):
+// orders.CreateRequest becomes OrdersCreateRequest, while
+// template.TemplateResponse stays as it is.
 //
 // A package in the closed part of a module — an import path of the form
 // …/internal/orders/internal/core — is named after the module, orders: every
@@ -136,9 +137,18 @@ func isMajorVersion(s string) bool {
 	return err == nil
 }
 
+// withPackage prefixes a schema name with the capitalised package name,
+// unless the name already starts with it as a word: the package name
+// capitalised, or all upper-case as acronyms are, compared case-sensitively
+// and followed by an upper-case letter or nothing. In package forms,
+// FormsListResponse stays as it is, while FormSummaryResponse — which starts
+// with "Forms" only letter by letter — becomes FormsFormSummaryResponse.
 func withPackage(pkg, name string) string {
-	if strings.HasPrefix(strings.ToLower(name), strings.ToLower(pkg)) {
-		return name
+	for _, prefix := range []string{capitalize(pkg), strings.ToUpper(pkg)} {
+		rest, ok := strings.CutPrefix(name, prefix)
+		if ok && (rest == "" || rest[0] >= 'A' && rest[0] <= 'Z') {
+			return name
+		}
 	}
 	return capitalize(pkg) + name
 }

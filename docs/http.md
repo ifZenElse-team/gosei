@@ -325,7 +325,12 @@ are safe in CI.
 Schema names are prefixed with the package name — `orders.CreateRequest`
 becomes `OrdersCreateRequest` — because every module of a monolith has its
 own `CreateRequest`, and the document needs them distinct. A name that
-already starts with the package name is kept as it is. A package in the
+already starts with the package name as a word is kept as it is: the
+package name capitalised (or all upper-case, like an acronym), followed by
+an upper-case letter or nothing — `OrdersListResponse` and `APIKey` in
+packages `orders` and `api` stay, while `OrderSummaryResponse`, which
+starts with "Orders" only letter by letter, becomes
+`OrdersOrderSummaryResponse`. A package in the
 closed part of a module — `…/internal/orders/internal/core` — is named
 after the module, `orders`: `core.CreateRequest` there is
 `OrdersCreateRequest` too. `uuid.UUID` is a string in the document.

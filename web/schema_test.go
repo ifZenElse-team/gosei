@@ -61,3 +61,32 @@ func TestPackageNameOfAClosedPart(t *testing.T) {
 		t.Errorf("generic: %q", got)
 	}
 }
+
+// The package name is a prefix of a schema name only on a word boundary:
+// spelt as the package name capitalised (or all upper-case, as acronyms
+// are), followed by an upper-case letter or nothing.
+func TestPackagePrefixIsAWord(t *testing.T) {
+	for _, tc := range []struct{ pkg, name, want string }{
+		{"orders", "OrdersCreateRequest", "OrdersCreateRequest"},
+		{"orders", "Orders", "Orders"},
+		{"orders", "OrderResponse", "OrdersOrderResponse"},
+		{"forms", "FormSummaryResponse", "FormsFormSummaryResponse"},
+		{"forms", "FormResponse", "FormsFormResponse"},
+		{"recipients", "RecipientSubscriptionResponse", "RecipientsRecipientSubscriptionResponse"},
+		{"forms", "Formsy", "FormsFormsy"},
+		{"forms", "FORMSResponse", "FORMSResponse"},
+		{"forms", "FORMSresponse", "FormsFORMSresponse"},
+		{"template", "TemplateResponse", "TemplateResponse"},
+		{"hello", "HelloResponse", "HelloResponse"},
+		{"hello", "CreateHelloRequest", "HelloCreateHelloRequest"},
+		{"api", "APIResponse", "APIResponse"},
+		{"api", "ApiKey", "ApiKey"},
+		{"api", "Apiary", "ApiApiary"},
+		{"billing3", "Billing3Invoice", "Billing3Invoice"},
+		{"v1", "V1Thing", "V1Thing"},
+	} {
+		if got := withPackage(tc.pkg, tc.name); got != tc.want {
+			t.Errorf("withPackage(%q, %q) = %q, want %q", tc.pkg, tc.name, got, tc.want)
+		}
+	}
+}

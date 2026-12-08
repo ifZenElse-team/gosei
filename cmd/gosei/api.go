@@ -415,10 +415,16 @@ func (d templateData) APISchemas() []apiSchema {
 }
 
 // withPackage prefixes the name of a schema with the package of its type,
-// unless the name already starts with it — the rule of the web package.
+// unless the name already starts with it as a word — the rule of the web
+// package: the package name capitalised or all upper-case, followed by an
+// upper-case letter or nothing.
 func withPackage(pkg, name string) string {
-	if strings.HasPrefix(strings.ToLower(name), strings.ToLower(pkg)) {
-		return name
+	capitalised := strings.ToUpper(pkg[:1]) + pkg[1:]
+	for _, prefix := range []string{capitalised, strings.ToUpper(pkg)} {
+		rest, ok := strings.CutPrefix(name, prefix)
+		if ok && (rest == "" || rest[0] >= 'A' && rest[0] <= 'Z') {
+			return name
+		}
 	}
-	return strings.ToUpper(pkg[:1]) + pkg[1:] + name
+	return capitalised + name
 }
