@@ -93,8 +93,14 @@ func (h *Handler) Get(ctx context.Context, in *getInput) (*orderOutput, error) {
 
 Input fields are bound by tag: `path`, `query`, `header`, and `Body` for the
 JSON body. Validation tags (`minLength`, `maximum`, `enum`, `format`,
-`pattern`, `required`, …) are Huma's — see its documentation. Unknown body
-fields are rejected.
+`pattern`, `required`, …) are Huma's — see its documentation. What an
+operation does not declare is refused, as invalid input (422
+`invalid_argument`): an unknown member of the body, and a query parameter
+it has no `query` field for — `?pagesize=5` (for `pageSize`) or `?limit=0`
+is reported at `query.pagesize`, `query.limit` with the message `unknown
+query parameter`, rather than silently answered with the first page. Plain
+routes (`r.Fiber()`), the probes, `/metrics` and the documentation take
+any query.
 
 ### Lists
 

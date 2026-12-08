@@ -32,6 +32,11 @@ minor version may change the API.
 
 ### Changed
 
+- `web`: a query parameter an operation does not declare is refused as
+  invalid input, 422 `invalid_argument` at `query.<name>` ("unknown query
+  parameter"), like an unknown member of a body; it was ignored, so
+  `?pagesize=5` or `?limit=0` silently got the first page. Plain routes,
+  the probes, `/metrics` and the documentation take any query.
 - `web`: a list is not nullable unless its member says `nullable:"true"`
   (`huma.DefaultArrayNullable = false`, set next to the `huma.NewError`
   hook). `null` where a list is expected was accepted and skipped every

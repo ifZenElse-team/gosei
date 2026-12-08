@@ -24,6 +24,11 @@ func (s *Server) humaConfig() huma.Config {
 	cfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[uuid.UUID](), reflect.TypeFor[uuidString]())
 	// No "$schema" member injected into response bodies.
 	cfg.CreateHooks = nil
+	// A query parameter the operation does not declare is invalid input,
+	// like an unknown member of a body: "pagesize" or an obsolete "limit"
+	// must not silently return the first page. It concerns operations
+	// only; the probes, the documentation and plain routes take any query.
+	cfg.RejectUnknownQueryParameters = true
 	cfg.Transformers = append(cfg.Transformers, s.finishProblem, s.lists.transform)
 	for _, url := range s.servers {
 		cfg.Servers = append(cfg.Servers, &huma.Server{URL: url})
