@@ -23,6 +23,25 @@ const (
 	HeaderTraceparent = "traceparent"
 )
 
+// ValidRequestID reports whether a request ID received from a client is
+// one to keep: 8 to 128 ASCII letters, digits, dashes and underscores. A
+// server generates its own ID in place of any other value, so that a log
+// record never carries what a client chose to inject.
+func ValidRequestID(s string) bool {
+	if len(s) < 8 || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case ch >= '0' && ch <= '9', ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch == '-', ch == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // TraceIDFromTraceparent returns the trace ID of a W3C traceparent header
 // value, and false when the value is not a valid traceparent of version 00,
 // or of a later version that starts like one.
