@@ -11,8 +11,8 @@ export function <%.Entity%>List({ items, total }: { items: <%.Entity%>[]; total:
         {items.map((item) => (
           <li key={item.id}>
             <span>{item.name}</span>
-            <span className="meta">
-              #{item.id} · {new Date(item.createdAt).toLocaleTimeString()}
+            <span className="meta" title={item.id}>
+              {item.id.slice(0, 8)} · {new Date(item.createdAt).toLocaleTimeString()}
             </span>
           </li>
         ))}

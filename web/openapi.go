@@ -19,11 +19,17 @@ const (
 func (s *Server) humaConfig() huma.Config {
 	cfg := huma.DefaultConfig(s.title, s.version)
 	cfg.Components.Schemas = huma.NewMapRegistry("#/components/schemas/", schemaName)
-	// uuid.UUID is a byte array to reflection; in the API it is a string.
-	cfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[uuid.UUID](), reflect.TypeFor[string]())
+	// uuid.UUID is a byte array to reflection; in the API it is a string of
+	// format uuid, which Huma checks before the body is decoded.
+	cfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[uuid.UUID](), reflect.TypeFor[uuidString]())
 	// No "$schema" member injected into response bodies.
 	cfg.CreateHooks = nil
-	cfg.Transformers = append(cfg.Transformers, s.finishProblem)
+	// A query parameter the operation does not declare is invalid input,
+	// like an unknown member of a body: "pagesize" or an obsolete "limit"
+	// must not silently return the first page. It concerns operations
+	// only; the probes, the documentation and plain routes take any query.
+	cfg.RejectUnknownQueryParameters = true
+	cfg.Transformers = append(cfg.Transformers, s.finishProblem, s.lists.transform)
 	for _, url := range s.servers {
 		cfg.Servers = append(cfg.Servers, &huma.Server{URL: url})
 	}
@@ -58,8 +64,9 @@ func documentProblem(doc *huma.OpenAPI) {
 // Huma uses the bare Go type name and panics when two packages declare the
 // same one — which is the normal state of a modular monolith, where every
 // module has its own CreateRequest. So the name is prefixed with the package
-// name, unless it already starts with it: orders.CreateRequest becomes
-// OrdersCreateRequest, while template.TemplateResponse stays as it is.
+// name, unless it already starts with it as a word (withPackage):
+// orders.CreateRequest becomes OrdersCreateRequest, while
+// template.TemplateResponse stays as it is.
 //
 // A package in the closed part of a module — an import path of the form
 // …/internal/orders/internal/core — is named after the module, orders: every
@@ -136,9 +143,18 @@ func isMajorVersion(s string) bool {
 	return err == nil
 }
 
+// withPackage prefixes a schema name with the capitalised package name,
+// unless the name already starts with it as a word: the package name
+// capitalised, or all upper-case as acronyms are, compared case-sensitively
+// and followed by an upper-case letter or nothing. In package forms,
+// FormsListResponse stays as it is, while FormSummaryResponse — which starts
+// with "Forms" only letter by letter — becomes FormsFormSummaryResponse.
 func withPackage(pkg, name string) string {
-	if strings.HasPrefix(strings.ToLower(name), strings.ToLower(pkg)) {
-		return name
+	for _, prefix := range []string{capitalize(pkg), strings.ToUpper(pkg)} {
+		rest, ok := strings.CutPrefix(name, prefix)
+		if ok && (rest == "" || rest[0] >= 'A' && rest[0] <= 'Z') {
+			return name
+		}
 	}
 	return capitalize(pkg) + name
 }
@@ -207,4 +223,20 @@ func splitTypeArgs(s string) []string {
 		}
 	}
 	return append(args, strings.TrimSpace(s[start:]))
+}
+
+// uuidString is how a uuid.UUID is described in the document: a string of
+// format uuid. It stands for uuid.UUID in the schema registry (humaConfig),
+// so the schema of a member, a parameter or an item of that type has the
+// format, and a malformed value is invalid input at that member —
+// "body.targetId", "path.id" — rather than a failure to decode the body.
+//
+// The registry looks the alias up by the type without its pointer, so a
+// *uuid.UUID gets the same schema: like any member, it is nullable only
+// when its tag says nullable:"true".
+type uuidString string
+
+// Schema implements huma.SchemaProvider.
+func (uuidString) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{Type: huma.TypeString, Format: "uuid"}
 }

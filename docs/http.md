@@ -53,6 +53,22 @@ methods of `core.Handler`, in the closed part of the module
 (`internal/orders/internal/core/handler.go`; see [Modules and their
 boundaries](modules.md)).
 
+A generated module has the five operations of a resource:
+
+| Operation | Method and path | Success | Its own codes |
+|-----------|-----------------|---------|---------------|
+| `orders-list` | `GET /v1/orders?page=&pageSize=` | 200, a page, newest first | — |
+| `orders-get` | `GET /v1/orders/{id}` | 200 | 404 `order_not_found` |
+| `orders-create` | `POST /v1/orders` | 201 | — |
+| `orders-update` | `PATCH /v1/orders/{id}` | 200 | 404 `order_not_found`, 409 `no_changes` |
+| `orders-delete` | `DELETE /v1/orders/{id}` | 204, no body | 404 `order_not_found` |
+
+`{id}` is a UUID. The update is partial: a member that is absent (or
+`null`) is left as it is, and an update that gives no member at all is a
+valid request refused — 409 `no_changes`, not invalid input. The delete is
+soft (see [Data](data.md#keys-and-soft-delete)): afterwards the item is
+not found, not listed, and cannot be updated or deleted again (404).
+
 - `r.Group(prefix)` — the API under a path prefix. `r.API()` — without one.
 - Operations are tagged with the module name unless they set `Tags`.
 - `r.Fiber()` — the raw Fiber router, for what is not an API operation
@@ -73,9 +89,9 @@ type createInput struct {
 }
 
 type getInput struct {
-	ID     int64  `path:"id" minimum:"1"`
-	Expand string `query:"expand" enum:"items,customer"`
-	Tenant string `header:"X-Tenant"`
+	ID     uuid.UUID `path:"id"`
+	Expand string    `query:"expand" enum:"items,customer"`
+	Tenant string    `header:"X-Tenant"`
 }
 
 type orderOutput struct {
@@ -93,8 +109,37 @@ func (h *Handler) Get(ctx context.Context, in *getInput) (*orderOutput, error) {
 
 Input fields are bound by tag: `path`, `query`, `header`, and `Body` for the
 JSON body. Validation tags (`minLength`, `maximum`, `enum`, `format`,
-`pattern`, `required`, …) are Huma's — see its documentation. Unknown body
-fields are rejected.
+`pattern`, `required`, …) are Huma's — see its documentation. What an
+operation does not declare is refused, as invalid input (422
+`invalid_argument`): an unknown member of the body, and a query parameter
+it has no `query` field for — `?pagesize=5` (for `pageSize`) or `?limit=0`
+is reported at `query.pagesize`, `query.limit` with the message `unknown
+query parameter`, rather than silently answered with the first page. Plain
+routes (`r.Fiber()`), the probes, `/metrics` and the documentation take
+any query.
+
+### Lists
+
+A slice is an array in the OpenAPI document, never `null`, unless its member
+says `nullable:"true"`. In a request, `null` for a required list is invalid
+input like any other wrong type — it does not get past `minItems`. An
+optional member (`omitempty`) that is `null` is taken as absent, as Huma
+takes every optional member, a list or not:
+
+```go
+type CreateFormRequest struct {
+	Fields []FieldRequest `json:"fields" minItems:"1"`            // null: 422 at body.fields
+	Tags   []string       `json:"tags,omitempty"`                 // absent or null: none
+}
+```
+
+In a response, a nil slice is sent as `[]` wherever the document says the
+member is an array — in the body, in the items of a list, behind a pointer,
+in the values of a map — so a client generated from the document (with
+`items: T[]`, not `T[] | null`) can rely on it. A member tagged
+`nullable:"true"` is sent as `null`, one tagged `omitempty` is left out;
+a type that writes its own JSON (`MarshalJSON`) is written as it says.
+The value the handler returned is not changed.
 
 Keep API types separate from domain types, and keep them together: by
 convention a module has a `dto.go` (in `internal/core/`) with its request
@@ -172,9 +217,11 @@ func mapErr(err error) error {
 `web.ErrorCode(err)` returns the code an error is (or would be) reported
 with.
 
-Note: importing `web` sets Huma's package-level `huma.NewError` hook, so
-that validation errors and the error schema in the OpenAPI document use this
-shape. The hook is stateless, but it is process-wide.
+Note: importing `web` sets two package-level settings of Huma: the
+`huma.NewError` hook, so that validation errors and the error schema in the
+OpenAPI document use this shape, and `huma.DefaultArrayNullable = false`
+(below, [Lists](#lists)). Both are stateless, but process-wide: they apply
+to every Huma API of the process.
 
 ### Invalid input
 
@@ -325,10 +372,22 @@ are safe in CI.
 Schema names are prefixed with the package name — `orders.CreateRequest`
 becomes `OrdersCreateRequest` — because every module of a monolith has its
 own `CreateRequest`, and the document needs them distinct. A name that
-already starts with the package name is kept as it is. A package in the
+already starts with the package name as a word is kept as it is: the
+package name capitalised (or all upper-case, like an acronym), followed by
+an upper-case letter or nothing — `OrdersListResponse` and `APIKey` in
+packages `orders` and `api` stay, while `OrderSummaryResponse`, which
+starts with "Orders" only letter by letter, becomes
+`OrdersOrderSummaryResponse`. A package in the
 closed part of a module — `…/internal/orders/internal/core` — is named
 after the module, `orders`: `core.CreateRequest` there is
-`OrdersCreateRequest` too. `uuid.UUID` is a string in the document.
+`OrdersCreateRequest` too.
+
+A `uuid.UUID` (of `github.com/google/uuid`) is a string of format `uuid` in
+the document — a member, an item of a list, a path or query parameter. A
+malformed one is invalid input at its own location (`body.targetId`,
+`body.related[1]`, `path.id`), checked before the body is decoded. A
+`*uuid.UUID` member is nullable only with `nullable:"true"`, like any other
+member.
 
 The error body is always in the document: the schema `Problem`, referenced
 by the reusable response `#/components/responses/Problem` — also when no

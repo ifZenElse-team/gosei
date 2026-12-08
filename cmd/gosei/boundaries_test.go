@@ -95,7 +95,15 @@ func TestFlatModulesNextToNewOnes(t *testing.T) {
 	}
 
 	// The start page of a frontend calls the first module with the
-	// generated API, flat or not.
+	// generated API, flat or not — with UUID keys: one generated before
+	// them, with int64 IDs and a list oldest first, is not called.
+	write(t, filepath.Join(root, "internal", "legacy", "dto.go"), read(t, filepath.Join(root, "internal", "legacy", "dto.go"))+
+		"\ntype LegacyResponse struct {\n\tID   int64  `json:\"id\"`\n\tName string `json:\"name\"`\n}\n")
+	if got, entity := demoModule(root, false); got != "orders" || entity != "Order" {
+		t.Errorf("demoModule = %q, %q: a module with int64 IDs must be passed over", got, entity)
+	}
+	write(t, filepath.Join(root, "internal", "legacy", "dto.go"), strings.Replace(read(t, filepath.Join(root, "internal", "legacy", "dto.go")),
+		"ID   int64  `json:\"id\"`", "ID   uuid.UUID `json:\"id\"`", 1))
 	e, out = r.env(root)
 	if err := run(ctx, []string{"add", "frontend", "vue", "--no-install"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)

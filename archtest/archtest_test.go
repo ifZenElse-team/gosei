@@ -102,6 +102,7 @@ func TestViolations(t *testing.T) {
 			"module-name internal/order_lines/module.go:5",
 		}},
 		{"direction", []string{"foreign-key-direction migrations/00001_init.sql:2"}},
+		{"assertion", []string{}},
 		// Only the key renamed and then dropped by its old name is left.
 		{"history", []string{"foreign-key-action migrations/00003_rename_constraint.sql:2"}},
 		{"queries", []string{
@@ -183,6 +184,12 @@ func TestDescription(t *testing.T) {
 	if len(p.Notes) != 2 || !strings.Contains(p.Notes[0].Message, "catalog, a flat module") || !strings.Contains(p.Notes[1].Message, "catalog/price") {
 		t.Errorf("notes: %v", p.Notes)
 	}
+	// An import only for an assertion in module.go is a dependency.
+	for _, m := range describe(t, "assertion").Modules {
+		if m.Name == "recipients" && !slices.Equal(m.DependsOn, []string{"forms"}) {
+			t.Errorf("recipients depends on %v", m.DependsOn)
+		}
+	}
 	for _, m := range describe(t, "direction").Modules {
 		if m.Name == "users" && len(m.DependsOn) != 0 {
 			t.Errorf("a test import made users depend on %v", m.DependsOn)
@@ -212,7 +219,7 @@ func TestMessages(t *testing.T) {
 		archtest.RuleModuleName:          {"internal/Billing2/module.go:5:", `module "Billing2"`, "lower-case letters and digits", "Rename internal/Billing2 (to billing2, say)"},
 		archtest.RuleTableOwner:          {"migrations/00001_init.sql:6:", `table "orders" belongs to no module`, "the modules are order, orderlines", "RENAME TO"},
 		archtest.RuleForeignKeyAction:    {"migrations/00002_orders.sql:6:", "orders(seller_id) → users has ON DELETE CASCADE", "RESTRICT or NO ACTION", "Write ON DELETE RESTRICT"},
-		archtest.RuleForeignKeyDirection: {"migrations/00001_init.sql:2:", "users(last_order_id) → orders: users does not depend on orders", "take the contract of orders", "plain column"},
+		archtest.RuleForeignKeyDirection: {"migrations/00001_init.sql:2:", "users(last_order_id) → orders: users does not depend on orders", "take the contract of orders", "var _ core.Orders = (*orders.Module)(nil) in internal/users/module.go", "plain column"},
 		archtest.RuleForeignTable:        {"orders names the table \"users\" (after JOIN), which belongs to users", "internal/users/api.go", "archtest:allow"},
 		archtest.RuleImport:              {"orders imports example.com/shop/internal/users/internal/core, which is not the root package of users", "api.go"},
 		archtest.RuleCannotTell:          {"cannot tell", "DO block", "-- archtest:allow <reason>"},

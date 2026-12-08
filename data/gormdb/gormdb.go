@@ -35,6 +35,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -106,14 +107,18 @@ func (g *DB) Start(context.Context) error {
 
 	cfg := g.cfg
 	if cfg.Logger == nil {
-		// Errors and slow queries go to the application log; "record not
-		// found" is an ordinary outcome, not an error worth a log line.
-		cfg.Logger = logger.NewSlogLogger(g.log, logger.Config{
-			SlowThreshold:             g.slow,
-			LogLevel:                  logger.Warn,
-			IgnoreRecordNotFoundError: true,
-			ParameterizedQueries:      true, // keep values out of the log
-		})
+		// Errors and slow queries go to the application log; the errors
+		// an application is expected to handle go there at DEBUG
+		// (queryLogger).
+		cfg.Logger = queryLogger{
+			Interface: logger.NewSlogLogger(g.log, logger.Config{
+				SlowThreshold:             g.slow,
+				LogLevel:                  logger.Warn,
+				IgnoreRecordNotFoundError: true,
+				ParameterizedQueries:      true, // keep values out of the log
+			}),
+			log: g.log,
+		}
 	}
 	orm, err := gorm.Open(postgres.New(postgres.Config{Conn: g.sqlDB}), &cfg)
 	if err != nil {
@@ -183,4 +188,60 @@ func (g *DB) TxWith(ctx context.Context, opts *sql.TxOptions, fn func(ctx contex
 func (g *DB) InTx(ctx context.Context) bool {
 	_, ok := ctx.Value(txKey{g}).(*gorm.DB)
 	return ok
+}
+
+// queryLogger is the GORM logger of the application log. A query that fails
+// with an error the application is expected to handle — the row is
+// missing, a unique key, a foreign key or a check refuses the change — is
+// logged at DEBUG: it is the answer to a question the code asked ("is the
+// e-mail taken?"), and the caller decides whether it is a failure. Any
+// other failure is logged at ERROR, a slow query at WARN, as GORM's slog
+// logger does. With TranslateError on, the errors are gorm.ErrRecordNotFound,
+// gorm.ErrDuplicatedKey, gorm.ErrForeignKeyViolated and
+// gorm.ErrCheckConstraintViolated.
+type queryLogger struct {
+	logger.Interface
+	log *slog.Logger
+}
+
+// expected is an error a query may end with that the application is
+// expected to handle.
+func expected(err error) bool {
+	return errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, gorm.ErrDuplicatedKey) ||
+		errors.Is(err, gorm.ErrForeignKeyViolated) || errors.Is(err, gorm.ErrCheckConstraintViolated)
+}
+
+// LogMode implements logger.Interface.
+func (l queryLogger) LogMode(level logger.LogLevel) logger.Interface {
+	return queryLogger{Interface: l.Interface.LogMode(level), log: l.log}
+}
+
+// ParamsFilter implements gorm.ParamsFilter, as GORM's slog logger does:
+// with ParameterizedQueries, the values of a query stay out of the log.
+func (l queryLogger) ParamsFilter(ctx context.Context, sql string, params ...any) (string, []any) {
+	if filter, ok := l.Interface.(gorm.ParamsFilter); ok {
+		return filter.ParamsFilter(ctx, sql, params...)
+	}
+	return sql, params
+}
+
+// Trace implements logger.Interface.
+func (l queryLogger) Trace(ctx context.Context, begin time.Time, fc func() (sql string, rowsAffected int64), err error) {
+	if err == nil || !expected(err) {
+		l.Interface.Trace(ctx, begin, fc, err)
+		return
+	}
+	if !l.log.Enabled(ctx, slog.LevelDebug) {
+		return
+	}
+	sql, rows := fc()
+	attrs := []slog.Attr{
+		slog.String("duration", fmt.Sprintf("%.3fms", float64(time.Since(begin).Nanoseconds())/1e6)),
+		slog.String("sql", sql),
+	}
+	if rows != -1 {
+		attrs = append(attrs, slog.Int64("rows", rows))
+	}
+	attrs = append(attrs, slog.String("error", err.Error()))
+	l.log.LogAttrs(ctx, slog.LevelDebug, "SQL executed", slog.Attr{Key: "trace", Value: slog.GroupValue(attrs...)})
 }

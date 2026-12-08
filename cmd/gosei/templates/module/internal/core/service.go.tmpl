@@ -4,27 +4,53 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/google/uuid"
 )
 
-// ErrNotFound is returned when there is no <%.EntityWords%> with the requested id.
-var ErrNotFound = errors.New("<%.Name%>: <%.EntityWords%> not found")
+var (
+	// ErrNotFound is returned when there is no live <%.EntityWords%> with the requested id:
+	// none was created with it, or it was deleted.
+	ErrNotFound = errors.New("<%.Name%>: <%.EntityWords%> not found")
+	// ErrNoChanges is returned for an update that gives nothing to change.
+	ErrNoChanges = errors.New("<%.Name%>: the update changes nothing")
+)
 
 // <%.Entity%> is the domain model of the module.
 type <%.Entity%> struct {
-	ID        int64
+	ID        uuid.UUID
 	Name      string
 	CreatedAt time.Time
+	UpdatedAt time.Time
 }
+
+// Changes are the changes of an update: a nil member is left as it is.
+type Changes struct {
+	Name *string
+}
+
+// empty reports whether the changes change nothing.
+func (c Changes) empty() bool { return c.Name == nil }
 
 // Repository is the storage the service needs. It is declared here, by its
 // consumer; repository.go implements it.
+//
+// A <%.EntityWords%> is deleted softly: it is kept, marked deleted, and from then on
+// every method acts as if it did not exist.
 type Repository interface {
-	// List returns one page, oldest first, and the total number of items.
+	// List returns one page of the live items, newest first (the ID breaks
+	// ties), and the number of live items.
 	List(ctx context.Context, limit, offset int) ([]*<%.Entity%>, int64, error)
-	// Get returns ErrNotFound when there is no such <%.EntityWords%>.
-	Get(ctx context.Context, id int64) (*<%.Entity%>, error)
-	// Create stores item and fills in its ID and CreatedAt.
+	// Get returns ErrNotFound when there is no live <%.EntityWords%> with the id.
+	Get(ctx context.Context, id uuid.UUID) (*<%.Entity%>, error)
+	// Create stores item and fills in its ID, CreatedAt and UpdatedAt.
 	Create(ctx context.Context, item *<%.Entity%>) error
+	// Update applies the changes to the live <%.EntityWords%> with the id, sets its
+	// UpdatedAt and returns it; ErrNotFound when there is none.
+	Update(ctx context.Context, id uuid.UUID, changes Changes) (*<%.Entity%>, error)
+	// Delete marks the live <%.EntityWords%> with the id deleted; ErrNotFound when
+	// there is none.
+	Delete(ctx context.Context, id uuid.UUID) error
 }
 
 // Service holds the logic of the module. It knows nothing about HTTP and
@@ -38,13 +64,13 @@ func NewService(repo Repository) *Service {
 	return &Service{repo: repo}
 }
 
-// List returns one page, oldest first, and the total number of items.
+// List returns one page, newest first, and the total number of items.
 func (s *Service) List(ctx context.Context, limit, offset int) ([]*<%.Entity%>, int64, error) {
 	return s.repo.List(ctx, limit, offset)
 }
 
 // Get returns the <%.EntityWords%> with the given id, or ErrNotFound.
-func (s *Service) Get(ctx context.Context, id int64) (*<%.Entity%>, error) {
+func (s *Service) Get(ctx context.Context, id uuid.UUID) (*<%.Entity%>, error) {
 	return s.repo.Get(ctx, id)
 }
 
@@ -55,4 +81,18 @@ func (s *Service) Create(ctx context.Context, name string) (*<%.Entity%>, error)
 		return nil, err
 	}
 	return item, nil
+}
+
+// Update changes the <%.EntityWords%> with the given id: ErrNoChanges when the
+// changes give nothing to change, ErrNotFound when there is no such <%.EntityWords%>.
+func (s *Service) Update(ctx context.Context, id uuid.UUID, changes Changes) (*<%.Entity%>, error) {
+	if changes.empty() {
+		return nil, ErrNoChanges
+	}
+	return s.repo.Update(ctx, id, changes)
+}
+
+// Delete deletes the <%.EntityWords%> with the given id, or returns ErrNotFound.
+func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.repo.Delete(ctx, id)
 }

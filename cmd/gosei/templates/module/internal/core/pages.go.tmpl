@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -28,16 +27,11 @@ type pageData struct {
 const shown = 5
 
 func (h *Handler) pageData(ctx context.Context) (pageData, error) {
-	// The list is ordered oldest first; the newest are at its end.
-	_, total, err := h.service.List(ctx, 1, 0)
+	// The list is newest first: its first page is the newest.
+	items, total, err := h.service.List(ctx, shown, 0)
 	if err != nil {
 		return pageData{}, err
 	}
-	items, _, err := h.service.List(ctx, shown, int(max(total-shown, 0)))
-	if err != nil {
-		return pageData{}, err
-	}
-	slices.Reverse(items)
 	return pageData{Items: items, Total: total}, nil
 }
 

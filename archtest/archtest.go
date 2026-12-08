@@ -908,8 +908,12 @@ func (a *analysis) result() *Project {
 			a.violate(Violation{Rule: RuleForeignKeyDirection, File: k.file, Line: k.line, Module: from, Other: to,
 				Message: fmt.Sprintf("foreign key %s(%s) → %s: %s does not depend on %s. A foreign key between modules may only point at a module "+
 					"the table's module depends on (imports its root package), so that the database holds no dependency the code does not show. "+
+					"If %s already takes %s in its constructor through an interface of its own whose methods name no type of %s, it never imports %s: "+
+					"assert it with var _ core.%s = (*%s.Module)(nil) in internal/%s/module.go, which declares the dependency. "+
 					"Make %s take the contract of %s in its constructor if it really depends on it; otherwise drop the key and keep the ID as a plain column.",
-					k.from, strings.Join(k.columns, ", "), k.to, from, to, from, to)})
+					k.from, strings.Join(k.columns, ", "), k.to, from, to,
+					from, to, to, to, exported(to), to, from,
+					from, to)})
 		}
 		for _, act := range []struct{ event, action string }{{"DELETE", k.onDelete}, {"UPDATE", k.onUpdate}} {
 			if act.action == "no action" || act.action == "restrict" {
@@ -984,4 +988,13 @@ func (a *analysis) result() *Project {
 		p.Notes = []Note{}
 	}
 	return p
+}
+
+// exported is a module name as the start of an exported Go identifier:
+// orders is Orders.
+func exported(name string) string {
+	if name == "" {
+		return name
+	}
+	return strings.ToUpper(name[:1]) + name[1:]
 }
