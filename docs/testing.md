@@ -10,6 +10,7 @@ to run on every save.
 | `gosei/web/webtest` | the same, with an HTTP server and a client |
 | `gosei/data/datatest` | an empty PostgreSQL database of its own |
 | `gosei/events/eventstest` | a publisher that records events; a subscriber's handler run synchronously |
+| `gosei/httpclient/httpclienttest` | a fake of another service that answers as scripted and records what it was sent |
 
 ## A module through HTTP
 
@@ -168,6 +169,36 @@ stub of it — see [Modules and their boundaries](modules.md#using-another-modul
 [Events](events.md#testing) has the examples, [Modules and their
 boundaries](modules.md#reacting-to-another-module-events) a test of an
 order that becomes a notification only when its transaction commits.
+
+## Calls to other services
+
+A module that calls another service through `httpclient` is tested
+against a fake of it, a real HTTP server on a free local port:
+
+```go
+notifier := httpclienttest.New(t)
+notifier.On("POST /notifications", httpclienttest.JSON(http.StatusAccepted, map[string]string{"id": "n-1"}))
+client := httpclient.New("notifier", notifier.Config())
+c := webtest.New(t, []gosei.Module{client, notifications.New(client)})
+
+c.With(web.HeaderRequestID, "test-request-1").
+	Post("/v1/messages", map[string]any{"to": "a@example.com"}).
+	RequireStatus(http.StatusCreated)
+
+sent := notifier.Requests()[0] // Method, Path, Query, Header, Body
+if sent.Header.Get("X-Request-Id") != "test-request-1" { … }
+```
+
+- `On(pattern, responses...)` scripts the answers to an `http.ServeMux`
+  pattern, in order, the last one repeated — `Status(503)` then `JSON(200, v)`
+  tests a retry; a `Response` with a `Delay` tests a timeout.
+- A call made in the background — by an event handler — is awaited with
+  `notifier.Wait(t, n)`, not by sleeping.
+- A request no pattern matches is answered `404` and recorded, so a test
+  sees a call to the wrong path.
+
+[Calling other services](httpclient.md#testing) has a test of a call made
+from an event handler.
 
 ## The architecture test
 

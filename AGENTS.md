@@ -17,7 +17,7 @@ The repository holds several Go modules, tied together by `go.work`.
 
 | Directory | Go module | Depends on |
 |-----------|-----------|-----------|
-| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
+| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
 | `web/` (+ `web/webtest`, `web/view`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
 | `data/` (+ `data/datatest`, `data/outbox`) | `…/gosei/data` | pgx v5, goose v3 |
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
@@ -130,6 +130,12 @@ The repository holds several Go modules, tied together by `go.work`.
   replaces them with the current one. `.PreErrorCodes` is the rendering of
   v0.5.0: everything added to the documents since — not only the error
   codes — is behind `<% if not .PreErrorCodes %>`.
+- `httpclient/` (core) is the client of another service, a gosei module
+  embedding an `*http.Client`; `httpclient/httpclienttest` the fake of a
+  service for tests. The headers that carry the IDs between services
+  (`logger.HeaderRequestID`, `logger.HeaderTraceparent`) are declared in
+  `logger`, which both the server of `web` (reading them) and the client
+  (writing them) use: never spell them anew in either.
 - `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
   by gosei v0.4.0. Never regenerate them with the current CLI: they are the
   proof that projects of the old layout keep working.

@@ -1,6 +1,10 @@
 package web
 
-import "time"
+import (
+	"time"
+
+	"github.com/ifzenelse-team/gosei/logger"
+)
 
 // Config is the configuration of the HTTP server. Embed it as a section of
 // the application config:
@@ -36,4 +40,6 @@ const (
 )
 
 // HeaderRequestID is the header carrying the request id in both directions.
-const HeaderRequestID = "X-Request-Id"
+// It is logger.HeaderRequestID, which the client of package httpclient
+// sends.
+const HeaderRequestID = logger.HeaderRequestID

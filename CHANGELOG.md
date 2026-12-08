@@ -84,6 +84,29 @@ likely to hit:
   `schema.d.ts` of a new project has the responses 404, 422 and 500. The
   `AGENTS.md` of a project says how to report invalid input and declare
   codes; `gosei add` brings the one of a v0.5.0 project up to date.
+- Package `httpclient` (core): the client of another service.
+  `httpclient.New(name, cfg)` is a gosei module embedding a standard
+  `*http.Client` whose calls forward `X-Request-Id` and a W3C `traceparent`
+  from the context — of a request or of an event handler —, name the
+  application in `User-Agent`, are logged per attempt
+  (`http.client.completed`, `http.client.failed`: method, host, path
+  without the query, status, latency, attempt), have a total timeout
+  (`TIMEOUT`, `10s`), are retried only when safe (`MAX_ATTEMPTS`, `3`:
+  idempotent methods or an `Idempotency-Key` on a broken connection, 502,
+  503, 504 and 429 with `Retry-After`, never past the deadline; any method
+  when no connection could be opened) and follow no redirect.
+  `NewJSONRequest` and `DoJSON` send and decode JSON, a non-2xx answer
+  being a `*httpclient.StatusError`. `httpclienttest.New(t)` is a fake of
+  the service for tests: scripted answers, recorded requests, `Wait` for
+  calls made in the background. The `AGENTS.md` of a project says to call
+  other services through it only; guide page `docs/httpclient.md`.
+- `logger.HeaderRequestID` and `logger.HeaderTraceparent`, the headers
+  that carry the IDs between services (`web.HeaderRequestID` is
+  `logger.HeaderRequestID`), and `logger.Traceparent`,
+  `logger.TraceIDFromTraceparent`, `logger.ValidTraceID` for W3C trace
+  context.
+- The server takes the trace ID of a valid W3C `traceparent` of a request
+  into its context (`trace_id` in its log records).
 
 ### Changed
 
