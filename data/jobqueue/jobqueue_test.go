@@ -179,12 +179,12 @@ func TestTheHandlerGetsTheInfoAndTheRequestID(t *testing.T) {
 		return nil
 	}))
 	ctx, cancel := context.WithCancel(logger.WithRequestID(context.Background(), "req-7"))
-	if err := q.Enqueue(ctx, Send{Campaign: 1}, jobs.Group("campaign-1")); err != nil {
+	if err := q.Enqueue(ctx, Send{Campaign: 1}, jobs.Group("campaigns.mailing", "campaign-1")); err != nil {
 		t.Fatal(err)
 	}
 	cancel() // the request ends before the job runs
 	s := <-ch
-	if !isUUID(s.info.ID) || s.info.Kind != "campaigns.send" || s.info.Attempt != 1 || s.info.Group != "campaign-1" ||
+	if !isUUID(s.info.ID) || s.info.Kind != "campaigns.send" || s.info.Attempt != 1 || s.info.Group != (jobs.GroupID{Kind: "campaigns.mailing", Key: "campaign-1"}) ||
 		s.info.RunAt.IsZero() || s.info.EnqueuedAt.IsZero() {
 		t.Errorf("info %+v", s.info)
 	}
@@ -314,7 +314,7 @@ func TestFailuresAreRetriedParkedAndRetriedOnRequest(t *testing.T) {
 		}
 		return nil
 	}))
-	if err := q.Enqueue(context.Background(), Send{}, jobs.Group("g")); err != nil {
+	if err := q.Enqueue(context.Background(), Send{}, jobs.Group("campaigns.mailing", "g")); err != nil {
 		t.Fatal(err)
 	}
 	wait(t, q) // returns when the job is parked
@@ -328,7 +328,7 @@ func TestFailuresAreRetriedParkedAndRetriedOnRequest(t *testing.T) {
 	if state != "failed" || lastErr != "the mail server is down" {
 		t.Errorf("parked as %q with %q", state, lastErr)
 	}
-	if c, err := q.Progress(context.Background(), "g"); err != nil || c != (jobs.Counts{Failed: 1}) {
+	if c, err := q.Progress(context.Background(), "campaigns.mailing", "g"); err != nil || c != (jobs.Counts{Failed: 1}) {
 		t.Errorf("progress %+v %v", c, err)
 	}
 
@@ -394,7 +394,7 @@ func TestFailuresAreRetriedParkedAndRetriedOnRequest(t *testing.T) {
 func TestCancelAWaitingJob(t *testing.T) {
 	got := newRecord()
 	db, q := start(t, datatest.Config(t), fast, nil, handles(got.handle))
-	if err := q.Enqueue(context.Background(), Send{Batch: 1}, jobs.After(time.Hour), jobs.Group("g")); err != nil {
+	if err := q.Enqueue(context.Background(), Send{Batch: 1}, jobs.After(time.Hour), jobs.Group("campaigns.mailing", "g")); err != nil {
 		t.Fatal(err)
 	}
 	var id string
@@ -405,7 +405,7 @@ func TestCancelAWaitingJob(t *testing.T) {
 	if err != nil || out != "cancelled job "+id+"\n" {
 		t.Fatalf("cancel: %v %q", err, out)
 	}
-	if c, _ := q.Progress(context.Background(), "g"); c != (jobs.Counts{Cancelled: 1}) {
+	if c, _ := q.Progress(context.Background(), "campaigns.mailing", "g"); c != (jobs.Counts{Cancelled: 1}) {
 		t.Errorf("progress %+v", c)
 	}
 	if _, err := command(t, q, "cancel", id); err == nil || !strings.Contains(err.Error(), "is already cancelled") {
@@ -569,12 +569,12 @@ func TestFinishedJobsAreDeletedAfterTheRetention(t *testing.T) {
 		return nil
 	}))
 	for i := range 3 {
-		if err := q.Enqueue(context.Background(), Send{Batch: i}, jobs.Group("g"), jobs.Unique(fmt.Sprint(i))); err != nil {
+		if err := q.Enqueue(context.Background(), Send{Batch: i}, jobs.Group("campaigns.mailing", "g"), jobs.Unique(fmt.Sprint(i))); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// And one cancelled before it ran.
-	if err := q.Enqueue(context.Background(), Send{Batch: 9}, jobs.Group("g"), jobs.After(time.Hour)); err != nil {
+	if err := q.Enqueue(context.Background(), Send{Batch: 9}, jobs.Group("campaigns.mailing", "g"), jobs.After(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	var later string
@@ -593,7 +593,7 @@ func TestFinishedJobsAreDeletedAfterTheRetention(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if c, _ := q.Progress(context.Background(), "g"); c != (jobs.Counts{Failed: 1, Done: 2, Cancelled: 1}) {
+	if c, _ := q.Progress(context.Background(), "campaigns.mailing", "g"); c != (jobs.Counts{Failed: 1, Done: 2, Cancelled: 1}) {
 		t.Errorf("progress after the retention: %+v; the progress of a group outlives its jobs", c)
 	}
 	// The key of a deleted job is free again.
@@ -619,12 +619,12 @@ func TestProgressOfAGroup(t *testing.T) {
 	ctx := context.Background()
 	err := db.Tx(ctx, func(ctx context.Context) error {
 		for i := -1; i < 10; i++ {
-			if err := q.Enqueue(ctx, Send{Campaign: 42, Batch: i}, jobs.Group("campaign-42")); err != nil {
+			if err := q.Enqueue(ctx, Send{Campaign: 42, Batch: i}, jobs.Group("campaigns.mailing", "campaign-42")); err != nil {
 				return err
 			}
 		}
 		// Uncommitted, but this transaction sees them.
-		c, err := q.Progress(ctx, "campaign-42")
+		c, err := q.Progress(ctx, "campaigns.mailing", "campaign-42")
 		if err == nil && c.Total() != 11 {
 			t.Errorf("in the transaction: %+v", c)
 		}
@@ -633,12 +633,12 @@ func TestProgressOfAGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := q.Enqueue(ctx, Send{Campaign: 43}, jobs.Group("campaign-43")); err != nil {
+	if err := q.Enqueue(ctx, Send{Campaign: 43}, jobs.Group("campaigns.mailing", "campaign-43")); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		c, err := q.Progress(ctx, "campaign-42")
+		c, err := q.Progress(ctx, "campaigns.mailing", "campaign-42")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -652,10 +652,10 @@ func TestProgressOfAGroup(t *testing.T) {
 	}
 	close(release)
 	wait(t, q)
-	if c, _ := q.Progress(ctx, "campaign-42"); c != (jobs.Counts{Done: 10, Failed: 1}) {
+	if c, _ := q.Progress(ctx, "campaigns.mailing", "campaign-42"); c != (jobs.Counts{Done: 10, Failed: 1}) {
 		t.Errorf("progress at the end: %+v", c)
 	}
-	if c, _ := q.Progress(ctx, "nobody"); c.Total() != 0 {
+	if c, _ := q.Progress(ctx, "campaigns.mailing", "nobody"); c.Total() != 0 {
 		t.Errorf("an unknown group: %+v", c)
 	}
 }
@@ -797,7 +797,7 @@ func TestTheRateLimitHoldsAcrossInstances(t *testing.T) {
 		queues = append(queues, q)
 	}
 	for i := range 35 {
-		if err := queues[i%4].Enqueue(context.Background(), Send{Batch: i}, jobs.Group("g")); err != nil {
+		if err := queues[i%4].Enqueue(context.Background(), Send{Batch: i}, jobs.Group("campaigns.mailing", "g")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -805,7 +805,7 @@ func TestTheRateLimitHoldsAcrossInstances(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(10 * time.Second)
 		for {
-			c, err := queues[0].Progress(context.Background(), "g")
+			c, err := queues[0].Progress(context.Background(), "campaigns.mailing", "g")
 			if err != nil {
 				t.Fatal(err)
 			}

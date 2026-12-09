@@ -120,8 +120,9 @@ type Queue struct {
 	free       []string              // the kinds without limits
 	freeLeases []int64               // their leases, in milliseconds
 	limited    []*jobs.Kind
+	hooked     []string // the kinds of groups whose end a module handles
 	schedules  map[string]*jobs.Schedule
-	scheduled  []string // the schedule names, for queries
+	scheduled  []string // the names of the schedules of the code, for queries
 
 	wake    *relay.Signal // a job was enqueued, or a limit freed
 	slots   *relay.Signal // a worker finished
@@ -139,6 +140,8 @@ type Queue struct {
 var (
 	_ jobs.Enqueuer         = (*Queue)(nil)
 	_ jobs.Tracker          = (*Queue)(nil)
+	_ jobs.Groups           = (*Queue)(nil)
+	_ jobs.Scheduler        = (*Queue)(nil)
 	_ data.Migrator         = (*Queue)(nil)
 	_ gosei.CommandProvider = (*Queue)(nil)
 )
@@ -180,10 +183,13 @@ func (q *Queue) Init(app *gosei.App) error {
 		return err
 	}
 	q.kinds = map[string]*jobs.Kind{}
-	q.names, q.free, q.freeLeases, q.limited = nil, nil, nil, nil
+	q.names, q.free, q.freeLeases, q.limited, q.hooked = nil, nil, nil, nil, []string{}
 	for _, k := range kinds {
 		q.kinds[k.Name] = k
 		q.names = append(q.names, k.Name)
+		if k.GroupDone != "" {
+			q.hooked = append(q.hooked, k.GroupDone)
+		}
 		if k.Limited() {
 			q.limited = append(q.limited, k)
 		} else {
@@ -224,12 +230,24 @@ const (
 	// insertJobs stores jobs given as arrays, in their order (the IDs of
 	// the rows, the order of the queue, follow it). Of the rows that share
 	// a uniqueness key of one kind, with each other or with a row kept in
-	// the table, the first is stored.
-	insertJobs = `WITH job AS (
-	INSERT INTO gosei_jobs (uid, kind, payload, run_at, scheduled_at, unique_key, group_key, request_id, trace_id, user_id, enqueued_at)
-	SELECT j.uid::uuid, j.kind, j.payload::jsonb, j.run_at, j.run_at, NULLIF(j.unique_key, ''), NULLIF(j.group_key, ''), $7, $8, $9, $10
-	FROM unnest($1::text[], $2::text[], $3::text[], $4::timestamptz[], $5::text[], $6::text[])
+	// the table, the first is stored. A group gets its row with its first
+	// job (without locking a row that exists); a job of a cancelled group
+	// is stored cancelled.
+	insertJobs = `WITH j AS (
+	SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::timestamptz[], $5::text[], $6::text[])
 		WITH ORDINALITY AS j(uid, kind, payload, run_at, unique_key, group_key, n)
+), g AS (
+	INSERT INTO gosei_jobs_groups (group_key)
+	SELECT DISTINCT group_key FROM j WHERE group_key <> ''
+	ON CONFLICT DO NOTHING
+), job AS (
+	INSERT INTO gosei_jobs (uid, kind, payload, state, run_at, scheduled_at, finished_at, unique_key, group_key, request_id, trace_id, user_id, enqueued_at)
+	SELECT j.uid::uuid, j.kind, j.payload::jsonb,
+		CASE WHEN gr.state = 'cancelled' THEN 'cancelled' ELSE 'pending' END,
+		j.run_at, j.run_at,
+		CASE WHEN gr.state = 'cancelled' THEN $10::timestamptz END,
+		NULLIF(j.unique_key, ''), NULLIF(j.group_key, ''), $7, $8, $9, $10
+	FROM j LEFT JOIN gosei_jobs_groups gr ON gr.group_key = j.group_key
 	ORDER BY j.n
 	ON CONFLICT (kind, unique_key) WHERE unique_key IS NOT NULL DO NOTHING
 	RETURNING 1
@@ -283,14 +301,17 @@ func (q *Queue) Enqueue(ctx context.Context, job jobs.Job, opts ...jobs.Option) 
 		return fmt.Errorf("jobqueue: no module handles %q; register a handler with jobs.On in the module that executes it", kind)
 	}
 	o := jobs.NewOptions(opts...)
+	if err := o.Validate(); err != nil {
+		return err
+	}
 	now := q.clock.Now()
 	runAt := o.RunAt(now)
 	var r jobRows
-	id := r.add(kind, payload, runAt, o.Unique, o.Group)
+	id := r.add(kind, payload, runAt, o.Unique, o.Group.String())
 	if err := q.insert(ctx, &r, now); err != nil {
 		return wrap("store the job "+kind, err)
 	}
-	q.log.DebugContext(ctx, "jobs.enqueued", "kind", kind, "job_id", id, "run_at", runAt, "group", o.Group, "unique", o.Unique)
+	q.log.DebugContext(ctx, "jobs.enqueued", "kind", kind, "job_id", id, "run_at", runAt, "group", o.Group.String(), "unique", o.Unique)
 	return nil
 }
 
@@ -316,7 +337,10 @@ func (q *Queue) EnqueueMany(ctx context.Context, items []jobs.Item) error {
 			return fmt.Errorf("jobqueue: item %d: no module handles %q; register a handler with jobs.On in the module that executes it", i, kind)
 		}
 		o := jobs.NewOptions(it.Options...)
-		r.add(kind, payload, o.RunAt(now), o.Unique, o.Group)
+		if err := o.Validate(); err != nil {
+			return fmt.Errorf("jobqueue: item %d: %w", i, err)
+		}
+		r.add(kind, payload, o.RunAt(now), o.Unique, o.Group.String())
 	}
 	if err := q.insert(ctx, &r, now); err != nil {
 		return wrap(fmt.Sprintf("store %d jobs", len(items)), err)
@@ -325,25 +349,39 @@ func (q *Queue) EnqueueMany(ctx context.Context, items []jobs.Item) error {
 	return nil
 }
 
-// Progress counts the jobs of a group by state, in the transaction ctx
-// carries if there is one. The finished jobs the retention deleted are
-// counted from gosei_jobs_groups.
-func (q *Queue) Progress(ctx context.Context, group string) (jobs.Counts, error) {
+// Progress counts the jobs of a group by state, in the transaction of
+// db.Tx ctx carries if there is one. The finished jobs the retention
+// deleted are counted from gosei_jobs_groups; the waiting jobs of a paused
+// group are Paused, those of a cancelled group Cancelled.
+func (q *Queue) Progress(ctx context.Context, kind, key string) (jobs.Counts, error) {
+	group := jobs.GroupID{Kind: kind, Key: key}
+	if err := group.Check(); err != nil {
+		return jobs.Counts{}, err
+	}
 	var c jobs.Counts
-	err := q.db.Conn(ctx).QueryRow(ctx, `SELECT
-		count(*) FILTER (WHERE state = 'pending' AND attempts = 0),
-		count(*) FILTER (WHERE state = 'running'),
-		count(*) FILTER (WHERE state = 'pending' AND attempts > 0),
-		count(*) FILTER (WHERE state = 'failed'),
-		count(*) FILTER (WHERE state = 'done') + coalesce((SELECT done FROM gosei_jobs_groups WHERE group_key = $1), 0),
-		count(*) FILTER (WHERE state = 'cancelled') + coalesce((SELECT cancelled FROM gosei_jobs_groups WHERE group_key = $1), 0)
-		FROM gosei_jobs WHERE group_key = $1`, group).
-		Scan(&c.Pending, &c.Running, &c.Retrying, &c.Failed, &c.Done, &c.Cancelled)
+	err := q.db.Conn(ctx).QueryRow(ctx, countGroup, group.String()).
+		Scan(&c.Pending, &c.Paused, &c.Running, &c.Retrying, &c.Failed, &c.Done, &c.Cancelled)
 	if err != nil {
-		return jobs.Counts{}, wrap("count the jobs of group "+group, err)
+		return jobs.Counts{}, wrap("count the jobs of group "+group.String(), err)
 	}
 	return c, nil
 }
+
+// countGroup counts the jobs of the group $1 by state.
+const countGroup = `WITH g AS (
+	SELECT coalesce(max(state), 'active') AS state, coalesce(max(done), 0) AS done, coalesce(max(cancelled), 0) AS cancelled
+	FROM gosei_jobs_groups WHERE group_key = $1
+)
+SELECT
+	count(j.id) FILTER (WHERE j.state = 'pending' AND j.attempts = 0 AND g.state = 'active'),
+	count(j.id) FILTER (WHERE j.state = 'pending' AND g.state = 'paused'),
+	count(j.id) FILTER (WHERE j.state = 'running'),
+	count(j.id) FILTER (WHERE j.state = 'pending' AND j.attempts > 0 AND g.state = 'active'),
+	count(j.id) FILTER (WHERE j.state = 'failed'),
+	count(j.id) FILTER (WHERE j.state = 'done') + g.done,
+	count(j.id) FILTER (WHERE j.state = 'cancelled' OR (j.state = 'pending' AND g.state = 'cancelled')) + g.cancelled
+FROM g LEFT JOIN gosei_jobs j ON j.group_key = $1
+GROUP BY g.state, g.done, g.cancelled`
 
 // wrap names what failed, and explains a missing table.
 func wrap(doing string, err error) error {
@@ -378,9 +416,8 @@ func (q *Queue) Start(context.Context) error {
 		}, q.cfg.PollInterval)
 	})
 	q.loops.Go(func() { q.fetch(loops, handlers) })
-	if len(q.scheduled) > 0 {
-		q.loops.Go(func() { q.schedule(loops) })
-	}
+	q.loops.Go(func() { q.sweeper(loops) })
+	q.loops.Go(func() { q.scheduler(loops) })
 	return nil
 }
 
@@ -422,17 +459,24 @@ func (q *Queue) Stop(ctx context.Context) error {
 // Wait returns when no job of a kind of the application is running, due
 // or waiting for a retry, and no schedule of the application is due — or
 // with an error when ctx ends first. A job enqueued for later (At, After)
-// that is not yet due is not waited for; a parked one is not either. It is
-// meant for tests: enqueue (or move the clock), Wait, then assert what the
-// handlers did.
+// that is not yet due is not waited for, nor is a parked one or one of a
+// paused group; a waiting job of a cancelled group is, until the queue has
+// cancelled it. A job due when it was enqueued — the end of a group, a
+// job without At or After — is waited for even when another instance's
+// clock enqueued it a moment after this one read the time. It is meant for
+// tests: enqueue (or move the clock), Wait, then assert what the handlers
+// did.
 func (q *Queue) Wait(ctx context.Context) error {
 	for {
 		now := q.clock.Now()
 		var busy, due int
 		err := q.db.Pool().QueryRow(ctx, `SELECT
-			(SELECT count(*) FROM gosei_jobs WHERE kind = ANY($1)
-				AND (state = 'running' OR (state = 'pending' AND (run_at <= $2 OR attempts > 0)))),
-			(SELECT count(*) FROM gosei_jobs_schedules WHERE name = ANY($3) AND next_tick <= $2)`,
+			(SELECT count(*) FROM gosei_jobs j WHERE kind = ANY($1)
+				AND (state = 'running' OR (state = 'pending' AND (
+					((run_at <= $2 OR run_at <= enqueued_at OR attempts > 0)
+						AND NOT EXISTS (SELECT 1 FROM gosei_jobs_groups g WHERE g.group_key = j.group_key AND g.state = 'paused'))
+					OR EXISTS (SELECT 1 FROM gosei_jobs_groups g WHERE g.group_key = j.group_key AND g.state = 'cancelled'))))),
+			(SELECT count(*) FROM gosei_jobs_schedules WHERE (name = ANY($3) OR (dynamic AND kind = ANY($1))) AND next_tick <= $2)`,
 			q.names, now, q.scheduled).Scan(&busy, &due)
 		if err != nil {
 			return wrap("count the jobs to do", err)

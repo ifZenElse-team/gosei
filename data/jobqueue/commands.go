@@ -15,13 +15,14 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/jobs"
 )
 
 // Commands implements gosei.CommandProvider: the "jobs" command.
 func (q *Queue) Commands() []gosei.Command {
 	return []gosei.Command{{
 		Name:    "jobs",
-		Summary: "inspect the queue of jobs, retry failed jobs, cancel waiting ones (status, retry [kind|id], cancel <id>)",
+		Summary: "inspect the queue of jobs, retry failed jobs, cancel waiting ones, steer groups (status, retry [kind|id], cancel <id>|--group <group>, pause|resume --group <group>)",
 		Run:     q.command,
 	}}
 }
@@ -29,12 +30,16 @@ func (q *Queue) Commands() []gosei.Command {
 const usage = `Usage: jobs <action>
 
 Actions:
-  status         the jobs of every kind: pending, running, retrying, failed, done;
-                 the schedules with their next tick; the jobs that failed, with their last error
-  retry          run every failed job again, from attempt 1
-  retry <kind>   the same for one kind ("campaigns.send")
-  retry <id>     the same for one job
-  cancel <id>    cancel a job that waits — pending, retrying or failed; a running job cannot be cancelled
+  status                   the jobs of every kind: pending, running, retrying, failed, done;
+                           the groups that have not ended, with their state; the schedules
+                           with their next tick; the jobs that failed, with their last error
+  retry                    run every failed job again, from attempt 1
+  retry <kind>             the same for one kind ("campaigns.send")
+  retry <id>               the same for one job
+  cancel <id>              cancel a job that waits — pending, retrying or failed; a running job cannot be cancelled
+  cancel --group <group>   cancel the waiting jobs of a group, for good ("campaigns.mailing:42")
+  pause --group <group>    keep the waiting jobs of a group from starting
+  resume --group <group>   let the jobs of a paused group start again
 `
 
 func (q *Queue) command(ctx context.Context, out io.Writer, args []string) error {
@@ -48,16 +53,26 @@ func (q *Queue) command(ctx context.Context, out io.Writer, args []string) error
 		return err
 	}
 	switch fs.Arg(0) {
+	case "pause", "resume", "cancel":
+		group, err := groupFlag(out, fs.Arg(0), fs.Args()[1:])
+		switch {
+		case err != nil:
+			return err
+		case group != nil:
+			return q.db.Connected(ctx, func(ctx context.Context) error { return q.steerCommand(ctx, out, fs.Arg(0), *group) })
+		case fs.Arg(0) != "cancel":
+			fmt.Fprint(out, usage)
+			return fmt.Errorf("jobs %s: name the group with --group <kind>:<key>; \"jobs status\" lists the groups", fs.Arg(0))
+		}
+		if fs.Arg(1) == "" {
+			fmt.Fprint(out, usage)
+			return errors.New("jobs cancel: name the job by its ID, or a group with --group; \"jobs status\" lists the jobs with errors and the groups")
+		}
+		return q.db.Connected(ctx, func(ctx context.Context) error { return q.cancelJob(ctx, out, fs.Arg(1)) })
 	case "status":
 		return q.db.Connected(ctx, func(ctx context.Context) error { return q.status(ctx, out) })
 	case "retry":
 		return q.db.Connected(ctx, func(ctx context.Context) error { return q.retry(ctx, out, fs.Arg(1)) })
-	case "cancel":
-		if fs.Arg(1) == "" {
-			fmt.Fprint(out, usage)
-			return errors.New("jobs cancel: name the job by its ID; \"jobs status\" lists the jobs with errors")
-		}
-		return q.db.Connected(ctx, func(ctx context.Context) error { return q.cancelJob(ctx, out, fs.Arg(1)) })
 	case "":
 		fmt.Fprint(out, usage)
 		return errors.New("jobs: an action is required")
@@ -127,56 +142,179 @@ func (q *Queue) status(ctx context.Context, out io.Writer) error {
 			"version may still run them. If the kind was removed, cancel them or delete them with\n"+
 			"DELETE FROM gosei_jobs WHERE kind = '<kind>'.")
 	}
+	if err := q.groupList(ctx, out); err != nil {
+		return err
+	}
 	if err := q.scheduleList(ctx, out); err != nil {
 		return err
 	}
 	return q.errorList(ctx, out)
 }
 
-// scheduleList prints the schedules of the application with their next
-// and last tick.
-func (q *Queue) scheduleList(ctx context.Context, out io.Writer) error {
-	if len(q.scheduled) == 0 {
+// groupFlag reads the --group of a pause, resume or cancel; nil without
+// one.
+func groupFlag(out io.Writer, action string, args []string) (*jobs.GroupID, error) {
+	fs := flag.NewFlagSet("jobs "+action, flag.ContinueOnError)
+	fs.SetOutput(out)
+	fs.Usage = func() { fmt.Fprint(out, usage) }
+	name := fs.String("group", "", "the group: <kind>:<key>")
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+	if *name == "" {
+		return nil, nil
+	}
+	if fs.NArg() > 0 {
+		return nil, fmt.Errorf("jobs %s: --group and a job ID together; name one", action)
+	}
+	g, err := jobs.ParseGroup(*name)
+	if err != nil {
+		return nil, fmt.Errorf("jobs %s: %w", action, err)
+	}
+	return &g, nil
+}
+
+// steerCommand pauses, resumes or cancels a group.
+func (q *Queue) steerCommand(ctx context.Context, out io.Writer, action string, g jobs.GroupID) error {
+	var err error
+	switch action {
+	case "pause":
+		err = q.PauseGroup(ctx, g.Kind, g.Key)
+	case "resume":
+		err = q.ResumeGroup(ctx, g.Kind, g.Key)
+	default:
+		err = q.CancelGroup(ctx, g.Kind, g.Key)
+	}
+	if err != nil {
+		return err
+	}
+	var state string
+	if err := q.db.Pool().QueryRow(ctx, `SELECT state FROM gosei_jobs_groups WHERE group_key = $1`, g.String()).Scan(&state); err != nil {
+		return wrap("read group "+g.String(), err)
+	}
+	if want := map[string]string{"pause": "paused", "resume": "active", "cancel": "cancelled"}[action]; state != want {
+		fmt.Fprintf(out, "group %s is %s: a cancelled group stays cancelled\n", g, state)
 		return nil
 	}
-	type row struct{ next, last *time.Time }
-	stored := map[string]row{}
-	rows, err := q.db.Pool().Query(ctx, `SELECT name, next_tick, last_tick FROM gosei_jobs_schedules WHERE name = ANY($1)`, q.scheduled)
-	if err != nil {
-		return wrap("read the schedules", err)
+	fmt.Fprintf(out, "group %s is %s\n", g, state)
+	return nil
+}
+
+// groupList prints the groups that have not ended — with jobs waiting or
+// running, or not sealed —, newest first.
+func (q *Queue) groupList(ctx context.Context, out io.Writer) error {
+	const open = `g.sealed_at IS NULL OR EXISTS (SELECT 1 FROM gosei_jobs j WHERE j.group_key = g.group_key AND j.state IN ('pending', 'running'))`
+	var total int
+	if err := q.db.Pool().QueryRow(ctx, `SELECT count(*) FROM gosei_jobs_groups g WHERE `+open).Scan(&total); err != nil {
+		return wrap("read the groups", err)
 	}
+	if total == 0 {
+		return nil
+	}
+	rows, err := q.db.Pool().Query(ctx, `SELECT g.group_key, g.state, g.sealed_at IS NOT NULL,
+		count(j.id) FILTER (WHERE j.state = 'pending' AND g.state = 'active'),
+		count(j.id) FILTER (WHERE j.state = 'pending' AND g.state = 'paused'),
+		count(j.id) FILTER (WHERE j.state = 'running'),
+		count(j.id) FILTER (WHERE j.state = 'failed'),
+		count(j.id) FILTER (WHERE j.state = 'done') + g.done,
+		count(j.id) FILTER (WHERE j.state = 'cancelled' OR (j.state = 'pending' AND g.state = 'cancelled')) + g.cancelled
+		FROM gosei_jobs_groups g LEFT JOIN gosei_jobs j ON j.group_key = g.group_key
+		WHERE `+open+`
+		GROUP BY g.group_key ORDER BY g.created_at DESC, g.group_key LIMIT $1`, listed)
+	if err != nil {
+		return wrap("read the groups", err)
+	}
+	defer rows.Close()
+	fmt.Fprintln(out, "\nGroups that have not ended, newest first:")
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "GROUP\tSTATE\tSEALED\tWAITING\tPAUSED\tRUNNING\tFAILED\tDONE\tCANCELLED")
 	for rows.Next() {
-		var name string
-		var r row
-		if err := rows.Scan(&name, &r.next, &r.last); err != nil {
-			rows.Close()
-			return wrap("read the schedules", err)
+		var key, state string
+		var sealed bool
+		var waiting, paused, running, failed, done, cancelled int
+		if err := rows.Scan(&key, &state, &sealed, &waiting, &paused, &running, &failed, &done, &cancelled); err != nil {
+			return wrap("read the groups", err)
 		}
-		stored[name] = r
+		seal := "yes"
+		if !sealed {
+			seal = "no: never ends"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\n", key, state, seal, waiting, paused, running, failed, done, cancelled)
 	}
 	if err := rows.Err(); err != nil {
+		return wrap("read the groups", err)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if total > listed {
+		fmt.Fprintf(out, "… and %d more\n", total-listed)
+	}
+	return nil
+}
+
+// scheduleList prints the schedules of the application with their next
+// and last tick: those of the code, then the dynamic ones, soonest first.
+func (q *Queue) scheduleList(ctx context.Context, out io.Writer) error {
+	var dynamic int
+	if err := q.db.Pool().QueryRow(ctx, `SELECT count(*) FROM gosei_jobs_schedules WHERE dynamic`).Scan(&dynamic); err != nil {
 		return wrap("read the schedules", err)
+	}
+	if len(q.scheduled)+dynamic == 0 {
+		return nil
 	}
 	names := append([]string(nil), q.scheduled...)
 	slices.Sort(names)
+	var list []jobs.ScheduleInfo
+	for _, name := range names {
+		info, err := q.Scheduled(ctx, name)
+		if err != nil {
+			return err
+		}
+		list = append(list, info)
+	}
+	rows, err := q.db.Pool().Query(ctx, `SELECT name, spec, zone, kind, next_tick, coalesce(last_tick, 'epoch'::timestamptz)
+		FROM gosei_jobs_schedules WHERE dynamic ORDER BY next_tick, name LIMIT $1`, listed)
+	if err != nil {
+		return wrap("read the schedules", err)
+	}
+	dyn, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (jobs.ScheduleInfo, error) {
+		i := jobs.ScheduleInfo{Dynamic: true}
+		err := row.Scan(&i.Name, &i.Spec, &i.Zone, &i.Kind, &i.Next, &i.Last)
+		if i.Last.Equal(time.Unix(0, 0)) {
+			i.Last = time.Time{}
+		}
+		return i, err
+	})
+	if err != nil {
+		return wrap("read the schedules", err)
+	}
+	list = append(list, dyn...)
 	fmt.Fprintln(out, "\nSchedules:")
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "SCHEDULE\tCRON\tZONE\tJOB\tNEXT RUN\tLAST RUN")
-	for _, name := range names {
-		s := q.schedules[name]
-		r, ok := stored[name]
-		// Not yet registered by a running instance: its first tick.
-		next := s.Next(q.clock.Now()).UTC().Format(timeFormat) + " UTC"
-		if ok && r.next != nil {
-			next = r.next.UTC().Format(timeFormat) + " UTC"
+	for _, s := range list {
+		name := s.Name
+		if s.Dynamic {
+			name += " (dynamic)"
 		}
 		last := "-"
-		if ok && r.last != nil {
-			last = r.last.UTC().Format(timeFormat) + " UTC"
+		if !s.Last.IsZero() {
+			last = s.Last.UTC().Format(timeFormat) + " UTC"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", name, s.Spec, s.Zone, s.Kind, next, last)
+		kind := s.Kind
+		if q.kinds[kind] == nil {
+			kind += " (not handled)"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", name, s.Spec, s.Zone, kind, s.Next.UTC().Format(timeFormat)+" UTC", last)
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if dynamic > listed {
+		fmt.Fprintf(out, "… and %d more dynamic schedules\n", dynamic-listed)
+	}
+	return nil
 }
 
 const listed = 20
@@ -276,9 +414,22 @@ func (q *Queue) cancelJob(ctx context.Context, out io.Writer, arg string) error 
 		return fmt.Errorf("jobs cancel: %q is not the ID of a job; \"jobs status\" lists the jobs with errors", arg)
 	}
 	var state string
-	err := q.db.Pool().QueryRow(ctx, `WITH old AS (SELECT state FROM gosei_jobs WHERE uid::text = $1 FOR UPDATE),
-		upd AS (UPDATE gosei_jobs SET state = 'cancelled', finished_at = $2 WHERE uid::text = $1 AND state IN ('pending', 'failed') RETURNING 1)
-		SELECT state FROM old`, id, q.clock.Now()).Scan(&state)
+	err := pgx.BeginFunc(ctx, q.db.Pool(), func(tx pgx.Tx) error {
+		now := q.clock.Now()
+		var row int64
+		err := tx.QueryRow(ctx, `WITH old AS (SELECT id, state FROM gosei_jobs WHERE uid::text = $1 FOR UPDATE),
+			upd AS (UPDATE gosei_jobs SET state = 'cancelled', finished_at = $2 WHERE uid::text = $1 AND state IN ('pending', 'failed') RETURNING 1)
+			SELECT id, state FROM old`, id, now).Scan(&row, &state)
+		if err != nil || (state != "pending" && state != "failed") {
+			return err
+		}
+		// The group of the job may be done by it.
+		if _, err := tx.Exec(ctx, lockGroups, []int64{row}); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, endGroupsOfJobs, []int64{row}, q.hooked, now)
+		return err
+	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return fmt.Errorf("jobs cancel: no job %s (a finished job is deleted after the retention)", id)

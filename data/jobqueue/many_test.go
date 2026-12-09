@@ -23,7 +23,7 @@ func TestEnqueueManyStoresAllOrNoneInTheTransaction(t *testing.T) {
 		for i := from; i < from+n; i++ {
 			out = append(out, jobs.Item{
 				Job:     Send{Campaign: 7, Batch: i},
-				Options: []jobs.Option{jobs.Group("campaign-7"), jobs.Unique(fmt.Sprintf("campaign-7-%d", i))},
+				Options: []jobs.Option{jobs.Group("campaigns.mailing", "campaign-7"), jobs.Unique(fmt.Sprintf("campaign-7-%d", i))},
 			})
 		}
 		return out
@@ -57,7 +57,7 @@ func TestEnqueueManyStoresAllOrNoneInTheTransaction(t *testing.T) {
 
 	// Committed: every job, in the order given, with the correlation IDs.
 	if err := db.Tx(ctx, func(ctx context.Context) error {
-		if err := q.Enqueue(ctx, Send{Campaign: 7, Batch: 1}, jobs.Unique("campaign-7-1"), jobs.Group("campaign-7")); err != nil {
+		if err := q.Enqueue(ctx, Send{Campaign: 7, Batch: 1}, jobs.Unique("campaign-7-1"), jobs.Group("campaigns.mailing", "campaign-7")); err != nil {
 			return err
 		}
 		// 1 is kept already, 3 is given twice: the first of each is stored.
@@ -89,12 +89,12 @@ func TestEnqueueManyStoresAllOrNoneInTheTransaction(t *testing.T) {
 	}
 	got.mu.Lock()
 	for id, infos := range got.got {
-		if !isUUID(id) || infos[0].Group != "campaign-7" {
+		if !isUUID(id) || infos[0].Group != (jobs.GroupID{Kind: "campaigns.mailing", Key: "campaign-7"}) {
 			t.Errorf("job %q ran with %+v", id, infos[0])
 		}
 	}
 	got.mu.Unlock()
-	if c, err := q.Progress(context.Background(), "campaign-7"); err != nil || c != (jobs.Counts{Done: 5}) {
+	if c, err := q.Progress(context.Background(), "campaigns.mailing", "campaign-7"); err != nil || c != (jobs.Counts{Done: 5}) {
 		t.Fatalf("progress %+v, %v", c, err)
 	}
 
