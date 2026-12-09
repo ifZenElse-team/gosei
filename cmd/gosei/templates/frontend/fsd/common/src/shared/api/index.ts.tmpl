@@ -10,7 +10,7 @@ export type { Data, Init, MutationScope, PathsWith, QueryKey } from './query'
 export { queryClient<% if .AuthSession %>, whenTheSessionEnds<% end %> } from './queryClient'
 export type { components, paths } from './schema'
 <%- if .AuthSession %>
-export { mayOpen, meQuery, redirectFor, safeNext, signInMutation, signInPath, signInRoute, signOutMutation } from './access'
+export { mayDo, mayOpen, meQuery, redirectFor, safeNext, signInMutation, signInPath, signInRoute, signOutMutation } from './access'
 export type { Access } from './access'
 export { me, signIn, signOut } from './session'
 export type { Me } from './session'
