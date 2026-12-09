@@ -134,7 +134,11 @@ The repository holds several Go modules, tied together by `go.work`.
   absence of `architecture_test.go` (`TestDocumentsOfFlatModulesAreKept`,
   and the v0.4.0 fixtures). `web` names the schemas of a closed part after the module
   (`schemaName`), so the OpenAPI document, and `schema.d.ts.tmpl`, did not
-  change with the move.
+  change with the move. The registry of schemas is Huma's behind
+  `schemaRegistry` (`web/nullable.go`), which checks the types of an
+  operation before Huma builds their schemas, so that a member Huma would
+  panic on (`nullable:"true"` on a struct) is an error of the start that
+  names it.
   A generated module is a complete resource — list (newest first, the ID
   breaking ties), get, create, update (`PATCH`, partial, 409 `no_changes`)
   and delete (soft, 204) — with a UUID key the storage generates and
@@ -334,6 +338,9 @@ The repository holds several Go modules, tied together by `go.work`.
     signature and the input (`TestTheLimitIsCheckedBeforeTheInputAndTheAccess`)
     and a failing store fails open to the memory of the instance, never to
     no limit and never to a 500 (`TestAFailingStoreDoesNotTakeTheAPIDown`);
+    `web.OnRefusal` of a plain route only answers a refusal of its guard
+    (the page of a form again); the handlers of the route never run after
+    it (`TestARefusedFormIsAPage`);
   - a `web.Signed` operation (`web/signature.go`) is checked before its
     body is decoded (`TestABadSignatureIsRefusedBeforeTheBody`), its time
     window holds (`TestAReplayOutsideTheToleranceIsRefused`), MACs are
