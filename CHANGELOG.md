@@ -84,7 +84,51 @@ likely to hit:
   router, the query layer and the pages of modules. The calls template
   is the same as before; an Astro site keeps it too.
 
+- **`gosei new` asks the kind of project first.** A script that feeds the
+  wizard its answers line by line (`ACCESSIBLE=1`) answers one question
+  more at the start (an empty line keeps `app`), and one after gRPC when it
+  answers yes (its port). Scripts with flags and `--yes`, or without a
+  terminal, create the same project as before, apart from the stack and
+  the marker in `README.md` and `AGENTS.md`; they now print which stack
+  choices were left to defaults.
+- **`README.md` and `AGENTS.md` of a project end with a marker.** A
+  document still as v0.5.0 (or v0.4.0) wrote it is recognised as before
+  and rewritten in the current form, with its marker, by the next
+  `gosei add`; from then on the marker recognises it. Do not remove the
+  marker from a document you want `gosei add` to keep current; remove it
+  — or edit the text — to keep the document as yours.
+
 ### Added
+
+- `gosei new` asks first what is being built: an application
+  (`--kind app`, the default) or a microservice (`--kind service`) — the
+  same architecture, a preset over which questions follow and what they
+  suggest. A service is asked no frontend, its authentication defaults to
+  the gateway headers, and with a database it is asked for a broker; an
+  application keeps the defaults of before. Every flag stays valid with
+  either kind.
+- `gosei new --broker nats` (and `gosei add broker nats`): NATS JetStream
+  wired with the outbox — `nats.New(cfg.Broker)` before
+  `outbox.New(db, cfg.Events, outbox.WithBroker(broker))`, `app.Use(box)`
+  after the modules, the `Events` and `Broker` sections in `config.go`, the
+  `BROKER__…` settings in `.env`, the `events/nats` dependency. It needs a
+  database and is refused without one.
+- `gosei new --choices` lists every choice of the wizard in order — flag,
+  question, values and their meaning, default per kind, when it is asked —
+  as text, and as JSON with `--json` (fields are only ever added). The
+  wizard, the flags, their help and the checks are generated from the same
+  definitions.
+- `gosei new --explicit` fails, naming them, when a stack choice that
+  applies is not given as a flag. Without a terminal or with `--yes`,
+  `gosei new` lists the stack choices it defaulted.
+- The generated `README.md` and `AGENTS.md` start with the stack the project
+  was created with — kind, database, authentication, frontend and layout,
+  gRPC, broker; `gosei add` keeps it current. The project `AGENTS.md` tells
+  an agent to ask which variant to add instead of choosing one, and
+  `docs/README.md` tells an agent to settle the stack with the person
+  before `gosei new`.
+- The wizard asks the gRPC port when gRPC is chosen (`--grpc-port`).
+- `gosei list` shows which projects are microservices.
 
 - **The skeleton of an application in the React, Vue and Svelte
   frontends**, in both layouts. A new frontend has a router whose pages are
@@ -379,6 +423,12 @@ likely to hit:
 - A module of the flat layout can no longer be named `errors`, `query`,
   `paging` or `access` and keep a file in `src/api/` (as `client`, `schema`
   and `session` could not).
+- `gosei add` recognises the `README.md` and `AGENTS.md` it wrote by a
+  marker at their end — `<!-- gosei:generated format=1 kind=… sha256=… -->`,
+  a hash of the text above it — instead of comparing them with every
+  earlier rendering. CRLF line endings and whitespace at the end of the file
+  do not count as an edit. Documents written before the marker are still
+  recognised and get it.
 - A module that uses another declares the dependency with an assertion in
   its `module.go`, `var _ core.Users = (*users.Module)(nil)`: the last
   step of "Using another module" in `docs/modules.md` and of "Let module A

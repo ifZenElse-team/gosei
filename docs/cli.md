@@ -12,7 +12,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei gen module <name>` | add a module to the project |
 | `gosei gen migration <name>` | add the next SQL migration to `migrations/` |
 | `gosei gen api [--check]` | generate the TypeScript types of the API for the frontend |
-| `gosei add [frontend\|db\|auth]` | add a frontend, a database or authentication to a project created without one |
+| `gosei add [frontend\|db\|auth\|grpc\|broker]` | add a frontend, a database, authentication, gRPC or a broker to a project created without one |
 | `gosei modules [--check]` | the modules, what each depends on, their tables; the check of their boundaries |
 | `gosei list` | the projects created on this machine |
 | `gosei remove <name>` | delete a project and its development database |
@@ -29,6 +29,16 @@ The CLI creates and runs projects. Applications never import it.
 
 ## gosei new
 
+The first choice is **what is being built**: an application or a
+microservice. Both are the same architecture — the same structure, modules
+and rules; the kind is a preset that decides which questions follow and
+what they suggest.
+
+| Kind | `--kind` | What it is |
+|------|----------|------------|
+| Application | `app` (the default) | an API with a frontend or server-rendered pages for its users |
+| Microservice | `service` | an API (and gRPC) for other services, behind a gateway that signs users in; its events reach other services through a broker |
+
 In a terminal the command is a conversation. It asks one question at a
 time; an answered question collapses into a line that stays on screen, so
 what has been chosen is always in view:
@@ -36,46 +46,67 @@ what has been chosen is always in view:
 ```
   gosei v0.2.0 · new project
 
+  ✔ Kind           Application
   ✔ Directory      shop
   ✔ Module path    github.com/acme/shop
   ✔ Database       PostgreSQL · pgx
-  ┃ PostgreSQL port  (4/8)
+  ┃ PostgreSQL port  (5/11)
   ┃ The local port of the database started by compose.yaml (DATABASE__PORT in .env).
   ┃ Pick another one if 5432 is taken on this machine.
   ┃ > 5432
 ```
 
-The questions:
+The questions, in order. The counter of a question counts the questions
+the answers so far lead to: a database adds its port, gRPC its port.
 
-1. the project directory — must not exist yet, or be empty;
-2. the Go module path — suggested from the directory;
-3. the database — none, PostgreSQL with pgx, or PostgreSQL with GORM;
-4. the PostgreSQL port for local development — only with a database;
-5. authentication — none; gateway headers (a gateway in front signs users
-   in); or own accounts with sessions, offered only with a database (see
-   [Authentication](auth.md));
-6. the frontend — none; React, Vue or Svelte; Astro; or Go templates with htmx;
-7. the layout of the frontend — only for React, Vue and Svelte: **Flat**
-   (one App component, the default) or **Feature-Sliced Design** (layers
-   app, pages, features, entities, shared; see
-   [Frontend](frontend.md#two-layouts));
-8. gRPC — **No** (the default) or **Yes**: a gRPC server next to the HTTP
-   API, `buf.yaml` and `buf.gen.yaml`, and the first module with its gRPC
-   contract (see [gRPC](grpc.md)); the code of the contract is generated
-   with buf, which must then be installed;
-9. the first module — a working example; empty means none;
-10. the HTTP port for local development;
-11. whether to initialize a git repository — with a first commit of the
-   generated project, `Initial commit`, when git knows your `user.name` and
-   `user.email`.
+| # | Choice | Flag | Values | Default: app | Default: service | Asked |
+|---|--------|------|--------|--------------|------------------|-------|
+| 1 | kind | `--kind` | `app`, `service` | `app` | | always |
+| 2 | directory | the argument | must not exist yet, or be empty | | | always |
+| 3 | Go module path | `--module` | | the directory name | the directory name | always |
+| 4 | database | `--db` | `none`; `pgx` (PostgreSQL, plain SQL); `gorm` (PostgreSQL with GORM) | `none` | `none` | always |
+| 5 | PostgreSQL port | `--db-port` | | `5432` | `5432` | with a database |
+| 6 | authentication | `--auth` | `none`; `gateway` (a gateway in front signs users in); `session` (own accounts, only with a database) — see [Authentication](auth.md) | `none` | `gateway` | always |
+| 7 | frontend | `--frontend` | `none`; `react`, `vue`, `svelte`; `astro`; `templates` (Go templates with htmx) | `none` | `none` | for an app |
+| 8 | frontend layout | `--fsd` | flat (one App component) or Feature-Sliced Design — see [Frontend](frontend.md#two-layouts) | flat | flat | with `react`, `vue` or `svelte` |
+| 9 | gRPC | `--grpc` | no, or a gRPC server next to the HTTP API with the first module serving its contract — see [gRPC](grpc.md); needs buf | no | no | always |
+| 10 | gRPC port | `--grpc-port` | must differ from the HTTP port | `9090` | `9090` | with gRPC |
+| 11 | broker | `--broker` | `none`; `nats` (NATS JetStream, fed by the outbox) — see [Events between services](broker.md) | `none` | `none` | for a service with a database |
+| 12 | first module | `--first-module` | a working example; empty for none | `hello` | `hello` | always |
+| 13 | HTTP port | `--port` | | `8080` | `8080` | always |
+| 14 | git | `--git` | a repository with a first commit, `Initial commit`, when git knows your `user.name` and `user.email` | yes | yes | always |
 
-The closing block names the layout of a frontend laid out by
+The choices 1, 4, 6, 7, 8, 9 and 11 are the **stack**; the others are
+settings of the project. `gosei new --choices` prints this list from the
+CLI itself, so it is always the list of the installed version (below).
+
+**The defaults of an application** are what `gosei new` did before there
+were kinds: no sign-in, no frontend, no gRPC. Own accounts are not the
+default even with a database: an authenticator makes every operation that
+declares no access require a signed-in user, which a default must not do
+unasked. **A service** is asked no frontend and gets none, and its
+authentication defaults to the gateway headers — a service sits behind a
+gateway.
+
+**Every flag works with either kind.** The kind only decides what is asked
+and suggested: `gosei new api --kind service --frontend react` creates a
+service with a React frontend, and an application may have a broker
+(`--broker nats`). A flag the kind does not ask about is kept as given.
+What cannot work is refused with the reason — own accounts or a broker
+without a database (the broker is fed by the transactional outbox, which
+lives in PostgreSQL), a layout without a single-page frontend — and the
+wizard does not offer it.
+
+The closing block names the kind and the layout of a frontend laid out by
 Feature-Sliced Design: `Frontend  http://localhost:5173  (React,
 Feature-Sliced Design, in frontend/)`.
 
 Then, with every answer on screen: **Create**, **Change the answers** (go
 through the questions again, each answer kept as the suggestion) or
 **Cancel**. Nothing is written before that. `Ctrl+C` cancels at any point.
+Changing the kind in the second round asks what the new kind asks; a
+choice it does not ask (the frontend of a service, the broker of an
+application) goes back to its default unless a flag gave it.
 
 While the project is created each step is reported — writing the files,
 resolving dependencies, installing the dependencies of the frontend,
@@ -93,31 +124,45 @@ run next.
 
   Next steps
     cd shop
-    docker compose up -d   PostgreSQL for local development
-    gosei dev              run, and restart on changes
+    gosei dev   start PostgreSQL, run the API; restart on changes
+
+  Kind           Application  (the stack is recorded in AGENTS.md and README.md)
 ```
 
 Flags set the suggested answers. With `--yes`, or when the input is not a
 terminal (CI, a script), nothing is asked: the flags are used as they are
 and the same steps are reported as plain text, without colours or
-animation. `NO_COLOR` turns the colours off in a terminal too.
+animation. `NO_COLOR` turns the colours off in a terminal too. The stack
+choices that apply to the project and were not given as flags are listed,
+with the flags that would give them, so that a default taken silently
+shows in the output:
+
+```
+  Defaulted, not given as flags: --kind app, --auth none, --frontend none, --grpc=false.
+  Every choice: gosei new --choices. Give each as a flag, or --explicit to refuse defaults.
+```
 
 | Flag | Default | Meaning |
 |------|---------|---------|
+| `--kind app\|service` | `app` | what is built; decides which questions are asked and what they suggest |
 | `--module path` | directory name | Go module path |
 | `--db none\|pgx\|gorm` | `none` | storage of the modules |
 | `--db-port n` | `5432` | PostgreSQL port for local development |
+| `--auth none\|gateway\|session` | `none` for an app, `gateway` for a service | how users sign in; `session` needs a database |
 | `--frontend none\|react\|vue\|svelte\|astro\|templates` | `none` | `react`, `vue`, `svelte`: a Vite application in `frontend/`; `astro`: a static site with a page per route in `frontend/`, see [Frontend](frontend.md); `templates`: pages rendered by the application with Go templates and htmx, see [Server-rendered pages](pages.md) |
 | `--fsd` | | lay the frontend out by Feature-Sliced Design; only with `react`, `vue` or `svelte` — with `astro`, `templates` or no frontend it is an error that says why |
 | `--grpc` | | serve gRPC next to the HTTP API (see [gRPC](grpc.md)); with a first module it needs `buf`, and fails before writing anything without it |
 | `--grpc-port n` | `9090` | gRPC port for local development; must differ from `--port` |
-| `--no-install` | | do not install the dependencies of the frontend |
+| `--broker none\|nats` | `none` | a broker of events between services: NATS JetStream, fed by the outbox; needs a database |
 | `--first-module name` | `hello` | example module; `""` for none |
 | `--port n` | `8080` | HTTP port for local development |
 | `--git` | `true` | run `git init` and commit the generated project as `Initial commit` (skipped inside a repository, or without git; see below) |
+| `--no-install` | | do not install the dependencies of the frontend |
 | `--no-tidy` | | do not run `go mod tidy` |
 | `--local dir` | `$GOSEI_LOCAL` | use a gosei checkout instead of the published modules |
 | `--yes`, `-y` | | ask nothing |
+| `--explicit` | | refuse to default a stack choice: fail, naming them, when one that applies is not given as a flag |
+| `--choices` | | print every choice and create nothing; with `--json`, as JSON |
 
 ```sh
 gosei new                                  # ask everything
@@ -125,7 +170,78 @@ gosei new shop --db pgx                    # ask everything, with suggestions
 gosei new shop --db gorm --yes             # ask nothing
 gosei new shop --frontend react --fsd --yes   # React, laid out by Feature-Sliced Design
 gosei new shop --db pgx --grpc --yes       # with gRPC next to the HTTP API
+gosei new orders --kind service --db pgx --grpc --broker nats --yes   # a service
 gosei init . --module github.com/acme/shop --first-module orders --yes
+```
+
+### The list of the choices: `--choices`
+
+`gosei new --choices` prints every choice of the wizard in its order —
+its flag, the question, the values with what each means, the default
+(per kind where it depends on the kind), and when it is asked — and
+creates nothing. It is generated from the same definitions that drive the
+questions, the flags and the checks, so it cannot drift from them:
+
+```
+1. kind *  --kind
+   Kind of project — what is being built: the same architecture either way; the kind decides which questions follow and what they suggest
+     app      a full application: an API with a frontend or server-rendered pages; asks for the frontend
+     service  a service among other services: an API (and gRPC) for them, users signed in by a gateway in front; asks for a broker of events
+   default: app
+   asked: for every kind
+…
+11. broker *  --broker
+   Broker — a message broker for events between services, relayed by the transactional outbox
+     none  no broker: events stay inside the application
+     nats  NATS JetStream, with the transactional outbox; needs a database (only with a database)
+   default: none
+   asked: for service; only with a database
+```
+
+`gosei new --choices --json` gives the same as JSON, for an agent:
+
+```json
+{
+  "format": 1,
+  "command": "gosei new",
+  "kinds": ["app", "service"],
+  "choices": [
+    {
+      "name": "auth",
+      "flag": "--auth",
+      "question": "Authentication",
+      "help": "how users sign in; operations declare web.Public, web.SignedIn or web.Role",
+      "type": "select",
+      "stack": true,
+      "values": [
+        {"value": "none", "meaning": "no sign-in: every operation is public"},
+        {"value": "gateway", "meaning": "a gateway in front signs users in and passes them in X-User-ID and X-User-Roles"},
+        {"value": "session", "meaning": "accounts of the application: e-mail and password, a session cookie; kept in PostgreSQL", "when": "only with a database"}
+      ],
+      "defaultByKind": {"app": "none", "service": "gateway"},
+      "defaultText": "none for an app, gateway for a service",
+      "askedFor": ["app", "service"]
+    }
+  ]
+}
+```
+
+A choice has `name`, `flag` (none for the directory, the argument),
+`question`, `help`, `type` (`select`, `text`, `number`, `confirm`), `stack`,
+`values` (each with `value`, `meaning` and, for a value offered only
+sometimes, `when`), the default as `default` when it does not depend on
+the kind or `defaultByKind` when it does, `defaultText` in words,
+`required` for the directory, `askedFor` (the kinds whose wizard asks it)
+and `when` (the condition on earlier answers; absent means always). **The
+JSON only grows**: fields are added, never renamed or removed, and
+`format` changes only if that promise has to be broken.
+
+An AI agent asked to create an application settles the stack with the
+person first, from this list — see [the guide's entry page](README.md#creating-an-application-settle-the-stack-first) — and then
+runs `gosei new` with `--explicit` and a flag for every stack choice:
+
+```sh
+gosei new orders --explicit --kind service --db pgx --auth gateway --grpc=false --broker nats --yes
 ```
 
 With `ACCESSIBLE=1` or `TERM=dumb` the questions are plain line-by-line
@@ -156,6 +272,55 @@ internal/<first-module>/      module.go api.go, and internal/core/: dto.go
                               handler_test.go
 architecture_test.go          the check of the boundaries between modules
 ```
+
+`README.md` and `AGENTS.md` start with the **stack** the project was created
+with — kind, database, authentication, frontend and its layout, gRPC,
+broker — so that whoever works on it later, an AI agent included, knows the
+choices without inferring them from the code; `gosei add` keeps the list
+current. Both end with a marker, an HTML comment that does not show when
+the file is rendered:
+
+```
+<!-- gosei:generated format=1 kind=app sha256=… — gosei add regenerates this file while it is unchanged; once edited, it is left alone -->
+```
+
+The hash covers the text above it. While it matches, the file is as gosei
+wrote it, and `gosei add` regenerates it for the new shape of the project.
+Once you edit the file — or remove the marker — it is yours and is left
+alone. Line endings (CRLF) and blank lines or whitespace at the end of the
+file, which editors and git change on their own, do not count as an edit.
+The marker also records the kind of the project, the one choice the code
+does not show.
+
+With a broker (`--broker nats`) `main.go` gets the broker and the outbox
+that feeds it, `config.go` their sections (`Events outbox.Config`,
+`Broker nats.Config`) and `.env` the `BROKER__…` settings:
+
+```go
+// Events between services. The broker goes before the outbox: it is
+// started before it and stopped after it.
+broker := nats.New(cfg.Broker)
+app.Use(broker)
+
+// … Only the events listed in WithBroker leave the
+// service — outbox.WithBroker(broker, orders.Created{}); see broker.md
+// of the gosei guide.
+box := outbox.New(db, cfg.Events, outbox.WithBroker(broker))
+
+app.Use(
+	hello.New(db),
+	// gosei:modules — `gosei gen module` adds new modules above this line
+)
+
+// The relay of events goes after the modules whose handlers it runs, so
+// that it stops before them.
+app.Use(box)
+```
+
+No event is public yet: list the ones other services may consume in
+`outbox.WithBroker`, and pass `box` to the modules that publish (see
+[Events between services](broker.md)). `gosei dev` does not start NATS;
+the application runs without it and relays the events once it answers.
 
 With a database the project keeps its migrations in `migrations/`, one
 numbered sequence for the whole project; `migrations.go` embeds the
@@ -189,11 +354,13 @@ another directory.
   gosei · projects
 
   api            ~/work/api        PostgreSQL · pgx
+  orders         ~/work/orders     Microservice, PostgreSQL · pgx
   shop           ~/work/shop       PostgreSQL · GORM, Vue
   old-site       ~/work/old-site   the directory is gone, its database is still in Docker — gosei remove old-site
 ```
 
-The projects created on this machine, where they are and what they have.
+The projects created on this machine, where they are and what they have;
+a microservice says so.
 The list is kept in the configuration directory of the user
 (`projects.json` under `gosei/`; `$GOSEI_HOME` overrides the location) and
 is updated by `gosei new`, `gosei add` and `gosei dev` — a project made by
@@ -432,6 +599,7 @@ gosei add frontend react --fsd   # laid out by Feature-Sliced Design
 gosei add db pgx             # pgx or gorm
 gosei add auth gateway       # gateway headers, or session (own accounts; needs a database)
 gosei add grpc               # a gRPC server next to the HTTP API
+gosei add broker nats        # events between services through NATS; needs a database
 ```
 
 `gosei add auth` wires the way of signing in into `main.go` and
@@ -538,18 +706,35 @@ What the command guarantees:
 - **Asking twice changes nothing.** A project that already has a frontend
   or a database gets an error naming what it has.
 - **Your documents stay yours.** `README.md` and `AGENTS.md` are
-  regenerated for the new shape of the project only when they are still
-  exactly what the generator wrote; an edited one is left alone, with a
-  note.
+  regenerated for the new shape of the project — their stack included —
+  only when they are still exactly what the generator wrote: their marker
+  is there and matches. An edited one is left alone, with a note. A
+  document written before the marker existed is recognised as what that
+  version of gosei wrote for the project, and comes out in the current
+  form, with the marker.
 - `.env.local` is never touched.
 
 Replacing one variant with another — pgx with GORM, React with Vue — is not
 something the command does.
 
-A broker of events (NATS JetStream) is not something `gosei add` wires:
-which events a service makes public is a decision of its own. The lines
-for `main.go` and `config.go` are in [Events between
-services](broker.md#making-an-event-public).
+**`add broker nats`** wires what `gosei new --broker nats` writes: the
+broker and the outbox after the database in `main.go` (after GORM in a
+GORM project), `app.Use(box)` after the statement that registers the
+modules, the `Events` and `Broker` sections in `config.go`, the
+`BROKER__…` settings in `.env` and `.env.example`; then it resolves the
+dependencies. It needs a database — the outbox keeps the events in
+PostgreSQL — and refuses without one. No event is made public: which
+events a service announces is its own decision, listed in
+`outbox.WithBroker` (see [Events between
+services](broker.md#making-an-event-public)); pass `box` to the modules
+that publish. A `main.go` that creates an outbox already is left alone, as
+is `config.go`, and the lines to add are printed — the existing outbox
+takes `outbox.WithBroker(broker)`. Without arguments, `gosei add` offers a
+broker to a service with a database.
+
+When the variant is not given and there is no terminal, `gosei add` fails
+and names the command with the variants instead of choosing one; an agent
+asks the person which variant they want.
 
 ## gosei modules
 

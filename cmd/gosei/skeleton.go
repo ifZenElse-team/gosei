@@ -34,7 +34,7 @@ func frontendSkeleton(dir string, fsd bool) bool {
 
 // Skeleton tells the templates that the frontend is a single-page
 // application with the skeleton: a new one, or one generated with it.
-func (d templateData) Skeleton() bool { return d.Vite() && !d.PreSkeleton }
+func (d templateData) Skeleton() bool { return d.Vite() && !d.NoSkeleton }
 
 // startPage is the file of the start page of the frontend of the project at
 // dir, relative to frontend/: frontendEntry, or src/App.* of a flat frontend

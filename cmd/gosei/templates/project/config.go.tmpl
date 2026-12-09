@@ -11,6 +11,10 @@ import (
 <%- if ne .DB "none" %>
 	"github.com/ifzenelse-team/gosei/data"
 <%- end %>
+<%- if .NATS %>
+	"github.com/ifzenelse-team/gosei/data/outbox"
+	"github.com/ifzenelse-team/gosei/events/nats"
+<%- end %>
 <%- if .GRPC %>
 	"github.com/ifzenelse-team/gosei/rpc"
 <%- end %>
@@ -40,5 +44,9 @@ type Config struct {
 <%- end %>
 <%- if .GRPC %>
 	GRPC rpc.Config
+<%- end %>
+<%- if .NATS %>
+	Events outbox.Config
+	Broker nats.Config
 <%- end %>
 }

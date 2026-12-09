@@ -31,6 +31,38 @@ For AI coding agents:
   module, so `$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs`
   is the guide of exactly the version the project uses, available offline.
 
+## Creating an application: settle the stack first
+
+When you, an AI agent, are asked to build an application on gosei, settle
+the stack with the person before you create anything. Never pick a default
+silently.
+
+1. Run `gosei new --choices --json`. It lists every choice of `gosei new`
+   of the installed version, in order: the flag, the question, the values
+   with their meaning, the default (per kind where it differs), and when the
+   choice is asked (`askedFor`, `when`).
+2. Ask the person each choice that applies, in that order, starting with
+   the kind: an application (`app`) or a microservice (`service`). Skip a
+   choice the answers so far rule out — the listing says when one applies.
+   Give the meaning of each value, not only its name.
+3. You may state the defaults you would take for the rest and let the
+   person confirm them in one go — but say every one of them.
+4. Run `gosei new` non-interactively with `--explicit` and an explicit flag
+   for **every** stack choice that applies:
+
+   ```sh
+   gosei new orders --explicit --kind service --db pgx --auth gateway --grpc --broker nats --yes
+   ```
+
+   `--explicit` makes the command fail, naming the choices, when one was
+   left to a default.
+5. Record the choices nowhere else: the project's `AGENTS.md` and
+   `README.md` record its stack, and `gosei add` keeps them current. Later,
+   when you are asked to add a part — a frontend, authentication, a broker —
+   ask which variant the person wants (`gosei add --help` lists them).
+
+[CLI](cli.md#gosei-new) describes every choice.
+
 When a page is added or renamed here, update the table in
 `cmd/gosei/templates/project/AGENTS.md.tmpl`; a test checks that every page
 it lists exists.

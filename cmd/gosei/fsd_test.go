@@ -220,11 +220,9 @@ func TestNewRefusesFeatureSlicedDesignWithoutASinglePageFrontend(t *testing.T) {
 
 func TestWizardAsksTheLayoutOfASinglePageFrontend(t *testing.T) {
 	dir := t.TempDir()
-	defaults := func() newOptions {
-		return newOptions{FirstModule: "hello", Port: 8080, DB: dbNone, DBPort: 5432, Frontend: feNone, Git: true}
-	}
-	// Directory, module path, database, authentication, frontend, [layout,]
-	// gRPC, first module, HTTP port, git, create.
+	defaults := defaultNewOptions
+	// Kind, directory, module path, database, authentication, frontend,
+	// [layout,] gRPC, first module, HTTP port, git, create.
 	for _, tc := range []struct {
 		frontend string // the number of its option
 		want     string
@@ -232,7 +230,7 @@ func TestWizardAsksTheLayoutOfASinglePageFrontend(t *testing.T) {
 	}{
 		{"1", feNone, false}, {"2", feReact, true}, {"3", feVue, true}, {"4", feSvelte, true}, {"5", feAstro, false}, {"6", feTemplates, false},
 	} {
-		answers := []string{"shop", "", "1", "", tc.frontend}
+		answers := []string{"1", "shop", "", "1", "", tc.frontend}
 		if tc.layout {
 			answers = append(answers, "2") // Feature-Sliced Design
 		}
@@ -252,7 +250,7 @@ func TestWizardAsksTheLayoutOfASinglePageFrontend(t *testing.T) {
 	}
 
 	// --fsd suggests the answer; Enter keeps it.
-	e, out := wizardEnv(dir, "shop", "", "", "", "", "", "", "", "", "", "")
+	e, out := wizardEnv(dir, "", "shop", "", "", "", "", "", "", "", "", "", "")
 	o := defaults()
 	o.Frontend, o.FSD = feSvelte, true
 	if err := wizard(&o, e, newUI(e)); err != nil {
@@ -264,7 +262,7 @@ func TestWizardAsksTheLayoutOfASinglePageFrontend(t *testing.T) {
 
 	// Choosing a frontend without the choice drops what --fsd suggested,
 	// rather than failing at the end.
-	e, out = wizardEnv(dir, "site", "", "", "", "5", "", "", "", "", "")
+	e, out = wizardEnv(dir, "", "site", "", "", "", "5", "", "", "", "", "")
 	o = defaults()
 	o.Frontend, o.FSD = feReact, true
 	if err := wizard(&o, e, newUI(e)); err != nil {

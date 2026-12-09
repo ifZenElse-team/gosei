@@ -29,6 +29,11 @@ gosei new feedback --auth gateway
 gosei add auth session        # in an existing project
 ```
 
+Without `--auth` an application (`--kind app`, the default) signs nobody
+in, and a microservice (`--kind service`) uses the gateway headers: a
+service sits behind a gateway. The wizard suggests the same and offers own
+accounts only with a database.
+
 ## The model
 
 **Identity.** `auth.Identity` (package `github.com/ifzenelse-team/gosei/auth`,
