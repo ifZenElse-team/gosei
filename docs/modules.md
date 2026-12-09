@@ -796,7 +796,8 @@ and nothing of it may be delivered. A test that rolls back a transaction
 of its own around the service would have to build the service, and copy
 the adapter, by hand.
 
-`gosei modules` shows the new dependency, `gosei events status` the
+`gosei modules` shows the new dependency and why — which module publishes
+`orders.created` and which subscribes to it —, `gosei events status` the
 deliveries of the running application and `gosei jobs status` its jobs; see
 [Events](events.md#failures-and-the-events-command) and
 [Jobs](jobs.md#the-jobs-command).
@@ -872,18 +873,22 @@ and let orders handle it in its own code.
 | `directive` | an `archtest:allow` without a reason |
 
 `gosei modules` prints what the check sees — each module, its shape, what
-it depends on, the tables it owns — and `gosei modules --check` lists the
-violations and fails when there is any:
+it depends on, the tables it owns, and the events it publishes (with who
+receives each), subscribes to and the jobs it executes — and
+`gosei modules --check` lists the violations and fails when there is any:
 
 ```
 $ gosei modules
 notifications  (contract in api.go, the rest closed in internal/)
   depends on  orders
   tables      notifications
+  subscribes  orders.created (from orders)
+  jobs        notifications.notify
 
 orders  (contract in api.go, the rest closed in internal/)
   depends on  users
   tables      orders
+  publishes   orders.created → notifications
 
 users  (contract in api.go, the rest closed in internal/)
   depends on  —
@@ -891,6 +896,11 @@ users  (contract in api.go, the rest closed in internal/)
 
 No violations of the module boundaries.
 ```
+
+An event of a contract that no module subscribes to, and that `main.go`
+does not make public, is shown as `→ no subscriber` and is a note of
+`--check` (not a violation): the outbox stores nothing for it, so it is
+delivered to nobody, then or later ([Events](events.md#subscribing)).
 
 `gosei modules --json` prints the same as data. The analysis is the Go
 package `github.com/ifzenelse-team/gosei/archtest` (`archtest.Describe`

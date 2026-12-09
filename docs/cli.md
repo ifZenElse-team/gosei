@@ -13,7 +13,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei gen migration <name>` | add the next SQL migration to `migrations/` |
 | `gosei gen api [--check]` | generate the TypeScript types of the API for the frontend |
 | `gosei add [frontend\|db\|auth\|grpc\|broker]` | add a frontend, a database, authentication, gRPC or a broker to a project created without one |
-| `gosei modules [--check]` | the modules, what each depends on, their tables; the check of their boundaries |
+| `gosei modules [--check]` | the modules, what each depends on, their tables, the events each publishes and subscribes to, its jobs; the check of their boundaries |
 | `gosei list` | the projects created on this machine |
 | `gosei remove <name>` | delete a project and its development database |
 | `gosei dev` | run the project — database, application, frontend — and restart on changes |
@@ -709,15 +709,22 @@ asks the person which variant they want.
 ## gosei modules
 
 ```sh
-gosei modules            # each module: its shape, what it depends on, its tables
+gosei modules            # each module: its shape, what it depends on, its tables, events, jobs
 gosei modules --check    # the violations of the module boundaries; fails on any
 gosei modules --json     # the description as data
 ```
 
 ```
+notifications  (contract in api.go, the rest closed in internal/)
+  depends on  orders
+  tables      notifications
+  subscribes  orders.created (from orders)
+  jobs        notifications.notify
+
 orders  (contract in api.go, the rest closed in internal/)
   depends on  users
   tables      orders, orders_lines
+  publishes   orders.cancelled → no subscriber; orders.created → notifications
 
 users  (contract in api.go, the rest closed in internal/)
   depends on  —
@@ -727,7 +734,14 @@ No violations of the module boundaries.
 ```
 
 A module depends on another when it imports its root package; it owns the
-tables named after it. `--check` lists every violation with its file and
+tables named after it. The lines of events and jobs appear for a module
+that has any: an event declared in its `api.go` is one it publishes, with
+who receives it — the subscribing modules, the broker (listed in
+`outbox.WithBroker`), or no subscriber, which `--check` also notes —; the
+events it subscribes to, with their publisher or "another service"; the
+kinds of jobs it declares and so executes. They are read from the sources
+by the conventions of [Events](events.md); what actually ran is in
+`gosei events status`. `--check` lists every violation with its file and
 line, the rule and what to do, and exits with an error when there is any —
 the same check as the project's `architecture_test.go`. [Modules and their
 boundaries](modules.md) explains the rules.
@@ -898,6 +912,7 @@ gosei migrate status
 gosei migrate down            # the last migration of the project
 gosei migrate down billing    # the last migration of a module that ships its own
 gosei events status           # the deliveries of events, per subscriber, and the failed ones;
+                              # the events published to nobody (no subscriber);
                               # with a broker, the events published and received
 gosei events retry            # deliver the failed deliveries again
 gosei events retry notifications   # … those of one module

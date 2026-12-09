@@ -524,7 +524,12 @@ cancelled job 120501
 - `jobs cancel <id>` cancels a job that waits — pending, retrying or
   failed. A running job cannot be cancelled.
 - A kind the application no longer handles is listed as
-  `(not handled in this application)`.
+  `(not handled in this application)`: jobs enqueued by an instance of
+  another version. Within one application a job without a handler cannot
+  be enqueued: `Enqueue` returns an error naming the kind, where an event
+  without a subscriber is published to nobody (`events.unheard`, see
+  `events.md`). `gosei modules` lists the kinds of jobs each module
+  executes — those it declares a type with `JobName` for.
 
 The command connects to the database itself, like `migrate`; it works
 while the application runs.
