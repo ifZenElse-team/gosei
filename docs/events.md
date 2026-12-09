@@ -12,7 +12,9 @@ Package `github.com/ifzenelse-team/gosei/events` (the core) holds the model
 and an in-process bus; package `github.com/ifzenelse-team/gosei/data/outbox`
 holds the transactional outbox on PostgreSQL. [Modules and their
 boundaries](modules.md#reacting-to-another-module-events) builds a complete
-example with three modules.
+example with three modules. Events also cross the boundary of the
+application — announced to other services, received from them — through a
+broker: [Events between services](broker.md).
 
 ## Contract, event or job?
 
@@ -137,7 +139,10 @@ func (a announcer) OrderCreated(ctx context.Context, o *core.Order) error {
 
 The bus is a convenience; the outbox is what keeps the promise that an
 event is delivered when, and only when, the change of the publisher is
-committed.
+committed. With a broker (`outbox.WithBroker`), the outbox also relays
+the events `main.go` makes public to other services and stores the events
+of other services that modules subscribe to with `events.OnExternal`;
+see [Events between services](broker.md).
 
 ## Wiring
 

@@ -9,7 +9,8 @@ to run on every save.
 | `gosei/goseitest` | an application that lives as long as the test |
 | `gosei/web/webtest` | the same, with an HTTP server and a client |
 | `gosei/data/datatest` | an empty PostgreSQL database of its own |
-| `gosei/events/eventstest` | a publisher that records events; a subscriber's handler run synchronously |
+| `gosei/events/eventstest` | a publisher that records events; a subscriber's handler run synchronously; the behaviour every broker must have |
+| `gosei/events` (`MemoryBroker`) | a broker in memory: what an application announced to other services, a message of another service handed to it |
 | `gosei/httpclient/httpclienttest` | a fake of another service that answers as scripted and records what it was sent |
 
 ## A module through HTTP
@@ -210,9 +211,21 @@ stub of it — see [Modules and their boundaries](modules.md#using-another-modul
   is done — no sleeping. A test of failures sets `MaxAttempts` and
   `MinBackoff` low.
 
+- **Through a broker**: give the outbox `outbox.WithBroker(broker, …)` with
+  `broker := events.NewMemoryBroker(events.BrokerConfig{})`. After `Wait`,
+  `broker.Published()` holds what was announced (decode it with
+  `events.DecodeEnvelope`); a message of another service is
+  `broker.Publish(ctx, events.BrokerMessage{…})` with an envelope of
+  `events.NewEnvelope`. Two applications in one test share one
+  `MemoryBroker`; `broker.SetDown(err)` takes it away. A handler of
+  `events.OnExternal` alone is tested with `eventstest.Deliver`, like any
+  handler.
+
 [Events](events.md#testing) has the examples, [Modules and their
 boundaries](modules.md#reacting-to-another-module-events) a test of an
-order that becomes a notification only when its transaction commits.
+order that becomes a notification only when its transaction commits,
+[Events between services](broker.md#testing) the tests of a service that
+announces and of one that reacts.
 
 ## Calls to other services
 

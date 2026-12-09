@@ -25,6 +25,13 @@
 // github.com/ifzenelse-team/gosei/data/outbox) stores the event in the
 // transaction of the publisher and delivers it at least once. A module
 // cannot tell which one it has; its handlers must be idempotent either way.
+//
+// Events also cross the boundary of the application through a Broker: the
+// outbox relays the events main.go makes public, in an Envelope, and
+// stores the events of other services that modules subscribe to with
+// OnExternal before delivering them like its own. MemoryBroker is a broker
+// in memory; the module github.com/ifzenelse-team/gosei/events/nats is the
+// one on NATS JetStream.
 package events
 
 import (
@@ -36,6 +43,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
@@ -88,7 +96,43 @@ type Subscriptions struct {
 // trace and user IDs for logs and the Delivery (see DeliveryFrom). Its work
 // is its own transaction. It may be called more than once for one event, so
 // it must be idempotent: DeliveryFrom(ctx).ID identifies the event.
+//
+// E is an event of this application, published by one of its modules. For
+// an event another service publishes through a broker, use OnExternal.
 func On[E Event](s *Subscriptions, handle func(ctx context.Context, e E) error) {
+	subscribe(s, handle, false)
+}
+
+// OnExternal registers handle as the handler of the module for events of
+// type E published by another service and received through a broker (see
+// Broker). The module cannot import the Go package of that service, so it
+// declares E itself — usually in its internal/core package — with the
+// stable name of the event and the fields it reads:
+//
+//	// OrderCreated is published by the orders service.
+//	type OrderCreated struct {
+//		ID    string `json:"id"`
+//		Total int64  `json:"total"`
+//	}
+//
+//	func (OrderCreated) EventName() string { return "orders.created" }
+//
+//	events.OnExternal(s, m.service.OrderCreated)
+//
+// Everything said about On holds: one handler per event and module, a
+// context of its own, at least once. The difference is where the event
+// comes from: only from the broker, never from a module of this
+// application. A publisher that cannot receive from a broker — the Bus, or
+// the outbox without one — refuses to start when a module subscribes with
+// OnExternal, and so does an application in which one module subscribes to
+// an event with On and another to the same event with OnExternal, so that a
+// wiring mistake fails at start instead of silently delivering nothing.
+// DeliveryFrom(ctx).Source names the service that published the event.
+func OnExternal[E Event](s *Subscriptions, handle func(ctx context.Context, e E) error) {
+	subscribe(s, handle, true)
+}
+
+func subscribe[E Event](s *Subscriptions, handle func(ctx context.Context, e E) error, external bool) {
 	if s.err != nil {
 		return
 	}
@@ -118,9 +162,10 @@ func On[E Event](s *Subscriptions, handle func(ctx context.Context, e E) error) 
 		}
 	}
 	s.list = append(s.list, &Subscription{
-		Name:   s.module + ":" + name,
-		Module: s.module,
-		Event:  name,
+		Name:     s.module + ":" + name,
+		Module:   s.module,
+		Event:    name,
+		External: external,
 		handle: func(ctx context.Context, payload []byte) error {
 			var e E
 			if err := json.Unmarshal(payload, &e); err != nil {
@@ -142,6 +187,9 @@ type Subscription struct {
 	Module string
 	// Event is the name of the event.
 	Event string
+	// External is true for a subscription registered with OnExternal: to
+	// an event of another service, received through a broker.
+	External bool
 
 	handle func(ctx context.Context, payload []byte) error
 }
@@ -160,7 +208,9 @@ func (s *Subscription) Deliver(ctx context.Context, d Delivery, payload []byte) 
 
 // Collect returns the subscriptions of the modules that implement
 // Subscriber, in module order. It fails when a module subscribes wrongly or
-// twice to one event. Publishers call it in their Init.
+// twice to one event, and when one event is subscribed to both with On (an
+// event of this application) and with OnExternal (an event of another
+// service). Publishers call it in their Init.
 func Collect(modules ...gosei.Module) ([]*Subscription, error) {
 	var out []*Subscription
 	for _, m := range modules {
@@ -182,7 +232,36 @@ func Collect(modules ...gosei.Module) ([]*Subscription, error) {
 		}
 		seen[s.Name] = true
 	}
+	kind := map[string]*Subscription{} // the first subscription of every event
+	for _, s := range out {
+		first, ok := kind[s.Event]
+		if !ok {
+			kind[s.Event] = s
+			continue
+		}
+		if first.External != s.External {
+			local, external := first, s
+			if first.External {
+				local, external = s, first
+			}
+			return nil, fmt.Errorf("events: module %q subscribes to %q as an event of this application (events.On) and module %q as an event of another service (events.OnExternal); "+
+				"an event comes from one place — use the same call in both", local.Module, s.Event, external.Module)
+		}
+	}
 	return out, nil
+}
+
+// External returns the names of the events subscribed to with OnExternal,
+// sorted, each once.
+func External(subs []*Subscription) []string {
+	var out []string
+	for _, s := range subs {
+		if s.External && !slices.Contains(out, s.Event) {
+			out = append(out, s.Event)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Delivery describes the delivery a handler runs for.
@@ -199,6 +278,10 @@ type Delivery struct {
 	Attempt int
 	// PublishedAt is when the event was published.
 	PublishedAt time.Time
+	// Source is the application that published the event (the name of
+	// another service, APP__NAME there) for an event received through a
+	// broker; empty for an event of this application.
+	Source string
 }
 
 type deliveryKey struct{}

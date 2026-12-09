@@ -35,7 +35,7 @@ WHERE e.id = d.event_id AND d.id = (
 	LIMIT 1
 	FOR UPDATE SKIP LOCKED
 )
-RETURNING d.id, d.subscriber, d.attempts, e.id::text, e.name, e.payload, e.request_id, e.trace_id, e.user_id, e.published_at`
+RETURNING d.id, d.subscriber, d.attempts, e.id::text, e.name, e.payload, e.request_id, e.trace_id, e.user_id, e.published_at, e.source`
 
 type claimed struct {
 	id          int64
@@ -48,6 +48,7 @@ type claimed struct {
 	traceID     string
 	userID      string
 	publishedAt time.Time
+	source      string
 }
 
 // work claims and delivers until loops ends. Handlers run with a context
@@ -81,7 +82,7 @@ func (o *Outbox) work(loops, handlers context.Context) {
 func (o *Outbox) claim(ctx context.Context) (*claimed, error) {
 	var d claimed
 	err := o.db.Pool().QueryRow(ctx, claim, o.names, o.cfg.lease().Milliseconds()).Scan(
-		&d.id, &d.subscriber, &d.attempt, &d.eventID, &d.event, &d.payload, &d.requestID, &d.traceID, &d.userID, &d.publishedAt)
+		&d.id, &d.subscriber, &d.attempt, &d.eventID, &d.event, &d.payload, &d.requestID, &d.traceID, &d.userID, &d.publishedAt, &d.source)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -116,6 +117,9 @@ func (o *Outbox) deliver(handlers context.Context, d *claimed) {
 		ctx = logger.WithUserID(ctx, d.userID)
 	}
 	attrs := []any{"event", d.event, "event_id", d.eventID, "subscriber", d.subscriber, "attempt", d.attempt}
+	if d.source != "" {
+		attrs = append(attrs, "source", d.source)
+	}
 
 	sub := o.subs[d.subscriber]
 	var err error
@@ -128,7 +132,7 @@ func (o *Outbox) deliver(handlers context.Context, d *claimed) {
 	default:
 		hctx, cancel := context.WithTimeout(ctx, o.cfg.Timeout)
 		err = sub.Deliver(hctx, events.Delivery{
-			ID: d.eventID, Event: d.event, Subscriber: d.subscriber, Attempt: d.attempt, PublishedAt: d.publishedAt,
+			ID: d.eventID, Event: d.event, Subscriber: d.subscriber, Attempt: d.attempt, PublishedAt: d.publishedAt, Source: d.source,
 		}, d.payload)
 		cancel()
 	}
