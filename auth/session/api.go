@@ -481,7 +481,7 @@ func waitWords(seconds int) string {
 		return "1 second"
 	case seconds < 60:
 		return strconv.Itoa(seconds) + " seconds"
-	case seconds <= 60:
+	case seconds == 60:
 		return "1 minute"
 	}
 	return strconv.Itoa((seconds+59)/60) + " minutes"
