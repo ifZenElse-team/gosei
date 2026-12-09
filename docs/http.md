@@ -713,6 +713,26 @@ value — can be kept after the handler returns: stored, or passed to a
 goroutine. Fiber by default hands out strings that point into a buffer it
 reuses for the next request; gosei turns that off (`Immutable`).
 
+## What an event handler needs of the request
+
+A handler of an event gets the request, trace and user IDs of the request
+that published it, and nothing else of the request. When a subscriber
+needs more — a header the browser sends for analytics — the operation
+declares it as a `header` field of its input, so it is validated and in
+the OpenAPI document, the handler passes it to the service, and the
+service carries it in the event:
+
+```go
+type createInput struct {
+	ClientID string `header:"X-Analytics-Client-Id" maxLength:"256" doc:"The analytics client ID of the browser. Optional."`
+	Body     CreateRequest
+}
+```
+
+Only what the subscribers need, and never a secret: no `Authorization`,
+cookie or token goes into an event. [Events](events.md#what-a-handler-needs-of-the-request)
+has the whole recipe.
+
 ## Client address
 
 With `WEB__TRUST_PROXY=false` the client address is the address of the
