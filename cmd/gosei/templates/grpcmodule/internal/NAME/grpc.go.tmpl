@@ -10,6 +10,17 @@ import (
 // Services implements rpc.ServiceProvider: the module serves its gRPC
 // contract, proto/<%.Name%>/v1/<%.Name%>.proto at the root of the project,
 // over the same service as its HTTP API (internal/core/grpc.go).
+<%- if .HasAuth %>
+//
+// Access: every method is for signed-in callers (rpc.SignedIn), like the
+// operations of the HTTP API. Make one public with
+// rpc.Method("Get", rpc.Public()), or limit it to a role with
+// rpc.Method("Delete", rpc.Role("admin")).
+func (m *Module) Services(r *rpc.Registrar) {
+	<%.Name%>v1.Register<%.Entity%>ServiceServer(r.With(rpc.SignedIn()), core.NewGRPCHandler(m.handler))
+}
+<%- else %>
 func (m *Module) Services(r *rpc.Registrar) {
 	<%.Name%>v1.Register<%.Entity%>ServiceServer(r, core.NewGRPCHandler(m.handler))
 }
+<%- end %>

@@ -435,6 +435,17 @@ verifies the answer, finds or creates the user of the accounts by the
 provider's subject, and starts a session exactly as the sign-in does. The
 frame — identity, access, the cookie, CSRF — does not change.
 
+## gRPC
+
+The gRPC server of the `rpc` module establishes the identity of a call with
+the same authenticators, from its metadata and its peer, and enforces the
+access each method declares — `r.With(rpc.SignedIn(), rpc.Method("Get",
+rpc.Public()))` where the service is registered — with the same secure
+default; refusals are `UNAUTHENTICATED` and `PERMISSION_DENIED` with the
+reasons `unauthenticated` and `forbidden`. The gateway headers work as
+metadata; the session cookie does not apply. A call to another service
+carries no identity. See [gRPC](grpc.md#access).
+
 ## Testing
 
 `webtest.Auth()` is an authenticator for tests: add it to the modules and
@@ -449,7 +460,9 @@ c.As(userID).Delete("/v1/orders/" + id).RequireForbidden()          // 403
 c.As(userID, "admin").Delete("/v1/orders/" + id).RequireStatus(204)
 ```
 
-`As` returns a copy of the client; `Anonymous` drops the user. The key of
+`As` returns a copy of the client; `Anonymous` drops the user. Over gRPC,
+`rpctest.Auth()` is the same authenticator (package `authtest`), with
+`c.ConnAs(userID, roles…)` and `c.As(ctx, userID, roles…)`. The key of
 the authenticator is random per test, so it cannot sign anybody in where it
 is registered by mistake. Tests of the accounts themselves sign in for
 real: the client keeps cookies like a browser (`NewBrowser` for another
@@ -463,5 +476,5 @@ refusal.
 
 OpenID Connect (above), API keys, JWT, permissions beyond roles,
 multi-tenancy, two-factor authentication, a self-registration page, rate
-limiting of the API in general, and the identity of gRPC calls (the
-interface is ready for it: `auth.Request`, `auth.Resolve`).
+limiting of the API in general, and forwarding the identity of a caller
+to another service.

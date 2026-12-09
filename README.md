@@ -286,7 +286,9 @@ signs anybody in. Users sign in through the headers of a trusted gateway
 (`gateway.New`) or with own accounts — e-mail and password, server-side
 sessions in a cookie, CSRF protection, a limit on failed sign-ins
 (`session.New`, `gosei users create … --role admin`). Tests act as a user
-with `webtest.Auth()` and `c.As(id, roles…)`. See
+with `webtest.Auth()` and `c.As(id, roles…)`. The gRPC server takes the
+identity from the same authenticators and checks the access each method
+declares (`r.With(rpc.SignedIn(), rpc.Method("Get", rpc.Public()))`). See
 [docs/auth.md](docs/auth.md).
 
 ## Configuration

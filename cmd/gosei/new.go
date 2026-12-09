@@ -587,6 +587,10 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	}...)
 	if o.GRPC {
 		facts = append(facts, [2]string{"gRPC", fmt.Sprintf("127.0.0.1:%d  (contracts in proto/, gosei gen proto)", o.GRPCPort)})
+		if o.Auth == authSession {
+			// The session is a cookie, and gRPC calls carry none.
+			facts = append(facts, [2]string{"gRPC sign-in", "own accounts sign in with a cookie, which gRPC calls do not carry: gRPC methods for signed-in callers need the gateway as well, or rpc.Public (docs/grpc.md)"})
+		}
 	}
 	u.outro(app+" is ready", commands, append(facts, [][2]string{
 		{"Add a module", "gosei gen module <name>"},

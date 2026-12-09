@@ -435,6 +435,18 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   Branch on `rpc.Problem(err).Code`, the errorCode, never on the message.
   Test the calls against `rpctest.NewFake(t)`, and a module's own service
   with `rpctest.New(t, modules)`.
+<%- if .HasAuth %>
+- Every gRPC service declares its access where it is registered:
+  `r.With(rpc.SignedIn(), rpc.Method("Get", rpc.Public()), …)`, mirroring
+  the operations of its HTTP API. The identity comes from the same
+  authenticators as for HTTP, from the metadata of the call<% if .AuthSession %>; own
+  accounts sign in with a cookie, which gRPC calls do not carry, so a
+  method for signed-in callers needs another way of signing in (the
+  gateway)<% end %>. Test as a user with `rpctest.Auth()` and
+  `c.ConnAs(userID, "role")`.
+- A call to another service carries no identity by itself: pass the user
+  in the request when the other service needs it.
+<%- end %>
 <%- end %>
 <% if ne .DB "none" %>
 **Data**

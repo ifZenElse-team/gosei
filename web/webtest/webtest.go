@@ -22,18 +22,15 @@ package webtest
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
-	"strings"
 	"testing"
 
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/auth"
+	"github.com/ifzenelse-team/gosei/auth/authtest"
 	"github.com/ifzenelse-team/gosei/goseitest"
 	"github.com/ifzenelse-team/gosei/web"
 )
@@ -256,20 +253,10 @@ func (r *Response) RequireForbidden() web.Problem {
 
 // TestScheme is the name of the scheme of Auth: the Method of the
 // identities it establishes.
-const TestScheme = "test"
+const TestScheme = authtest.Scheme
 
-// headerTestUser carries the user a test acts as.
-const headerTestUser = "X-Gosei-Test-User"
-
-// Authenticator is the authenticator of tests: it lets a test send
-// requests as a user without signing in (Client.As). Every instance has a
-// random key, which only the clients of the test know, so that it cannot
-// be used to sign in even where it is registered by mistake.
-type Authenticator struct {
-	key string
-}
-
-var _ auth.Authenticator = (*Authenticator)(nil)
+// Authenticator is the authenticator of tests (package authtest).
+type Authenticator = authtest.Authenticator
 
 // Auth returns the authenticator of tests. Add it to the modules of the
 // application under test to use As:
@@ -278,37 +265,9 @@ var _ auth.Authenticator = (*Authenticator)(nil)
 //
 // Like any authenticator, it makes the operations that declare no access
 // require a signed-in user, as in the application with its real way of
-// signing in.
-func Auth() *Authenticator {
-	key := make([]byte, 16)
-	_, _ = rand.Read(key) // never fails
-	return &Authenticator{key: hex.EncodeToString(key)}
-}
-
-// Name implements gosei.Module.
-func (a *Authenticator) Name() string { return "webtest-auth" }
-
-// Scheme implements auth.Authenticator.
-func (a *Authenticator) Scheme() auth.Scheme {
-	return auth.Scheme{Name: TestScheme, In: auth.InHeader, Param: headerTestUser, Description: "Tests only: the user of webtest's Client.As."}
-}
-
-// Authenticate implements auth.Authenticator.
-func (a *Authenticator) Authenticate(_ context.Context, r auth.Request) (*auth.Identity, error) {
-	v := r.Header(headerTestUser)
-	if v == "" {
-		return nil, nil
-	}
-	parts := strings.SplitN(v, ";", 3)
-	if len(parts) != 3 || subtle.ConstantTimeCompare([]byte(parts[0]), []byte(a.key)) != 1 {
-		return nil, auth.Refuse("the test user header does not come from this test")
-	}
-	var roles []string
-	if parts[2] != "" {
-		roles = strings.Split(parts[2], ",")
-	}
-	return &auth.Identity{UserID: parts[1], Roles: roles}, nil
-}
+// signing in. Its key is random, so it signs nobody in where it is
+// registered by mistake.
+func Auth() *Authenticator { return authtest.New() }
 
 // As returns a copy of the client whose requests come from the user with
 // the ID and the roles, without signing in. The application must have
@@ -324,13 +283,11 @@ func (c *Client) As(userID string, roles ...string) *Client {
 	if a == nil {
 		c.t.Fatalf("webtest: As needs the authenticator of tests: add webtest.Auth() to the modules of webtest.New")
 	}
-	if userID == "" || strings.Contains(userID, ";") {
-		c.t.Fatalf("webtest: As(%q): give a user ID without semicolons", userID)
+	value, err := a.Value(userID, roles...)
+	if err != nil {
+		c.t.Fatalf("webtest: As(%q): %v", userID, err)
 	}
-	if err := auth.CheckRoles(roles); err != nil {
-		c.t.Fatalf("webtest: As: %v", err)
-	}
-	return c.With(headerTestUser, a.key+";"+userID+";"+strings.Join(roles, ","))
+	return c.With(authtest.Header, value)
 }
 
 // Anonymous returns a copy of the client whose requests carry no user of
@@ -338,6 +295,6 @@ func (c *Client) As(userID string, roles ...string) *Client {
 func (c *Client) Anonymous() *Client {
 	clone := *c
 	clone.header = c.header.Clone()
-	clone.header.Del(headerTestUser)
+	clone.header.Del(authtest.Header)
 	return &clone
 }

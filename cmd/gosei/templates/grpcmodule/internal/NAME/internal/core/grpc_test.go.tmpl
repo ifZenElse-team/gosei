@@ -34,13 +34,23 @@ import (
 // service.
 func grpcClient(t *testing.T) <%.Name%>v1.<%.Entity%>ServiceClient {
 	t.Helper()
+<%- if .HasAuth %>
+	// Every call comes from testUser (handler_test.go), without signing in.
+	return <%.Name%>v1.New<%.Entity%>ServiceClient(grpcServer(t).ConnAs(testUser))
+}
+
+// grpcServer runs the module in a real application with a gRPC server and
+// the authenticator of tests.
+func grpcServer(t *testing.T) *rpctest.Client {
+	t.Helper()
+<%- end %>
 <%- if eq .DB "pgx" %>
 <%- if .ProjectMigrations %>
 	db := datatest.DB(t, migrations.Files())
 <%- else %>
 	db := data.New(datatest.Config(t))
 <%- end %>
-	c := rpctest.New(t, []gosei.Module{db, <%.Name%>.New(db)})
+	c := rpctest.New(t, []gosei.Module{<% if .HasAuth %>rpctest.Auth(), <% end %>db, <%.Name%>.New(db)})
 <%- else if eq .DB "gorm" %>
 <%- if .ProjectMigrations %>
 	db := datatest.DB(t, migrations.Files())
@@ -48,12 +58,25 @@ func grpcClient(t *testing.T) <%.Name%>v1.<%.Entity%>ServiceClient {
 	db := data.New(datatest.Config(t))
 <%- end %>
 	orm := gormdb.New(db)
-	c := rpctest.New(t, []gosei.Module{db, orm, <%.Name%>.New(orm)})
+	c := rpctest.New(t, []gosei.Module{<% if .HasAuth %>rpctest.Auth(), <% end %>db, orm, <%.Name%>.New(orm)})
 <%- else %>
-	c := rpctest.New(t, []gosei.Module{<%.Name%>.New()})
+	c := rpctest.New(t, []gosei.Module{<% if .HasAuth %>rpctest.Auth(), <% end %><%.Name%>.New()})
 <%- end %>
+<%- if .HasAuth %>
+	return c
+<%- else %>
 	return <%.Name%>v1.New<%.Entity%>ServiceClient(c.Conn)
+<%- end %>
 }
+<%- if .HasAuth %>
+
+func TestGRPCSignedInOnly(t *testing.T) {
+	_, err := <%.Name%>v1.New<%.Entity%>ServiceClient(grpcServer(t).Conn).List(t.Context(), &<%.Name%>v1.ListRequest{})
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("an anonymous call: %v", err)
+	}
+}
+<%- end %>
 
 func TestGRPCCreateGetAndList(t *testing.T) {
 	client := grpcClient(t)

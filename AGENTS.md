@@ -218,7 +218,14 @@ The repository holds several Go modules, tied together by `go.work`.
     `AUTH__LOCAL_HTTP` on a plain-HTTP request to localhost
     (`TestCookieAttributes`); unsafe cross-site requests are refused where
     a cookie authenticates, not where a header does;
-  - a lockout never exceeds `AUTH__MAX_LOCKOUT` (`TestTheWaitGrowsAndEnds`).
+  - a lockout never exceeds `AUTH__MAX_LOCKOUT` (`TestTheWaitGrowsAndEnds`);
+  - the gRPC server (`rpc/auth.go`) resolves the identity with the same
+    authenticators and the same rules, enforces the access declared per
+    method (`Registrar.With`, `rpc.Method`) with the same default, and never
+    checks health or reflection (`rpc/auth_test.go`); `auth.Error` is a
+    `problem.Carrier`, so both transports answer it from one place.
+  `auth/authtest` (core) is the authenticator of tests behind
+  `webtest.Auth` and `rpctest.Auth`.
   The session module owns `gosei_auth_*` through its own migrations
   (`data.BaseMigrator`: applied before the project's, so a project table may
   refer to `gosei_auth_users (id)`); a change to them is a new migration
@@ -446,7 +453,7 @@ Go module proxy keeps a published version forever.
 2. After it is merged, on an up-to-date `main`:
    `scripts/release.sh tag vX.Y.Z` creates and pushes one tag per module —
    `vX.Y.Z`, `web/vX.Y.Z`, `rpc/vX.Y.Z`, `data/vX.Y.Z`, `data/gormdb/vX.Y.Z`,
-   `cache/redis/vX.Y.Z`, `cmd/gosei/vX.Y.Z`. It refuses to run off
+   `cache/redis/vX.Y.Z`, `auth/session/vX.Y.Z`, `cmd/gosei/vX.Y.Z`. It refuses to run off
    `main`, on a dirty tree, or when a module still requires another at a
    different version. After pushing, it asks the module proxy for every module at the new version
    and waits until each is served: a version the proxy has never been asked

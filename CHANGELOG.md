@@ -53,6 +53,17 @@ likely to hit:
   `web.Public()` on those that must stay open. Tests built with `webtest`
   without an authenticator are unaffected; tests of declared operations
   add `webtest.Auth()` and act with `c.As(…)`.
+- **Every 401 has the errorCode `unauthenticated`.** A 401 without a code
+  of its own (`web.Unauthorized("", …)`, `huma.Error401Unauthorized`, a
+  `fiber.ErrUnauthorized`) was reported as `unauthorized`; it is
+  `unauthenticated`, the code of the refusals of authentication and the
+  reason the gRPC server gives `UNAUTHENTICATED`. A client that branched on
+  `unauthorized` branches on `unauthenticated`.
+- **gRPC methods follow the access rules too.** In an application with an
+  authenticator and the gRPC server, a method whose service is registered
+  without `Registrar.With` requires a signed-in caller, as an undeclared
+  HTTP operation does. `gosei grpc-methods` prints a fourth column,
+  `ACCESS`.
 - **`gosei routes` and the `routes` command print a fifth column,
   `ACCESS`.** A script that reads the four columns by position still reads
   them.
@@ -145,6 +156,17 @@ likely to hit:
   `cross_site_request`) where a cookie signs in. `web.WithSignInPage`
   sends a browser refused a page to the sign-in page; `web.LocalPath`
   keeps redirects on the site; `web.ClientIP` is the address of the client.
+- gRPC and authentication: the `rpc` server establishes the identity of
+  a call with the same authenticators (from its metadata and peer) and
+  enforces the access declared per method — `Registrar.With(rpc.SignedIn(),
+  rpc.Method("Get", rpc.Public()))`, `rpc.Role(…)` — with the secure
+  default of HTTP; refusals are `UNAUTHENTICATED`/`PERMISSION_DENIED` with
+  the reasons `unauthenticated`/`forbidden`; health and reflection are
+  never checked. `auth.Error` is a `problem.Carrier`, answered alike by
+  both transports. `rpctest.Auth()`, `Client.As(ctx, …)` and
+  `Client.ConnAs(…)` call as a user; `auth/authtest` is the authenticator
+  of tests both share. The gRPC services generated in a project with
+  authentication declare their access and are tested as a user.
 - `auth/gateway`: the identity from the headers of a trusted gateway
   (`X-User-ID`, `X-User-Roles`), accepted only from
   `GATEWAY__TRUSTED_NETWORKS` and/or with `GATEWAY__SECRET` — without
