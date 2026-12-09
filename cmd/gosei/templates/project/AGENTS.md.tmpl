@@ -148,6 +148,13 @@ In development open the frontend at <%.DevServerURL%>, not on the API
 port: the API port serves pages only from a built frontend.
 <%- end %>
 
+This file and `README.md` are written by gosei and end with its marker:
+`gosei docs` rewrites them for a new gosei while they are unchanged. What
+is particular to this project — its domain, its rules, where to look —
+goes between the two `gosei:project` lines at the end of each: gosei
+carries that text over when it rewrites the rest. An edit anywhere else
+makes the file the project's, left alone from then on.
+
 The files that ship the project — <% if .Docker %>`Dockerfile`, `.dockerignore`<% else %>none yet (`gosei add docker`)<% end %><% if .GitHub %>,
 `.github/workflows/ci.yml`<% end %><% if .GitLab %>, `.gitlab-ci.yml`<% end %><% if .K8s %>, `deploy/k8s/`<% end %> — are generated like this
 file and end with the same kind of marker: `gosei add` and `gosei docs`
@@ -996,3 +1003,6 @@ module; it is started after every module's `Start` and must return when
 
 **Add a readiness check**: implement `CheckHealth(ctx) error` on the module;
 it appears in `/readyz` under the module name.
+
+<!-- gosei:project — the project's own section goes between this line and the next: gosei docs and gosei add keep it when they rewrite the rest -->
+<!-- /gosei:project -->

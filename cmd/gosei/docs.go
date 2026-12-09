@@ -20,10 +20,12 @@ AGENTS.md — to the text this version of gosei writes for it: the rules of
 the framework, the guide pages, the stack of the project.
 
 A document is refreshed only while its marker (the last line,
-<!-- gosei:generated … -->) says it is still what gosei wrote. One edited
-by hand, or without its marker, is the project's and is left alone; the
-text gosei writes now is put next to it, in <name>.gosei, to compare and
-take from — then delete that file.
+<!-- gosei:generated … -->) says it is still what gosei wrote. The text
+between the two gosei:project lines above the marker is the project's own
+section: it is not covered by the marker and is carried over as it is.
+One edited elsewhere, or without its marker, is the project's and is left
+alone; the text gosei writes now is put next to it, in <name>.gosei, with
+the project's section, to compare and take from — then delete that file.
 
 With --check nothing is written: the command fails when a document gosei
 wrote is behind, which CI can run next to "gosei modules --check".`,

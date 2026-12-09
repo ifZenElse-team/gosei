@@ -162,8 +162,12 @@ The repository holds several Go modules, tied together by `go.work`.
   the envelope are in `logger`, next to the headers.
 - **The documents of a project** (`README.md`, `AGENTS.md`) start with its
   stack and end with a marker (`cmd/gosei/stamp.go`): an HTML comment
-  `<!-- gosei:generated format=1 kind=… sha256=… -->` whose hash covers the
-  text above it, CRLF and whitespace at the end forgiven. `refreshDocs`
+  `<!-- gosei:generated format=2 kind=… sha256=… -->` whose hash covers the
+  text above it but the project's region (the lines between
+  `<!-- gosei:project … -->` and `<!-- /gosei:project -->`, which the
+  templates end with and `examineDoc` carries over, `carryRegion`), CRLF
+  and whitespace at the end forgiven; `format=1`, the whole text, is still
+  read, and the files of shipping are written in it. `refreshDocs`
   regenerates a document only while its marker matches; an edited one, or
   one without its marker, is the user's. The marker also records the kind
   of the project (`projectKind`), the one choice the code does not show;

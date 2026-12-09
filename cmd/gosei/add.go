@@ -1620,6 +1620,11 @@ func examineDoc(dir, name string, before, after templateData) doc {
 	if err != nil {
 		return doc{state: docEdited}
 	}
+	if docsWithStamp[name] {
+		// The project's region of a document is the project's text, which
+		// the marker does not cover: it goes into the new text as it is.
+		content = carryRegion(content, current)
+	}
 	switch {
 	case !generated:
 		return doc{state: docEdited, fresh: content}

@@ -51,6 +51,17 @@ minor version may change the API.
   ([Configuration](docs/configuration.md#envexample)). It named the
   unknown variables first and, once they were gone, said "out of date"
   without naming the missing ones.
+- **The project's own section in `README.md` and `AGENTS.md`**: both end
+  with a region, between `<!-- gosei:project … -->` and
+  `<!-- /gosei:project -->`, that the marker does not cover. What the
+  project writes there leaves the document as gosei wrote it, and `gosei
+  docs` and `gosei add` carry it over when they rewrite the rest; written
+  anywhere else, the document is the project's, as before. The marker of
+  the documents is `format=2` (the hash leaves the region out); documents
+  of `format=1` are still recognised and are rewritten with an empty
+  region. A document edited by hand gets the region in `<name>.gosei`:
+  move the project's section into it and copy it over to make the
+  document gosei's again ([CLI](docs/cli.md#gosei-new)).
 
 ## [v0.6.0] — 2026-12-09
 

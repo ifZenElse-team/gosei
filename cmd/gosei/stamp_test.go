@@ -13,7 +13,7 @@ func TestReadStamp(t *testing.T) {
 	if s := readStamp(doc); !s.found || !s.intact || s.kind != kindService {
 		t.Fatalf("a fresh document: %+v\n%s", s, doc)
 	}
-	if !strings.HasSuffix(string(doc), " -->\n") || !strings.Contains(string(doc), "Text.\n\n<!-- gosei:generated format=1 kind=service sha256=") {
+	if !strings.HasSuffix(string(doc), " -->\n") || !strings.Contains(string(doc), "Text.\n\n<!-- gosei:generated format=2 kind=service sha256=") {
 		t.Errorf("the marker is the last line, after an empty one:\n%s", doc)
 	}
 
@@ -44,9 +44,64 @@ func TestReadStamp(t *testing.T) {
 		t.Errorf("marker removed: %+v", s)
 	}
 	// A format this CLI does not know is somebody else's.
-	future := strings.Replace(string(doc), "format=1", "format=2", 1)
+	future := strings.Replace(string(doc), "format=2", "format=3", 1)
 	if s := readStamp([]byte(future)); !s.found || s.intact || s.kind != kindService {
 		t.Errorf("a later format: %+v", s)
+	}
+}
+
+// The project's region of a document is not covered by the marker: the
+// project writes there, and the document is still as generated.
+func TestTheRegionOfTheProjectIsItsOwn(t *testing.T) {
+	const open = "<!-- gosei:project — the project's own section -->\n"
+	const closed = "<!-- /gosei:project -->\n"
+	doc := string(stamp([]byte("# shop\n\nText.\n\n"+open+closed), kindApp))
+	if s := readStamp([]byte(doc)); !s.intact {
+		t.Fatalf("a fresh document: %+v\n%s", s, doc)
+	}
+	mine := "## This project\n\nOrders are never deleted.\n"
+	filled := strings.Replace(doc, closed, mine+closed, 1)
+	for name, text := range map[string]string{
+		"written in the region": filled,
+		"with CRLF":             strings.ReplaceAll(filled, "\n", "\r\n"),
+	} {
+		if s := readStamp([]byte(text)); !s.found || !s.intact {
+			t.Errorf("%s: %+v\n%s", name, s, text)
+		}
+	}
+	for name, text := range map[string]string{
+		"an edit outside":       strings.Replace(filled, "Text.", "Test.", 1),
+		"the region moved":      strings.Replace(strings.Replace(filled, open, "", 1), "# shop\n", "# shop\n"+open, 1),
+		"the region not closed": strings.Replace(filled, closed, "", 1),
+	} {
+		if s := readStamp([]byte(text)); !s.found || s.intact {
+			t.Errorf("%s: %+v\n%s", name, s, text)
+		}
+	}
+
+	// A refresh carries the region over, as it is.
+	fresh := stamp([]byte("# shop\n\nNew text.\n\n"+open+closed), kindApp)
+	carried := carryRegion(fresh, []byte(strings.ReplaceAll(filled, "\n", "\r\n")))
+	if !strings.Contains(string(carried), "New text.\n\n"+open+mine+closed+"\n<!-- gosei:generated") {
+		t.Errorf("carried over:\n%s", carried)
+	}
+	if s := readStamp(carried); !s.intact {
+		t.Errorf("the refreshed document: %+v", s)
+	}
+	// From a document without a region, nothing.
+	if got := carryRegion(fresh, []byte("# shop\n")); string(got) != string(fresh) {
+		t.Errorf("without a region:\n%s", got)
+	}
+
+	// A document of format 1 — before the region — is still recognised:
+	// its hash covers all of its text.
+	body := "# shop\n\nText."
+	old := body + "\n\n<!-- gosei:generated format=1 kind=service sha256=" + stampHash([]byte(body)) + " — … -->\n"
+	if s := readStamp([]byte(old)); !s.found || !s.intact || s.kind != kindService {
+		t.Errorf("format 1: %+v", s)
+	}
+	if s := readStamp([]byte(strings.Replace(old, "Text.", "Test.", 1))); s.intact {
+		t.Errorf("format 1, edited: %+v", s)
 	}
 }
 

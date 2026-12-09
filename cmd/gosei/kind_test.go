@@ -187,7 +187,7 @@ func TestNewWithAKind(t *testing.T) {
 		}
 		has(t, root, "main.go", "app.Use(gateway.New(cfg.Gateway))")
 		has(t, root, "AGENTS.md", "| Kind | service — a microservice: an API for other services |", "| Authentication | gateway headers (`auth/gateway`) |",
-			"| Broker | none |", "ask which variant they want", "<!-- gosei:generated format=1 kind=service ")
+			"| Broker | none |", "ask which variant they want", "<!-- gosei:generated format=2 kind=service ")
 		has(t, root, "README.md", "A [gosei](https://github.com/ifzenelse-team/gosei) service.", "- **Kind:** service")
 		for _, want := range []string{"Kind           Microservice", "Defaulted, not given as flags: --auth gateway, --grpc=false, --broker none.", "gosei new --choices"} {
 			if !strings.Contains(out, want) {
@@ -204,7 +204,7 @@ func TestNewWithAKind(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		has(t, root, "AGENTS.md", "| Kind | app — a full application |", "| Authentication | none |", "<!-- gosei:generated format=1 kind=app ")
+		has(t, root, "AGENTS.md", "| Kind | app — a full application |", "| Authentication | none |", "<!-- gosei:generated format=2 kind=app ")
 		if !strings.Contains(out, "Defaulted, not given as flags: --kind app, --auth none, --frontend none, --grpc=false.") {
 			t.Errorf("the defaulted choices are not listed:\n%s", out)
 		}

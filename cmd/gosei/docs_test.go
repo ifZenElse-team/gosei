@@ -85,3 +85,67 @@ func TestDocsRefreshesWhatGoseiWrote(t *testing.T) {
 		t.Error("gosei docs outside a project succeeded")
 	}
 }
+
+// TestDocsKeepsTheSectionOfTheProject writes a section of the project into
+// the region of AGENTS.md, makes the rest of it what an earlier gosei wrote,
+// and runs gosei docs: the rest is refreshed, the section kept. A document
+// of format 1, from before the region, is refreshed too.
+func TestDocsKeepsTheSectionOfTheProject(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	r := &recorder{}
+	e, created := r.env(dir)
+	if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, created)
+	}
+	root := filepath.Join(dir, "shop")
+	agents := read(t, filepath.Join(root, "AGENTS.md"))
+	readme := read(t, filepath.Join(root, "README.md"))
+	const closed = "<!-- /gosei:project -->\n"
+	if !strings.Contains(agents, "\n<!-- gosei:project") || !strings.Contains(agents, closed) || !strings.Contains(readme, closed) {
+		t.Fatalf("a new document has no region of the project:\n%s", agents)
+	}
+	docs := func(args ...string) (string, error) {
+		t.Helper()
+		project, out := testEnv(root)
+		err := run(ctx, append([]string{"docs"}, args...), project)
+		return out.String(), err
+	}
+
+	// The project writes its section; the document is still gosei's.
+	mine := "## This project\n\nOrders are never deleted; `GAPS.md` lists what gosei lacks.\n"
+	withSection := strings.Replace(agents, closed, mine+closed, 1)
+	write(t, filepath.Join(root, "AGENTS.md"), withSection)
+	if out, err := docs("--check"); err != nil || !strings.Contains(out, "AGENTS.md is up to date") {
+		t.Fatalf("a section in the region: %v\n%s", err, out)
+	}
+
+	// An earlier gosei wrote the rest.
+	body := withSection[:strings.LastIndex(withSection, "<!-- gosei:generated")]
+	write(t, filepath.Join(root, "AGENTS.md"), string(stamp([]byte(strings.Replace(body, "## ", "## Old ", 1)), kindApp)))
+	// And README.md is of format 1, before the region: all of its text
+	// under the hash.
+	oldReadme := strings.Replace(readme[:strings.Index(readme, "\n<!-- gosei:project")], "## ", "## Old ", 1)
+	write(t, filepath.Join(root, "README.md"), oldReadme+"\n<!-- gosei:generated format=1 kind=app sha256="+stampHash([]byte(oldReadme))+" — … -->\n")
+
+	out, err := docs()
+	if err != nil || !strings.Contains(out, "✔ Updated AGENTS.md") || !strings.Contains(out, "✔ Updated README.md") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got := read(t, filepath.Join(root, "AGENTS.md")); got != withSection {
+		t.Errorf("AGENTS.md is not the current text with the section:\n%s", got)
+	}
+	if got := read(t, filepath.Join(root, "README.md")); got != readme {
+		t.Errorf("README.md is not the current text:\n%s", got)
+	}
+
+	// Edited outside the region, the document is the project's; what gosei
+	// writes now, next to it, carries the section.
+	write(t, filepath.Join(root, "AGENTS.md"), strings.Replace(withSection, "## ", "## Mine ", 1))
+	if _, err := docs(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(root, "AGENTS.md.gosei")); got != withSection {
+		t.Errorf("AGENTS.md.gosei lacks the section:\n%s", got)
+	}
+}

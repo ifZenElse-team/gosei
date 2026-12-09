@@ -253,7 +253,7 @@ func TestNewProjectBuildsAndPassesItsTests(t *testing.T) {
 	// without a database, sign-in, frontend, gRPC or broker. The project
 	// records them.
 	has(t, filepath.Join(dir, "shop"), "AGENTS.md", "| Kind | app — a full application |", "| Database | none: the modules keep their data in memory |",
-		"| Authentication | none |", "| Frontend | none: the API only |", "| gRPC | no |", "| Broker | none |", "<!-- gosei:generated format=1 kind=app ")
+		"| Authentication | none |", "| Frontend | none: the API only |", "| gRPC | no |", "| Broker | none |", "<!-- gosei:generated format=2 kind=app ")
 	if !strings.Contains(out.String(), "Defaulted, not given as flags: --kind app, --db none, --auth none, --frontend none, --grpc=false.") {
 		t.Errorf("the defaulted choices are not listed:\n%s", out)
 	}
