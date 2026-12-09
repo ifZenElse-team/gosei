@@ -232,6 +232,10 @@ func TestPinToTheRepository(t *testing.T) {
 	}
 	project, out := testEnv(root)
 	if err := run(ctx, []string{"pin", "main"}, project); err != nil {
+		if strings.Contains(err.Error(), "cannot be reached") {
+			// The network went away after the probe: the same as no network.
+			t.Skipf("the repository cannot be reached: %v", err)
+		}
 		t.Fatalf("%v\n%s", err, out)
 	}
 	gomod := read(t, filepath.Join(root, "go.mod"))
