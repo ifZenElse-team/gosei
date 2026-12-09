@@ -39,6 +39,25 @@ func projectBeforeTheSkeleton(t *testing.T, name string) string {
 	return root
 }
 
+// TestAServiceWithAFrontendHasTheSkeleton: the kind of project is a preset
+// over the same templates — a service asks no frontend, and one given by
+// flag is the same skeleton, recorded in the stack and the marker.
+func TestAServiceWithAFrontendHasTheSkeleton(t *testing.T) {
+	dir := t.TempDir()
+	r := &recorder{}
+	e, out := r.env(dir)
+	args := []string{"new", "shop", "--kind", "service", "--frontend", "vue", "--fsd", "--first-module", "orders", "--no-install", "--no-tidy", "--git=false", "--yes"}
+	if err := run(context.Background(), args, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	root := filepath.Join(dir, "shop")
+	has(t, root, "frontend/src/app/routes.ts", "path: '/orders', label: 'Orders'", "// gosei:pages")
+	has(t, root, "frontend/src/shared/api/query.ts", "export function queryOptions")
+	has(t, root, "AGENTS.md", "| Kind | service", "| Frontend | Vue, laid out by Feature-Sliced Design |", "<!-- gosei:generated format=1 kind=service sha256=",
+		"src/app/routes.ts", "queryOptions")
+	has(t, root, "README.md", "- **Kind:** service", "- **Frontend:** Vue, laid out by Feature-Sliced Design", "<!-- gosei:generated format=1 kind=service sha256=")
+}
+
 // TestDocumentsOfAFrontendBeforeTheSkeleton: the documents of a project whose
 // frontend has no skeleton are still recognised, refreshed by gosei add, and
 // describe the frontend the project has — its start page and the calls of
