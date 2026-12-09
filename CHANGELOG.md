@@ -83,6 +83,12 @@ minor version may change the API.
 
 ### Added
 
+- `webtest.NewBehindProxy`: the server of a test configured as a
+  deployment behind a proxy (`WEB__TRUST_PROXY`, the loopback network in
+  `WEB__TRUSTED_PROXIES`), the test being the proxy — the rightmost
+  address of `X-Forwarded-For` is the client's, so a test of a rate limit
+  by address no longer assembles the application by hand
+  ([Testing](docs/testing.md#as-a-user), [HTTP](docs/http.md#rate-limits)).
 - Rate limits declared on an operation or a plain route, next to its
   access ([HTTP](docs/http.md#rate-limits)): `web.RateLimit(n, per,
   web.ByIP() | web.ByUser() | web.ByHeader(name))`, several per operation,

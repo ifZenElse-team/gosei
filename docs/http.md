@@ -591,16 +591,32 @@ In a test, move the clock of the server instead of sleeping:
 
 ```go
 clock := cachetest.NewClock()
-server := web.New(web.Config{Host: "127.0.0.1"}, web.WithClock(clock.Now))
-app := goseitest.New()
-app.Use(newsletter.New(), server)
-c := webtest.Run(t, app, server)
+c := webtest.New(t, []gosei.Module{newsletter.New()}, web.WithClock(clock.Now))
 for range 10 {
 	c.Post("/v1/newsletter/subscribe", body).RequireStatus(http.StatusAccepted)
 }
 c.Post("/v1/newsletter/subscribe", body).RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
 clock.Advance(time.Minute)
 c.Post("/v1/newsletter/subscribe", body).RequireStatus(http.StatusAccepted)
+```
+
+Every request of such a test comes from one address, the test's. To count
+clients by address as a deployment behind a proxy does
+([Client address](#client-address)), run the server with
+`webtest.NewBehindProxy`: it is configured with `WEB__TRUST_PROXY` and the
+loopback network in `WEB__TRUSTED_PROXIES`, so the test is the proxy, and
+the address it writes as the rightmost entry of `X-Forwarded-For` is the
+client's:
+
+```go
+c := webtest.NewBehindProxy(t, []gosei.Module{newsletter.New()}, web.WithClock(clock.Now))
+visitor := c.With("X-Forwarded-For", "203.0.113.7")
+// … 10 subscriptions, then:
+visitor.Post("/v1/newsletter/subscribe", body).RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
+// A forged entry on the left changes nothing; another address is another client.
+c.With("X-Forwarded-For", "198.51.100.1, 203.0.113.7").Post("/v1/newsletter/subscribe", body).
+	RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
+c.With("X-Forwarded-For", "203.0.113.8").Post("/v1/newsletter/subscribe", body).RequireStatus(http.StatusAccepted)
 ```
 
 ### Signed requests: webhooks

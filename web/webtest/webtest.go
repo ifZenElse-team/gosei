@@ -32,6 +32,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
+	"net/netip"
 	"net/textproto"
 	"slices"
 	"strings"
@@ -64,8 +65,37 @@ type Client struct {
 // returns a client for it. Options configure the server.
 func New(t testing.TB, modules []gosei.Module, opts ...web.Option) *Client {
 	t.Helper()
+	return run(t, web.Config{Host: "127.0.0.1"}, modules, opts)
+}
 
-	server := web.New(web.Config{Host: "127.0.0.1"}, opts...)
+// NewBehindProxy is New with the server configured as a deployment behind
+// a reverse proxy configures it — WEB__TRUST_PROXY, and the network of the
+// proxy in WEB__TRUSTED_PROXIES — where the proxy is the test itself: its
+// requests come from the loopback network, which the server trusts. The
+// address the test writes as the rightmost entry of X-Forwarded-For is
+// then the address of the client, as the proxy would write it, and what
+// is to the left of it is what a client could forge:
+//
+//	c := webtest.NewBehindProxy(t, []gosei.Module{orders.New()})
+//	visitor := c.With("X-Forwarded-For", "203.0.113.7")
+//
+// A request without the header comes from the proxy, 127.0.0.1. Rate
+// limits by address (web.ByIP) count per such client.
+func NewBehindProxy(t testing.TB, modules []gosei.Module, opts ...web.Option) *Client {
+	t.Helper()
+	return run(t, web.Config{
+		Host:       "127.0.0.1",
+		TrustProxy: true,
+		TrustedProxies: []netip.Prefix{
+			netip.MustParsePrefix("127.0.0.0/8"),
+			netip.MustParsePrefix("::1/128"),
+		},
+	}, modules, opts)
+}
+
+func run(t testing.TB, cfg web.Config, modules []gosei.Module, opts []web.Option) *Client {
+	t.Helper()
+	server := web.New(cfg, opts...)
 	app := goseitest.New()
 	app.Use(modules...).Use(server)
 	return Run(t, app, server)
