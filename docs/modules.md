@@ -390,6 +390,54 @@ commits its change and publishes an event in the same transaction; the
 other reacts in a transaction of its own (next section). The check does not
 look at transactions; this rule is for you and your reviewers.
 
+### Filtering by a relation another module owns
+
+"The subscribers in list X" crosses a boundary: the subscribers are
+`subscribers`', the membership is `lists`' (`lists_members`, with a key to
+`subscribers`, because `lists` depends on `subscribers`). `subscribers`
+may not read `lists_members`, and may not depend on `lists` — that would
+be a cycle. Two shapes, by who serves the page:
+
+- **The owner of the relation serves the joined list.** `lists` pages its
+  own table and asks `subscribers` for the rows of that page in one call
+  of its contract — never one call per row:
+
+  ```go
+  // internal/subscribers/api.go
+  func (m *Module) Subscribers(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]Subscriber, error)
+
+  // internal/lists/internal/core/service.go
+  members, total, err := s.repo.Members(ctx, listID, limit, offset) // lists_members, newest first
+  people, err := s.subscribers.Subscribers(ctx, memberIDs(members))  // one call for the page
+  ```
+
+  The page, its order and its total are `lists`'. A member whose
+  subscriber is gone is left out or shown as such — the contract says
+  which.
+- **The owner of the rows filters by an ID set.** When the filter combines
+  with the other module's own filters, order and paging — "active
+  subscribers of list X, by e-mail address" — `subscribers` takes the IDs
+  as a filter, and whoever composes the two (`lists`, or a module above
+  both) gets them from the owner of the relation:
+
+  ```go
+  ids, err := s.lists.MemberIDs(ctx, listID)                      // lists' contract
+  page, err := s.subscribers.Find(ctx, subscribers.Filter{IDs: ids, Status: "active"}, q)
+  ```
+
+  This is right while the set is small — hundreds, a few thousand IDs in
+  one `= ANY($1)`. Its limits are real: the set is read whole on every
+  page, and it may change between the two calls.
+
+Past those limits, the relation belongs where it is filtered: keep a copy
+of it in the module that filters — `subscribers_lists`, filled by a
+handler of `lists`' events (`lists.member_added`, `lists.member_removed`)
+— and filter on that table in one query. The copy is eventually
+consistent, and it is the subscriber's own table, so its queries may join
+it freely. Never read the other module's table instead: that is the
+coupling the boundary exists to prevent, and the architecture check
+reports it.
+
 ## Reacting to another module: events
 
 A call through the contract is for when a module needs an answer now. When
