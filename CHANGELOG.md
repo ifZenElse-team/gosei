@@ -95,6 +95,10 @@ minor version may change the API.
 
 ### Added
 
+- `web.OnRefusal(render)` among the handlers of a plain route: how the
+  route answers a request its guard refuses — over a rate limit, without
+  the access, a bad signature — in place of the error page; a form shows
+  itself again with a message ([Pages](docs/pages.md#errors)).
 - The generated pipelines (GitHub, GitLab) have a variable
   `RUNTIME_IMAGE`, empty by default: set, it is passed to the build of the
   image in place of the Dockerfile's runtime image — for runners that
@@ -212,6 +216,11 @@ minor version may change the API.
   came before it took its socket.
 - A client address forged in `X-Forwarded-For` or `X-Real-Ip` behind a
   proxy (see Upgrading).
+- A form a browser posts and the server refuses before its handler (a
+  rate limit, a cross-site request, a body too large) shows the site's
+  error page instead of a JSON problem: the page was shown for `GET`
+  only. The sign-in form of own accounts over its rate limit is the
+  sign-in page again, saying how long to wait (`SignInPage.RetryAfter`).
 - `nullable:"true"` on a member whose type is a struct no longer makes
   the application panic at start-up in Huma: the server does not start,
   with an error naming the member, the type declaring it and the way that

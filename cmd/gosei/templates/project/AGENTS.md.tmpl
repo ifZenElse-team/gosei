@@ -900,6 +900,9 @@ with htmx. There is no JavaScript build and no `node_modules`.
   plus `hx-post` and `hx-target`. The handler answers a plain form with a
   redirect (303) after success and with the page again, status 422, after a
   refusal; it answers htmx with the block, status 200, the message inside.
+  A form with a rate limit says how it shows a refusal of its guard
+  (`web.OnRefusal`, `pages.md`, "Errors"); without it, the browser gets
+  `templates/error.html` with the status.
 - Page handlers call the same service as the API handlers. No logic in
   templates and none in page handlers: validation of what a person typed,
   conversion, then the service.

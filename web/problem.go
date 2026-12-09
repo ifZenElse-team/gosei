@@ -460,8 +460,9 @@ func (s *Server) errorHandler(c fiber.Ctx, err error) error {
 	status := p.Status
 	p.RequestID = logger.RequestID(c.Context())
 
-	// A person gets a page; a program gets the problem.
-	if s.views != nil && acceptsHTML(c) && c.Method() == fiber.MethodGet {
+	// A person gets a page — after following a link, and after posting a
+	// form —; a program gets the problem.
+	if s.views != nil && acceptsHTML(c) {
 		if renderErr := c.Status(status).Render(ErrorPage, p); renderErr == nil {
 			return nil
 		}

@@ -261,8 +261,29 @@ A handler returns errors as everywhere else — `web.NotFound(code, detail)`,
   problem: `.Status`, `.Title`, `.Detail`, `.Code`, `.RequestID`;
 - a program gets the problem as JSON, as from the API.
 
-The same holds for a route that does not exist and for a panic. For 5xx the
-cause stays in the log.
+The same holds for a route that does not exist, for a panic, and for a
+form a browser posts: a form refused before its handler runs — over a rate
+limit (429 with `Retry-After`), cross-site (403), too large (413) — shows
+the error page, not JSON. For 5xx the cause stays in the log.
+
+A form that should rather show itself again with a message declares how,
+among the handlers of its route, with `web.OnRefusal`: it gets the problem
+of a refusal of the route's guard — its rate limit, its access, its
+signature — and answers in place of the error page. `Retry-After` is
+already set on the response.
+
+```go
+r.Fiber().Post("/subscribe", web.Public(), web.RateLimit(5, time.Minute, web.ByIP()),
+	web.OnRefusal(func(c fiber.Ctx, p *web.Problem) error {
+		return c.Status(p.Status).Render("subscribe", form{Email: c.FormValue("email"), Error: p.Detail})
+	}), h.Subscribe)
+```
+
+Errors of the handler itself (a 422 of the form) are the handler's to
+render, as the generated module's page does. The sign-in form of own
+accounts uses `OnRefusal`: over its limit, it is the sign-in page again
+with "Too many sign-ins from this address. Try again in 45 seconds."
+([Authentication](auth.md#pages)).
 
 ## Development
 

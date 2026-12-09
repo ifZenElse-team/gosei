@@ -59,6 +59,13 @@ func (orders) Routes(r *web.Router) {
 	})
 	r.Fiber().Get("/orders/missing", func(fiber.Ctx) error { return web.NotFound("order_not_found", "no such order") })
 	r.Fiber().Get("/orders/broken", func(c fiber.Ctx) error { return c.Render("orders/nope", nil) })
+	// Two forms limited to one post a minute: one shows the error page when
+	// it refuses, the other its own page again.
+	limit := web.RateLimit(1, time.Minute, web.ByIP())
+	r.Fiber().Post("/orders", web.Public(), limit, func(c fiber.Ctx) error { return c.Redirect().To("/orders") })
+	r.Fiber().Post("/orders/note", web.Public(), limit, web.OnRefusal(func(c fiber.Ctx, p *web.Problem) error {
+		return c.Status(p.Status).Render("orders/index", []order{{"refused: " + p.Code + " " + c.FormValue("name")}})
+	}), func(c fiber.Ctx) error { return c.Redirect().To("/orders") })
 }
 
 func site(t *testing.T, cfg view.Config) *webtest.Client {
@@ -165,6 +172,32 @@ func TestErrorsAreAPageForBrowsersAndAProblemForPrograms(t *testing.T) {
 	res := browser.Get("/orders/broken").RequireStatus(http.StatusInternalServerError)
 	if strings.Contains(string(res.Body), "orders/nope") || !strings.Contains(string(res.Body), "internal error") {
 		t.Errorf("a server error must not expose its cause:\n%s", res.Body)
+	}
+}
+
+// A form a browser posts and the server refuses before its handler — here
+// over a rate limit — is answered with the error page, or with what the
+// route's OnRefusal renders; a program gets the problem either way.
+func TestARefusedFormIsAPage(t *testing.T) {
+	c := site(t, view.Config{}).WithoutRedirects()
+	browser := c.With("Accept", "text/html,*/*;q=0.8").With("Content-Type", "application/x-www-form-urlencoded")
+	browser.Post("/orders", "name=a").RequireStatus(http.StatusSeeOther)
+	res := browser.Post("/orders", "name=b").RequireStatus(http.StatusTooManyRequests)
+	for _, w := range []string{"<title>429</title>", "<code>rate_limited</code>", "try again in"} {
+		if !strings.Contains(string(res.Body), w) || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {
+			t.Errorf("the error page lacks %q:\n%s", w, res.Body)
+		}
+	}
+	if res.Header.Get("Retry-After") == "" {
+		t.Error("the page has no Retry-After")
+	}
+	c.With("Content-Type", "application/x-www-form-urlencoded").Post("/orders", "name=c").
+		RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
+
+	browser.Post("/orders/note", "name=a").RequireStatus(http.StatusSeeOther)
+	res = browser.Post("/orders/note", "name=Ann").RequireStatus(http.StatusTooManyRequests)
+	if !strings.Contains(string(res.Body), "<li>refused: rate_limited Ann</li>") || !strings.Contains(string(res.Body), "<h1>Orders</h1>") {
+		t.Errorf("OnRefusal did not render the page of the form:\n%s", res.Body)
 	}
 }
 
