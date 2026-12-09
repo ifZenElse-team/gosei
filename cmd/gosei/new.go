@@ -36,8 +36,6 @@ type newOptions struct {
 	GRPC     bool   // serve gRPC next to the HTTP API
 	GRPCPort int    // gRPC port for local development
 	Broker   string // broker of events between services: none or nats
-	CI       string // the pipeline of a CI: none, github or gitlab
-	Deploy   string // manifests of a deployment: none or k8s
 	Git      bool   // run "git init"
 
 	Local     string // path to a gosei checkout to use instead of the published module
@@ -79,7 +77,7 @@ func (o *newOptions) kind() string {
 func defaultNewOptions() newOptions {
 	return newOptions{
 		FirstModule: "hello", Port: 8080, DB: dbNone, DBPort: 5432, Frontend: feNone,
-		GRPCPort: defaultGRPCPort, Broker: brokerNone, CI: ciNone, Deploy: deployNone, Git: true,
+		GRPCPort: defaultGRPCPort, Broker: brokerNone, Git: true,
 	}
 }
 
@@ -157,6 +155,13 @@ then run gosei new with --explicit and a flag for every choice.`,
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
 	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
 	f.BoolVarP(&o.Yes, "yes", "y", false, "ask nothing, use the flags and defaults")
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		// --ci and --deploy were flags of v0.6.0.
+		if msg := err.Error(); msg == "unknown flag: --ci" || msg == "unknown flag: --deploy" {
+			return fmt.Errorf("%w: %s", err, noPipelines)
+		}
+		return err
+	})
 	return cmd
 }
 
@@ -448,12 +453,6 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	if err := validateFSD(o.Frontend, o.FSD); err != nil {
 		return err
 	}
-	if err := validateCI(o.CI); err != nil {
-		return err
-	}
-	if err := validateDeploy(o.Deploy); err != nil {
-		return err
-	}
 	if o.DB != dbNone {
 		if err := validatePort(strconv.Itoa(o.DBPort)); err != nil {
 			return fmt.Errorf("--db-port: %w", err)
@@ -600,7 +599,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		facts = append(facts, [2]string{"Broker", "NATS JetStream at BROKER__NATS__URLS (.env); list the public events in main.go (outbox.WithBroker)"})
 	}
 	u.outro(app+" is ready", commands, append(facts, [][2]string{
-		{"Image", "gosei build --image  (Dockerfile" + shipSummary(o) + ")"},
+		{"Image", "gosei build --image  (Dockerfile)"},
 		{"Add a module", "gosei gen module <name>"},
 		{"For AI agents", "AGENTS.md"},
 	}...))
@@ -618,9 +617,8 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		Kind: o.Kind, Broker: o.Broker,
 		ProjectMigrations: o.DB != dbNone,
 		ModuleContracts:   true,
-		// Every project gets the Dockerfile; the CI and the manifests are
-		// choices.
-		Docker: true, CI: o.CI, Deploy: o.Deploy,
+		// Every project gets the Dockerfile.
+		Docker:    true,
 		GoVersion: defaultGoVersion, ProjectDir: target,
 	}
 	if err := render("templates/project", target, data); err != nil {
@@ -655,8 +653,8 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 			return "", err
 		}
 	}
-	// Shipping: the image, and the CI and the manifests chosen. They read
-	// .env.example, written above.
+	// Shipping: the image. The Dockerfile reads .env.example, written
+	// above.
 	if err := renderShip(target, data); err != nil {
 		return "", err
 	}

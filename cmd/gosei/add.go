@@ -24,8 +24,6 @@ const (
 	addGRPC     = "grpc"
 	addBroker   = "broker"
 	addDocker   = "docker"
-	addCI       = "ci"
-	addDeploy   = "deploy"
 )
 
 type addOptions struct {
@@ -47,8 +45,8 @@ type addOptions struct {
 func newAddCommand(e env) *cobra.Command {
 	o := addOptions{}
 	cmd := &cobra.Command{
-		Use:   "add [frontend|db|auth|grpc|broker|docker|ci|deploy] [variant]",
-		Short: "Add a frontend, a database, authentication, gRPC, a broker, or what ships the project",
+		Use:   "add [frontend|db|auth|grpc|broker|docker] [variant]",
+		Short: "Add a frontend, a database, authentication, gRPC, a broker, or the Dockerfile",
 		Long: `Add to an existing project what it was created without.
 
 Without arguments the command looks at the project, says what it has and
@@ -64,8 +62,6 @@ offers what it lacks. With arguments it adds one thing directly:
                                JetStream, relayed by the outbox (needs a
                                database)
   gosei add docker             the Dockerfile and .dockerignore of the image
-  gosei add ci github          the pipeline of a CI: github or gitlab
-  gosei add deploy k8s         manifests for Kubernetes in deploy/k8s
 
 Existing code is extended, never rewritten: the frontend or the database is
 wired into main.go and config.go, and the modules of the project stay as
@@ -78,9 +74,7 @@ recognised, the command leaves it alone and prints what to add by hand.`,
   gosei add auth gateway
   gosei add grpc --grpc-port 9091
   gosei add broker nats
-  gosei add docker
-  gosei add ci gitlab
-  gosei add deploy k8s`,
+  gosei add docker`,
 		Args: cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -124,11 +118,8 @@ type projectState struct {
 	// migrations tells that the project keeps its migrations in
 	// migrations/ at the root rather than in its modules.
 	migrations bool
-	// What it has for shipping (ship.go): a Dockerfile, the pipeline of a
-	// CI, manifests.
+	// It has the Dockerfile of its image (ship.go).
 	docker bool
-	ci     string
-	deploy string
 }
 
 func inspectProject(dir string) (projectState, error) {
@@ -171,8 +162,6 @@ func inspectProject(dir string) (projectState, error) {
 		// have a contract.
 		contracts: exists(filepath.Join(dir, "architecture_test.go")),
 		docker:    exists(filepath.Join(dir, dockerfile)),
-		ci:        projectCI(dir),
-		deploy:    projectDeploy(dir),
 	}, nil
 }
 
@@ -217,15 +206,18 @@ func (p projectState) data() templateData {
 		ModuleContracts: p.contracts,
 		// Events is the shape of documents before the marker; refreshDocs
 		// tells which ones a project without the marker has.
-		Events: true,
-		Docker: p.docker, CI: p.ci, Deploy: p.deploy,
+		Events:     true,
+		Docker:     p.docker,
 		GoVersion:  goDirective(p.dir),
-		Redis:      requiresModule(p.dir, corePath+"/cache/redis"),
 		ProjectDir: p.dir,
 	}
 }
 
 func add(ctx context.Context, e env, u *ui, o addOptions) error {
+	if o.Kind == "ci" || o.Kind == "deploy" {
+		// Commands of v0.6.0; said plainly for those who still ask for them.
+		return errors.New(noPipelines)
+	}
 	state, err := inspectProject(e.dir)
 	if err != nil {
 		return err
@@ -327,13 +319,13 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 		if o.FSD {
 			return errors.New("--fsd lays out a frontend; a broker has no layout")
 		}
-	case addDocker, addCI, addDeploy:
+	case addDocker:
 		if o.FSD {
 			return fmt.Errorf("--fsd lays out a frontend; %s has no layout", o.Kind)
 		}
 		return addShipTo(e, u, state, o)
 	default:
-		return fmt.Errorf("cannot add %q: want frontend, db, auth, grpc, broker, docker, ci or deploy", o.Kind)
+		return fmt.Errorf("cannot add %q: want frontend, db, auth, grpc, broker or docker", o.Kind)
 	}
 
 	if o.Kind == addBroker {

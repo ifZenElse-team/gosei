@@ -3,25 +3,27 @@
 A gosei application ships as one image: one static binary — the frontend,
 the migrations and the templates embedded — that takes its settings from
 the environment, says when it is ready, drains and stops on SIGTERM, and
-writes logs to the standard output. `gosei new` writes what ships it into
-every project; this page is what to know before the first deployment.
+writes logs to the standard output. Every `gosei new` writes its
+`Dockerfile` and `.dockerignore` (`gosei add docker` writes them into a
+project without them). This page is what the application needs from
+whoever builds, ships and runs it.
 
-| File | Written by | What it is |
-|------|-----------|------------|
-| `Dockerfile`, `.dockerignore` | every `gosei new`; `gosei add docker` | the image |
-| `.github/workflows/ci.yml` | `--ci github`; `gosei add ci github` | the pipeline on GitHub Actions |
-| `.gitlab-ci.yml` | `--ci gitlab`; `gosei add ci gitlab` | the pipeline on GitLab CI |
-| `deploy/k8s/` | `--deploy k8s`; `gosei add deploy k8s` | plain manifests for Kubernetes, for `kubectl apply -k` |
+gosei writes no pipeline of a CI and no manifests of a deployment: they
+are the work of whoever operates the service, on the platform they run.
+A pipeline or manifests in a project — those an earlier gosei wrote
+included — are the project's own files: the CLI neither reads, refreshes
+nor reports them, and a marker line left in one is a comment like any
+other.
 
-They are generated files, like `README.md` and `AGENTS.md`: each ends with
-a marker in a comment, and `gosei add` and `gosei docs` regenerate it for
-the new shape of the project while it is unchanged — a frontend added
-later gets its stage in the Dockerfile, gRPC its port, a new gosei moves
-the pinned images. Edit one when the project needs it to differ; from then
-on it is the project's, and when what gosei writes for it changes,
-`gosei docs` puts the new text next to it (`Dockerfile.gosei`) to compare
-([CLI](cli.md#gosei-docs)). `gosei docs --check` in CI fails when
-one gosei wrote is behind.
+The `Dockerfile` and `.dockerignore` are generated files, like `README.md`
+and `AGENTS.md`: each ends with a marker in a comment, and `gosei add` and
+`gosei docs` regenerate it for the new shape of the project while it is
+unchanged — a frontend added later gets its stage in the Dockerfile, gRPC
+its port, a new gosei moves the pinned images. Edit one when the project
+needs it to differ; from then on it is the project's, and when what gosei
+writes for it changes, `gosei docs` puts the new text next to it
+(`Dockerfile.gosei`) to compare ([CLI](cli.md#gosei-docs)).
+`gosei docs --check` in CI fails when one gosei wrote is behind.
 
 ## The image
 
@@ -73,10 +75,10 @@ framework").
 
 | Argument | Default | For |
 |----------|---------|-----|
-| `IMAGE_PREFIX` | empty | a mirror or a proxy of Docker Hub, in front of the images of Docker Hub (`GO_IMAGE`, `NODE_IMAGE`): `mirror.gcr.io/library/`, a Harbor proxy, the dependency proxy of GitLab; the pipelines pass theirs |
-| `GO_IMAGE`, `NODE_IMAGE`, `RUNTIME_IMAGE` | the pinned images | another image, or a digest pin (`golang:1.27-alpine3.25@sha256:…`); the pipelines pass their variable `RUNTIME_IMAGE` when it is set |
+| `IMAGE_PREFIX` | empty | a mirror or a proxy of Docker Hub, in front of the images of Docker Hub (`GO_IMAGE`, `NODE_IMAGE`), with the slash at the end: `mirror.gcr.io/library/`, a Harbor proxy, the dependency proxy of GitLab; the runtime image, of `gcr.io`, is left as it is |
+| `GO_IMAGE`, `NODE_IMAGE`, `RUNTIME_IMAGE` | the pinned images | another image, or a digest pin (`golang:1.27-alpine3.25@sha256:…`) |
 | `GOPROXY`, `GOPRIVATE` | Go's | a module proxy of one's own; private modules |
-| `REVISION` | empty | the commit, in the label `org.opencontainers.image.revision`; `gosei build --image` and the pipelines pass it |
+| `REVISION` | empty | the commit, in the label `org.opencontainers.image.revision`; `gosei build --image` passes it |
 
 ```sh
 gosei build --image --build-arg IMAGE_PREFIX=mirror.gcr.io/library/
@@ -103,7 +105,7 @@ gosei env     # VARIABLE  TYPE  DEFAULT  required,secret  DESCRIPTION
 ```
 
 A secret comes from the secret store of the platform (a Kubernetes Secret,
-a GitLab CI/CD variable marked masked, Vault), never from a file in the
+a masked variable of the CI, Vault), never from a file in the
 repository. A setting not set takes its default; an empty value is not
 set. What the application needs and lacks stops it at start, naming the
 variable.
@@ -160,7 +162,7 @@ On SIGTERM — `docker stop`, a rolling update — the application
 
 All of it shares `APP__SHUTDOWN_TIMEOUT` (15s); the drain is taken from it
 and must be shorter. The orchestrator must wait longer than that before it
-kills the process: `terminationGracePeriodSeconds: 20` in the manifests,
+kills the process: `terminationGracePeriodSeconds: 20` in Kubernetes,
 `docker stop --time 20`, `stop_grace_period: 20s` in Compose. Docker's
 default of ten seconds cuts a long shutdown short.
 
@@ -201,9 +203,8 @@ database user of the instances that may not change the schema.
 | the broker | every service gets every event; the instances of one service share its consumer |
 | a project without a database | the modules keep their data in memory: run **one** instance |
 
-The manifests run two replicas when the project has a database and one
-when it has none; use the durable queue before adding a schedule to an
-application with several instances.
+Use the durable queue before adding a schedule to an application with
+several instances.
 
 ## Behind a gateway or a reverse proxy
 
@@ -231,8 +232,7 @@ application with several instances.
 The log is JSON on the standard output, one record per line, with the
 service, the environment, the request ID and the trace ID — what a log
 collector reads as it is ([Application](application.md#logging)). `/metrics` serves
-the HTTP metrics, the Go runtime and the process, the caches and gRPC; the manifests annotate the pods for a Prometheus that discovers them
-(`prometheus.io/scrape`, `port`, `path`).
+the HTTP metrics, the Go runtime and the process, the caches and gRPC.
 
 ## The frontend
 
@@ -240,123 +240,6 @@ A JavaScript frontend is built into the image and embedded in the binary:
 one image serves the API and the pages, with long-lived caching of the
 hashed assets ([Frontend](frontend.md#production)). There is nothing else to
 deploy and no CORS to configure.
-
-## CI
-
-The pipeline (`--ci github` or `--ci gitlab`) runs, for a merge request
-and for the default branch, what the project's `AGENTS.md` says a change
-must pass:
-
-- `gofmt`, `go vet`, `go test -race` with PostgreSQL as a service
-  (`GOSEI_TEST_DATABASE_URL`: without it the database tests skip), and
-  Redis or NATS with JetStream when the project uses them;
-- `gosei env --check`, `gosei docs --check`, `gosei gen proto --check` with
-  gRPC, and with a frontend `npm ci`, `gosei gen api --check`,
-  `npm run check`, `npm test`, `npm run lint:fsd`;
-- then the image, from the Dockerfile.
-
-It installs the gosei of the framework the project requires —
-`go install github.com/ifzenelse-team/gosei/cmd/gosei@$(go list -m -f
-'{{.Version}}' github.com/ifzenelse-team/gosei)` — so the generated files
-are checked against what that version writes, and moving the project to
-a new gosei moves the CLI of the pipeline with it.
-
-**The image is pushed only when you say so**: the variable `PUSH_IMAGE`
-set to `true` (GitHub: a repository variable; GitLab: a CI/CD variable),
-and only from the default branch — to the GitHub container registry
-(`ghcr.io/<owner>/<repo>`, tagged with the commit and `latest`) or to the
-registry of the GitLab project (`$CI_REGISTRY_IMAGE:<commit>`). On GitLab
-the image is built with Docker in Docker, which needs a runner that allows
-privileged containers; a platform with an image-building job of its own
-(BuildKit, Kaniko, Buildah) replaces that job.
-
-**A mirror or a proxy of Docker Hub** — a registry behind a proxy, the
-rate limits of Docker Hub — is one variable, `IMAGE_PREFIX` (GitHub: a
-repository variable; GitLab: a CI/CD variable), empty by default. It goes
-in front of every image of Docker Hub the pipeline names — Go, Node.js,
-PostgreSQL, Redis, NATS, Docker in Docker — and is passed to the build of
-the image, whose Dockerfile puts it in front of its own; the runtime
-image, of `gcr.io`, is left as it is. Write it with the slash at the end:
-`mirror.gcr.io/library/` for Google's mirror,
-`$CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX/` for the dependency proxy of
-GitLab (the build of the image, in Docker in Docker, then needs a `docker
-login` to it), `harbor.example.com/dockerhub/library/` for a Harbor
-proxy.
-
-**The runtime image** (`gcr.io/distroless/static-debian13:nonroot`) is a
-variable of its own, `RUNTIME_IMAGE`, empty by default: set, the pipeline
-passes it to the build as the argument of that name, in place of the
-Dockerfile's — the same image by its full name in a registry the runner
-reaches (`harbor.example.com/gcr/distroless/static-debian13:nonroot`), or
-a digest pin. Empty, nothing is passed and the Dockerfile's pinned image
-is used. Both variables live in the settings of the repository, so the
-generated file stays unchanged, and `gosei docs` keeps it current.
-
-The actions and images of the pipelines are pinned by major version; the
-CLI moves them, and `gosei docs` brings them to an unchanged file.
-
-## Kubernetes
-
-`--deploy k8s` writes plain manifests — no chart, no templating: Kustomize,
-which `kubectl` has, puts them together, and an overlay per environment
-changes what differs.
-
-```
-deploy/k8s/
-  kustomization.yaml    the resources, and the image to run
-  deployment.yaml       probes, securityContext, resources, replicas
-  service.yaml          http (and grpc)
-  configmap.yaml        the settings that are not secret, from .env.example
-  secret.example.yaml   the keys of the Secret, without values; not applied
-  ingress.yaml          the address outside the cluster; not applied until you add it
-```
-
-- **The image**: `kustomization.yaml` names it `registry.example.com/<project>:latest`;
-  set yours (`kustomize edit set image <project>=registry.example.com/shop:1.4.0`).
-- **The settings**: `configmap.yaml` is made from `.env.example` — every
-  variable that is not secret. `.env.example` holds the values of local
-  development, so each line is, in this order:
-  - set to the value gosei knows for a deployment (the table above);
-  - a key left empty, marked, where the application must have it to
-    start and gosei cannot know it: the trusted networks of a gateway, the
-    servers of NATS, a required setting of the application without a value
-    fit for a deployment;
-  - commented out with the value of `.env.example` shown, where that value
-    is for development only — the development database's host, port, user
-    and name, or a value naming the machine itself (`localhost`,
-    `127.0.0.1`, `::1`): set the deployment's;
-  - set as in `.env.example`, where it sets any other value: a choice of
-    the application, such as the names of a gateway's headers, its role
-    map (`GATEWAY__ROLE_MAP`, without which every administrator is
-    refused) or a timeout, which holds in production as in development;
-  - commented out with its default, where `.env.example` leaves the
-    variable commented out or empty.
-
-  ```yaml
-  # the gateway's roles as the application's, comma-separated gateway:application pairs; …
-  GATEWAY__ROLE_MAP: "system_user:admin" # as in .env.example
-  # database host
-  # DATABASE__HOST: "127.0.0.1" # the value of .env.example, for development: set this deployment's
-  # time allowed to read a request
-  # WEB__READ_TIMEOUT: "10s"
-  ```
-
-  Check every value before the first deployment. The file follows
-  `.env.example` until the values of a deployment are set in it; then it
-  is the project's.
-- **The secrets**: create the Secret named after the project with the keys
-  `secret.example.yaml` lists, from the secret manager of the cluster or
-  by hand (`kubectl create secret generic shop --from-literal=DATABASE__URL=…`).
-  A filled copy never goes into the repository.
-- **The pod** runs as `65532`, with a read-only root filesystem, no
-  privilege escalation, every capability dropped and the `RuntimeDefault`
-  seccomp profile, as the image allows; `terminationGracePeriodSeconds` is
-  20 and `WEB__DRAIN_DELAY` 5s ([Shutdown](#shutdown)); the resources are
-  placeholders to measure and replace.
-
-```sh
-kubectl apply -k deploy/k8s
-```
 
 ## Before the first production deploy
 

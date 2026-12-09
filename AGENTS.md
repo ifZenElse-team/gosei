@@ -369,20 +369,21 @@ The repository holds several Go modules, tied together by `go.work`.
   by the order of their paths: a change to an operation or a type of
   `auth/session` changes that template (the end-to-end test with
   `auth=session` fails on any difference).
-- `cmd/gosei/templates/ship/` — what ships a project (`cmd/gosei/ship.go`,
-  `docs/deployment.md`): `docker` (the `Dockerfile` and `.dockerignore`
-  every project gets), `github` and `gitlab` (the pipeline of `--ci`),
-  `k8s` (the manifests of `--deploy`, under `deploy/k8s`; the ConfigMap and
-  the Secret are made from the project's `.env.example`, `readEnvExample`).
-  A directory or file named `dot_x` is written as `.x` (`outputName`).
-  They are generated files with the marker of the documents in a `#`
-  comment (`stampComment`): `refreshDocs` and `gosei docs` regenerate each
-  while it is unchanged, `gosei docs --check` fails on one behind. What a
-  project has is read from its files (`projectCI`, `projectDeploy`, the
-  Dockerfile), never stored. The images, actions and tool versions they
-  name are pinned in `ship.go` and in the templates (see "CI" below for how
-  to move them). They are the same for both kinds, so `kindTemplates`
-  still has nothing to render.
+- `cmd/gosei/templates/ship/docker` — the image of a project
+  (`cmd/gosei/ship.go`, `docs/deployment.md`): the `Dockerfile` and
+  `.dockerignore` every project gets. A file named `dot_x` is written as
+  `.x` (`outputName`). They are generated files with the marker of the
+  documents in a `#` comment (`stampComment`): `refreshDocs` and
+  `gosei docs` regenerate each while it is unchanged, `gosei docs --check`
+  fails on one behind. Whether a project has them is read from its files,
+  never stored. The images they name are pinned in `ship.go` (see "Pinned
+  versions" below). They are the same for both kinds, so `kindTemplates`
+  still has nothing to render. gosei generates no pipeline of a CI and no
+  manifests of a deployment — they are the work of whoever operates the
+  service — and does not take them back: the ones v0.6.0 wrote
+  (`.github/workflows/ci.yml`, `.gitlab-ci.yml`, `deploy/k8s/`) are the
+  project's own files, which the CLI never reads, refreshes or reports
+  (`TestPipelinesOfAnEarlierGoseiAreTheProjects`).
 - `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
   by gosei v0.4.0. Never regenerate them with the current CLI: they are the
   proof that projects of the old layout keep working.
@@ -471,18 +472,16 @@ run (issue #7). The first real run of a change to the workflow is on
 GitHub: validate it here with `actionlint` (with `shellcheck` on the
 `PATH`) and by running the commands of its jobs in their order.
 
-**Pinned versions.** The actions are pinned by major version, the tools by
-exact version — in the repository's workflow (`GOLANGCI_LINT_VERSION`,
-`BUF_VERSION`, `NODE_VERSION`, `GO_VERSION` as `1.27.x`) and in what the
-generated projects get (`ship.go`: the images of the Dockerfile and of the
-pipelines; the templates in `templates/ship`: the actions). To move one,
-take the latest release of the action's repository (`gh api
-repos/actions/checkout/releases/latest`) or the current tag of the image
-(Docker Hub, `gcr.io/distroless`), change it everywhere it is named
-(`grep -rn` for the old one), and run `TestTheFilesOfShippingAreValid`
-(with `actionlint`, `kubectl` and `kubeconform` on the `PATH`) and
-`TestTheImagesOfTheTwoKinds`. `bufVersion` (`grpc.go`) is the one buf of
-the CLI, the CI and the pipelines.
+**Pinned versions.** In the repository's workflow the actions are pinned
+by major version, the tools by exact version (`GOLANGCI_LINT_VERSION`,
+`BUF_VERSION`, `NODE_VERSION`, `GO_VERSION` as `1.27.x`); to move an
+action, take the latest release of its repository (`gh api
+repos/actions/checkout/releases/latest`). The generated projects get the
+images of their Dockerfile, pinned in `ship.go`; to move one, take the
+current tag of the image (Docker Hub, `gcr.io/distroless`), change it
+everywhere it is named (`grep -rn` for the old one), and run
+`TestNewWritesTheFilesOfShipping` and `TestTheImagesOfTheTwoKinds`.
+`bufVersion` (`grpc.go`) is the one buf of the CLI and the CI.
 
 ## Workflow
 
@@ -726,8 +725,10 @@ So a new option is: the field in `newOptions` and `templateData`, a
 the template changes, and tests for the flag path, the wizard path and the
 end-to-end build. `TestChoicesListEveryStepAndFlag` fails on a question or
 a flag of `new` outside `newChoices`. The JSON of `--choices` is read by
-agents: add fields, never rename or remove one. A stack choice also goes
-into the "Stack" section of the project `README.md` and `AGENTS.md`.
+agents: add fields, never rename or remove one. A choice itself, or a
+value of one, may go when gosei stops offering it — an owner's decision,
+said under "Upgrading" in the changelog. A stack choice also goes into the
+"Stack" section of the project `README.md` and `AGENTS.md`.
 Describe it in `docs/cli.md`.
 The kind of project (`--kind app|service`) is a preset over the same
 templates: it changes what is asked and suggested, never what a flag

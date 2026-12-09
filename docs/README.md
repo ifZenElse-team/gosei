@@ -22,7 +22,7 @@ one configuration, and modules that keep their boundaries.
 | [Frontend](frontend.md) | React, Vue or Svelte next to the API: routes, queries, forms and their errors, pages of a list, signing in; development, the build embedded into the binary |
 | [Server-rendered pages](pages.md) | pages rendered by the application with Go templates and htmx: the view engine, the site shell, forms |
 | [CLI](cli.md) | `gosei new`, `gosei gen module`, `gosei dev` and the rest |
-| [Deployment](deployment.md) | shipping an application: the image, configuration and secrets, probes, shutdown, migrations and what several instances share, behind a proxy, CI, Kubernetes, a checklist before the first production deploy |
+| [Deployment](deployment.md) | shipping an application: the image, configuration and secrets, probes, shutdown, migrations and what several instances share, behind a proxy, a checklist before the first production deploy |
 
 For AI coding agents:
 

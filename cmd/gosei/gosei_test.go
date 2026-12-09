@@ -530,8 +530,6 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		"0", "9400", // its port, asked because gRPC was chosen
 		"Orders", "orders", // first module: the first one is not a package name
 		"99999", "9300", // HTTP port: the first one is out of range
-		"4", "3", // CI: there is no fourth option; the third is GitLab CI
-		"2", // deployment: Kubernetes manifests
 		"n", // git
 		"",  // create: the default
 	)
@@ -539,7 +537,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	want := newOptions{Kind: kindApp, Dir: "shop", Module: "example.com/acme/shop", FirstModule: "orders", Port: 9300, DB: dbPgx, DBPort: 5544, Auth: authSession, Frontend: feVue, FSD: true, GRPC: true, GRPCPort: 9400, Broker: brokerNone, CI: ciGitLab, Deploy: deployK8s, Git: false}
+	want := newOptions{Kind: kindApp, Dir: "shop", Module: "example.com/acme/shop", FirstModule: "orders", Port: 9300, DB: dbPgx, DBPort: 5544, Auth: authSession, Frontend: feVue, FSD: true, GRPC: true, GRPCPort: 9400, Broker: brokerNone, Git: false}
 	if o != want {
 		t.Errorf("got  %+v\nwant %+v", o, want)
 	}
@@ -547,19 +545,18 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		"gosei", "new project",
 		// the questions, counted; a database adds one, so do a
 		// single-page frontend and gRPC
-		"Kind of project [Application]  (1/12)", "1. Application — an API with a frontend or pages for its users", "2. Microservice — an API for other services, behind a gateway",
-		"Project directory  (2/12)", "Go module path", "Database [None]  (4/12)", "PostgreSQL with GORM",
-		"PostgreSQL port", "(5/13)", "Authentication [None]  (6/13)", "3. Own accounts — e-mail and password, a session cookie",
-		"Frontend [None]  (7/13)", "Svelte",
-		"Frontend layout [Flat]  (8/14)", "1. Flat — one App component", "2. Feature-Sliced Design — layers: app, pages, features, entities, shared",
-		"gRPC [No]  (9/14)", "1. No — the HTTP API only", "2. Yes — gRPC next to the HTTP API",
-		"gRPC port", "(10/15)", "First module", "(11/15)", "HTTP port",
-		"CI [None]  (13/15)", "3. GitLab CI — .gitlab-ci.yml", "Deployment [None]  (14/15)", "2. Kubernetes — manifests in deploy/k8s",
-		"git repository?  (15/15)", "Create the project?",
+		"Kind of project [Application]  (1/10)", "1. Application — an API with a frontend or pages for its users", "2. Microservice — an API for other services, behind a gateway",
+		"Project directory  (2/10)", "Go module path", "Database [None]  (4/10)", "PostgreSQL with GORM",
+		"PostgreSQL port", "(5/11)", "Authentication [None]  (6/11)", "3. Own accounts — e-mail and password, a session cookie",
+		"Frontend [None]  (7/11)", "Svelte",
+		"Frontend layout [Flat]  (8/12)", "1. Flat — one App component", "2. Feature-Sliced Design — layers: app, pages, features, entities, shared",
+		"gRPC [No]  (9/12)", "1. No — the HTTP API only", "2. Yes — gRPC next to the HTTP API",
+		"gRPC port", "(10/13)", "First module", "(11/13)", "HTTP port",
+		"git repository?  (13/13)", "Create the project?",
 		// every answer stays on screen as a line
 		"✔ Kind           Application", "✔ Directory      shop", "✔ Module path    example.com/acme/shop", "✔ Database       PostgreSQL · pgx",
 		"✔ Database port  5544", "✔ Authentication Own accounts · sessions", "✔ Frontend       Vue", "✔ Layout         Feature-Sliced Design", "✔ gRPC           yes", "✔ gRPC port      9400", "✔ First module   orders", "✔ HTTP port      9300",
-		"✔ CI             GitLab CI", "✔ Deployment     Kubernetes manifests", "✔ Git            no",
+		"✔ Git            no",
 		// invalid answers are explained
 		"not empty", "between 1 and 65535",
 	} {
@@ -570,9 +567,9 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 
 	// Empty answers keep what the flags suggested, and the plain prompts
 	// say what that is.
-	// Sixteen of them: fifteen questions and the last step.
-	e, out = wizardEnv(dir, "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "")
-	o = newOptions{Kind: kindApp, Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, DBPort: 6000, Auth: authGateway, Frontend: feSvelte, FSD: true, GRPC: true, GRPCPort: 9191, Broker: brokerNone, CI: ciGitHub, Deploy: deployK8s, Git: true}
+	// Fourteen of them: thirteen questions and the last step.
+	e, out = wizardEnv(dir, "", "", "", "", "", "", "", "", "", "", "", "", "", "")
+	o = newOptions{Kind: kindApp, Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, DBPort: 6000, Auth: authGateway, Frontend: feSvelte, FSD: true, GRPC: true, GRPCPort: 9191, Broker: brokerNone, Git: true}
 	kept := o
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatal(err)
@@ -580,7 +577,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	if o != kept {
 		t.Errorf("suggestions were not kept: %+v", o)
 	}
-	for _, hint := range []string{"Project directory [api]", "Go module path [example.com/api]", "PostgreSQL port [6000]", "gRPC port [9191]", "First module [users]", "HTTP port [7000]", "CI [GitHub Actions]", "Deployment [Kubernetes]"} {
+	for _, hint := range []string{"Project directory [api]", "Go module path [example.com/api]", "PostgreSQL port [6000]", "gRPC port [9191]", "First module [users]", "HTTP port [7000]"} {
 		if !strings.Contains(out.String(), hint) {
 			t.Errorf("the prompt must show the suggestion %q:\n%s", hint, out)
 		}
@@ -590,7 +587,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	// suggested from the directory.
 	// Nor are own accounts offered: there is nowhere to keep them.
 	// An empty answer to the kind keeps the suggestion, an application.
-	e, out = wizardEnv(dir, "", "blog", "", "1", "", "", "", "", "", "", "", "", "")
+	e, out = wizardEnv(dir, "", "blog", "", "1", "", "", "", "", "", "", "")
 	o = defaults()
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatal(err)
@@ -601,7 +598,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	}
 	// An answer of a previous round that is no longer possible is dropped:
 	// own accounts suggested, then no database.
-	e, out = wizardEnv(dir, "1", "blog", "", "1", "", "", "", "", "", "", "", "", "")
+	e, out = wizardEnv(dir, "1", "blog", "", "1", "", "", "", "", "", "", "")
 	o = defaults()
 	o.DB, o.Auth = dbPgx, authSession
 	if err := wizard(&o, e, newUI(e)); err != nil {
@@ -614,8 +611,8 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	// "Change the answers" goes through the questions again, keeping what
 	// was answered.
 	e, out = wizardEnv(dir,
-		"1", "first", "", "1", "", "2", "", "", "", "", "", "", "", "2", // an application with React, flat; then the second option: change
-		"", "second", "", "", "", "", "", "", "", "", "", "", "", // only the directory is retyped
+		"1", "first", "", "1", "", "2", "", "", "", "", "", "2", // an application with React, flat; then the second option: change
+		"", "second", "", "", "", "", "", "", "", "", "", // only the directory is retyped
 	)
 	o = defaults()
 	if err := wizard(&o, e, newUI(e)); err != nil {
@@ -627,7 +624,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 
 	// Astro is the fifth frontend, between Svelte and the server-rendered
 	// pages.
-	e, out = wizardEnv(dir, "1", "site", "", "1", "", "5", "", "", "", "", "", "n", "")
+	e, out = wizardEnv(dir, "1", "site", "", "1", "", "5", "", "", "", "n", "")
 	o = defaults()
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -636,7 +633,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		t.Errorf("got %+v\n%s", o, out)
 	}
 	// Astro has no choice of layout.
-	if strings.Contains(out.String(), "Frontend layout") || strings.Contains(out.String(), "(13/13)") || !strings.Contains(out.String(), "(12/12)") {
+	if strings.Contains(out.String(), "Frontend layout") || strings.Contains(out.String(), "(11/11)") || !strings.Contains(out.String(), "(10/10)") {
 		t.Errorf("the layout must not be asked for Astro:\n%s", out)
 	}
 	for _, option := range []string{"4. Svelte", "5. Astro", "6. Go templates + htmx"} {
@@ -646,7 +643,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	}
 
 	// Cancelling at the last question creates nothing.
-	e, _ = wizardEnv(dir, "", "shop", "", "", "", "", "", "", "", "", "", "", "3")
+	e, _ = wizardEnv(dir, "", "shop", "", "", "", "", "", "", "", "", "3")
 	if err := run(context.Background(), []string{"new", "--no-tidy"}, e); err == nil || err.Error() != "cancelled" {
 		t.Errorf("got %v", err)
 	}
@@ -659,7 +656,7 @@ func TestNewFromWizardAndFromFlags(t *testing.T) {
 	dir := t.TempDir()
 
 	// Through the wizard, without an example module.
-	e, out := wizardEnv(dir, "", "blank", "example.com/blank", "", "", "", "", "-", "", "8123", "", "", "n", "")
+	e, out := wizardEnv(dir, "", "blank", "example.com/blank", "", "", "", "", "-", "", "8123", "n", "")
 	// "-" is not a module name: the wizard asks again, the empty line that
 	// follows then keeps the suggestion, which the flag set to none.
 	if err := run(context.Background(), []string{"new", "--no-tidy", "--first-module", ""}, e); err != nil {
