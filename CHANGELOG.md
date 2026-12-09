@@ -9,8 +9,22 @@ minor version may change the API.
 
 ### Upgrading from v0.5.0
 
-What an application written on v0.5.0 must check, in the order it is most
-likely to hit:
+Everything an application written on v0.5.0 must check or change, by
+where it shows. Read it whole before moving: the first list changes what
+clients of the API see.
+
+**Moving the project.** Until the release, build on a commit of `main`:
+`go get` every gosei module the project requires at the commit, then
+`go mod tidy` ([CLI](docs/cli.md#gosei-new), "An unreleased framework") —
+a pseudo-version per module, no `replace`, so the project builds anywhere.
+A `replace` to a directory only works where that directory exists. The
+`README.md` and `AGENTS.md` of the project are refreshed by the next
+`gosei add` only while they are still what gosei wrote (see the marker,
+below); a project that edited its `AGENTS.md` takes the new rules by hand
+— compare it with the one of a fresh `gosei new` with the same choices.
+
+**What clients of the HTTP API see** — tell their owners, regenerate the
+clients (`gosei gen api`):
 
 - **Lists in requests refuse `null`.** A required slice member (no
   `omitempty`) that a client sends as `null` is 422 at the member; it was
@@ -19,62 +33,138 @@ likely to hit:
   as before.
 - **Lists in the document are not nullable.** `[array, null]` became
   `array` everywhere: a generated TypeScript type is `T[]` instead of
-  `T[] | null` — regenerate the clients (`gosei gen api`). A nil slice in a
-  response is sent as `[]`, also inside items; a member that must be sent as
-  `null` says `nullable:"true"`.
+  `T[] | null`. A nil slice in a response is sent as `[]`, also inside
+  items; a member that must be sent as `null` says `nullable:"true"`.
 - **Unknown query parameters are refused** with 422 `invalid_argument` at
-  `query.<name>`. A client that sends a parameter the operation does not
-  declare (a cache buster, an obsolete `limit`) fails until the operation
-  declares it or the client stops sending it.
+  `query.<name>`, with the value sent. A client that sends a parameter the
+  operation does not declare (a cache buster, an obsolete `limit`) fails
+  until the operation declares it or the client stops sending it.
+- **Path parameters are percent-decoded.** `GET /v1/files/a%20b` gives the
+  handler `"a b"`; it got `"a%20b"`. An application that unescaped a path
+  parameter itself now decodes twice: drop its `url.PathUnescape`. A
+  malformed escape is 400 `bad_request`.
+- **Invalid input has one code, `invalid_argument`.** v0.5.0's guide let
+  an application answer invalid input with a code of its own
+  (`web.Error(422, "invalid_slug", …)`); `web.ErrorCodes` now panics on 422
+  with any other code, and the guide makes a refusal of a valid request a
+  409. Move each such answer, and tell the clients:
+  - input that breaks a rule → `web.Invalid(web.FieldError("body.slug",
+    message, value).WithCode("invalid_slug"))`, and declare the rule with
+    `web.FieldCodes(http.StatusUnprocessableEntity, "invalid_slug")`: the
+    client branches on `errors[].code` at the location, where it branched
+    on `errorCode`;
+  - a valid request refused because of the state of things (`no_changes`,
+    `already_paid`) → `web.Conflict(code, detail)`, declared with
+    `web.ErrorCodes(http.StatusConflict, code)`.
+- **`errors[]` may come with any status below 500**, each entry with an
+  optional `code`; a refusal about one member of a list names it there
+  (`web.Conflict(code, detail, web.FieldError(…))`) instead of in
+  `detail`. A client that read a location out of `detail` reads
+  `errors[].location`.
+- **Every 401 has the errorCode `unauthenticated`.** A 401 without a code
+  of its own (`web.Unauthorized("", …)`, `huma.Error401Unauthorized`, a
+  `fiber.ErrUnauthorized`) was reported as `unauthorized`. A client that
+  branched on `unauthorized` branches on `unauthenticated`.
 - **Schema names** of types that started with their package name only
   letter by letter get the prefix: `forms.FormSummaryResponse` is
   `FormsFormSummaryResponse`, and its page `PageFormsFormSummaryResponse`.
   Names that start with the package name as a word (`FormsListResponse`,
-  `HelloResponse`) do not change. Regenerated clients see the new names.
+  `HelloResponse`) do not change.
 - **`uuid.UUID` is `format: uuid`** in the document: a malformed UUID in a
   body is 422 at the member instead of at `body`. A `format:"uuid"` tag
   added as a workaround is no longer needed (it does no harm).
-- **gormdb logs expected refusals at DEBUG**: a unique, foreign key or
-  check violation is no longer an ERROR record; an alert or a log search
-  that counted them must look at the answers (409) instead.
-- **Generated modules have UUID keys and soft delete.** Modules generated
-  by v0.5.0 keep working unchanged and are never converted; `gosei gen
-  module` writes the new kind next to them. Code that took a generated
-  module as a template for its own key type (`int64`) need not change. A
-  frontend added later (`gosei add frontend`) calls a module of the new
-  kind only.
-- `gosei add` refreshes `AGENTS.md` of a v0.5.0 project to the current
-  text when it is still what v0.5.0 wrote.
-- **Authentication changes nothing until it is added.** An application
-  without an authenticator behaves as before: undeclared operations are
-  public. Once a way of signing in is registered (`gateway.New`,
-  `session.New`, or `gosei add auth`), every operation and plain route that
-  declares no access **requires a signed-in user** — declare
-  `web.Public()` on those that must stay open. Tests built with `webtest`
-  without an authenticator are unaffected; tests of declared operations
-  add `webtest.Auth()` and act with `c.As(…)`.
-- **Every 401 has the errorCode `unauthenticated`.** A 401 without a code
-  of its own (`web.Unauthorized("", …)`, `huma.Error401Unauthorized`, a
-  `fiber.ErrUnauthorized`) was reported as `unauthorized`; it is
-  `unauthenticated`, the code of the refusals of authentication and the
-  reason the gRPC server gives `UNAUTHENTICATED`. A client that branched on
-  `unauthorized` branches on `unauthenticated`.
-- **gRPC methods follow the access rules too.** In an application with an
-  authenticator and the gRPC server, a method whose service is registered
-  without `Registrar.With` requires a signed-in caller, as an undeclared
-  HTTP operation does. `gosei grpc-methods` prints a fourth column,
-  `ACCESS`.
-- **`gosei routes` and the `routes` command print a fifth column,
-  `ACCESS`.** A script that reads the four columns by position still reads
-  them.
-- **`web.Router.Fiber()` returns a router that guards its routes**: it is
-  the same Fiber router with the check of access put in front of every
-  route. An `Access` value is refused by `Use` (declare it on a route or a
-  `Group`). Middleware registered through it is not checked, as before.
-- **`webtest.Client` keeps cookies** like a browser and uses its own HTTP
-  client instead of `http.DefaultClient`; responses with `Set-Cookie` are
-  sent back on the next request of the same client.
-- **`gosei new` asks the kind of project first.** A script that feeds the
+- **The errors of an upload are at `body.<part>`**: a missing or refused
+  file was at the bare name of its part (`file`), a value at
+  `form.<name>`.
+
+**Authentication** changes nothing until it is added. An application
+without an authenticator behaves as before: undeclared operations are
+public. Once a way of signing in is registered (`gateway.New`,
+`session.New`, or `gosei add auth`):
+
+- every operation and plain route that declares no access **requires a
+  signed-in user** — declare `web.Public()` on those that must stay open;
+- a gRPC method whose service is registered without `Registrar.With`
+  requires a signed-in caller too;
+- tests of the declared operations add `webtest.Auth()` and act with
+  `c.As(…)`; where a table refers to `gosei_auth_users (id)`, they act as a
+  real user, `sessiontest.User(t, c.App)` — a made-up ID breaks the key
+  (and the 500 now shows why, below).
+
+**Go code that no longer compiles**, or compiles and means something else:
+
+- `web.Problem` no longer embeds `huma.ErrorModel`: it has the same
+  members itself, and `errors[]` is `[]*web.ErrorDetail`. Code that
+  declared `[]*huma.ErrorDetail` to collect the arguments of `web.Invalid`
+  declares `[]*web.ErrorDetail`; `p.ErrorModel.Detail` is `p.Detail`.
+- `jobs.Info.ID` is a string, a UUID, like the ID of an event:
+  `jobs.Info{ID: jobs.NewID()}` in `jobstest.RunWith`, and a `uuid` or
+  `text` column where a handler stores the job ID.
+- A hand-written `jobs.Enqueuer` (a fake in a test) implements
+  `EnqueueMany`; a hand-written `cache.Store` implements `GetMany`.
+- The constructors `web.Error`, `web.BadRequest`, … and `problem.New`, …
+  take field errors after the detail: a function value of their old type
+  (`func(code, detail string) error`) needs a wrapper.
+- `web.Router.Fiber()` returns a router that guards its routes; an
+  `Access` value is refused by `Use` (declare it on a route or a `Group`).
+- `webtest.Client` keeps cookies like a browser and uses its own HTTP
+  client instead of `http.DefaultClient`.
+
+**`main.go` and the configuration** — nothing breaks without these, but
+the commands keep failing on a missing setting and there is no `env`
+command:
+
+- load the configuration through the application:
+  `err := config.Load(&cfg)` and
+  `app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))` instead of
+  exiting on the error of `config.Load`; drop the `fmt`/`os` imports if
+  nothing else uses them. A setting that is not set then stops serving,
+  not `gosei routes`, `openapi` or `gen api`;
+- run `gosei env --write` once: `.env.example` is rewritten from `Config`
+  (local values kept, hand-written comments replaced by the `doc` tags),
+  and add `gosei env --check` to CI;
+- a section wrapped only to require a key of a framework section
+  (`NotifierConfig` embedding `httpclient.Config` with a `Validate`)
+  becomes ``Notifier httpclient.Config `required:"BASE_URL"` ``.
+
+**At run time**:
+
+- The outbox and the durable queue of jobs bring new migrations of their
+  own (`gosei_outbox_unheard`; the `uid` of a job and
+  `gosei_jobs_groups`), applied at startup like their others and
+  compatible with instances of v0.5.0 still running — except that a
+  worker of v0.5.0 deletes finished jobs without counting them in the
+  progress of their group.
+- An event published while no module subscribes to it, and not public, is
+  logged `events.unheard` at WARN once per instance and event: subscribe
+  to it, make it public, or stop publishing it.
+- `jobs status` shows a job by its UUID, and `jobs retry` / `jobs cancel`
+  take it.
+- gormdb logs expected refusals at DEBUG: a unique, foreign key or check
+  violation is no longer an ERROR record; an alert that counted them must
+  look at the answers (409) instead.
+- A call of `httpclient` that got no answer names the URL it went to:
+  a test that compares the exact text of such an error sees
+  `calling <url>:` added.
+
+**Tests**:
+
+- A failing test prints the log of the application, and an unexpected
+  5xx shows what was logged for its request (`goseitest.New`, and so
+  `webtest` and `rpctest`). A passing test prints nothing.
+- A test that copied a module's adapter of events to prove a rollback uses
+  `datatest.FailNextCommit(t, db, table)` with the module as `main.go`
+  assembles it.
+- Test databases are named `gosei_test_<unix time>_<random>` and swept
+  when left behind; the leftovers of earlier versions
+  (`gosei_test_<16 hex>`) are not: drop them by hand once.
+
+**The CLI and the generated files**:
+
+- `gosei routes`, the `routes` command and `gosei grpc-methods` print an
+  `ACCESS` column (the last one: a script that reads the earlier columns
+  by position still reads them).
+- `gosei new` asks the kind of project first. A script that feeds the
   wizard its answers line by line (`ACCESSIBLE=1`) answers one question
   more at the start (an empty line keeps `app`), and one after gRPC when it
   answers yes (its port). Scripts with flags and `--yes`, or without a
@@ -87,8 +177,98 @@ likely to hit:
   `gosei add`; from then on the marker recognises it. Do not remove the
   marker from a document you want `gosei add` to keep current; remove it
   — or edit the text — to keep the document as yours.
+- **Generated modules have UUID keys and soft delete**, and a rule of the
+  service answered with `web.Invalid`. Modules generated by v0.5.0 keep
+  working unchanged and are never converted; `gosei gen module` writes the
+  new kind next to them. A frontend added later (`gosei add frontend`)
+  calls a module of the new kind only.
+- `gosei new --local` points only the modules the project uses at the
+  checkout.
 
 ### Added
+
+- `sessiontest.User(t, app, roles…)` (in `auth/session`): a real user of
+  the accounts of the application under test, for a test that acts as a
+  user where a table refers to `gosei_auth_users (id)`. The generated
+  module tests of a project with own accounts register the accounts and
+  act as such a user (HTTP, pages and gRPC).
+- `goseitest` keeps the log of the application in memory: a failing test
+  prints it through `t.Log`, `webtest`'s `RequireStatus` and
+  `RequireProblem` add the records of the request to the failure of an
+  unexpected 5xx, and `goseitest.Logs(app, requestID)` returns them.
+- Field errors carry the stable code of their rule: `problem.Field.Code`,
+  `web.ErrorDetail.Code`, set with `WithCode`; `web.FieldCodes(status,
+  codes…)` declares them per operation in the OpenAPI document (an enum on
+  `errors[].code`); the gRPC server sends them as the `reason` of the field
+  violations and `rpc.Problem` reads them back.
+- `web.Error` and its friends, and `problem.New` and its friends, take
+  field errors: a refusal of any status names the members it is about in
+  `errors[]`.
+- The generated module refuses a name of spaces only — a rule of its
+  service, answered with `web.Invalid` at `body.name` and the code
+  `core.RuleBlank`, declared with `web.FieldCodes` — and stores a name
+  without the spaces around it; its tests cover it on both transports.
+- Uploads: `docs/http.md` "Uploads" (`huma.MultipartFormFiles`, the
+  limits, errors at `body.<part>`) and `webtest.Client.Upload(path,
+  values, files…)`.
+- `gosei gen module <name> --bare`: a module without storage and routes,
+  for one that reacts to events, executes jobs or calls another service.
+- `datatest.FailNextCommit(t, db, table)`: the database refuses the commit
+  of the next transaction that writes to the table, after the code under
+  test ran, so a test proves with the module as `main.go` assembles it
+  that its row, event and job are rolled back together (`data.DB.Tx` and
+  `gormdb.DB.Tx`).
+- `gosei modules` lists, per module, the events it publishes with who
+  receives each (the subscribing modules, the broker, or no subscriber),
+  the events it subscribes to with their publisher, and the kinds of jobs
+  it executes — read from the sources by the conventions of
+  `docs/events.md`; an event of a contract nobody receives is a note of
+  `--check`. `archtest.Project` gains `Events`, `archtest.Module` gains
+  `Publishes`, `Subscribes`, `External`, `Jobs`.
+- An event published while no module subscribes to it, and not public, is
+  logged at WARN once per event name (`events.unheard`) by the bus and the
+  outbox; the outbox records it in `gosei_outbox_unheard` (a new migration
+  of its own, in the transaction of the publisher), and `events status`
+  lists those events with their count and last time.
+- `httpclient.Idempotent(ctx)`: the requests sent with the context are
+  safe to retry whatever their method, for a service that takes its
+  idempotency key in the body (and for the calls of a third-party SDK).
+- `httpclienttest.Server.OnFunc(pattern, answer)`: a fake answers each
+  request with a function of it, not in the order of the calls;
+  `Request.PathValue` reads the wildcards of the pattern.
+- `required:"KEY,…"` on a section field of the configuration makes those
+  variables of a framework section required: ``Notifier httpclient.Config
+  `required:"BASE_URL"` ``.
+- `config.Invalid(field, message)`: a `Validate` reports a problem of a
+  field, and `config.Load` names its variable (`NOTIFIER__BASE_URL is not
+  …`). `httpclient.Config` validates its base URL so, at load time.
+- `config.RequiredError`, `config.Missing(err)`, `config.ReadDotenv`.
+- `gosei.WithConfig(&cfg, err)`: the application refuses to serve with a
+  configuration that does not load (`gosei.ConfigError`, printed with
+  every problem). The commands of the modules still run when the only
+  problems are required variables that are not set, after a warning
+  `config.incomplete`.
+- The built-in command `env` of the application binary, and
+  `gosei env [--write|--check]`: the configuration variables,
+  `.env.example` written from the `Config` struct keeping its values, and
+  the check for CI (#8).
+- `cache.Cache[T].GetOrLoadMany(ctx, keys, load)`: the values of a page of
+  keys with one read of the store and one call of `load` for the keys
+  that missed; loads are shared per key with `GetOrLoad` and other
+  batches. `cache.Store` gains `GetMany` (one `MGET` on Redis);
+  `cachetest.RunStoreTests` covers it.
+- `jobs.Enqueuer.EnqueueMany(ctx, []jobs.Item)`: many jobs, each with
+  options of its own, all or none, in one statement of the durable queue
+  in the transaction of the context; the runner and `jobstest.Recorder`
+  implement it. `BenchmarkEnqueueMany`.
+- The progress of a group (`jobs.Tracker.Progress`) counts the finished
+  jobs the retention deleted: the durable queue keeps their counts per
+  group in `gosei_jobs_groups` (a new migration of the queue), the runner
+  for the life of the process.
+- Guide: development data as a module of the application
+  (`docs/application.md`), filtering one module's rows by a relation
+  another owns (`docs/modules.md`), building a project on an unreleased
+  commit (`docs/cli.md`).
 
 - `gosei new` asks first what is being built: an application
   (`--kind app`, the default) or a microservice (`--kind service`) — the
@@ -367,6 +547,34 @@ likely to hit:
 
 ### Changed
 
+- `jobs.Info.ID` is a string, a UUID (`jobs.NewID`), like the ID of an
+  event; the durable queue stores it in a new column `uid` (a migration of
+  the queue). `jobs status`, `jobs retry <id>` and `jobs cancel <id>` show
+  and take that UUID. `jobstest.Run` gives a new ID per run.
+- `web.Problem` has the members of `huma.ErrorModel` itself instead of
+  embedding it, with `errors[]` of `web.ErrorDetail`; its JSON is the same
+  but for the new `code` of an entry.
+- A new project's `main.go` loads its configuration through
+  `gosei.WithConfig`, and its `.env.example` is what `gosei env --write`
+  writes: every variable of `Config` with its description.
+- An `httpclient` call that got no answer names the URL it went to (base
+  URL and path, without the query) next to the relative URL of the
+  request.
+- `datatest` names test databases `gosei_test_<unix time>_<random>`, gives
+  each statement to the test server two minutes, and no longer fails a
+  passing test when its database cannot be dropped (it logs it). A later
+  test drops the databases `datatest` left behind: only names of that
+  form, more than an hour old, with nobody connected.
+- `goseitest`: the shutdown of a test application has 30 seconds (it had
+  5), so a busy machine does not fail a passing test.
+- `gosei new --local` points only the gosei modules the project uses at
+  the checkout; it pointed all of them, `rpc` too.
+- The migration `gosei gen module` writes into `migrations/` says that it
+  may be edited until it is applied anywhere shared, with
+  `gosei db reset --yes` to apply it again.
+- The accounts warn about `AUTH__LOCAL_HTTP` when they start serving, not
+  in every command of the binary.
+
 - `gosei add` recognises the `README.md` and `AGENTS.md` it wrote by a
   marker at their end — `<!-- gosei:generated format=1 kind=… sha256=… -->`,
   a hash of the text above it — instead of comparing them with every
@@ -420,6 +628,20 @@ likely to hit:
   recovery; the access log answers an error a handler returns itself.
 
 ### Fixed
+
+- `web`: a query parameter an operation does not declare was reported with
+  `"value": ""`; it carries the value sent, none for a parameter without
+  one.
+- `web`: the errors of a multipart form were at the bare name of a file
+  part and at `form.<name>`; they are at `body.<part>`.
+- `gosei dev` named the start page of the frontend template after the
+  application had replaced it; it names it only while it exists.
+- `docs/http.md` had the paragraph about importing `web` twice; it says
+  that a pointer to a struct takes `null` as absent while Huma refuses
+  `nullable:"true"` on it.
+- The guide used the delivery ID as the idempotency key of every call of a
+  handler; it is one key per effect — the ID and what tells the calls
+  apart.
 
 - `gosei dev` stopped with `Ctrl+C` while it was starting the database
   (or installing the dependencies of the frontend) exited with status 1
