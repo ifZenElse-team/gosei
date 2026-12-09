@@ -194,6 +194,13 @@ command:
 
 **Tests**:
 
+- `RequireProblem` fails on an error answered as plain JSON
+  (`application/json`) rather than `application/problem+json`: a plain
+  route that wrote its error with `c.JSON` returns the error instead
+  (`return web.NotFound(…)`), and the server answers it as a problem.
+- A test that sent its own request as a user by finding the authenticator
+  among `c.App.Modules()` and setting `authtest.Header` uses
+  `c.As(id, roles…).Header()`.
 - A failing test prints the log of the application, and an unexpected
   5xx shows what was logged for its request (`goseitest.New`, and so
   `webtest` and `rpctest`). A passing test prints nothing.
@@ -250,6 +257,10 @@ command:
 
 ### Added
 
+- `webtest.Client.Header()`: a copy of the headers the client sends — those
+  of `With` and the user of `As` —, so that a request the test sends
+  itself (its own `http.Client`, a stream, a WebSocket dial) acts as the
+  same user.
 - A generated project with authentication names the roles of the
   application in one place, `internal/access` (`const Admin = "admin"`): a
   package of constants that modules import — `web.Role(access.Admin)` —,
@@ -673,6 +684,9 @@ command:
 
 ### Changed
 
+- `webtest.Response.RequireProblem` also checks the media type
+  `application/problem+json`. The generated module tests use it for every
+  error they expect.
 - `gosei env --write` and `--check` refuse a value of `.env.example` the
   configuration refuses (it does not parse, or a `Validate` rejects it),
   naming the variable; `--write` kept it silently. `.env.example` is
@@ -785,6 +799,10 @@ command:
 
 ### Fixed
 
+- `docs/testing.md` said a test's own request goes through
+  `http.DefaultClient` "like the client's"; `webtest.Client` has an
+  `http.Client` of its own on `http.DefaultTransport`, which such a request
+  shares.
 - `config.Load` reported the problems of the `Validate` methods only once
   every required variable was set and every value parsed: a configuration
   took two rounds to fix. All problems are reported together, a variable

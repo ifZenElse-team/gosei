@@ -154,10 +154,7 @@ func TestUpdate(t *testing.T) {
 	// An update that gives nothing to change is refused, and changes
 	// nothing. A member that is null is absent.
 	for _, body := range []map[string]any{{}, {"name": nil}} {
-		p := c.Patch(path, body).RequireStatus(http.StatusConflict).Problem()
-		if p.Code != core.CodeNoChanges {
-			t.Fatalf("%v: errorCode = %q", body, p.Code)
-		}
+		c.Patch(path, body).RequireProblem(http.StatusConflict, core.CodeNoChanges)
 	}
 	c.Get(path).RequireStatus(http.StatusOK).JSON(&got)
 	if !same(got, updated) {
@@ -166,22 +163,19 @@ func TestUpdate(t *testing.T) {
 
 	// Invalid input: an empty name, an unknown member.
 	for _, body := range []map[string]any{{"name": ""}, {"title": "x"}} {
-		p := c.Patch(path, body).RequireStatus(http.StatusUnprocessableEntity).Problem()
-		if p.Code != web.CodeInvalidArgument || len(p.Errors) == 0 {
+		p := c.Patch(path, body).RequireProblem(http.StatusUnprocessableEntity, web.CodeInvalidArgument)
+		if len(p.Errors) == 0 {
 			t.Fatalf("%v: %+v", body, p)
 		}
 	}
 	// A name of spaces only breaks a rule of the service, reported like a
 	// failed tag, with the code of the rule.
-	p := c.Patch(path, map[string]any{"name": "   "}).RequireStatus(http.StatusUnprocessableEntity).Problem()
-	if p.Code != web.CodeInvalidArgument || len(p.Errors) != 1 || p.Errors[0].Location != "body.name" || p.Errors[0].Code != core.RuleBlank {
+	p := c.Patch(path, map[string]any{"name": "   "}).RequireProblem(http.StatusUnprocessableEntity, web.CodeInvalidArgument)
+	if len(p.Errors) != 1 || p.Errors[0].Location != "body.name" || p.Errors[0].Code != core.RuleBlank {
 		t.Fatalf("a blank name: %+v", p)
 	}
 
-	p = c.Patch("/v1/<%.Name%>/"+uuid.NewString(), map[string]any{"name": "x"}).RequireStatus(http.StatusNotFound).Problem()
-	if p.Code != core.CodeNotFound {
-		t.Fatalf("errorCode = %q", p.Code)
-	}
+	c.Patch("/v1/<%.Name%>/"+uuid.NewString(), map[string]any{"name": "x"}).RequireProblem(http.StatusNotFound, core.CodeNotFound)
 }
 
 func TestDeleteIsSoft(t *testing.T) {
@@ -201,9 +195,7 @@ func TestDeleteIsSoft(t *testing.T) {
 	for _, res := range []*webtest.Response{
 		c.Get(path), c.Patch(path, map[string]any{"name": "x"}), c.Delete(path),
 	} {
-		if p := res.RequireStatus(http.StatusNotFound).Problem(); p.Code != core.CodeNotFound {
-			t.Fatalf("errorCode = %q", p.Code)
-		}
+		res.RequireProblem(http.StatusNotFound, core.CodeNotFound)
 	}
 	var page web.Page[core.<%.Entity%>Response]
 	c.Get("/v1/<%.Name%>").RequireStatus(http.StatusOK).JSON(&page)
@@ -226,17 +218,14 @@ func TestDeleteIsSoft(t *testing.T) {
 func TestErrors(t *testing.T) {
 	c := client(t)
 
-	p := c.Get("/v1/<%.Name%>/" + uuid.NewString()).RequireStatus(http.StatusNotFound).Problem()
-	if p.Code != core.CodeNotFound {
-		t.Fatalf("errorCode = %q", p.Code)
-	}
+	c.Get("/v1/<%.Name%>/" + uuid.NewString()).RequireProblem(http.StatusNotFound, core.CodeNotFound)
 
 	// Invalid input is reported at its location.
 	for path, location := range map[string]string{
 		"/v1/<%.Name%>/42":         "path.id",
 		"/v1/<%.Name%>?pagesize=5": "query.pagesize",
 	} {
-		p := c.Get(path).RequireStatus(http.StatusUnprocessableEntity).Problem()
+		p := c.Get(path).RequireProblem(http.StatusUnprocessableEntity, web.CodeInvalidArgument)
 		if len(p.Errors) != 1 || p.Errors[0].Location != location {
 			t.Fatalf("%s: %+v, want an error at %s", path, p.Errors, location)
 		}
@@ -246,8 +235,8 @@ func TestErrors(t *testing.T) {
 	// A rule of the service: a name of spaces only is refused at its
 	// location with the code of the rule, and a name is stored without the
 	// spaces around it.
-	p = c.Post("/v1/<%.Name%>", map[string]any{"name": " \t "}).RequireStatus(http.StatusUnprocessableEntity).Problem()
-	if p.Code != web.CodeInvalidArgument || len(p.Errors) != 1 || p.Errors[0].Location != "body.name" || p.Errors[0].Code != core.RuleBlank {
+	p := c.Post("/v1/<%.Name%>", map[string]any{"name": " \t "}).RequireProblem(http.StatusUnprocessableEntity, web.CodeInvalidArgument)
+	if len(p.Errors) != 1 || p.Errors[0].Location != "body.name" || p.Errors[0].Code != core.RuleBlank {
 		t.Fatalf("a blank name: %+v", p)
 	}
 	var created core.<%.Entity%>Response
