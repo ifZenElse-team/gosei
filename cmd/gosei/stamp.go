@@ -61,7 +61,7 @@ func stamp(content []byte, kind string) []byte {
 	body := normalizeDoc(content)
 	var out bytes.Buffer
 	out.Write(body)
-	fmt.Fprintf(&out, "\n\n<!-- gosei:generated format=%d kind=%s sha256=%s — gosei add regenerates this file while it is unchanged; once edited, it is left alone -->\n",
+	fmt.Fprintf(&out, "\n\n<!-- gosei:generated format=%d kind=%s sha256=%s — gosei docs and gosei add regenerate this file while it is unchanged; once edited, it is left alone -->\n",
 		stampFormat, kind, stampHash(body))
 	return out.Bytes()
 }

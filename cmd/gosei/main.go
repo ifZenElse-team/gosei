@@ -141,6 +141,7 @@ func newRoot(e env) *cobra.Command {
 		newGenCommand(e),
 		newAddCommand(e),
 		newModulesCommand(e),
+		newDocsCommand(e),
 		newListCommand(e),
 		newRemoveCommand(e),
 		newDevCommand(e),

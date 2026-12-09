@@ -82,6 +82,8 @@ go vet ./... && test -z "$(gofmt -l .)" # must pass before a commit
 gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
 gosei env --check         # .env.example matches the Config struct (--write rewrites it)
+gosei env --check .env    # .env: no misspelt, missing or refused variable
+gosei docs                # refresh README.md and AGENTS.md after moving to a new gosei
 gosei gen module <name>   # add a module<% if .Pages %>, with its pages<% end %>
 <%- if .ModuleContracts %>
 gosei modules             # the modules, what each depends on, its tables
@@ -822,10 +824,17 @@ with htmx. There is no JavaScript build and no `node_modules`.
   Nothing reads `os.Getenv` outside `main.go`.
 - A setting of a framework section that this application needs (the base
   URL of a client) is required on the field:
-  ``Notifier httpclient.Config `required:"BASE_URL"` ``.
-- A `Validate` reports a problem of one field with
-  `config.Invalid("Field", "message")`, so that the error names the
-  variable.
+  ``Notifier httpclient.Config `required:"BASE_URL"` ``. What the
+  application says about it goes on the same field:
+  `doc.BASE_URL:"…"`, `example.BASE_URL:"http://notifier:8080"` — never a
+  comment written into `.env.example`, which `gosei env --write` rewrites.
+- An optional service is off when its base URL is empty — never a sentinel
+  such as `off`: `main.go` then registers no client and the module's form
+  that does nothing (`httpclient.md`, "An optional service").
+- A `Validate` checks the shape of what is given and reports a problem of
+  one field with `config.Invalid("Field", "message")`, so that the error
+  names the variable. What a module needs only to serve is checked in its
+  `Start`, never in `Init` or `Validate`: the commands run without it.
 - `App.Name` is `APP__NAME`; sections are joined with a double underscore.
 - Never commit `.env`; never put a real secret into `.env.example`.
 

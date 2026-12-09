@@ -13,6 +13,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei gen migration <name>` | add the next SQL migration to `migrations/` |
 | `gosei gen api [--check]` | generate the TypeScript types of the API for the frontend |
 | `gosei add [frontend\|db\|auth\|grpc\|broker]` | add a frontend, a database, authentication, gRPC or a broker to a project created without one |
+| `gosei docs [--check]` | refresh `README.md` and `AGENTS.md` to what this gosei writes; check that they are current |
 | `gosei modules [--check]` | the modules, what each depends on, their tables, the events each publishes and subscribes to, its jobs; the check of their boundaries |
 | `gosei list` | the projects created on this machine |
 | `gosei remove <name>` | delete a project and its development database |
@@ -282,11 +283,12 @@ current. Both end with a marker, an HTML comment that does not show when
 the file is rendered:
 
 ```
-<!-- gosei:generated format=1 kind=app sha256=… — gosei add regenerates this file while it is unchanged; once edited, it is left alone -->
+<!-- gosei:generated format=1 kind=app sha256=… — gosei docs and gosei add regenerate this file while it is unchanged; once edited, it is left alone -->
 ```
 
 The hash covers the text above it. While it matches, the file is as gosei
-wrote it, and `gosei add` regenerates it for the new shape of the project.
+wrote it: `gosei add` regenerates it for the new shape of the project, and
+`gosei docs` for a newer gosei ([below](#gosei-docs)).
 Once you edit the file — or remove the marker — it is yours and is left
 alone. Line endings (CRLF) and blank lines or whitespace at the end of the
 file, which editors and git change on their own, do not count as an edit.
@@ -817,6 +819,33 @@ the project requires: the command runs
 `go run github.com/ifzenelse-team/gosei/archtest/cmd/archtest` in the
 project (the CLI does not import the framework). In a project whose gosei
 has no `archtest` yet, it says so and how to upgrade.
+
+## gosei docs
+
+```sh
+gosei docs           # refresh README.md and AGENTS.md
+gosei docs --check   # fail when one gosei wrote is behind (CI)
+```
+
+`README.md` and `AGENTS.md` carry the rules of the framework for whoever
+works on the project — an AI agent first —, and those rules grow with
+gosei. `gosei docs` rewrites each document to what this version of gosei
+writes for the project, while its marker says it is still what gosei
+wrote, and says per file what it did:
+
+```text
+  ✔ README.md is up to date
+  ✔ Updated AGENTS.md
+  – AGENTS.md · edited by hand: the project's, left alone; what gosei writes now is in AGENTS.md.gosei — compare (git diff --no-index AGENTS.md AGENTS.md.gosei), take what you want, delete AGENTS.md.gosei
+```
+
+A document edited by hand, or without its marker, is the project's and is
+never touched: the current text goes next to it, into `<name>.gosei`, to
+compare and adopt by hand — copy it over the document to make it gosei's
+again — and then delete. `--check` writes nothing and fails when a
+document gosei wrote is behind; an edited one does not fail it. Run it
+after moving the project to a new gosei, or in CI. `gosei dev` says once,
+at its start, when a document is behind.
 
 ## gosei dev
 

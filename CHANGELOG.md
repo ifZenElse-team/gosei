@@ -17,11 +17,14 @@ clients of the API see.
 `go get` every gosei module the project requires at the commit, then
 `go mod tidy` ([CLI](docs/cli.md#gosei-new), "An unreleased framework") —
 a pseudo-version per module, no `replace`, so the project builds anywhere.
-A `replace` to a directory only works where that directory exists. The
-`README.md` and `AGENTS.md` of the project are refreshed by the next
-`gosei add` only while they are still what gosei wrote (see the marker,
-below); a project that edited its `AGENTS.md` takes the new rules by hand
-— compare it with the one of a fresh `gosei new` with the same choices.
+A `replace` to a directory only works where that directory exists. Then
+run `gosei docs`: it refreshes the `README.md` and `AGENTS.md` of the
+project while they are still what gosei wrote (see the marker, below), and
+for one edited by hand writes the new text next to it (`AGENTS.md.gosei`)
+to take the new rules from. These notes are cumulative for the release:
+they list everything since v0.5.0, not since a commit of `main`, so a
+project that follows `main` reads the whole section at every move and
+skips what it has already done.
 
 **What clients of the HTTP API see** — tell their owners, regenerate the
 clients (`gosei gen api`):
@@ -257,6 +260,12 @@ command:
 
 ### Added
 
+- `gosei docs [--check]`: refreshes `README.md` and `AGENTS.md` of a
+  project to what this gosei writes, while their marker says they are
+  gosei's, and reports per file — up to date, updated, or edited by hand
+  and left alone with the current text in `<name>.gosei` to compare.
+  `--check` fails when one gosei wrote is behind, for CI. `gosei dev` says
+  once when a document is behind. The marker now names `gosei docs` too.
 - `data.DB.WithAfterCommit`: hands `data.DB.AfterCommit` to the owner of
   a transaction that is not one of `Tx`; gormdb calls it, so that
   `db.AfterCommit` inside `orm.Tx` waits for the GORM commit.

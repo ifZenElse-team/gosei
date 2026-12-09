@@ -1480,30 +1480,16 @@ func appendSection(dir, name, present, from string, data templateData) error {
 // from the current templates, with a marker.
 func refreshDocs(dir string, u *ui, before, after templateData) {
 	var updated, kept []string
-	for _, name := range []string{"README.md", "AGENTS.md"} {
-		file := filepath.Join(dir, name)
-		current, err := os.ReadFile(file)
-		if err != nil {
+	for _, name := range projectDocs {
+		d := examineDoc(dir, name, before, after)
+		switch d.state {
+		case docMissing, docCurrent:
 			continue
-		}
-		fresh := after
-		generated := false
-		if s := readStamp(current); s.found {
-			generated = s.intact
-			fresh.Kind = s.kind
-		} else {
-			var contracts bool
-			generated, contracts = legacyDocument(name, current, before)
-			// A project generated before modules had a contract keeps
-			// documents of flat modules.
-			fresh.ModuleContracts = contracts
-		}
-		if !generated {
+		case docEdited:
 			kept = append(kept, name)
 			continue
 		}
-		content, err := renderFile("templates/project", name, fresh)
-		if err != nil || os.WriteFile(file, content, 0o644) != nil {
+		if os.WriteFile(filepath.Join(dir, name), d.fresh, 0o644) != nil {
 			kept = append(kept, name)
 			continue
 		}
@@ -1515,6 +1501,63 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 	if len(kept) > 0 {
 		u.skipped(strings.Join(kept, " and "), "edited by hand, left as it is; describe the change there yourself")
 	}
+}
+
+// projectDocs are the documents of a project the generator keeps current.
+var projectDocs = []string{"README.md", "AGENTS.md"}
+
+// docState is what a document of a project is to the generator.
+type docState int
+
+const (
+	docMissing docState = iota // the project has no such file
+	docCurrent                 // what gosei writes now
+	docBehind                  // what an earlier gosei wrote: refreshed
+	docEdited                  // edited by hand, or without its marker: the user's
+)
+
+// doc is a document of a project and its current rendering.
+type doc struct {
+	state docState
+	fresh []byte // the rendering for the project now, with its marker
+}
+
+// examineDoc tells what the document name of the project at dir is — the
+// project as before describes it, for the renderings of earlier versions —
+// and renders it as gosei writes it now for the project as after describes
+// it. A document whose marker matches its text, or that is one of the
+// renderings before the marker, is the generator's; any other is the
+// user's.
+func examineDoc(dir, name string, before, after templateData) doc {
+	current, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return doc{state: docMissing}
+	}
+	fresh := after
+	generated := false
+	if s := readStamp(current); s.found {
+		generated = s.intact
+		fresh.Kind = s.kind
+	} else {
+		var contracts bool
+		generated, contracts = legacyDocument(name, current, before)
+		// A project generated before modules had a contract keeps
+		// documents of flat modules.
+		if generated {
+			fresh.ModuleContracts = contracts
+		}
+	}
+	content, err := renderFile("templates/project", name, fresh)
+	if err != nil {
+		return doc{state: docEdited}
+	}
+	switch {
+	case !generated:
+		return doc{state: docEdited, fresh: content}
+	case bytes.Equal(current, content):
+		return doc{state: docCurrent, fresh: content}
+	}
+	return doc{state: docBehind, fresh: content}
 }
 
 // legacyDocument reports whether a document without a marker is one of the
