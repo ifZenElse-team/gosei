@@ -53,9 +53,9 @@ func TestAServiceWithAFrontendHasTheSkeleton(t *testing.T) {
 	root := filepath.Join(dir, "shop")
 	has(t, root, "frontend/src/app/routes.ts", "path: '/orders', label: 'Orders'", "// gosei:pages")
 	has(t, root, "frontend/src/shared/api/query.ts", "export function queryOptions")
-	has(t, root, "AGENTS.md", "| Kind | service", "| Frontend | Vue, laid out by Feature-Sliced Design |", "<!-- gosei:generated format=1 kind=service sha256=",
+	has(t, root, "AGENTS.md", "| Kind | service", "| Frontend | Vue, laid out by Feature-Sliced Design |", "<!-- gosei:generated format=2 kind=service sha256=",
 		"src/app/routes.ts", "queryOptions")
-	has(t, root, "README.md", "- **Kind:** service", "- **Frontend:** Vue, laid out by Feature-Sliced Design", "<!-- gosei:generated format=1 kind=service sha256=")
+	has(t, root, "README.md", "- **Kind:** service", "- **Frontend:** Vue, laid out by Feature-Sliced Design", "<!-- gosei:generated format=2 kind=service sha256=")
 }
 
 // TestDocumentsOfAFrontendBeforeTheSkeleton: the documents of a project whose
@@ -97,7 +97,7 @@ func TestDocumentsOfAFrontendBeforeTheSkeleton(t *testing.T) {
 					t.Errorf("AGENTS.md of a frontend without the skeleton describes %q", unwanted)
 				}
 			}
-			has(t, root, "AGENTS.md", "<!-- gosei:generated format=1")
+			has(t, root, "AGENTS.md", "<!-- gosei:generated format=2")
 
 			// A module added later gets the calls this frontend has.
 			e, out = testEnv(root)

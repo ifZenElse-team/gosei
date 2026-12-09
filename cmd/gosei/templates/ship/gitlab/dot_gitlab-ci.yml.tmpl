@@ -21,6 +21,13 @@ stages:
 variables:
   # The module cache inside the project directory, where the cache keeps it.
   GOPATH: $CI_PROJECT_DIR/.go
+  # A prefix of every image of Docker Hub this pipeline names, and of those
+  # the Dockerfile builds from: a mirror or a proxy of Docker Hub. Empty,
+  # the images come from Docker Hub. Set it in Settings → CI/CD → Variables,
+  # with the slash: "$CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX/" for the
+  # dependency proxy of GitLab (the build of the image then needs a docker
+  # login to it), "mirror.gcr.io/library/" for Google's mirror.
+  IMAGE_PREFIX: ""
 
 .go-cache: &go-cache
   key:
@@ -36,20 +43,20 @@ variables:
 go:
   stage: check
   # Debian, for the C compiler of go test -race.
-  image: golang:<%.GoVersion%>
+  image: ${IMAGE_PREFIX}golang:<%.GoVersion%>
 <%- if or (ne .DB "none") .Redis .NATS %>
   services:
 <%- if ne .DB "none" %>
-    - name: <%.PostgresImage%>
+    - name: ${IMAGE_PREFIX}<%.PostgresImage%>
       alias: postgres
 <%- end %>
 <%- if .Redis %>
-    - name: <%.RedisImage%>
+    - name: ${IMAGE_PREFIX}<%.RedisImage%>
       alias: redis
 <%- end %>
 <%- if .NATS %>
     # JetStream needs -js.
-    - name: <%.NATSImage%>
+    - name: ${IMAGE_PREFIX}<%.NATSImage%>
       alias: nats
       command: ["-js"]
 <%- end %>
@@ -89,7 +96,7 @@ go:
 
 frontend:
   stage: check
-  image: <%.NodeImage%>
+  image: ${IMAGE_PREFIX}<%.NodeImage%>
   variables:
     GOFLAGS: -buildvcs=false
     # Alpine's go reads the go line of go.mod and fetches that toolchain.
@@ -122,13 +129,14 @@ frontend:
 # image-building job of its own (BuildKit, Kaniko, Buildah) replaces this one.
 build-image:
   stage: image
-  image: <%.DockerImage%>
+  image: ${IMAGE_PREFIX}<%.DockerImage%>
   services:
-    - <%.DockerDindImage%>
+    - name: ${IMAGE_PREFIX}<%.DockerDindImage%>
+      alias: docker
   variables:
     DOCKER_TLS_CERTDIR: /certs
   script:
-    - docker build --build-arg REVISION="$CI_COMMIT_SHA" --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" .
+    - docker build --build-arg REVISION="$CI_COMMIT_SHA" --build-arg IMAGE_PREFIX="$IMAGE_PREFIX" --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" .
     - |
       if [ "$PUSH_IMAGE" = "true" ] && [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
         echo "$CI_REGISTRY_PASSWORD" | docker login --username "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"

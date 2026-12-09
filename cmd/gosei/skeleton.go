@@ -113,6 +113,11 @@ func (d templateData) PageRoute() string {
 // templates/frontend/module-<framework> in the paths of the flat layout,
 // goes in the Feature-Sliced Design layout: the list is the UI of the
 // entity, the form and the delete button are features, the page a page.
+// The features of an entity are grouped in a folder named after it —
+// features/order/save, features/order/delete —, so that the layer has one
+// group per module rather than two slices: Steiger refuses more than 20
+// ungrouped slices in a layer (fsd/excessive-slicing), which two features
+// per module would reach at ten modules.
 func fsdModulePath(rel string, d templateData) string {
 	ext := "." + componentExt(d.Frontend)
 	slice := d.EntitySlice()
@@ -120,9 +125,9 @@ func fsdModulePath(rel string, d templateData) string {
 	case "src/components/" + d.Entity + "List" + ext:
 		return "src/entities/" + slice + "/ui/" + d.Entity + "List" + ext
 	case "src/components/" + d.Entity + "Form" + ext:
-		return "src/features/save-" + slice + "/ui/" + d.Entity + "Form" + ext
+		return "src/features/" + slice + "/save/ui/" + d.Entity + "Form" + ext
 	case "src/components/Delete" + d.Entity + "Button" + ext:
-		return "src/features/delete-" + slice + "/ui/Delete" + d.Entity + "Button" + ext
+		return "src/features/" + slice + "/delete/ui/Delete" + d.Entity + "Button" + ext
 	case "src/pages/" + d.ModuleTitle() + "Page" + ext:
 		return "src/pages/" + d.Name + "/ui/" + d.ModuleTitle() + "Page" + ext
 	}
@@ -165,13 +170,17 @@ func writeModulePage(dir string, data templateData) ([]string, error) {
 	seen := map[string]bool{}
 	for _, f := range files {
 		// What is reported, and must not exist yet: a file of the flat
-		// layout; a slice of a feature or a page in the other (the entity
-		// slice is the module's, written with its calls).
+		// layout; a slice of a feature (in the group of its entity, which
+		// may exist) or a page in the other (the entity slice is the
+		// module's, written with its calls).
 		shown := f.rel
 		if parts := strings.Split(f.rel, "/"); data.FSD && len(parts) > 3 {
-			if parts[1] == "entities" {
+			switch {
+			case parts[1] == "entities":
 				shown = ""
-			} else {
+			case parts[1] == "features" && len(parts) > 4:
+				shown = strings.Join(parts[:4], "/")
+			default:
 				shown = strings.Join(parts[:3], "/")
 			}
 		}

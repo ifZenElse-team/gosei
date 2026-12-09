@@ -383,6 +383,28 @@ var neededToServe = map[string]string{
 	"BROKER__NATS__URLS":        "set: the servers of NATS",
 }
 
+// developmentOnly are the variables of gosei's sections whose value in
+// .env.example is that of the development database "gosei new" set up:
+// where the database of a deployment is, and who connects to it, is the
+// deployment's.
+var developmentOnly = map[string]bool{
+	"DATABASE__HOST": true,
+	"DATABASE__PORT": true,
+	"DATABASE__USER": true,
+	"DATABASE__NAME": true,
+}
+
+// loopback finds an address of the machine itself in a value: a service
+// on the developer's machine, which a cluster does not have.
+var loopback = regexp.MustCompile(`(?i)(^|[^a-z0-9.-])(localhost|127\.\d+\.\d+\.\d+|\[?::1\]?)($|[^a-z0-9.-])`)
+
+// forDevelopment reports whether the value .env.example sets for v is one
+// of development only: of the development database, or naming the
+// machine itself.
+func forDevelopment(v envVar) bool {
+	return developmentOnly[v.Name] || loopback.MatchString(v.Value)
+}
+
 // configEntry is a line of the ConfigMap or of the Secret: a key with its
 // description, set or commented out.
 type configEntry struct {
@@ -393,13 +415,36 @@ type configEntry struct {
 	Note   string
 }
 
+// The notes of the lines of the ConfigMap taken from .env.example.
+const (
+	noteFromExample    = "as in .env.example"
+	noteForDevelopment = "the value of .env.example, for development: set this deployment's"
+)
+
 // ConfigMap is the settings of the ConfigMap of the manifests: every
-// variable of .env.example that is not a secret. A key is set where gosei
-// knows the value for a deployment (productionValues, the name of the
-// application) or where it is required — empty then, to be filled in;
-// every other one is listed commented out, with its description: what
-// .env.example sets for local development (a host, a port) says nothing of
-// a cluster.
+// variable of .env.example that is not a secret (those go to the Secret).
+// .env.example holds the values of local development, written by "gosei
+// env --write" from the Config struct, so a line of the ConfigMap is, in
+// this order:
+//
+//   - set to the value gosei knows for a deployment (productionValues),
+//     and APP__NAME to the name of the application;
+//   - set and empty, with what to set, where the application refuses to
+//     start without it and only the deployment knows the value
+//     (neededToServe), or where it is required and .env.example gives no
+//     value fit for a deployment;
+//   - commented out with the value of .env.example shown, where that value
+//     is for development only: the development database's (developmentOnly)
+//     or one naming the machine itself (localhost, 127.0.0.1, ::1);
+//   - set to the value of .env.example, where it sets any other: a choice
+//     of the application — the names of a gateway's headers, its role map,
+//     a timeout — which holds in production as in development;
+//   - commented out with its default, where .env.example leaves the
+//     variable commented out, or sets it empty.
+//
+// The default of a variable .env.example sets is not in the file; the
+// ConfigMap is made from the file alone, so that it is the same wherever
+// it is rendered, without building the project.
 func (d templateData) ConfigMap() []configEntry {
 	var entries []configEntry
 	for _, v := range readEnvExample(d.ProjectDir) {
@@ -407,6 +452,7 @@ func (d templateData) ConfigMap() []configEntry {
 			continue
 		}
 		e := configEntry{Name: v.Name, Doc: v.Doc}
+		valued := v.Set && v.Value != ""
 		switch value, known := productionValues[v.Name]; {
 		case v.Name == "APP__NAME":
 			e.Value, e.Active = v.Value, true
@@ -414,8 +460,18 @@ func (d templateData) ConfigMap() []configEntry {
 			e.Value, e.Active = value, true
 		case neededToServe[v.Name] != "":
 			e.Active, e.Note = true, neededToServe[v.Name]
-		case v.Required:
+		case v.Required && (!valued || forDevelopment(v)):
 			e.Active, e.Note = true, "required: set it"
+			if valued {
+				e.Note += "; .env.example has " + d.YAMLString(v.Value) + ", for development"
+			}
+		case valued && forDevelopment(v):
+			e.Value, e.Note = v.Value, noteForDevelopment
+		case valued:
+			e.Value, e.Active, e.Note = v.Value, true, noteFromExample
+			if v.Required {
+				e.Note = "required; " + noteFromExample
+			}
 		case !v.Set:
 			e.Value = v.Value // the default
 		}

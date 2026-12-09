@@ -169,7 +169,7 @@ func TestDocumentsOfFlatModulesAreKept(t *testing.T) {
 	if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
 		t.Errorf("the documents must be recognised:\n%s", out)
 	}
-	agents := has(t, root, "AGENTS.md", "frontend/", "dto.go           the API contract", "| Frontend | React, flat layout |", "<!-- gosei:generated format=1 kind=app ")
+	agents := has(t, root, "AGENTS.md", "frontend/", "dto.go           the API contract", "| Frontend | React, flat layout |", "<!-- gosei:generated format=2 kind=app ")
 	for _, unwanted := range []string{"modules.md", "internal/core", "gosei modules"} {
 		if strings.Contains(agents, unwanted) {
 			t.Errorf("AGENTS.md of flat modules mentions %q", unwanted)
@@ -221,7 +221,7 @@ func TestDocumentsWithoutErrorCodesAreUpdated(t *testing.T) {
 		"`web.ErrorCodes(http.StatusNotFound, core.CodeNotFound)`",
 		"| `httpclient.md` |", "Never `http.DefaultClient`",
 		"| `jobs.md` |", "**Never do slow work in a\n  request**", "**job handlers must be idempotent**", "**Do work in the background**",
-		"| Kind | app — a full application |", "<!-- gosei:generated format=1 kind=app ")
+		"| Kind | app — a full application |", "<!-- gosei:generated format=2 kind=app ")
 }
 
 // README.md and AGENTS.md written before events were described are still
@@ -253,6 +253,6 @@ func TestDocumentsWithoutEventsAreUpdated(t *testing.T) {
 		t.Errorf("the documents must be recognised:\n%s", out)
 	}
 	has(t, root, "AGENTS.md", "frontend/", "modules.md", "internal/core", "| `events.md` |", "**handlers must be idempotent**",
-		"**Never publish from inside\n    another module's transaction.**", "<!-- gosei:generated format=1 kind=app ")
-	has(t, root, "README.md", "\"Events\" in the\nguide", "<!-- gosei:generated format=1 kind=app ")
+		"**Never publish from inside\n    another module's transaction.**", "<!-- gosei:generated format=2 kind=app ")
+	has(t, root, "README.md", "\"Events\" in the\nguide", "<!-- gosei:generated format=2 kind=app ")
 }

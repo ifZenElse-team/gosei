@@ -35,6 +35,7 @@ package jobstest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -223,6 +224,23 @@ func (r *Recorder) Scheduled(_ context.Context, name string) (jobs.ScheduleInfo,
 		return jobs.ScheduleInfo{}, err
 	}
 	return jobs.ScheduleInfo{Name: s.Name, Spec: s.Spec, Zone: s.Zone, Kind: s.Kind, Next: s.Next(time.Now()), Dynamic: true}, nil
+}
+
+// ScheduledMany returns the schedules of names that were recorded, each as
+// Scheduled returns it.
+func (r *Recorder) ScheduledMany(ctx context.Context, names ...string) (map[string]jobs.ScheduleInfo, error) {
+	found := make(map[string]jobs.ScheduleInfo, len(names))
+	for _, name := range names {
+		info, err := r.Scheduled(ctx, name)
+		switch {
+		case errors.Is(err, jobs.ErrNoSchedule):
+			continue
+		case err != nil:
+			return nil, err
+		}
+		found[name] = info
+	}
+	return found, nil
 }
 
 // Schedules returns the dynamic schedules recorded, by name.

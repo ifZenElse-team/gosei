@@ -291,17 +291,32 @@ current. Both end with a marker, an HTML comment that does not show when
 the file is rendered:
 
 ```
-<!-- gosei:generated format=1 kind=app sha256=… — gosei docs and gosei add regenerate this file while it is unchanged; once edited, it is left alone -->
+<!-- gosei:generated format=2 kind=app sha256=… — gosei docs and gosei add regenerate this file while it is unchanged, keeping the project's region; once edited elsewhere, it is left alone -->
 ```
 
-The hash covers the text above it. While it matches, the file is as gosei
-wrote it: `gosei add` regenerates it for the new shape of the project, and
-`gosei docs` for a newer gosei ([below](#gosei-docs)).
-Once you edit the file — or remove the marker — it is yours and is left
-alone. Line endings (CRLF) and blank lines or whitespace at the end of the
-file, which editors and git change on their own, do not count as an edit.
-The marker also records the kind of the project, the one choice the code
-does not show.
+The hash covers the text above it, except the **region of the project**:
+the lines between the two `gosei:project` comments just above the marker.
+
+```markdown
+<!-- gosei:project — the project's own section goes between this line and the next: … -->
+## This project
+
+Orders are never deleted. `GAPS.md` lists what the framework lacks.
+<!-- /gosei:project -->
+```
+
+What is particular to the project — its domain, its rules, where to look —
+goes there, in `README.md` as in `AGENTS.md`: the file is still as gosei
+wrote it, and whenever gosei rewrites it — `gosei add` for the new shape of
+the project, `gosei docs` for a newer gosei ([below](#gosei-docs)) — the
+region is carried over as it is. Once you edit the file anywhere else — or
+move the two lines, or remove the marker — it is yours and is left alone.
+Line endings (CRLF) and blank lines or whitespace at the end of the file,
+which editors and git change on their own, do not count as an edit. The
+marker also records the kind of the project, the one choice the code does
+not show. A document of `format=1`, written before the region, is
+recognised all the same (its hash covers all of its text) and is rewritten
+with an empty region.
 
 With a broker (`--broker nats`) `main.go` gets the broker and the outbox
 that feeds it, `config.go` their sections (`Events outbox.Config`,
@@ -562,8 +577,8 @@ Created migrations/00004_create_payments.sql, the migration of its table.
       `access`) gets no file there.
     - Feature-Sliced Design: the entity slice of the module,
       `frontend/src/entities/<entity>/` — `api/<name>.ts`, `ui/<Entity>List`
-      and `index.ts`, its public API — the features `save-<entity>` and
-      `delete-<entity>`, and the page slice `pages/<name>`. The slices are
+      and `index.ts`, its public API — the features `<entity>/save` and
+      `<entity>/delete` (grouped by the entity), and the page slice `pages/<name>`. The slices are
       named after the entity in kebab case (`--entity OrderLine` →
       `order-line`). An existing slice is not overwritten, and a slice
       named like a segment of `shared` (`api`, `ui`) is refused.
@@ -591,7 +606,7 @@ In a frontend laid out by Feature-Sliced Design:
 ```
 Created internal/payments and registered the module in main.go.
   ✔ Wrote the module of the API for the frontend · frontend/src/entities/payment/
-  ✔ Wrote the page of the module · frontend/src/features/delete-payment/, frontend/src/features/save-payment/, frontend/src/pages/payments/
+  ✔ Wrote the page of the module · frontend/src/features/payment/delete/, frontend/src/features/payment/save/, frontend/src/pages/payments/
   ✔ Added the page to the routes and the navigation · frontend/src/app/routes.ts
   ✔ Generated the API types · frontend/src/shared/api/schema.d.ts · 2.1s
 ```
@@ -946,7 +961,9 @@ wrote, and says per file what it did:
 A document edited by hand, or without its marker, is the project's and is
 never touched: the current text goes next to it, into `<name>.gosei`, to
 compare and adopt by hand — copy it over the document to make it gosei's
-again — and then delete. `--check` writes nothing and fails when a
+again — and then delete. A section the project added to such a document
+goes into the region of `<name>.gosei` before it is copied over; from
+then on `gosei docs` keeps it by itself. `--check` writes nothing and fails when a
 document gosei wrote is behind; an edited one does not fail it. Run it
 after moving the project to a new gosei, or in CI. `gosei dev` says once,
 at its start, when a document is behind.
@@ -1065,7 +1082,7 @@ again only after the generation has worked in between.
 gosei build              # bin/<project>
 gosei build -o shop
 gosei build --image      # the image <project>:latest, from the Dockerfile
-gosei build --image registry.example.com/shop:1.4.0 --build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.27-alpine3.25
+gosei build --image registry.example.com/shop:1.4.0 --build-arg IMAGE_PREFIX=mirror.gcr.io/library/
 ```
 
 Builds the project into one binary. With a frontend: installs its

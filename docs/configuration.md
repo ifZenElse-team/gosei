@@ -246,9 +246,22 @@ NOTIFIER__BASE_URL=http://127.0.0.1:18091
 
 So a new setting is a field with its tags, then `gosei env --write`; a
 description or a default changes in the struct, a local value in the file.
-`--check` fails, naming the variables, when a required one is missing from
-the file or the file sets one no field reads; run it in CI next to the
-tests. A secret is marked, never filled: give it a value in `.env` only.
+`--check` fails when the file is not what `--write` would write, and
+names every difference in one run, each with its variable — so that a
+reviewer of the change sees from CI what moved:
+
+```
+.env.example is not what gosei env --write writes:
+  WEB__DRAIN_DELAY is missing
+  GATEWAY__ROLE_MAP is missing
+  TRACKING__OFF is read by no field of the configuration
+  APP__LOG_FORMAT: the description changed to "json or text"
+  NOTIFIER__TIMEOUT: the default changed from "5s" to "10s"
+  APP__NAME is out of its place
+update it with: gosei env --write
+```
+
+Run it in CI next to the tests. A secret is marked, never filled: give it a value in `.env` only.
 
 A value the configuration refuses — one that does not parse, or that a
 `Validate` rejects — is never kept silently: `--write` and `--check` fail,

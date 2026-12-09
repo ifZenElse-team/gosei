@@ -146,6 +146,88 @@ func TestEnvWritesAndChecksTheExample(t *testing.T) {
 	}
 }
 
+// --check names every difference with its variable, in one run: what
+// --write would add, drop or rewrite.
+func TestEnvCheckListsEveryDifference(t *testing.T) {
+	t.Chdir(t.TempDir())
+	run := func(cfg any, args ...string) (string, error) {
+		var out strings.Builder
+		app := gosei.New(gosei.Config{Name: "shop"}, gosei.WithConfig(cfg, nil), gosei.WithStdout(&out), gosei.WithStderr(io.Discard))
+		err := app.Execute(context.Background(), append([]string{gosei.EnvCommand}, args...))
+		return out.String(), err
+	}
+	var cfg checkedConfig
+	if _, err := run(&cfg, "--write"); err != nil {
+		t.Fatal(err)
+	}
+	written, _ := os.ReadFile(".env.example")
+	text := string(written)
+	edit := func(old, new string) {
+		t.Helper()
+		if !strings.Contains(text, old) {
+			t.Fatalf("the file lacks %q:\n%s", old, text)
+		}
+		text = strings.Replace(text, old, new, 1)
+	}
+	// Two variables removed, one no field reads, a description and a
+	// default that changed, a value the configuration refuses, a variable
+	// moved.
+	edit("# header with the roles\n# GATEWAY__ROLES_HEADER=X-User-Roles\n", "# GATEWAY__ROLES_HEADER=X-Roles\n# header with the role\nGATEWAY__ROLE_HEADER=X-User-Role\n")
+	edit("# environment name, added to every log record\n# APP__ENV=local\n", "")
+	edit("# debug, info, warn or error\n# APP__LOG_LEVEL=info\n", "")
+	edit("# json or text\n", "# json, or text\n")
+	edit("# TRACKING__BASE_URL=\n", "TRACKING__BASE_URL=off\n")
+	edit("# application name, added to every log record; required\nAPP__NAME=\n", "")
+	text += "# application name, added to every log record; required\nAPP__NAME=\n"
+	if err := os.WriteFile(".env.example", []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := run(&cfg, "--check")
+	for _, want := range []string{
+		".env.example is not what gosei env --write writes:",
+		"TRACKING__BASE_URL is not an absolute http or https URL",
+		"APP__ENV is missing",
+		"APP__LOG_LEVEL is missing",
+		`APP__LOG_FORMAT: the description changed to "json or text"`,
+		`GATEWAY__ROLES_HEADER: the default changed from "X-Roles" to "X-User-Roles"`,
+		"GATEWAY__ROLES_HEADER: the description changed",
+		"GATEWAY__ROLE_HEADER is read by no field of the configuration",
+		"APP__NAME is out of its place",
+		"fix the values in .env.example, then run: gosei env --write",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v\ndoes not say %q", err, want)
+		}
+	}
+	// One line per problem, the variable first.
+	if err != nil && strings.Count(err.Error(), "\n  ") != 8 {
+		t.Errorf("not one line per problem:\n%v", err)
+	}
+
+	// A value fixed: the hint is --write.
+	text = strings.Replace(text, "TRACKING__BASE_URL=off\n", "# TRACKING__BASE_URL=\n", 1)
+	if err := os.WriteFile(".env.example", []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(&cfg, "--check"); err == nil || strings.Contains(err.Error(), "TRACKING__BASE_URL") || !strings.HasSuffix(err.Error(), "update it with: gosei env --write") {
+		t.Errorf("without a refused value: %v", err)
+	}
+	if _, err := run(&cfg, "--write"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(&cfg, "--check"); err != nil || !strings.Contains(out, "up to date") {
+		t.Errorf("after --write: %v %s", err, out)
+	}
+	// Only the header changed.
+	written, _ = os.ReadFile(".env.example")
+	if err := os.WriteFile(".env.example", []byte("# Mine.\n"+string(written)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(&cfg, "--check"); err == nil || !strings.Contains(err.Error(), "the header, a comment of no variable or the blank lines between the sections differ") {
+		t.Errorf("a changed header: %v", err)
+	}
+}
+
 func TestEnvWorksWithAConfigurationThatDoesNotLoad(t *testing.T) {
 	t.Chdir(t.TempDir())
 	cfg, err := load(t, "APP__SHUTDOWN_TIMEOUT", "soon")

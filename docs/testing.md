@@ -267,6 +267,43 @@ app.Use(worker)
 goseitest.Run(t, app)           // returns when every module has started
 ```
 
+### An instance killed
+
+What happens when an instance dies in the middle of its work — a job
+taken back by the queue, a delivery of the outbox sent again — needs a
+process to kill. `goseitest.Child` runs a test of the same test binary in
+a process of its own and hands it back to be killed; in that process
+`goseitest.IsChild(t)` is true, in an ordinary run false:
+
+```go
+func TestACrashMidSendSendsAgain(t *testing.T) {
+	if goseitest.IsChild(t) {
+		runTheInstanceToKill(os.Getenv("CRASH_DATABASE_URL")) // blocks in a handler
+		return
+	}
+	cfg := datatest.Config(t) // the database of the test, which the child uses too
+	child := goseitest.Child(t, t.Name(), "CRASH_DATABASE_URL="+cfg.URL)
+	child.WaitFor(t, "sending", 60*time.Second) // a line the child prints
+	child.Kill()                                // SIGKILL: no shutdown, no deferred call
+
+	// A second instance, in this process, finishes the work.
+	db := data.New(cfg)
+	queue := jobqueue.New(db, jobqueue.Config{})
+	app := goseitest.New()
+	app.Use(db, delivery.New(db), queue)
+	goseitest.Run(t, app)
+	// … queue.Wait, then check what was sent and goseitest.Logs(app, "")
+}
+```
+
+The child gets the environment of the test with the variables given; what
+it prints is in `child.Output()`, printed when the test fails. It is
+killed when the test ends if it still runs. The seam is outside the code:
+the child blocks or sleeps in its own handler (or a trigger of the test
+makes a statement slow), and no line of the application knows of the
+test. Two instances that need not die are two applications in one test,
+each with its own `data.New(cfg)`.
+
 ## Unit tests
 
 The service of a module depends on a `Repository` interface it declares

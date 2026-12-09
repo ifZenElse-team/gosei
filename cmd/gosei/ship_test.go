@@ -34,7 +34,7 @@ func TestNewWritesTheFilesOfShipping(t *testing.T) {
 	for _, file := range []string{"Dockerfile", ".dockerignore"} {
 		has(t, root, file, "# gosei:generated format=1 kind=app sha256=")
 	}
-	has(t, root, "Dockerfile", "ARG GO_IMAGE=golang:1.27-alpine3.25", "ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot",
+	has(t, root, "Dockerfile", `ARG IMAGE_PREFIX=""`, "ARG GO_IMAGE=${IMAGE_PREFIX}golang:1.27-alpine3.25", "ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot",
 		"CGO_ENABLED=0 go build -trimpath -tags timetzdata", "USER 65532:65532", "ENV APP__NAME=shop", "EXPOSE 8080\n",
 		`CMD ["/app/shop", "health"]`, `ENTRYPOINT ["/app/shop"]`)
 	lacks(t, root, "Dockerfile", "NODE_IMAGE", "9090")
@@ -47,27 +47,30 @@ func TestNewWritesTheFilesOfShipping(t *testing.T) {
 	has(t, root, "AGENTS.md", "| `deployment.md` |", "gosei build --image", "`Dockerfile`, `.dockerignore` — are generated")
 
 	root = newProject(t, "--db", "pgx", "--auth", "session", "--frontend", "react", "--fsd", "--grpc", "--first-module", "", "--ci", "github", "--deploy", "k8s")
-	has(t, root, "Dockerfile", "ARG NODE_IMAGE=node:26-alpine3.25", "FROM ${NODE_IMAGE} AS frontend",
+	has(t, root, "Dockerfile", "ARG NODE_IMAGE=${IMAGE_PREFIX}node:26-alpine3.25", "FROM ${NODE_IMAGE} AS frontend",
 		"COPY frontend/package.json frontend/package-lock.json ./", "RUN --mount=type=cache,target=/root/.npm npm ci",
 		"COPY --from=frontend /src/internal/frontend/dist ./internal/frontend/dist", "EXPOSE 8080 9090")
 	has(t, root, ".dockerignore", "frontend/node_modules", "internal/frontend/dist/*")
-	has(t, root, githubWorkflow, "actions/checkout@v7", "actions/setup-go@v7", `go-version: "1.27.x"`, "actions/setup-node@v7", "image: postgres:18",
+	has(t, root, githubWorkflow, "actions/checkout@v7", "actions/setup-go@v7", `go-version: "1.27.x"`, "actions/setup-node@v7", "image: ${{ vars.IMAGE_PREFIX }}postgres:18",
 		"GOSEI_TEST_DATABASE_URL: postgres://test:test@localhost:5432/test?sslmode=disable",
 		`go install "github.com/ifzenelse-team/gosei/cmd/gosei@$(go list -m -f '{{.Version}}' github.com/ifzenelse-team/gosei)"`,
 		"go install github.com/bufbuild/buf/cmd/buf@"+bufVersion, "gosei gen proto --check", "gosei gen api --check",
-		"npm run lint:fsd", "npm test", "docker/build-push-action@v7", "vars.PUSH_IMAGE == 'true'")
+		"npm run lint:fsd", "npm test", "docker/build-push-action@v7", "vars.PUSH_IMAGE == 'true'",
+		"IMAGE_PREFIX=${{ vars.IMAGE_PREFIX }}")
 	has(t, root, "deploy/k8s/deployment.yaml", "replicas: 2", "readOnlyRootFilesystem: true", "runAsUser: 65532", "path: /readyz",
 		"name: grpc", "containerPort: 9090", "terminationGracePeriodSeconds: 20")
 	has(t, root, "deploy/k8s/configmap.yaml", `WEB__DRAIN_DELAY: "5s"`, `AUTH__LOCAL_HTTP: "false"`, `GRPC__PORT: "9090"`,
-		`GRPC__REFLECTION: "false"`, `APP__LOG_FORMAT: "json"`, `# DATABASE__HOST: ""`)
+		`GRPC__REFLECTION: "false"`, `APP__LOG_FORMAT: "json"`, `# DATABASE__HOST: "127.0.0.1" # the value of .env.example, for development`)
 	lacks(t, root, "deploy/k8s/configmap.yaml", "DATABASE__PASSWORD", "DATABASE__URL")
 	has(t, root, "deploy/k8s/secret.example.yaml", `DATABASE__URL: ""`, `DATABASE__PASSWORD: ""`)
 	has(t, root, "README.md", "`.github/workflows/ci.yml` — GitHub Actions", "`deploy/k8s/` — manifests for Kubernetes")
 
 	// A service behind a gateway, with a broker, on GitLab.
 	root = newProject(t, "--kind", "service", "--db", "pgx", "--broker", "nats", "--first-module", "", "--ci", "gitlab")
-	has(t, root, gitlabPipeline, "workflow:", "- name: nats:2-alpine", `command: ["-js"]`, "GOSEI_TEST_NATS_URL: nats://nats:4222",
-		"build-image:", "image: docker:29", "PUSH_IMAGE", "# gosei:generated format=1 kind=service ")
+	has(t, root, gitlabPipeline, "workflow:", "- name: ${IMAGE_PREFIX}nats:2-alpine", `command: ["-js"]`, "GOSEI_TEST_NATS_URL: nats://nats:4222",
+		"build-image:", "image: ${IMAGE_PREFIX}docker:29", "- name: ${IMAGE_PREFIX}docker:29-dind\n      alias: docker",
+		`IMAGE_PREFIX: ""`, `--build-arg IMAGE_PREFIX="$IMAGE_PREFIX"`, "image: ${IMAGE_PREFIX}golang:1.27\n",
+		"PUSH_IMAGE", "# gosei:generated format=1 kind=service ")
 	lacks(t, root, gitlabPipeline, "frontend:")
 
 	// Without a database one instance: the modules keep their data in memory.
@@ -306,6 +309,23 @@ NOTIFIER__BASE_URL=http://127.0.0.1:9000
 # NOTIFIER__TIMEOUT=5s
 # networks the gateway connects from, comma-separated
 GATEWAY__TRUSTED_NETWORKS=127.0.0.1/32
+# header with the roles of the user
+GATEWAY__ROLES_HEADER=X-User-Role
+# the gateway's roles as the application's
+GATEWAY__ROLE_MAP=system_user:admin
+# header with the name of the user
+# GATEWAY__NAME_HEADER=X-User-Name
+
+# database host
+DATABASE__HOST=127.0.0.1
+# database port
+DATABASE__PORT=55490
+# the analytics service; empty: tracking is off
+TRACKING__BASE_URL=
+# the mail server
+SMTP__HOST=localhost
+# the billing service; required
+BILLING__BASE_URL=http://billing:8080
 `)
 	d := templateData{App: "shop-service", ProjectDir: dir}
 	var got []string
@@ -315,9 +335,17 @@ GATEWAY__TRUSTED_NETWORKS=127.0.0.1/32
 	want := []string{
 		"APP__NAME|shop|set|",
 		"APP__LOG_LEVEL|info|set|",
-		"NOTIFIER__BASE_URL||set|required: set it",
+		`NOTIFIER__BASE_URL||set|required: set it; .env.example has "http://127.0.0.1:9000", for development`,
 		"NOTIFIER__TIMEOUT|5s|commented|",
 		"GATEWAY__TRUSTED_NETWORKS||set|" + neededToServe["GATEWAY__TRUSTED_NETWORKS"],
+		"GATEWAY__ROLES_HEADER|X-User-Role|set|as in .env.example",
+		"GATEWAY__ROLE_MAP|system_user:admin|set|as in .env.example",
+		"GATEWAY__NAME_HEADER|X-User-Name|commented|",
+		"DATABASE__HOST|127.0.0.1|commented|" + noteForDevelopment,
+		"DATABASE__PORT|55490|commented|" + noteForDevelopment,
+		"TRACKING__BASE_URL||commented|",
+		"SMTP__HOST|localhost|commented|" + noteForDevelopment,
+		"BILLING__BASE_URL|http://billing:8080|set|required; as in .env.example",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("ConfigMap:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

@@ -72,12 +72,13 @@ framework").
 
 | Argument | Default | For |
 |----------|---------|-----|
-| `GO_IMAGE`, `NODE_IMAGE`, `RUNTIME_IMAGE` | the pinned images | a registry mirror (`mirror.gcr.io/library/golang:…`, a Harbor proxy), or a digest pin (`golang:1.27-alpine3.25@sha256:…`) |
+| `IMAGE_PREFIX` | empty | a mirror or a proxy of Docker Hub, in front of the images of Docker Hub (`GO_IMAGE`, `NODE_IMAGE`): `mirror.gcr.io/library/`, a Harbor proxy, the dependency proxy of GitLab; the pipelines pass theirs |
+| `GO_IMAGE`, `NODE_IMAGE`, `RUNTIME_IMAGE` | the pinned images | another image, or a digest pin (`golang:1.27-alpine3.25@sha256:…`) |
 | `GOPROXY`, `GOPRIVATE` | Go's | a module proxy of one's own; private modules |
 | `REVISION` | empty | the commit, in the label `org.opencontainers.image.revision`; `gosei build --image` and the pipelines pass it |
 
 ```sh
-gosei build --image --build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.27-alpine3.25
+gosei build --image --build-arg IMAGE_PREFIX=mirror.gcr.io/library/
 docker build --secret id=netrc,src=$HOME/.netrc --build-arg GOPRIVATE=gitlab.com/acme/* .
 ```
 
@@ -267,6 +268,20 @@ the image is built with Docker in Docker, which needs a runner that allows
 privileged containers; a platform with an image-building job of its own
 (BuildKit, Kaniko, Buildah) replaces that job.
 
+**A mirror or a proxy of Docker Hub** — a registry behind a proxy, the
+rate limits of Docker Hub — is one variable, `IMAGE_PREFIX` (GitHub: a
+repository variable; GitLab: a CI/CD variable), empty by default. It goes
+in front of every image of Docker Hub the pipeline names — Go, Node.js,
+PostgreSQL, Redis, NATS, Docker in Docker — and is passed to the build of
+the image, whose Dockerfile puts it in front of its own; the runtime
+image, of `gcr.io`, is left as it is. Write it with the slash at the end:
+`mirror.gcr.io/library/` for Google's mirror,
+`$CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX/` for the dependency proxy of
+GitLab (the build of the image, in Docker in Docker, then needs a `docker
+login` to it), `harbor.example.com/dockerhub/library/` for a Harbor
+proxy. The generated file stays unchanged, so `gosei docs` keeps it
+current.
+
 The actions and images of the pipelines are pinned by major version; the
 CLI moves them, and `gosei docs` brings them to an unchanged file.
 
@@ -289,12 +304,36 @@ deploy/k8s/
 - **The image**: `kustomization.yaml` names it `registry.example.com/<project>:latest`;
   set yours (`kustomize edit set image <project>=registry.example.com/shop:1.4.0`).
 - **The settings**: `configmap.yaml` is made from `.env.example` — every
-  variable that is not secret, with the value gosei knows for a
-  deployment (the table above) or commented out with its default; the
-  ones the application must have to start and gosei cannot know (the
-  trusted networks of a gateway, the servers of NATS, a required setting of
-  the application) are keys left empty, marked. It follows `.env.example`
-  until the values of a deployment are set in it.
+  variable that is not secret. `.env.example` holds the values of local
+  development, so each line is, in this order:
+  - set to the value gosei knows for a deployment (the table above);
+  - a key left empty, marked, where the application must have it to
+    start and gosei cannot know it: the trusted networks of a gateway, the
+    servers of NATS, a required setting of the application without a value
+    fit for a deployment;
+  - commented out with the value of `.env.example` shown, where that value
+    is for development only — the development database's host, port, user
+    and name, or a value naming the machine itself (`localhost`,
+    `127.0.0.1`, `::1`): set the deployment's;
+  - set as in `.env.example`, where it sets any other value: a choice of
+    the application, such as the names of a gateway's headers, its role
+    map (`GATEWAY__ROLE_MAP`, without which every administrator is
+    refused) or a timeout, which holds in production as in development;
+  - commented out with its default, where `.env.example` leaves the
+    variable commented out or empty.
+
+  ```yaml
+  # the gateway's roles as the application's, comma-separated gateway:application pairs; …
+  GATEWAY__ROLE_MAP: "system_user:admin" # as in .env.example
+  # database host
+  # DATABASE__HOST: "127.0.0.1" # the value of .env.example, for development: set this deployment's
+  # time allowed to read a request
+  # WEB__READ_TIMEOUT: "10s"
+  ```
+
+  Check every value before the first deployment. The file follows
+  `.env.example` until the values of a deployment are set in it; then it
+  is the project's.
 - **The secrets**: create the Secret named after the project with the keys
   `secret.example.yaml` lists, from the secret manager of the cluster or
   by hand (`kubectl create secret generic shop --from-literal=DATABASE__URL=…`).

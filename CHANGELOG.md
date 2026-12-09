@@ -23,6 +23,46 @@ minor version may change the API.
   `gosei env --write`: `.env.example` gains `WEB__TRUSTED_PROXIES`.
 - `gosei routes` has a column `LIMIT`.
 
+### Changed
+
+- **The features of a module are grouped by its entity** in a
+  Feature-Sliced Design frontend: `gosei gen module orders` writes
+  `features/order/save` and `features/order/delete` (a group, a folder
+  without segments) instead of `features/save-order` and
+  `features/delete-order`. Steiger's `fsd/excessive-slicing` refuses more
+  than 20 ungrouped slices in a layer, which two features per module
+  reached at ten modules. The features an earlier gosei wrote stay where
+  they are and keep working; to move one, `git mv
+  src/features/save-order src/features/order/save` and change its imports
+  (`@/features/order/save`).
+- **The ConfigMap of the manifests keeps the values of `.env.example`**:
+  a value it sets is written set, "as in .env.example" — the names of a
+  gateway's headers, `GATEWAY__ROLE_MAP`, a timeout —, or, when it is for
+  development only (the development database's host, port, user and name,
+  or a value naming `localhost`, `127.0.0.1`, `::1`), commented out with
+  the value shown; a required one without a value fit for a deployment is
+  a key left empty, marked. It wrote every variable `.env.example` set
+  commented out and empty, its value and its default lost
+  ([Deployment](docs/deployment.md#kubernetes)). An unchanged
+  `deploy/k8s/configmap.yaml` gets it with `gosei docs`: check the values
+  it now sets.
+- **One variable for a mirror or a proxy of Docker Hub**: `IMAGE_PREFIX`
+  goes in front of every image of Docker Hub the generated pipelines name
+  (GitHub: the repository variable; GitLab: a CI/CD variable, `""` in the
+  file) and is passed to `docker build`; the Dockerfile takes it as a build
+  argument and puts it in front of `GO_IMAGE` and `NODE_IMAGE`. Empty, as
+  by default, nothing changes. The service of Docker in Docker on GitLab
+  has the alias `docker`, which a prefixed image needs
+  ([Deployment](docs/deployment.md#ci)). Unchanged files get it with
+  `gosei docs`.
+- `gosei env --check` names every difference of `.env.example` in one
+  run, each with its variable: a refused value, a variable missing or read
+  by no field, a description or a default that changed, a line `--write`
+  writes otherwise, a variable out of its place or written twice
+  ([Configuration](docs/configuration.md#envexample)). It named the
+  unknown variables first and, once they were gone, said "out of date"
+  without naming the missing ones.
+
 ### Added
 
 - Rate limits declared on an operation or a plain route, next to its
@@ -63,6 +103,40 @@ minor version may change the API.
   change something, `web.Signed` for webhooks and `sign` for links in
   e-mail, and lists `sign.md`.
 
+
+- The guide and the project `AGENTS.md` say how a response tells an absent
+  list from an empty one: `omitzero` (a nil slice left out, an empty one
+  sent as `[]`, and a request decoded alike), where `omitempty` leaves out
+  both ([HTTP](docs/http.md#lists)). `web` already honoured both tags; a
+  test now holds it.
+- `goseitest.Child(t, name, env...)` runs a test of the same test binary
+  in a process of its own, to be killed (`Kill`, SIGKILL) in the middle of
+  its work; `WaitFor` waits for a line it writes, `Output` returns what it
+  wrote, `goseitest.IsChild(t)` tells the child. Standard library only
+  ([Testing](docs/testing.md#an-instance-killed)).
+- The durable queue logs `jobs.reclaimed` (warn) when it takes back a job
+  whose lease ran out — the instance that ran it died, or its handler
+  outlived the lease — with the kind, the job ID, the new attempt and
+  `lease_ended` ([Jobs](docs/jobs.md#logs)). Before, the next attempt's
+  `jobs.done … attempt=2` was all an operator saw.
+- `jobs.Scheduler.ScheduledMany(ctx, names...)` returns the schedules of
+  the names that exist, by name, in one read (one statement with the
+  durable queue): a page of rows with a schedule each no longer asks
+  `Scheduled` once per row. It is a new method of the interface, which
+  the runner, the queue and `jobstest.Recorder` implement; a fake of
+  `jobs.Scheduler` of an application's own needs it too
+  ([Jobs](docs/jobs.md#schedules-that-are-data)).
+- **The project's own section in `README.md` and `AGENTS.md`**: both end
+  with a region, between `<!-- gosei:project … -->` and
+  `<!-- /gosei:project -->`, that the marker does not cover. What the
+  project writes there leaves the document as gosei wrote it, and `gosei
+  docs` and `gosei add` carry it over when they rewrite the rest; written
+  anywhere else, the document is the project's, as before. The marker of
+  the documents is `format=2` (the hash leaves the region out); documents
+  of `format=1` are still recognised and are rewritten with an empty
+  region. A document edited by hand gets the region in `<name>.gosei`:
+  move the project's section into it and copy it over to make the
+  document gosei's again ([CLI](docs/cli.md#gosei-new)).
 ### Fixed
 
 - An operation whose `RawBody` is tagged with a JSON content type is

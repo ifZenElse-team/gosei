@@ -5,8 +5,8 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 <%- if .FSD %>
 import { type <%.Entity%>, <%.Entity%>List, <%.EntityLower%>Queries } from '@/entities/<%.EntitySlice%>'
-import { Delete<%.Entity%>Button } from '@/features/delete-<%.EntitySlice%>'
-import { <%.Entity%>Form } from '@/features/save-<%.EntitySlice%>'
+import { Delete<%.Entity%>Button } from '@/features/<%.EntitySlice%>/delete'
+import { <%.Entity%>Form } from '@/features/<%.EntitySlice%>/save'
 import { pageOf, pageParam, userMessage } from '@/shared/api'
 import { Pager } from '@/shared/ui'
 <%- else %>

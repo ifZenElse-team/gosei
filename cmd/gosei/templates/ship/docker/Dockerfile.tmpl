@@ -11,12 +11,16 @@
 #
 # BuildKit, which Docker uses by default, reads it (the mounts of RUN).
 # The base images are pinned; "gosei docs" moves them to what the current
-# gosei writes while this file is unchanged. A registry mirror, or a digest
-# pin, is a build argument:
-#   docker build --build-arg GO_IMAGE=mirror.gcr.io/library/<%.GoImage%> .
-ARG GO_IMAGE=<%.GoImage%>
+# gosei writes while this file is unchanged. A mirror or a proxy of Docker
+# Hub is a prefix of the images of Docker Hub, IMAGE_PREFIX — the variable
+# of the same name of the pipeline is passed here —; another image, or a
+# digest pin, is a build argument of its own:
+#   docker build --build-arg IMAGE_PREFIX=mirror.gcr.io/library/ .
+#   docker build --build-arg GO_IMAGE=<%.GoImage%>@sha256:… .
+ARG IMAGE_PREFIX=""
+ARG GO_IMAGE=${IMAGE_PREFIX}<%.GoImage%>
 <%- if .JSFrontend %>
-ARG NODE_IMAGE=<%.NodeImage%>
+ARG NODE_IMAGE=${IMAGE_PREFIX}<%.NodeImage%>
 <%- end %>
 ARG RUNTIME_IMAGE=<%.RuntimeImage%>
 <% if .JSFrontend %>

@@ -208,8 +208,8 @@ func TestProjectsWhoseModulesCarryTheirMigrations(t *testing.T) {
 			}
 			// They come out in the current form, with the stack and the
 			// marker, which recognises them from then on.
-			has(t, root, "AGENTS.md", "| Kind | app — a full application |", "| Frontend | Vue, flat layout |", "<!-- gosei:generated format=1 kind=app ")
-			has(t, root, "README.md", "- **Frontend:** Vue, flat layout", "<!-- gosei:generated format=1 kind=app ")
+			has(t, root, "AGENTS.md", "| Kind | app — a full application |", "| Frontend | Vue, flat layout |", "<!-- gosei:generated format=2 kind=app ")
+			has(t, root, "README.md", "- **Frontend:** Vue, flat layout", "<!-- gosei:generated format=2 kind=app ")
 			re, out = r.env(root)
 			if err := run(ctx, []string{"add", "auth", "gateway"}, re); err != nil {
 				t.Fatalf("%v\n%s", err, out)

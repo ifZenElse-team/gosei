@@ -149,6 +149,13 @@ In development open the frontend at <%.DevServerURL%>, not on the API
 port: the API port serves pages only from a built frontend.
 <%- end %>
 
+This file and `README.md` are written by gosei and end with its marker:
+`gosei docs` rewrites them for a new gosei while they are unchanged. What
+is particular to this project — its domain, its rules, where to look —
+goes between the two `gosei:project` lines at the end of each: gosei
+carries that text over when it rewrites the rest. An edit anywhere else
+makes the file the project's, left alone from then on.
+
 The files that ship the project — <% if .Docker %>`Dockerfile`, `.dockerignore`<% else %>none yet (`gosei add docker`)<% end %><% if .GitHub %>,
 `.github/workflows/ci.yml`<% end %><% if .GitLab %>, `.gitlab-ci.yml`<% end %><% if .K8s %>, `deploy/k8s/`<% end %> — are generated like this
 file and end with the same kind of marker: `gosei add` and `gosei docs`
@@ -219,7 +226,8 @@ frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScrip
   src/app/         the entry point, the router; routes.ts lists the pages
   src/widgets/     shell/: the bar with the navigation around every page
   src/pages/       a slice per page: home/, not-found/<% if .AuthSession %>, sign-in/<% end %>, one per module
-  src/features/    a slice per user action: save-<entity>/ (the form), delete-<entity>/
+  src/features/    a slice per user action, grouped by entity: <entity>/save/ (the
+                   form), <entity>/delete/
   src/entities/    a slice per business entity: its queries and mutations (api/),
                    the UI that shows one (ui/)
   src/shared/      what has no business meaning
@@ -255,7 +263,7 @@ frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScrip
                  laid out by Feature-Sliced Design (see "Frontend layers" below)
   src/app/         the entry point, the root component, the global styles
   src/pages/       a slice per page; home/ is the start page
-  src/features/    a slice per user action, such as create-<entity>/: a form
+  src/features/    a slice per user action, such as <entity>/create/: a form
   src/entities/    a slice per business entity: its calls (api/) and its UI (ui/)
   src/shared/      what has no business meaning
     api/             the client for the backend; every request goes through it
@@ -477,7 +485,9 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   needed. Keep new operations of a module in that style.
 - A slice in a DTO is never `null`: a required list refuses `null`, and a
   nil slice in a response is sent as `[]`. Tag a member `nullable:"true"`
-  only when `null` means something.
+  only when `null` means something. `omitempty` leaves out an empty slice
+  as well as a nil one; where absent and empty differ, tag it `omitzero`
+  (nil is left out, empty is `[]`).
 - A query parameter the operation does not declare is refused (422 at
   `query.<name>`): add a `query` field for every parameter a client may
   send.
@@ -811,7 +821,12 @@ slice into segments by purpose: `ui`, `api`, `model`, `lib`, `config`.
 <%- end %>
   - a block of one page only — stays in `ui/` of that page;
   - a user action that changes something (create, edit, delete, log in) —
-    `src/features/<verb>-<entity>/`;
+    `src/features/<entity>/<verb>/`, in the group of its entity (a folder
+    without segments, as `gosei gen module` writes `save` and `delete`):
+    Steiger refuses more than 20 ungrouped slices in a layer
+    (`fsd/excessive-slicing`); an action of no one entity is a slice of
+    its own (`src/features/sign-in/`). The slices of a group are still
+    slices: they never import each other;
   - a business entity, its calls and the UI that shows one —
     `src/entities/<entity>/`;
   - code with no business meaning (the API client, UI kit, helpers) —
@@ -1010,3 +1025,6 @@ module; it is started after every module's `Start` and must return when
 
 **Add a readiness check**: implement `CheckHealth(ctx) error` on the module;
 it appears in `/readyz` under the module name.
+
+<!-- gosei:project — the project's own section goes between this line and the next: gosei docs and gosei add keep it when they rewrite the rest -->
+<!-- /gosei:project -->

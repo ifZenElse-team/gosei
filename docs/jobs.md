@@ -408,7 +408,10 @@ Then:
   job runs at least once, with retries, like any job, with the settings
   given to `OnGroupDone`; `jobs status` lists it under that kind.
 - **It receives the final counts** (`jobs.GroupDone`: the group and its
-  `Counts`; `Pending`, `Paused`, `Running` and `Retrying` are zero).
+  `Counts`; `Pending`, `Paused`, `Running` and `Retrying` are zero). The
+  key is the string given to `jobs.Group`, as stored: the handler parses
+  it back into the ID it was made of, as above — one line, the same as
+  for the ID of a path.
 - **At least once, not exactly once.** Without failures it runs once per
   time the group becomes done, whatever the number of instances; after a
   crash it may run twice. Make it idempotent — the group is the key.
@@ -539,6 +542,7 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 | `Schedule(ctx, name, spec, zone, job)` | creates the schedule, or changes it |
 | `Unschedule(ctx, name)` | deletes it: it fires no more; a job it already enqueued stays; deleting one that does not exist is not an error |
 | `Scheduled(ctx, name)` | the schedule with its next and last tick (`jobs.ScheduleInfo`), or `jobs.ErrNoSchedule` — a schedule of the code too |
+| `ScheduledMany(ctx, names...)` | the schedules of the names that exist, by name, in one read — for a page of rows with a schedule each: `found, err := s.scheduler.ScheduledMany(ctx, names...)`, then `found[name].Next` for a row, absent for one without |
 
 - **The same guarantees as a schedule of the code**: the cron syntax, a
   named zone, the rules for the changes of the clocks, every tick enqueued
@@ -668,7 +672,8 @@ the queue. Its outcome is recorded afterwards, only if the row is still
 the attempt that was claimed — **in batches**: the outcomes that finish
 while one batch is written go together into the next statement. If the
 instance dies in between, nothing is recorded, the lease runs out and
-another instance claims the job again. An attempt that never finished
+another instance claims the job again, logging `jobs.reclaimed` with the
+kind, the job ID, the new attempt and when the lease ended. An attempt that never finished
 counts, so a job that crashes the process every time is parked like any
 other failure.
 
@@ -798,6 +803,7 @@ the payload:
 | `jobs.group.paused`, `jobs.group.resumed`, `jobs.group.cancelled` | info | the durable queue steered a group |
 | `jobs.schedule.stored` | info | the durable queue stored a dynamic schedule |
 | `jobs.parked` | error | a job failed for the last time; it waits for `jobs retry` |
+| `jobs.reclaimed` | warn | the durable queue took back a job whose lease ran out — the instance that ran it died, or its handler outlived the lease — with `lease_ended`; the attempt it logs is the new one |
 | `jobs.scheduled` | info | a schedule enqueued a tick |
 | `jobs.schedule.missed` | warn | a schedule skipped ticks missed while no instance ran |
 | `jobs.queue.failed` | warn | the queue could not reach the database; it tries again |

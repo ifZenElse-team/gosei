@@ -70,8 +70,8 @@ func TestNewWithFeatureSlicedDesign(t *testing.T) {
 				if module != "" {
 					want = append(want,
 						"src/entities/order/api/orders.ts", "src/entities/order/index.ts", "src/entities/order/ui/OrderList."+ext,
-						"src/features/save-order/index.ts", "src/features/save-order/ui/OrderForm."+ext,
-						"src/features/delete-order/index.ts", "src/features/delete-order/ui/DeleteOrderButton."+ext,
+						"src/features/order/save/index.ts", "src/features/order/save/ui/OrderForm."+ext,
+						"src/features/order/delete/index.ts", "src/features/order/delete/ui/DeleteOrderButton."+ext,
 						"src/pages/orders/index.ts", "src/pages/orders/ui/OrdersPage."+ext,
 					)
 				}
@@ -150,12 +150,12 @@ func TestNewWithFeatureSlicedDesign(t *testing.T) {
 				}
 				contains("frontend/src/entities/order/index.ts", "export type { Order } from './api/orders'", "export { orderMutations, orderQueries } from './api/orders'", "OrderList")
 				contains("frontend/src/entities/order/ui/OrderList."+ext, "Nothing here yet.", "from '../api/orders'", "item.createdAt")
-				contains("frontend/src/features/save-order/index.ts", "OrderForm")
-				contains("frontend/src/features/save-order/ui/OrderForm."+ext, "from '@/entities/order'", "orderMutations.create", "formErrors", "field-error")
-				lacks("frontend/src/features/save-order/ui/OrderForm."+ext, "@/pages", "@/features")
-				contains("frontend/src/features/delete-order/ui/DeleteOrderButton."+ext, "orderMutations.delete")
+				contains("frontend/src/features/order/save/index.ts", "OrderForm")
+				contains("frontend/src/features/order/save/ui/OrderForm."+ext, "from '@/entities/order'", "orderMutations.create", "formErrors", "field-error")
+				lacks("frontend/src/features/order/save/ui/OrderForm."+ext, "@/pages", "@/features")
+				contains("frontend/src/features/order/delete/ui/DeleteOrderButton."+ext, "orderMutations.delete")
 				contains("frontend/src/pages/orders/index.ts", "OrdersPage")
-				contains("frontend/src/pages/orders/ui/OrdersPage."+ext, "from '@/entities/order'", "from '@/features/save-order'", "from '@/features/delete-order'", "from '@/shared/ui'", "pageOf(")
+				contains("frontend/src/pages/orders/ui/OrdersPage."+ext, "from '@/entities/order'", "from '@/features/order/save'", "from '@/features/order/delete'", "from '@/shared/ui'", "pageOf(")
 				if !strings.Contains(routes, "path: '/orders', label: 'Orders'") || !strings.Contains(routes, "'@/pages/orders'") {
 					t.Errorf("routes.ts lists the page of the module:\n%s", routes)
 				}
@@ -347,8 +347,8 @@ func TestGenModuleWritesAnEntitySlice(t *testing.T) {
 	after := frontendFiles(t, root)
 	want := append(append([]string{}, before...),
 		"src/entities/payment-intent/api/payments.ts", "src/entities/payment-intent/index.ts", "src/entities/payment-intent/ui/PaymentIntentList.tsx",
-		"src/features/save-payment-intent/index.ts", "src/features/save-payment-intent/ui/PaymentIntentForm.tsx",
-		"src/features/delete-payment-intent/index.ts", "src/features/delete-payment-intent/ui/DeletePaymentIntentButton.tsx",
+		"src/features/payment-intent/save/index.ts", "src/features/payment-intent/save/ui/PaymentIntentForm.tsx",
+		"src/features/payment-intent/delete/index.ts", "src/features/payment-intent/delete/ui/DeletePaymentIntentButton.tsx",
 		"src/pages/payments/index.ts", "src/pages/payments/ui/PaymentsPage.tsx")
 	sort.Strings(want)
 	if strings.Join(after, "\n") != strings.Join(want, "\n") {
@@ -361,7 +361,7 @@ func TestGenModuleWritesAnEntitySlice(t *testing.T) {
 		"export type { PaymentIntent } from './api/payments'", "export { paymentIntentMutations, paymentIntentQueries } from './api/payments'",
 		"export { PaymentIntentList } from './ui/PaymentIntentList'", "'@/entities/payment-intent'")
 	has(t, root, "frontend/src/pages/payments/index.ts", "export { PaymentsPage } from './ui/PaymentsPage'")
-	has(t, root, "frontend/src/pages/payments/ui/PaymentsPage.tsx", "'@/features/save-payment-intent'", "<h1>Payments</h1>")
+	has(t, root, "frontend/src/pages/payments/ui/PaymentsPage.tsx", "'@/features/payment-intent/save'", "<h1>Payments</h1>")
 	// Its route and its entry in the navigation, above the marker.
 	routes := has(t, root, "frontend/src/app/routes.ts",
 		"  { path: '/payments', label: 'Payments', load: () => import('@/pages/payments').then((m) => m.PaymentsPage) },\n  // gosei:pages")
@@ -371,7 +371,7 @@ func TestGenModuleWritesAnEntitySlice(t *testing.T) {
 	has(t, root, "frontend/src/shared/api/schema.d.ts", `{"v":1}`)
 	for _, want := range []string{
 		"✔ Wrote the module of the API for the frontend · frontend/src/entities/payment-intent/",
-		"✔ Wrote the page of the module · frontend/src/features/delete-payment-intent/, frontend/src/features/save-payment-intent/, frontend/src/pages/payments/",
+		"✔ Wrote the page of the module · frontend/src/features/payment-intent/delete/, frontend/src/features/payment-intent/save/, frontend/src/pages/payments/",
 		"✔ Added the page to the routes and the navigation · frontend/src/app/routes.ts",
 		"✔ Generated the API types · frontend/src/shared/api/schema.d.ts",
 	} {
@@ -466,7 +466,7 @@ func TestAddFrontendWithFeatureSlicedDesign(t *testing.T) {
 	// The start page calls the module of the project, through its slices.
 	for _, file := range []string{
 		"src/app/main.ts", "src/app/App.svelte", "src/app/routes.ts", "src/pages/home/ui/HomePage.svelte", "src/pages/hello/ui/HelloPage.svelte",
-		"src/features/save-hello/ui/HelloForm.svelte", "src/entities/hello/ui/HelloList.svelte",
+		"src/features/hello/save/ui/HelloForm.svelte", "src/entities/hello/ui/HelloList.svelte",
 		"src/entities/hello/api/hello.ts", "src/shared/api/client.ts",
 	} {
 		if _, err := os.Stat(filepath.Join(root, frontendDir, file)); err != nil {

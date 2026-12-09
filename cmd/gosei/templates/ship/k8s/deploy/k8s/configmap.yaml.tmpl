@@ -1,8 +1,13 @@
 # The settings of <%.App%> that are not secret, from .env.example (written by
-# gosei env --write from the Config struct). A setting gosei knows the value
-# of for a deployment is set; the others are listed commented out, with
-# their default or empty: set what this deployment needs. A setting not
-# set takes its default. The secrets are in the Secret (secret.example.yaml).
+# gosei env --write from the Config struct), whose values are those of local
+# development. A setting gosei knows the value of for a deployment is set to
+# it. A value .env.example sets is set as it is ("as in .env.example": a
+# choice of the application, such as the names of a gateway's headers), or,
+# when it is for development only (the development database, localhost),
+# shown commented out: set this deployment's. The others are listed
+# commented out with their default. A setting not set takes its default.
+# Check every value before the first deployment. The secrets are in the
+# Secret (secret.example.yaml).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -17,6 +22,6 @@ data:
 <%- if .Active %>
   <% .Name %>: <% $.YAMLString .Value %><% if .Note %> # <% .Note %><% end %>
 <%- else %>
-  # <% .Name %>: <% $.YAMLString .Value %>
+  # <% .Name %>: <% $.YAMLString .Value %><% if .Note %> # <% .Note %><% end %>
 <%- end %>
 <%- end %>
