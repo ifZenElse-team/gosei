@@ -390,6 +390,64 @@ commits its change and publishes an event in the same transaction; the
 other reacts in a transaction of its own (next section). The check does not
 look at transactions; this rule is for you and your reviewers.
 
+### A state change across two modules
+
+Some changes must happen in two modules now, as one request, and an event
+cannot carry them: pausing a campaign pauses its delivery. `campaigns`
+depends on `delivery` (it hands the messages to it), so `delivery` cannot
+subscribe to an event of `campaigns` — it would import `campaigns`, a
+cycle. And one transaction is not the answer either: it stays inside one
+module (above).
+
+When the **other module owns the thing**, the change is two steps, in this
+order:
+
+1. **the call through the other module's contract**, which must be
+   idempotent — pausing what is paused already succeeds and changes
+   nothing;
+2. **the module's own change**, in its own transaction.
+
+```go
+// Pause stops the sending of a campaign.
+func (s *Service) Pause(ctx context.Context, id uuid.UUID) error {
+	if err := s.delivery.Pause(ctx, id); err != nil { // idempotent, delivery's own transaction
+		return fmt.Errorf("campaigns: pause the delivery of %s: %w", id, err)
+	}
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		return s.repo.SetStatus(ctx, id, StatusPaused) // campaigns' own change
+	})
+}
+```
+
+When the second step fails, the delivery is paused and the campaign still
+says it is sending. The request failed, so the client repeats it; the
+first step is idempotent, so repeating it is safe, and the second step
+then completes. The other order would be worse: a campaign marked paused
+whose messages are still sent, and a repeated request that finds the
+campaign paused already and has nothing left to do. Put first the step
+whose effect is harmless alone and safe to repeat, and last the one that
+records the result.
+
+When the **caller owns the thing the other module acts on**, it is one
+transaction. The jobs of a campaign's mailing are the campaign's: it
+enqueued them into a group of its own, `jobs.Group("campaigns.mailing",
+id.String())`, and the queue steers a group in the caller's transaction
+([Steering a group](jobs.md#steering-a-group)). Pausing the campaign and
+its jobs is then one change, committed or rolled back together:
+
+```go
+func (s *Service) Pause(ctx context.Context, id uuid.UUID) error {
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		if err := s.repo.SetStatus(ctx, id, StatusPaused); err != nil {
+			return err
+		}
+		return s.queue.PauseGroup(ctx, "campaigns.mailing", id.String())
+	})
+}
+```
+
+`ResumeGroup`, `CancelGroup` and `SealGroup` go the same way.
+
 ### Filtering by a relation another module owns
 
 "The subscribers in list X" crosses a boundary: the subscribers are
