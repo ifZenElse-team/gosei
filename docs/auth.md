@@ -364,6 +364,17 @@ whatever the password. A success clears the count of the account. Every
 attempt is logged (`auth.sign_in.failed`, `auth.sign_in.succeeded`,
 `auth.sign_in.limited`) without the password.
 
+Before both, the sign-in — the operation and the form of the pages — has a
+rate limit of **20 requests a minute per client address**, failed or not
+(`web.RateLimit`, see [Rate limits](http.md#rate-limits)): a request over
+it is 429 `rate_limited` with `Retry-After`, refused before the password is
+checked and without a query, so that one address cannot keep the hashing
+of passwords busy — with sign-ins that succeed, which no failure counts, or
+with many at once before the first failure is counted. It is the `LIMIT` of
+`auth-sign-in` in `gosei routes` and in the OpenAPI document; like every
+rate limit it is per instance without the Redis store, while the failures
+are counted in PostgreSQL for all of them.
+
 ### Pages
 
 In a project with server-rendered pages, `session.WithPages()` serves the
@@ -597,6 +608,5 @@ from the start; behind a gateway, which keeps no users, it is a fixed ID
 ## Not provided
 
 OpenID Connect (above), API keys, JWT, permissions beyond roles,
-multi-tenancy, two-factor authentication, a self-registration page, rate
-limiting of the API in general, and forwarding the identity of a caller
-to another service.
+multi-tenancy, two-factor authentication, a self-registration page, and
+forwarding the identity of a caller to another service.

@@ -26,7 +26,7 @@ func (m *Module) Routes(r *web.Router) {
 		}
 	}
 
-	huma.Post(api, "/sign-in", m.signInOp, tags("auth-sign-in", "Sign in with an e-mail address and a password"), web.Public(),
+	huma.Post(api, "/sign-in", m.signInOp, tags("auth-sign-in", "Sign in with an e-mail address and a password"), web.Public(), signInLimit,
 		web.ErrorCodes(http.StatusUnauthorized, "invalid_credentials"), web.ErrorCodes(http.StatusTooManyRequests, "too_many_attempts"))
 	huma.Post(api, "/sign-out", m.signOutOp, tags("auth-sign-out", "Sign out: end the session of this browser"), web.Public(),
 		func(op *huma.Operation) { op.DefaultStatus = http.StatusNoContent })
@@ -53,10 +53,20 @@ func (m *Module) Routes(r *web.Router) {
 	if m.pages {
 		f := r.Fiber()
 		f.Get(SignInPath, web.Public(), m.signInPage)
-		f.Post(SignInPath, web.Public(), m.signInForm)
+		f.Post(SignInPath, web.Public(), signInLimit, m.signInForm)
 		f.Post(SignOutPath, web.Public(), m.signOutForm)
 	}
 }
+
+// signInLimit is the rate limit of a sign-in, by the API and by the page:
+// requests of one client address per minute, failed or not. The failures
+// (AUTH__MAX_FAILURES, AUTH__MAX_IP_FAILURES) are counted apart, in
+// PostgreSQL; this limit comes before them and before the password check,
+// so that one address cannot keep the hashing of passwords busy — with
+// sign-ins that succeed, or many at once before a failure is counted — and
+// costs no database query once it is over. It is generous for the people behind
+// one address and is in the routes command and the OpenAPI document.
+var signInLimit = web.RateLimit(20, time.Minute, web.ByIP())
 
 // facts is what an operation needs to know of its request beyond its
 // input: the transport, the client, the session cookie. It is resolved

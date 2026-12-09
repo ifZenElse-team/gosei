@@ -62,6 +62,14 @@ minor version may change the API.
   ([Configuration](docs/configuration.md#envexample)). It named the
   unknown variables first and, once they were gone, said "out of date"
   without naming the missing ones.
+- **The sign-in of own accounts has a rate limit**: 20 requests a minute
+  per client address, by the API and by the form of the pages, before the
+  password is checked and apart from the failures it counted already
+  ([Authentication](docs/auth.md#failed-sign-ins)). One address could keep
+  the hashing of passwords busy with sign-ins that succeed. `gosei routes`
+  shows it in `LIMIT`; the OpenAPI document gives the 429 of `auth-sign-in`
+  `Retry-After` and `rate_limited`, so the `schema.d.ts` of a project with
+  own accounts changes with `gosei gen api`.
 
 ### Added
 
