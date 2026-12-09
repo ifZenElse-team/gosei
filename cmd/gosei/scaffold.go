@@ -606,7 +606,7 @@ func fsdPath(rel string) (to string, keep bool) {
 		// The account block of frontends generated before the skeleton:
 		// the slice features/sign-in replaces it.
 		return "", false
-	case dir == "src/" && (name == "main" || name == "router" || name == "routes" || name == "App"):
+	case dir == "src/" && (name == "main" || name == "router" || name == "routes" || name == "routes.test" || name == "App"):
 		// What wraps every page is the application.
 		return "src/app/" + file, true
 	case rel == "src/style.css":
