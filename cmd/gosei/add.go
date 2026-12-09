@@ -600,7 +600,7 @@ func addPagesTo(e env, u *ui, state projectState, o addOptions) error {
 			if !exists(filepath.Join(e.dir, name)) {
 				continue
 			}
-			if err := appendSection(e.dir, name, "VIEW__", "# The page in the browser reloads", after); err != nil {
+			if err := appendSection(e.dir, name, "VIEW__", "VIEW__", after); err != nil {
 				return "", err
 			}
 		}
@@ -738,7 +738,7 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 			if !exists(filepath.Join(e.dir, name)) {
 				continue
 			}
-			if err := appendSection(e.dir, name, "DATABASE__", "# PostgreSQL.", after); err != nil {
+			if err := appendSection(e.dir, name, "DATABASE__", "DATABASE__", after); err != nil {
 				return "", err
 			}
 		}
@@ -918,15 +918,15 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 	after.Auth = o.Variant
 
 	err := u.step("Writing the settings", "Wrote the settings in .env", func() (string, error) {
-		present, from := "GATEWAY__", "# The gateway in front"
+		present := "GATEWAY__"
 		if o.Variant == authSession {
-			present, from = "AUTH__", "# Own accounts"
+			present = "AUTH__"
 		}
 		for _, name := range []string{".env.example", ".env"} {
 			if !exists(filepath.Join(e.dir, name)) {
 				continue
 			}
-			if err := appendSection(e.dir, name, present, from, after); err != nil {
+			if err := appendSection(e.dir, name, present, present, after); err != nil {
 				return "", err
 			}
 		}
@@ -1205,8 +1205,12 @@ func addBrokerTo(ctx context.Context, e env, u *ui, state projectState, o addOpt
 			if !exists(filepath.Join(e.dir, name)) {
 				continue
 			}
-			if err := appendSection(e.dir, name, "BROKER__", "# Events between services", after); err != nil {
-				return "", err
+			// The outbox, then the broker it relays to: the order of
+			// their sections in config.go.
+			for _, section := range []string{"EVENTS__", "BROKER__"} {
+				if err := appendSection(e.dir, name, section, section, after); err != nil {
+					return "", err
+				}
 			}
 		}
 		return "", nil
@@ -1384,9 +1388,11 @@ func editFile(file string, edit func([]byte) ([]byte, error)) error {
 }
 
 // appendSection appends to a file of the project the part of its template
-// that starts at the line beginning with from, unless the file already
-// contains present. It is how .gitignore and .env learn about something
-// added later without losing what the user put there.
+// that holds the first line beginning with from — or with "# "+from, a
+// variable commented out — unless the file already contains present. A
+// part is a block of lines between empty lines. It is how .gitignore and
+// .env learn about something added later without losing what the user put
+// there.
 func appendSection(dir, name, present, from string, data templateData) error {
 	file := filepath.Join(dir, name)
 	current, err := os.ReadFile(file)
@@ -1404,11 +1410,24 @@ func appendSection(dir, name, present, from string, data templateData) error {
 	if err != nil {
 		return err
 	}
-	start := bytes.Index(rendered, []byte(from))
+	start := -1
+	for _, prefix := range []string{from, "# " + from} {
+		if bytes.HasPrefix(rendered, []byte(prefix)) {
+			start = 0
+		} else if i := bytes.Index(rendered, []byte("\n"+prefix)); i >= 0 && (start < 0 || i+1 < start) {
+			start = i + 1
+		}
+	}
 	if start < 0 {
 		return fmt.Errorf("the template of %s has no %q section", name, from)
 	}
-	// The section runs to the next empty line.
+	// The section starts after the previous empty line and runs to the
+	// next one.
+	if i := bytes.LastIndex(rendered[:start], []byte("\n\n")); i >= 0 {
+		start = i + 2
+	} else {
+		start = 0
+	}
 	section := rendered[start:]
 	if end := bytes.Index(section, []byte("\n\n")); end >= 0 {
 		section = section[:end]

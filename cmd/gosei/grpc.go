@@ -241,7 +241,7 @@ func addGRPCTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 			if !exists(filepath.Join(e.dir, name)) {
 				continue
 			}
-			if err := appendSection(e.dir, name, "GRPC__", "# gRPC.", after); err != nil {
+			if err := appendSection(e.dir, name, "GRPC__", "GRPC__", after); err != nil {
 				return "", err
 			}
 		}

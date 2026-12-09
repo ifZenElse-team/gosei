@@ -1,9 +1,6 @@
 package main
 
 import (
-	"fmt"
-	"os"
-
 	"github.com/ifzenelse-team/gosei"
 <%- if .AuthGateway %>
 	"github.com/ifzenelse-team/gosei/auth/gateway"
@@ -42,13 +39,12 @@ import (
 )
 
 func main() {
+	// The application refuses to serve with a configuration that does not
+	// load, and names every problem. The commands that need none of the
+	// missing settings still run: routes, openapi, env (.env.example).
 	var cfg Config
-	if err := config.Load(&cfg); err != nil {
-		fmt.Fprintf(os.Stderr, "configuration:\n%v\n", err)
-		os.Exit(1)
-	}
-
-	app := gosei.New(cfg.App)
+	err := config.Load(&cfg)
+	app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))
 <%- if .AuthGateway %>
 
 	// The gateway in front of the service signs users in and passes who they

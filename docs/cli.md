@@ -21,6 +21,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei db …` | manage the development database |
 | `gosei routes` | list the API operations |
 | `gosei openapi` | print the OpenAPI document |
+| `gosei env [--write\|--check]` | the configuration variables; write or check `.env.example` from them |
 | `gosei migrate …` | apply or inspect database migrations |
 | `gosei users …` | administer the users of own accounts |
 | `gosei completion <shell>` | print a shell completion script |
@@ -332,7 +333,9 @@ for: `gosei` v0.3.0 requires every gosei module at v0.3.0. To move a project
 to a newer framework, `go get` the modules it uses at the new version.
 
 `.env` is a working copy of `.env.example`, so the project runs right away;
-it is in `.gitignore`.
+it is in `.gitignore`. `.env.example` is what `gosei env --write` writes
+from the `Config` struct: every variable with its description, the values
+for local development set ([Configuration](configuration.md#envexample)).
 
 ### A database of its own
 
@@ -889,10 +892,14 @@ application starts.
 
 ## Commands of the application
 
-`gosei routes`, `gosei openapi`, `gosei grpc-methods`, `gosei migrate`,
-`gosei events`, `gosei jobs` and `gosei users` run the corresponding
-command of the application binary in the project directory — `gosei routes`
-is `go run . routes`. See [HTTP](http.md#openapi), [Data](data.md#migrations),
+`gosei routes`, `gosei openapi`, `gosei env`, `gosei grpc-methods`,
+`gosei migrate`, `gosei events`, `gosei jobs` and `gosei users` run the
+corresponding command of the application binary in the project directory —
+`gosei routes` is `go run . routes`. They run with a configuration that
+misses required variables, after a warning naming them; only serving needs
+them ([Application](application.md#application)). `gosei env --check` fails
+when `.env.example` is not what `gosei env --write` writes from the
+`Config` struct: run it in CI ([Configuration](configuration.md#envexample)). See [HTTP](http.md#openapi), [Data](data.md#migrations),
 [Events](events.md#failures-and-the-events-command),
 [Jobs](jobs.md#the-jobs-command) and
 [Authentication](auth.md#users-and-the-first-administrator). `gosei events`

@@ -13,7 +13,7 @@
 //	gosei dev                  run the project and restart it on changes
 //	gosei build                build the frontend and the binary
 //	gosei db up | down | …     manage the database of the project
-//	gosei openapi | routes | grpc-methods | migrate | events | jobs | users
+//	gosei openapi | routes | env | grpc-methods | migrate | events | jobs | users
 //	                           run a command of the project binary
 //
 // Install it with:
@@ -148,6 +148,7 @@ func newRoot(e env) *cobra.Command {
 		newDBCommand(e),
 		passThrough(e, "openapi", "Print the OpenAPI document of the project (-o file, -json)"),
 		passThrough(e, "routes", "List the API operations of the project"),
+		passThrough(e, "env", "List the configuration variables of the project; --write updates .env.example from them, --check fails when it is out of date"),
 		passThrough(e, "grpc-methods", "List the gRPC methods of the project"),
 		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module])"),
 		passThrough(e, "events", "Inspect the deliveries of events and retry the failed ones (status, retry [subscriber])"),

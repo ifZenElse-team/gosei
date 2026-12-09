@@ -119,7 +119,7 @@ func TestAddAuthentication(t *testing.T) {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		r.ran(t) // nothing to install
-		has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/auth/gateway"`, "app := gosei.New(cfg.App)\n\n\t// The gateway in front", "app.Use(gateway.New(cfg.Gateway))")
+		has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/auth/gateway"`, "app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))\n\n\t// The gateway in front", "app.Use(gateway.New(cfg.Gateway))")
 		has(t, root, "config.go", `"github.com/ifzenelse-team/gosei/auth/gateway"`, "Gateway gateway.Config")
 		has(t, root, ".env.example", "GATEWAY__TRUSTED_NETWORKS=")
 		has(t, root, ".env", "GATEWAY__TRUSTED_NETWORKS=")
