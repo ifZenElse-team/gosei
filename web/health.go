@@ -42,7 +42,8 @@ func live(c fiber.Ctx) error {
 }
 
 // ready answers the readiness probe: 200 when every module implementing
-// gosei.HealthChecker is healthy, 503 with per-module details otherwise.
+// gosei.HealthChecker is healthy, 503 with per-module details otherwise, and
+// 503 from the moment the application is asked to stop.
 // Checks run concurrently and share one timeout.
 func (s *Server) ready(checks []healthCheck) fiber.Handler {
 	timeout := s.cfg.HealthTimeout
@@ -50,6 +51,10 @@ func (s *Server) ready(checks []healthCheck) fiber.Handler {
 		timeout = 2 * time.Second
 	}
 	return func(c fiber.Ctx) error {
+		if s.draining.Load() {
+			// The instance is leaving: no new requests, whatever the checks say.
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"status": statusDown, "reason": "shutting down"})
+		}
 		ctx, cancel := context.WithTimeout(c.Context(), timeout)
 		defer cancel()
 

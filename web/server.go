@@ -30,6 +30,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -38,6 +39,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"sort"
 	"strconv"
@@ -151,6 +153,9 @@ type Server struct {
 
 	ln      net.Listener
 	serving atomic.Bool
+	// draining tells that the application is stopping: /readyz answers
+	// 503 and every response closes its connection (see Config.DrainDelay).
+	draining atomic.Bool
 }
 
 // New creates the server module.
@@ -205,7 +210,7 @@ func (s *Server) Init(app *gosei.App) error {
 	// record has the size of the body the error handler writes. The access
 	// log and the metrics wrap recovery, so that both see the 500 of a
 	// recovered panic; a panic never unwinds through them.
-	s.app.Use(requestID(), s.accessLog(), s.metrics.middleware(), s.recovery())
+	s.app.Use(s.closeWhileDraining, requestID(), s.accessLog(), s.metrics.middleware(), s.recovery())
 
 	// Probes and metrics are registered ahead of application middleware:
 	// the orchestrator and the scraper come without credentials.
@@ -252,6 +257,16 @@ func (s *Server) Init(app *gosei.App) error {
 	return nil
 }
 
+// closeWhileDraining ends the connection of every response once the
+// application is stopping, so that a client keeping its connection alive
+// opens the next one to an instance that stays.
+func (s *Server) closeWhileDraining(c fiber.Ctx) error {
+	if s.draining.Load() {
+		c.Set(fiber.HeaderConnection, "close")
+	}
+	return c.Next()
+}
+
 // collectAuthenticators finds the modules that implement
 // auth.Authenticator, in registration order.
 func (s *Server) collectAuthenticators(app *gosei.App) error {
@@ -281,6 +296,9 @@ func (s *Server) collectAuthenticators(app *gosei.App) error {
 // Start binds the listening socket, so that a busy port fails the startup
 // of the application rather than surfacing later.
 func (s *Server) Start(ctx context.Context) error {
+	if s.cfg.DrainDelay < 0 || s.cfg.DrainDelay > 0 && s.cfg.DrainDelay >= s.shutdownTimeout {
+		return fmt.Errorf("web: the drain delay (%s) must be shorter than the shutdown timeout of the application (%s), which it is taken from", s.cfg.DrainDelay, s.shutdownTimeout)
+	}
 	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -291,8 +309,11 @@ func (s *Server) Start(ctx context.Context) error {
 	return nil
 }
 
-// Run serves requests until ctx is cancelled, then waits for the requests in
-// flight for as long as the shutdown timeout of the application allows.
+// Run serves requests until ctx is cancelled, then drains: for the drain
+// delay of the configuration /readyz answers 503 while requests are still
+// served, each response closing its connection. Then it stops accepting
+// requests and waits for those in flight for what is left of the shutdown
+// timeout of the application.
 func (s *Server) Run(ctx context.Context) error {
 	s.serving.Store(true)
 	served := make(chan error, 1)
@@ -306,7 +327,18 @@ func (s *Server) Run(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 
-	if err := s.app.ShutdownWithTimeout(s.shutdownTimeout); err != nil {
+	s.draining.Store(true)
+	remaining := s.shutdownTimeout
+	if delay := s.cfg.DrainDelay; delay > 0 {
+		s.log.Info("web.draining", "delay", delay.String())
+		select {
+		case err := <-served:
+			return err
+		case <-time.After(delay):
+		}
+		remaining -= delay
+	}
+	if err := s.app.ShutdownWithTimeout(remaining); err != nil {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	return <-served
@@ -349,7 +381,56 @@ func (s *Server) Commands() []gosei.Command {
 	return []gosei.Command{
 		{Name: "openapi", Summary: "print the OpenAPI document (-o file, -json)", Run: s.openapiCommand},
 		{Name: "routes", Summary: "list the API operations", Run: s.routesCommand},
+		{Name: "health", Summary: "ask the running server for /healthz (--ready: /readyz); fails unless it answers 200 — a container's HEALTHCHECK", Run: s.healthCommand},
 	}
+}
+
+// healthCommand asks the server of this configuration, running in another
+// process, for its liveness probe — or with --ready for its readiness
+// probe — and fails unless it answers 200. It is the health check of a
+// container whose image has no shell and no curl: the binary checks
+// itself.
+func (s *Server) healthCommand(ctx context.Context, out io.Writer, args []string) error {
+	fs := flag.NewFlagSet("health", flag.ContinueOnError)
+	fs.SetOutput(out)
+	ready := fs.Bool("ready", false, "ask "+PathReady+" instead of "+PathLive)
+	timeout := fs.Duration("timeout", 3*time.Second, "time allowed for the answer")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if s.cfg.Port == 0 {
+		return errors.New("web: the port of the server is 0, chosen when it starts: health cannot know it")
+	}
+	host := s.cfg.Host
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		// The server listens on every address; this process is next to it.
+		host = "127.0.0.1"
+	}
+	path := PathLive
+	if *ready {
+		path = PathReady
+	}
+	url := "http://" + net.JoinHostPort(host, strconv.Itoa(s.cfg.Port)) + path
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("web: %s: %w", url, err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("web: %s answered %d: %s", url, res.StatusCode, bytes.TrimSpace(body))
+	}
+	_, err = fmt.Fprintf(out, "%s\n", bytes.TrimSpace(body))
+	return err
 }
 
 func (s *Server) openapiCommand(_ context.Context, out io.Writer, args []string) error {

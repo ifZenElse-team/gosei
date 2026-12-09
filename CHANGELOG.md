@@ -232,6 +232,8 @@ command:
   "passport.admin")`) declares its own role and maps the gateway's in the
   deployment: `GATEWAY__ROLE_MAP=system_user:admin,passport.admin:admin`.
   Run `gosei env --write` to get the new variable into `.env.example`.
+- `web.Config` has `DrainDelay` (`WEB__DRAIN_DELAY`): `gosei env --check`
+  fails until `gosei env --write` adds it to `.env.example`.
 - `gosei routes`, the `routes` command and `gosei grpc-methods` print an
   `ACCESS` column (the last one: a script that reads the earlier columns
   by position still reads them).
@@ -267,6 +269,17 @@ command:
 
 ### Added
 
+- `web` drains on shutdown: from the request to stop, `/readyz` answers
+  503 (`"reason": "shutting down"`) while requests are still served, each
+  response closing its connection, for `WEB__DRAIN_DELAY` (`0s` by
+  default; `5s` behind a load balancer); then the server stops accepting
+  and waits for the requests in flight for the rest of
+  `APP__SHUTDOWN_TIMEOUT`. A delay not shorter than the shutdown timeout
+  refuses to start.
+- The `health` command of the application binary (`web`): asks the running
+  server of the same configuration for `/healthz` (`--ready`: `/readyz`)
+  and fails unless it answers 200 — the `HEALTHCHECK` of an image without
+  a shell or `curl`.
 - `gosei docs [--check]`: refreshes `README.md` and `AGENTS.md` of a
   project to what this gosei writes, while their marker says they are
   gosei's, and reports per file — up to date, updated, or edited by hand

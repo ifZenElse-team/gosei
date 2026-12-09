@@ -27,6 +27,12 @@ type Config struct {
 
 	SlowThreshold time.Duration `default:"2s" doc:"requests slower than this are flagged in the access log"`
 	HealthTimeout time.Duration `default:"2s" doc:"time allowed for all readiness checks"`
+	// DrainDelay is how long the server keeps serving after it was asked
+	// to stop, with /readyz answering 503, before it stops accepting
+	// requests: the time a load balancer or an orchestrator needs to see
+	// the instance leave and stop sending it new requests. It is taken from
+	// the shutdown timeout of the application, and must be shorter.
+	DrainDelay time.Duration `default:"0s" example:"5s" doc:"on shutdown, time the server keeps serving with /readyz answering 503 before it stops accepting requests, so that a load balancer stops sending new ones; shorter than the shutdown timeout of the application"`
 
 	TrustProxy bool `default:"false" doc:"take the client address from X-Real-Ip / X-Forwarded-For; enable only behind a trusted proxy"`
 	Docs       bool `default:"false" doc:"serve /openapi.yaml, /openapi.json and the /docs page"`

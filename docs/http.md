@@ -26,6 +26,7 @@ are stopped.
 | `WEB__BODY_LIMIT` | `4194304` | maximum request body, bytes |
 | `WEB__SLOW_THRESHOLD` | `2s` | slower requests are flagged `slow` in the access log |
 | `WEB__HEALTH_TIMEOUT` | `2s` | time allowed for all readiness checks |
+| `WEB__DRAIN_DELAY` | `0s` | on shutdown, time the server keeps serving with `/readyz` answering 503 before it stops accepting requests (see [Shutdown](#shutdown)) |
 | `WEB__TRUST_PROXY` | `false` | take the client address from `X-Real-Ip` / `X-Forwarded-For` |
 | `WEB__DOCS` | `false` | serve `/docs`, `/openapi.yaml`, `/openapi.json` |
 
@@ -575,7 +576,7 @@ In this order:
 | Path | Purpose |
 |------|---------|
 | `/healthz` | liveness: 200 while the process serves |
-| `/readyz` | readiness: 200 when every module implementing `gosei.HealthChecker` is healthy; 503 with per-module details otherwise |
+| `/readyz` | readiness: 200 when every module implementing `gosei.HealthChecker` is healthy; 503 with per-module details otherwise, and 503 `{"status":"down","reason":"shutting down"}` from the moment the application is asked to stop |
 | `/metrics` | Prometheus metrics, including Go runtime and process collectors |
 
 They are registered ahead of application middleware — the orchestrator and
@@ -586,6 +587,37 @@ route and goes through `web.WithMiddleware` like any other request, to the
 `405`; the access log and the metrics leave it out all the same, as they go
 by the path. `server.Registerer()` is the registry, for modules
 to add their own collectors.
+
+The binary asks its own server with the `health` command — what the
+`HEALTHCHECK` of an image without a shell or `curl` runs:
+
+```sh
+shop health            # GET /healthz of the server this configuration describes; fails unless 200
+shop health --ready    # GET /readyz
+```
+
+It runs in another process next to the server, with the same
+configuration: it asks `127.0.0.1` when `WEB__HOST` is every address, on
+`WEB__PORT`, and fails within `--timeout` (3s).
+
+### Shutdown
+
+Asked to stop — SIGTERM, Ctrl-C — the server
+
+1. **drains** for `WEB__DRAIN_DELAY`: `/readyz` answers 503 at once, while
+   every request, new ones included, is still served, each response with
+   `Connection: close` so that a client keeping its connection alive opens
+   the next one elsewhere. That is the time a load balancer or Kubernetes
+   needs to see the instance leave and stop sending it requests;
+2. **stops accepting** connections and waits for the requests in flight
+   for what is left of `APP__SHUTDOWN_TIMEOUT`;
+3. returns, and the application stops the modules registered before it —
+   which is why the server is registered last.
+
+The drain delay is taken from the shutdown timeout and must be shorter: the
+server refuses to start otherwise. It is `0s` by default — locally nothing
+routes by readiness; behind a load balancer set it to a few seconds
+(`5s` in the manifests of [Deployment](deployment.md#shutdown)).
 
 ## Serving a frontend
 
