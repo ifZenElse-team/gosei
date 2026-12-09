@@ -360,9 +360,13 @@ func TestTwoServicesThroughNATS(t *testing.T) {
 	if invoiced["request_id"] != "req-two-services-01" || invoiced["trace_id"] != traceOf("req-two-services-01") || invoiced["source"] != "orders" {
 		t.Errorf("the record of billing: %v\nlog:\n%s", invoiced, billing.logs.String())
 	}
-	// The internal event did not leave orders.
-	if strings.Contains(status(t, orders), "orders.audited") {
-		t.Errorf("orders.audited is relayed:\n%s", status(t, orders))
+	// The internal event did not leave orders: no delivery to the broker,
+	// nothing sent. (It is listed among the events published to nobody:
+	// no module of orders subscribes to it.)
+	for _, line := range strings.Split(status(t, orders), "\n") {
+		if strings.Contains(line, "orders.audited") && (strings.Contains(line, "broker:") || strings.HasPrefix(line, "out")) {
+			t.Errorf("orders.audited is relayed:\n%s", status(t, orders))
+		}
 	}
 
 	// 2. billing is down while orders publishes; it catches up when it
