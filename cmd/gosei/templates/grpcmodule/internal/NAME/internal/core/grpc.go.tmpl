@@ -1,0 +1,155 @@
+package core
+
+import (
+	"context"
+	"unicode/utf8"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/ifzenelse-team/gosei/web"
+
+	<%.Name%>v1 "<%.Module%>/proto/<%.Name%>/v1"
+)
+
+// This file serves the module over gRPC: the contract is
+// proto/<%.Name%>/v1/<%.Name%>.proto at the root of the project. Like
+// handler.go it holds no logic: it calls the same service and answers
+// with the same errors (mapErr), which the gRPC server turns into
+// statuses — web.NotFound is NOT_FOUND with its errorCode, the refusal of
+// an update without changes FAILED_PRECONDITION with no_changes. It is the
+// one place that maps between the messages of the contract and the domain
+// model.
+//
+// A message has no struct tags, so what the tags of dto.go check for
+// HTTP is checked here, with the same rules and the same answer:
+// web.Invalid, which a client gets as INVALID_ARGUMENT with one field
+// violation per field error, named after the field of the message.
+
+// GRPCHandler serves <%.Name%>v1.<%.Entity%>Service.
+type GRPCHandler struct {
+	<%.Name%>v1.Unimplemented<%.Entity%>ServiceServer
+
+	service *Service
+}
+
+// NewGRPCHandler creates the gRPC handler of the service the HTTP handler
+// serves.
+func NewGRPCHandler(h *Handler) *GRPCHandler {
+	return &GRPCHandler{service: h.service}
+}
+
+// List returns one page of <%.EntityWords%>s, newest first.
+func (g *GRPCHandler) List(ctx context.Context, in *<%.Name%>v1.ListRequest) (*<%.Name%>v1.ListResponse, error) {
+	var invalid []*huma.ErrorDetail
+	if in.GetPage() < 0 {
+		invalid = append(invalid, web.FieldError("page", "expected number >= 0", in.GetPage()))
+	}
+	if in.GetPageSize() < 0 || in.GetPageSize() > web.MaxPageSize {
+		invalid = append(invalid, web.FieldError("page_size", "expected number between 0 and 100", in.GetPageSize()))
+	}
+	if len(invalid) > 0 {
+		return nil, web.Invalid(invalid[0], invalid[1:]...)
+	}
+	query := web.PageQuery{Page: int(in.GetPage()), PageSize: int(in.GetPageSize())}
+	items, total, err := g.service.List(ctx, query.Limit(), query.Offset())
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	page := web.NewPage(items, total, query)
+	out := &<%.Name%>v1.ListResponse{Total: total, Page: int32(page.Page), PageSize: int32(page.PageSize)}
+	for _, item := range items {
+		out.Items = append(out.Items, toMessage(item))
+	}
+	return out, nil
+}
+
+// Get returns one <%.EntityWords%>.
+func (g *GRPCHandler) Get(ctx context.Context, in *<%.Name%>v1.GetRequest) (*<%.Name%>v1.GetResponse, error) {
+	id, err := parseID(in.GetId())
+	if err != nil {
+		return nil, err
+	}
+	item, err := g.service.Get(ctx, id)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &<%.Name%>v1.GetResponse{Item: toMessage(item)}, nil
+}
+
+// Create creates a <%.EntityWords%>.
+func (g *GRPCHandler) Create(ctx context.Context, in *<%.Name%>v1.CreateRequest) (*<%.Name%>v1.CreateResponse, error) {
+	if err := checkName(in.GetName()); err != nil {
+		return nil, err
+	}
+	item, err := g.service.Create(ctx, in.GetName())
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &<%.Name%>v1.CreateResponse{Item: toMessage(item)}, nil
+}
+
+// Update changes a <%.EntityWords%>: the fields the request sets. A field that is
+// not set (proto3 optional) is left as it is, as an absent member of the
+// HTTP body is; a request that sets none is refused by the service.
+func (g *GRPCHandler) Update(ctx context.Context, in *<%.Name%>v1.UpdateRequest) (*<%.Name%>v1.UpdateResponse, error) {
+	id, err := parseID(in.GetId())
+	if err != nil {
+		return nil, err
+	}
+	var changes Changes
+	if in.Name != nil {
+		if err := checkName(in.GetName()); err != nil {
+			return nil, err
+		}
+		changes.Name = in.Name
+	}
+	item, err := g.service.Update(ctx, id, changes)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &<%.Name%>v1.UpdateResponse{Item: toMessage(item)}, nil
+}
+
+// Delete deletes a <%.EntityWords%>.
+func (g *GRPCHandler) Delete(ctx context.Context, in *<%.Name%>v1.DeleteRequest) (*<%.Name%>v1.DeleteResponse, error) {
+	id, err := parseID(in.GetId())
+	if err != nil {
+		return nil, err
+	}
+	if err := g.service.Delete(ctx, id); err != nil {
+		return nil, mapErr(err)
+	}
+	return &<%.Name%>v1.DeleteResponse{}, nil
+}
+
+// parseID reads the ID of a request: a UUID, as the path of the HTTP API
+// requires.
+func parseID(s string) (uuid.UUID, error) {
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return uuid.Nil, web.Invalid(web.FieldError("id", "expected string to be RFC 4122 uuid", s))
+	}
+	return id, nil
+}
+
+// checkName checks a name as the tags of dto.go do.
+func checkName(name string) error {
+	switch n := utf8.RuneCountInString(name); {
+	case n < 1:
+		return web.Invalid(web.FieldError("name", "expected length >= 1", name))
+	case n > 200:
+		return web.Invalid(web.FieldError("name", "expected length <= 200", name))
+	}
+	return nil
+}
+
+func toMessage(item *<%.Entity%>) *<%.Name%>v1.<%.Entity%> {
+	return &<%.Name%>v1.<%.Entity%>{
+		Id:         item.ID.String(),
+		Name:       item.Name,
+		CreateTime: timestamppb.New(item.CreatedAt),
+		UpdateTime: timestamppb.New(item.UpdatedAt),
+	}
+}

@@ -33,6 +33,7 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 | `http.md` | add a route, an error, pagination, middleware |
 <%- if not .PreErrorCodes %>
 | `httpclient.md` | call another service over HTTP |
+| `grpc.md` | serve gRPC, or call another service over gRPC |
 | `cache.md` | cache a query, a computed value or the answer of another service |
 <%- end %>
 | `data.md` | write a query, a migration or a transaction |
@@ -375,6 +376,31 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   with `db.AfterCommit` (`orm.AfterCommit` with GORM) — never before the
   commit. Every entry has a time to live. Never cache per-user data under
   a key that lacks the user, and never put a secret in a key or a value.
+<%- end %>
+<%- if .GRPC %>
+
+**gRPC** (`grpc.md`)
+
+- A module serves gRPC by its `Services(r *rpc.Registrar)` method
+  (`internal/<name>/grpc.go`), which registers the handler of
+  `internal/<name>/internal/core/grpc.go`. The handler calls the same
+  service as the HTTP handler and returns the same errors (`mapErr`,
+  `web.Invalid`); never put logic into it, and never map an error to a
+  gRPC status by hand.
+- The contract of a module is `proto/<name>/v1/<name>.proto`. After
+  changing a `.proto`, run `gosei gen proto` and commit the `.proto` and
+  the generated `*.pb.go` together; never edit generated code. `buf lint`
+  must pass; a change that breaks clients is a new version
+  (`proto/<name>/v2`), never an edit of `v1`.
+- A message has no struct tags: check in the handler what the tags of
+  `dto.go` check for HTTP, with `web.Invalid(web.FieldError("<field>", …))`,
+  named after the field of the message.
+- Call other services over gRPC only through `rpc.NewClient("<service>",
+  cfg.<Service>)`, registered in `main.go` with `app.Use` and passed to
+  the modules as the generated client (`<x>v1.New<X>ServiceClient(client)`).
+  Branch on `rpc.Problem(err).Code`, the errorCode, never on the message.
+  Test the calls against `rpctest.NewFake(t)`, and a module's own service
+  with `rpctest.New(t, modules)`.
 <%- end %>
 <% if ne .DB "none" %>
 **Data**

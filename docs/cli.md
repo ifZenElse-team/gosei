@@ -38,7 +38,7 @@ what has been chosen is always in view:
   ✔ Directory      shop
   ✔ Module path    github.com/acme/shop
   ✔ Database       PostgreSQL · pgx
-  ┃ PostgreSQL port  (4/7)
+  ┃ PostgreSQL port  (4/8)
   ┃ The local port of the database started by compose.yaml (DATABASE__PORT in .env).
   ┃ Pick another one if 5432 is taken on this machine.
   ┃ > 5432
@@ -55,9 +55,13 @@ The questions:
    (one App component, the default) or **Feature-Sliced Design** (layers
    app, pages, features, entities, shared; see
    [Frontend](frontend.md#two-layouts));
-7. the first module — a working example; empty means none;
-8. the HTTP port for local development;
-9. whether to initialize a git repository — with a first commit of the
+7. gRPC — **No** (the default) or **Yes**: a gRPC server next to the HTTP
+   API, `buf.yaml` and `buf.gen.yaml`, and the first module with its gRPC
+   contract (see [gRPC](grpc.md)); the code of the contract is generated
+   with buf, which must then be installed;
+8. the first module — a working example; empty means none;
+9. the HTTP port for local development;
+10. whether to initialize a git repository — with a first commit of the
    generated project, `Initial commit`, when git knows your `user.name` and
    `user.email`.
 
@@ -101,6 +105,8 @@ animation. `NO_COLOR` turns the colours off in a terminal too.
 | `--db-port n` | `5432` | PostgreSQL port for local development |
 | `--frontend none\|react\|vue\|svelte\|astro\|templates` | `none` | `react`, `vue`, `svelte`: a Vite application in `frontend/`; `astro`: a static site with a page per route in `frontend/`, see [Frontend](frontend.md); `templates`: pages rendered by the application with Go templates and htmx, see [Server-rendered pages](pages.md) |
 | `--fsd` | | lay the frontend out by Feature-Sliced Design; only with `react`, `vue` or `svelte` — with `astro`, `templates` or no frontend it is an error that says why |
+| `--grpc` | | serve gRPC next to the HTTP API (see [gRPC](grpc.md)); with a first module it needs `buf`, and fails before writing anything without it |
+| `--grpc-port n` | `9090` | gRPC port for local development; must differ from `--port` |
 | `--no-install` | | do not install the dependencies of the frontend |
 | `--first-module name` | `hello` | example module; `""` for none |
 | `--port n` | `8080` | HTTP port for local development |
@@ -114,6 +120,7 @@ gosei new                                  # ask everything
 gosei new shop --db pgx                    # ask everything, with suggestions
 gosei new shop --db gorm --yes             # ask nothing
 gosei new shop --frontend react --fsd --yes   # React, laid out by Feature-Sliced Design
+gosei new shop --db pgx --grpc --yes       # with gRPC next to the HTTP API
 gosei init . --module github.com/acme/shop --first-module orders --yes
 ```
 
@@ -215,6 +222,7 @@ asks; without a terminal it requires `--yes`.
 gosei gen module orders
 gosei gen module people --entity Person
 gosei gen module cache --db none
+gosei gen module orders --grpc
 ```
 
 Creates `internal/<name>` — `module.go` with `New` and the routes for list,
@@ -328,6 +336,31 @@ modules carry their own migrations, with what to do instead. Never edit a
 migration that has been applied anywhere; add a new one. See
 [Data](data.md#migrations).
 
+With `--grpc`, in a project that serves gRPC (`gosei add grpc`), the module
+also serves its operations over gRPC: `proto/<name>/v1/<name>.proto` (list,
+get, create, a partial update with `optional` fields and delete, like its
+HTTP API), `internal/<name>/grpc.go` (the
+`Services` method), `internal/<name>/internal/core/grpc.go` (the handler
+over the same service) and `grpc_test.go`; then the code of the contract is
+generated as by `gosei gen proto`. Without gRPC in the project, or without
+buf, the command refuses before writing anything. See [gRPC](grpc.md).
+
+## gosei gen proto
+
+```sh
+gosei gen proto            # regenerate the Go code of the contracts in proto/
+gosei gen proto --check    # write nothing; fail when it is out of date
+```
+
+Runs `buf generate` with the project's `buf.gen.yaml`, which writes the Go
+code of every `.proto` file in `proto/` next to it. The plugins are tools of
+the project's `go.mod` (`go tool protoc-gen-go`, `go tool
+protoc-gen-go-grpc`): only `buf` is installed, and without it the command
+says how. `--check` generates into a temporary directory and fails, naming
+the files, when a committed `*.pb.go` differs from what the contracts
+produce now, or no contract produces it. Run it in CI with `buf lint` and
+`buf breaking`. See [gRPC](grpc.md#contracts-and-generated-code).
+
 ## gosei gen api
 
 ```sh
@@ -370,6 +403,7 @@ gosei add frontend           # ask which framework
 gosei add frontend svelte    # react, vue, svelte, astro or templates
 gosei add frontend react --fsd   # laid out by Feature-Sliced Design
 gosei add db pgx             # pgx or gorm
+gosei add grpc               # a gRPC server next to the HTTP API
 ```
 
 Without arguments the command says what the project has and offers the
@@ -434,8 +468,21 @@ Existing modules are **not rewritten** — neither their storage nor their
 kind of key. The command lists the ones that still keep their data in
 memory; [Data](data.md#moving-a-module-to-the-database) says how to move
 one — its migration goes to `migrations/` like any other.
+
 Modules created afterwards with `gosei gen module` use the database, with
 the migration of their table in `migrations/`.
+
+**`add grpc`** writes `buf.yaml` and `buf.gen.yaml`, adds the `GRPC`
+section to `config.go`, `app.Use(rpc.New(cfg.GRPC))` to `main.go` right
+before the statement with `web.New` (and above its comment), the
+`GRPC__…` settings to `.env` and `.env.example` (`--grpc-port`, `9090` by
+default), and the plugins of the generation as tools to `go.mod`; then it
+resolves the dependencies. A `main.go` without the `web.New` call is left
+alone, as is `config.go`, and the lines to add are printed. Existing
+modules get no gRPC service: `gosei gen module <name> --grpc` creates
+modules that have one, and [gRPC](grpc.md#a-module-that-serves-grpc) shows
+the three steps by hand. It is not among what `gosei add` without
+arguments offers.
 
 What the command guarantees:
 
@@ -526,7 +573,10 @@ running program reported, not one read from a file: the frontend's is the one
 its dev server prints — it takes another port when its usual one (5173 for
 Vite, 4321 for Astro) is busy — and those of the API and the database are
 the ones the application logs, `web.listening` and `db.connected` — where
-it really listens, also when the environment overrides `.env`. The log of the
+it really listens, also when the environment overrides `.env`. An
+application with gRPC adds the line `gRPC` with the address of
+`grpc.listening`, and `grpcurl -plaintext <address> list` as the hint when
+reflection is on. The log of the
 application is held back until it logs `web.listening`, then follows the
 block in full. An application that stops before it listens has its output
 shown at once, and the block waits for a start that listens; one that runs
@@ -621,8 +671,8 @@ application starts.
 
 ## Commands of the application
 
-`gosei routes`, `gosei openapi`, `gosei migrate`, `gosei events` and
-`gosei jobs` run the corresponding command of the application binary in
+`gosei routes`, `gosei openapi`, `gosei grpc-methods`, `gosei migrate`,
+`gosei events` and `gosei jobs` run the corresponding command of the application binary in
 the project directory — `gosei routes` is `go run . routes`. See
 [HTTP](http.md#openapi), [Data](data.md#migrations),
 [Events](events.md#failures-and-the-events-command) and
@@ -630,6 +680,8 @@ the project directory — `gosei routes` is `go run . routes`. See
 that registers the outbox of events (`outbox.New`), `gosei jobs` in one
 that registers the queue of jobs (`jobqueue.New`); without them the binary
 has no such command.
+`gosei grpc-methods` lists the gRPC methods, with the module of each, in an
+application with the gRPC server (see [gRPC](grpc.md)).
 
 ```sh
 gosei openapi -o api.yaml

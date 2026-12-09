@@ -18,6 +18,7 @@ import (
 
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/goseitest"
+	"github.com/ifzenelse-team/gosei/problem"
 	"github.com/ifzenelse-team/gosei/web"
 	"github.com/ifzenelse-team/gosei/web/view"
 )
@@ -96,6 +97,10 @@ var handlerErrors = map[string]error{
 	"wrapped":    fmt.Errorf("load order: %w", web.NotFound("order_not_found", "no such order")),
 	"canceled":   fmt.Errorf("load order: %w", context.Canceled),
 	"server-err": web.Error(http.StatusServiceUnavailable, "", "the store is down"),
+	// The errors of the core package problem are answered like those of web.
+	"core-not-found": problem.NotFound("item_not_found", "no such item"),
+	"core-wrapped":   fmt.Errorf("load item: %w", problem.Conflict("item_taken", "the item is taken")),
+	"core-invalid":   problem.Invalid(problem.FieldError("query.size", "too big", 9)),
 }
 
 func (failing) Routes(r *web.Router) {
@@ -154,6 +159,10 @@ func TestResponseLogAndMetricsAgreeOnTheStatus(t *testing.T) {
 		"wrapped":    http.StatusNotFound,
 		"canceled":   499,
 		"server-err": http.StatusServiceUnavailable,
+
+		"core-not-found": http.StatusNotFound,
+		"core-wrapped":   http.StatusConflict,
+		"core-invalid":   http.StatusUnprocessableEntity,
 	}
 
 	type request struct {

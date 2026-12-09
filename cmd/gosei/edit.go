@@ -110,6 +110,61 @@ func addAfterAssignment(src []byte, pkg, fn, statements string) ([]byte, error) 
 	return splice(src, fset.Position(stmt.End()).Offset, "\n"+statements), nil
 }
 
+// addBeforeStatement inserts text before the first statement of a function
+// body that contains a call of pkg.fn — before "app.Use(web.New(…))" — and
+// before the comment lines right above that statement, which belong to it.
+// text is inserted at the start of the first of those lines, after its
+// indentation, so it ends with the indentation of the next line.
+func addBeforeStatement(src []byte, pkg, fn, text string) ([]byte, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", src, 0)
+	if err != nil {
+		return nil, err
+	}
+	var stmt ast.Stmt
+	ast.Inspect(file, func(n ast.Node) bool {
+		block, ok := n.(*ast.BlockStmt)
+		if !ok || stmt != nil {
+			return stmt == nil
+		}
+		for _, s := range block.List {
+			found := false
+			ast.Inspect(s, func(m ast.Node) bool {
+				if c, ok := m.(*ast.CallExpr); ok && isSelector(c.Fun, pkg, fn) {
+					found = true
+				}
+				return !found
+			})
+			if found {
+				if _, nested := s.(*ast.BlockStmt); !nested {
+					stmt = s
+				}
+				break
+			}
+		}
+		return stmt == nil
+	})
+	if stmt == nil {
+		return nil, fmt.Errorf("no statement with a call of %s.%s", pkg, fn)
+	}
+	at := fset.Position(stmt.Pos()).Offset
+	// Up over the comment lines that sit right above the statement.
+	for {
+		lineStart := bytes.LastIndexByte(src[:at], '\n') + 1
+		prevEnd := lineStart - 1
+		if prevEnd <= 0 {
+			break
+		}
+		prevStart := bytes.LastIndexByte(src[:prevEnd], '\n') + 1
+		line := bytes.TrimSpace(src[prevStart:prevEnd])
+		if !bytes.HasPrefix(line, []byte("//")) {
+			break
+		}
+		at = prevStart + bytes.Index(src[prevStart:prevEnd], []byte("//"))
+	}
+	return splice(src, at, text), nil
+}
+
 // addStructField adds a field at the end of the struct type named typeName.
 func addStructField(src []byte, typeName, field string) ([]byte, error) {
 	fset := token.NewFileSet()

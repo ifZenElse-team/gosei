@@ -1,0 +1,15 @@
+package <%.Name%>
+
+import (
+	"github.com/ifzenelse-team/gosei/rpc"
+
+	"<%.Module%>/internal/<%.Name%>/internal/core"
+	<%.Name%>v1 "<%.Module%>/proto/<%.Name%>/v1"
+)
+
+// Services implements rpc.ServiceProvider: the module serves its gRPC
+// contract, proto/<%.Name%>/v1/<%.Name%>.proto at the root of the project,
+// over the same service as its HTTP API (internal/core/grpc.go).
+func (m *Module) Services(r *rpc.Registrar) {
+	<%.Name%>v1.Register<%.Entity%>ServiceServer(r, core.NewGRPCHandler(m.handler))
+}

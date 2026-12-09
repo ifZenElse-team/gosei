@@ -9,7 +9,7 @@ set -eu
 
 MODULE=github.com/ifzenelse-team/gosei
 # Directories of the Go modules; "." is the core.
-DIRS=". web data data/gormdb cache/redis cmd/gosei"
+DIRS=". web rpc data data/gormdb cache/redis cmd/gosei"
 
 usage() {
 	sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'

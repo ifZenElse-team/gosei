@@ -217,6 +217,33 @@ func mapErr(err error) error {
 `web.ErrorCode(err)` returns the code an error is (or would be) reported
 with.
 
+### One error model, two packages
+
+There is one error model: package `github.com/ifzenelse-team/gosei/problem`
+of the core holds it — `problem.Details` (status, errorCode, detail, field
+errors), the interface `problem.Carrier` of every error that has them, the
+constructors and the table of the codes derived from a status. The web
+module builds on it:
+
+| Kind of application or code | Return | Why |
+|---|---|---|
+| a handler or a service of an application with the web module | `web.NotFound`, `web.Conflict`, `web.Invalid`, … | they are `problem.New`… as a `*web.Problem`, the type `errors.As`, `webtest`'s `Problem()` and `web.ErrorCodes` work with |
+| a service that serves gRPC alone, without the web module | `problem.NotFound`, `problem.Conflict`, `problem.Invalid`, … | no Fiber or Huma in the binary |
+| code that must not depend on the web module (a shared library) | `problem.…` | the same |
+
+Both are answered alike by both transports. The HTTP server answers an
+error of package `problem` exactly like the error of `web` with the same
+status, code, detail and field errors — from an operation and from a
+plain route, in the response, the access log and the metrics: a
+`problem.NotFound("item_not_found", …)` is a 404 with that `errorCode`, not
+a 500. The gRPC server answers both: `web.NotFound("order_not_found", …)` is
+`NOT_FOUND` with the errorCode in a `google.rpc.ErrorInfo`, `web.Invalid`
+`INVALID_ARGUMENT` with a `google.rpc.BadRequest` of the field errors; the
+table is in [gRPC](grpc.md#errors).
+
+Note: importing `web` sets Huma's package-level `huma.NewError` hook, so
+that validation errors and the error schema in the OpenAPI document use this
+shape. The hook is stateless, but it is process-wide.
 Note: importing `web` sets two package-level settings of Huma: the
 `huma.NewError` hook, so that validation errors and the error schema in the
 OpenAPI document use this shape, and `huma.DefaultArrayNullable = false`

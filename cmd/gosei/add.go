@@ -20,6 +20,7 @@ import (
 const (
 	addFrontend = "frontend"
 	addDatabase = "db"
+	addGRPC     = "grpc"
 )
 
 type addOptions struct {
@@ -32,6 +33,7 @@ type addOptions struct {
 	fsdSet bool
 
 	DBPort    int
+	GRPCPort  int
 	Local     string
 	NoTidy    bool
 	NoInstall bool
@@ -40,8 +42,8 @@ type addOptions struct {
 func newAddCommand(e env) *cobra.Command {
 	o := addOptions{}
 	cmd := &cobra.Command{
-		Use:   "add [frontend|db] [variant]",
-		Short: "Add a frontend or a database to the project",
+		Use:   "add [frontend|db|grpc] [variant]",
+		Short: "Add a frontend, a database or gRPC to the project",
 		Long: `Add to an existing project what it was created without.
 
 Without arguments the command looks at the project, says what it has and
@@ -50,6 +52,7 @@ offers what it lacks. With arguments it adds one thing directly:
   gosei add frontend react     react, vue, svelte, astro or templates
   gosei add frontend react --fsd   laid out by Feature-Sliced Design
   gosei add db pgx             pgx or gorm
+  gosei add grpc               a gRPC server next to the HTTP API
 
 Existing code is extended, never rewritten: the frontend or the database is
 wired into main.go and config.go, and the modules of the project stay as
@@ -58,7 +61,8 @@ recognised, the command leaves it alone and prints what to add by hand.`,
 		Example: `  gosei add                    # offer what the project lacks
   gosei add frontend           # ask which framework
   gosei add frontend svelte
-  gosei add db gorm --db-port 5433`,
+  gosei add db gorm --db-port 5433
+  gosei add grpc --grpc-port 9091`,
 		Args: cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -73,6 +77,7 @@ recognised, the command leaves it alone and prints what to add by hand.`,
 	}
 	f := cmd.Flags()
 	f.IntVar(&o.DBPort, "db-port", 5432, "PostgreSQL port for local development")
+	f.IntVar(&o.GRPCPort, "grpc-port", defaultGRPCPort, "gRPC port for local development")
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
 	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
@@ -90,6 +95,8 @@ type projectState struct {
 	fsd      bool   // the frontend is laid out by Feature-Sliced Design
 	port     int    // HTTP port of local development
 	dbPort   int
+	grpc     bool // the project serves gRPC
+	grpcPort int
 	// migrations tells that the project keeps its migrations in
 	// migrations/ at the root rather than in its modules.
 	migrations bool
@@ -126,6 +133,8 @@ func inspectProject(dir string) (projectState, error) {
 		fsd:        projectFSD(dir),
 		port:       number("WEB__PORT", 8080),
 		dbPort:     number("DATABASE__PORT", 5432),
+		grpc:       projectGRPC(dir),
+		grpcPort:   number("GRPC__PORT", defaultGRPCPort),
 	}, nil
 }
 
@@ -161,6 +170,7 @@ func (p projectState) data() templateData {
 		DB: p.db, DBPort: p.dbPort, DBName: databaseName(p.app),
 		Frontend: frontend, FrontendName: frontendLabel(frontend), FSD: p.fsd && usesVite(frontend),
 		ProjectMigrations: p.db != dbNone && p.migrations,
+		GRPC:              p.grpc, GRPCPort: p.grpcPort,
 		// Which documents a project has is told by refreshDocs.
 		ModuleContracts: true,
 		Events:          true,
@@ -218,13 +228,26 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 			}
 			return fmt.Errorf("the project already has a frontend (%s, in %s/)", name, frontendDir)
 		}
+	case addGRPC:
+		if state.grpc {
+			return errors.New("the project already serves gRPC (rpc.New in main.go)")
+		}
+		if o.Variant != "" {
+			return fmt.Errorf("gosei add grpc takes no variant, got %q: modules get gRPC services with \"gosei gen module <name> --grpc\"", o.Variant)
+		}
+		if o.FSD {
+			return errors.New("--fsd lays out a frontend; gRPC has no layout")
+		}
+		u.answered("gRPC", "yes")
+		fmt.Fprintln(u.out)
+		return addGRPCTo(ctx, e, u, state, o)
 	case addDatabase, "database":
 		o.Kind = addDatabase
 		if state.db != dbNone {
 			return fmt.Errorf("the project already has a database (%s)", databaseShort(state.db))
 		}
 	default:
-		return fmt.Errorf("cannot add %q: want frontend or db", o.Kind)
+		return fmt.Errorf("cannot add %q: want frontend, db or grpc", o.Kind)
 	}
 
 	if o.Kind == addFrontend {

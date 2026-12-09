@@ -1,0 +1,184 @@
+package core_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/ifzenelse-team/gosei"
+<%- if .OwnMigrations %>
+	"github.com/ifzenelse-team/gosei/data"
+<%- end %>
+<%- if ne .DB "none" %>
+	"github.com/ifzenelse-team/gosei/data/datatest"
+<%- end %>
+<%- if eq .DB "gorm" %>
+	"github.com/ifzenelse-team/gosei/data/gormdb"
+<%- end %>
+	"github.com/ifzenelse-team/gosei/rpc"
+	"github.com/ifzenelse-team/gosei/rpc/rpctest"
+
+	"<%.Module%>/internal/<%.Name%>"
+<%- if .ProjectMigrations %>
+	"<%.Module%>/migrations"
+<%- end %>
+	<%.Name%>v1 "<%.Module%>/proto/<%.Name%>/v1"
+)
+
+// grpcClient runs the module in a real application with a gRPC server —
+// assembled by its New, as main.go does — and returns a client of its
+// service.
+func grpcClient(t *testing.T) <%.Name%>v1.<%.Entity%>ServiceClient {
+	t.Helper()
+<%- if eq .DB "pgx" %>
+<%- if .ProjectMigrations %>
+	db := datatest.DB(t, migrations.Files())
+<%- else %>
+	db := data.New(datatest.Config(t))
+<%- end %>
+	c := rpctest.New(t, []gosei.Module{db, <%.Name%>.New(db)})
+<%- else if eq .DB "gorm" %>
+<%- if .ProjectMigrations %>
+	db := datatest.DB(t, migrations.Files())
+<%- else %>
+	db := data.New(datatest.Config(t))
+<%- end %>
+	orm := gormdb.New(db)
+	c := rpctest.New(t, []gosei.Module{db, orm, <%.Name%>.New(orm)})
+<%- else %>
+	c := rpctest.New(t, []gosei.Module{<%.Name%>.New()})
+<%- end %>
+	return <%.Name%>v1.New<%.Entity%>ServiceClient(c.Conn)
+}
+
+func TestGRPCCreateGetAndList(t *testing.T) {
+	client := grpcClient(t)
+
+	created, err := client.Create(t.Context(), &<%.Name%>v1.CreateRequest{Name: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := created.GetItem()
+	if uuid.Validate(item.GetId()) != nil || item.GetName() != "first" || !item.GetCreateTime().IsValid() ||
+		!item.GetUpdateTime().AsTime().Equal(item.GetCreateTime().AsTime()) {
+		t.Fatalf("created: %v", item)
+	}
+
+	got, err := client.Get(t.Context(), &<%.Name%>v1.GetRequest{Id: item.GetId()})
+	if err != nil || !proto.Equal(got.GetItem(), item) {
+		t.Fatalf("got %v, %v; want %v", got.GetItem(), err, item)
+	}
+
+	for _, name := range []string{"second", "third"} {
+		if _, err := client.Create(t.Context(), &<%.Name%>v1.CreateRequest{Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Newest first, page by page.
+	var names []string
+	for page := int32(1); page <= 3; page++ {
+		res, err := client.List(t.Context(), &<%.Name%>v1.ListRequest{Page: page, PageSize: 1})
+		if err != nil || res.GetTotal() != 3 || len(res.GetItems()) != 1 {
+			t.Fatalf("page %d: %v, %v", page, res, err)
+		}
+		names = append(names, res.GetItems()[0].GetName())
+	}
+	if strings.Join(names, " ") != "third second first" {
+		t.Fatalf("the list must be newest first: %v", names)
+	}
+}
+
+func TestGRPCUpdate(t *testing.T) {
+	client := grpcClient(t)
+	created, err := client.Create(t.Context(), &<%.Name%>v1.CreateRequest{Name: "before"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.GetItem().GetId()
+
+	updated, err := client.Update(t.Context(), &<%.Name%>v1.UpdateRequest{Id: id, Name: proto.String("after")})
+	if err != nil || updated.GetItem().GetName() != "after" || !updated.GetItem().GetUpdateTime().AsTime().After(created.GetItem().GetUpdateTime().AsTime()) {
+		t.Fatalf("updated: %v, %v", updated.GetItem(), err)
+	}
+
+	// An update that sets nothing is refused as over HTTP: no_changes.
+	_, err = client.Update(t.Context(), &<%.Name%>v1.UpdateRequest{Id: id})
+	if d, _ := rpc.Problem(err); status.Code(err) != codes.FailedPrecondition || d.Code != "no_changes" {
+		t.Fatalf("an update without changes: %v (%+v)", err, d)
+	}
+	got, err := client.Get(t.Context(), &<%.Name%>v1.GetRequest{Id: id})
+	if err != nil || !proto.Equal(got.GetItem(), updated.GetItem()) {
+		t.Fatalf("a refused update changed %v into %v (%v)", updated.GetItem(), got.GetItem(), err)
+	}
+
+	_, err = client.Update(t.Context(), &<%.Name%>v1.UpdateRequest{Id: id, Name: proto.String("")})
+	if d, _ := rpc.Problem(err); status.Code(err) != codes.InvalidArgument || len(d.Fields) != 1 || d.Fields[0].Location != "name" {
+		t.Fatalf("an empty name: %v (%+v)", err, d)
+	}
+	_, err = client.Update(t.Context(), &<%.Name%>v1.UpdateRequest{Id: uuid.NewString(), Name: proto.String("x")})
+	if d, _ := rpc.Problem(err); status.Code(err) != codes.NotFound || d.Code != "<%.EntitySnake%>_not_found" {
+		t.Fatalf("a missing <%.EntityWords%>: %v (%+v)", err, d)
+	}
+}
+
+func TestGRPCDeleteIsSoft(t *testing.T) {
+	client := grpcClient(t)
+	kept, err := client.Create(t.Context(), &<%.Name%>v1.CreateRequest{Name: "kept"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := client.Create(t.Context(), &<%.Name%>v1.CreateRequest{Name: "deleted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := deleted.GetItem().GetId()
+	if _, err := client.Delete(t.Context(), &<%.Name%>v1.DeleteRequest{Id: id}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A deleted item is not found, cannot be changed or deleted again, and
+	// is not listed.
+	for name, call := range map[string]func() error{
+		"get":    func() error { _, err := client.Get(t.Context(), &<%.Name%>v1.GetRequest{Id: id}); return err },
+		"update": func() error { _, err := client.Update(t.Context(), &<%.Name%>v1.UpdateRequest{Id: id, Name: proto.String("x")}); return err },
+		"delete": func() error { _, err := client.Delete(t.Context(), &<%.Name%>v1.DeleteRequest{Id: id}); return err },
+	} {
+		if err := call(); status.Code(err) != codes.NotFound {
+			t.Fatalf("%s of a deleted <%.EntityWords%>: %v", name, err)
+		}
+	}
+	page, err := client.List(t.Context(), &<%.Name%>v1.ListRequest{})
+	if err != nil || page.GetTotal() != 1 || page.GetItems()[0].GetId() != kept.GetItem().GetId() {
+		t.Fatalf("the list must hold the live item only: %v, %v", page, err)
+	}
+}
+
+func TestGRPCErrors(t *testing.T) {
+	client := grpcClient(t)
+
+	// The errors are those of the HTTP API, carried as gRPC statuses.
+	_, err := client.Get(t.Context(), &<%.Name%>v1.GetRequest{Id: uuid.NewString()})
+	if d, _ := rpc.Problem(err); status.Code(err) != codes.NotFound || d.Code != "<%.EntitySnake%>_not_found" {
+		t.Fatalf("a missing <%.EntityWords%>: %v (%+v)", err, d)
+	}
+
+	// Invalid input is reported at its field.
+	for field, call := range map[string]func() error{
+		"id":   func() error { _, err := client.Get(t.Context(), &<%.Name%>v1.GetRequest{Id: "42"}); return err },
+		"name": func() error { _, err := client.Create(t.Context(), &<%.Name%>v1.CreateRequest{Name: ""}); return err },
+		"page_size": func() error {
+			_, err := client.List(t.Context(), &<%.Name%>v1.ListRequest{PageSize: 1000})
+			return err
+		},
+	} {
+		err := call()
+		d, _ := rpc.Problem(err)
+		if status.Code(err) != codes.InvalidArgument || d.Code != "invalid_argument" || len(d.Fields) != 1 || d.Fields[0].Location != field {
+			t.Fatalf("%s: %v (%+v)", field, err, d)
+		}
+	}
+}

@@ -12,6 +12,9 @@ import (
 <%- if eq .DB "gorm" %>
 	"github.com/ifzenelse-team/gosei/data/gormdb"
 <%- end %>
+<%- if .GRPC %>
+	"github.com/ifzenelse-team/gosei/rpc"
+<%- end %>
 	"github.com/ifzenelse-team/gosei/web"
 <%- if eq .Frontend "templates" %>
 	"github.com/ifzenelse-team/gosei/web/view"
@@ -69,6 +72,12 @@ func main() {
 	// gosei:modules — `gosei gen module` adds new modules above this line
 	)
 
+<% if .GRPC -%>
+	// The gRPC server serves the services of the modules (their Services
+	// method) on its own port, next to the HTTP API.
+	app.Use(rpc.New(cfg.GRPC))
+
+<% end -%>
 	// The server goes last: on shutdown it stops accepting requests before
 	// the modules it serves are stopped.
 <%- if eq .Frontend "templates" %>

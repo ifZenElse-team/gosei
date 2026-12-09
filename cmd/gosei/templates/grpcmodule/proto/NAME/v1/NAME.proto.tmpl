@@ -1,0 +1,94 @@
+syntax = "proto3";
+
+// The gRPC contract of the <%.Name%> module: the operations of its HTTP API
+// (internal/<%.Name%>/module.go), served by
+// internal/<%.Name%>/internal/core/grpc.go over the same service.
+//
+// "gosei gen proto" writes the Go code next to this file; commit both.
+// Another application gets the code by requiring this module
+// (<%.Module%>) and importing <%.Module%>/proto/<%.Name%>/v1.
+package <%.Name%>.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "<%.Module%>/proto/<%.Name%>/v1;<%.Name%>v1";
+
+// <%.Entity%>Service manages <%.EntityWords%>s. An error carries its errorCode as the
+// reason of a google.rpc.ErrorInfo; invalid input is INVALID_ARGUMENT with
+// a google.rpc.BadRequest naming each field.
+service <%.Entity%>Service {
+  // List returns one page of <%.EntityWords%>s, newest first.
+  rpc List(ListRequest) returns (ListResponse);
+  // Get returns one <%.EntityWords%>: NOT_FOUND with the errorCode
+  // <%.EntitySnake%>_not_found when there is none with the ID, or it was deleted.
+  rpc Get(GetRequest) returns (GetResponse);
+  // Create creates a <%.EntityWords%>.
+  rpc Create(CreateRequest) returns (CreateResponse);
+  // Update changes the fields the request sets: FAILED_PRECONDITION with
+  // the errorCode no_changes when it sets none.
+  rpc Update(UpdateRequest) returns (UpdateResponse);
+  // Delete deletes a <%.EntityWords%>; from then on it is not found.
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+}
+
+// <%.Entity%> is a <%.EntityWords%>.
+message <%.Entity%> {
+  // A UUID.
+  string id = 1;
+  string name = 2;
+  google.protobuf.Timestamp create_time = 3;
+  google.protobuf.Timestamp update_time = 4;
+}
+
+message ListRequest {
+  // The page, from 1; 0 is the first.
+  int32 page = 1;
+  // Items per page, at most 100; 0 is 20.
+  int32 page_size = 2;
+}
+
+message ListResponse {
+  repeated <%.Entity%> items = 1;
+  // The number of items across all pages.
+  int64 total = 2;
+  int32 page = 3;
+  int32 page_size = 4;
+}
+
+message GetRequest {
+  // A UUID.
+  string id = 1;
+}
+
+message GetResponse {
+  <%.Entity%> item = 1;
+}
+
+message CreateRequest {
+  // 1 to 200 characters.
+  string name = 1;
+}
+
+message CreateResponse {
+  <%.Entity%> item = 1;
+}
+
+// UpdateRequest changes the fields it sets; a field it does not set is
+// left as it is. At least one must be set.
+message UpdateRequest {
+  // A UUID.
+  string id = 1;
+  // The new name, 1 to 200 characters.
+  optional string name = 2;
+}
+
+message UpdateResponse {
+  <%.Entity%> item = 1;
+}
+
+message DeleteRequest {
+  // A UUID.
+  string id = 1;
+}
+
+message DeleteResponse {}

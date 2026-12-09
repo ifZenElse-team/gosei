@@ -5,6 +5,9 @@ import (
 <%- if ne .DB "none" %>
 	"github.com/ifzenelse-team/gosei/data"
 <%- end %>
+<%- if .GRPC %>
+	"github.com/ifzenelse-team/gosei/rpc"
+<%- end %>
 	"github.com/ifzenelse-team/gosei/web"
 <%- if eq .Frontend "templates" %>
 	"github.com/ifzenelse-team/gosei/web/view"
@@ -22,5 +25,8 @@ type Config struct {
 <%- end %>
 <%- if eq .Frontend "templates" %>
 	View view.Config
+<%- end %>
+<%- if .GRPC %>
+	GRPC rpc.Config
 <%- end %>
 }
