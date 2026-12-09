@@ -331,6 +331,13 @@ func TestFrameworkFilesBeforeTheMarker(t *testing.T) {
 			continue
 		}
 		got := read(t, filepath.Join(api, name))
+		if changed := changedSinceV060[name]; changed != "" {
+			// What gosei writes now, under its marker.
+			if !readStamp([]byte(got)).intact || !strings.Contains(got, changed) {
+				t.Errorf("%s is not what gosei writes now:\n%s", name, got)
+			}
+			continue
+		}
 		if withoutMarker(t, got) != text {
 			t.Errorf("%s differs from v0.6.0 by more than the marker:\n%s", name, got)
 		}
@@ -350,7 +357,7 @@ func TestFrameworkFilesBeforeTheMarker(t *testing.T) {
 	if err := run(ctx, []string{"docs", "--offer"}, offered); err != nil {
 		t.Fatalf("%v\n%s", err, offerOut)
 	}
-	if read(t, filepath.Join(api, "index.ts")) != mine || withoutMarker(t, read(t, filepath.Join(api, "index.ts.gosei"))) != before["index.ts"] {
+	if read(t, filepath.Join(api, "index.ts")) != mine || withoutMarker(t, read(t, filepath.Join(api, "index.ts.gosei"))) != indexSinceV060(before["index.ts"]) {
 		t.Error("--offer did not write index.ts.gosei next to the edited index.ts")
 	}
 	if read(t, filepath.Join(fe, "src/app/routes.ts")) != routes {
@@ -364,6 +371,30 @@ func TestFrameworkFilesBeforeTheMarker(t *testing.T) {
 	if err := run(ctx, []string{"docs", "--check"}, project); err != nil {
 		t.Errorf("check after the refresh: %v\n%s", err, out)
 	}
+}
+
+// changedSinceV060 are the framework's files whose text changed after
+// v0.6.0 among those the tests read, each with a piece of the change: gosei
+// docs writes them anew rather than putting the marker on their text.
+var changedSinceV060 = map[string]string{
+	"client.ts":      "retryAfterSeconds",
+	"errors.ts":      "waitInWords",
+	"errors.test.ts": "retryAfterSeconds",
+	"index.ts":       "retryAfterSeconds",
+}
+
+// indexSinceV060 is shared/api/index.ts of v0.6.0 with what changed in it
+// since: the exports of Retry-After.
+func indexSinceV060(text string) string {
+	text = strings.Replace(text, "readiness, unwrap }", "readiness, retryAfterSeconds, unwrap }", 1)
+	return strings.Replace(text, "formErrors, userMessage }", "formErrors, userMessage, waitInWords }", 1)
+}
+
+// indexOfV060 is the reverse of indexSinceV060: index.ts as v0.6.0 wrote
+// it, from what gosei writes now.
+func indexOfV060(text string) string {
+	text = strings.Replace(text, "readiness, retryAfterSeconds, unwrap }", "readiness, unwrap }", 1)
+	return strings.Replace(text, "formErrors, userMessage, waitInWords }", "formErrors, userMessage }", 1)
 }
 
 // TestNoFrameworkFilesWithoutTheSkeleton: a frontend generated before the
@@ -393,7 +424,11 @@ func TestOwnAccountsInAFrontendBeforeTheMarker(t *testing.T) {
 	root, r := plainProject(t, "--db", "pgx", "--frontend", "vue", "--fsd", "--no-install")
 	api := filepath.Join(root, frontendDir, "src/shared/api")
 	for _, name := range []string{"queryClient.ts", "index.ts", "query.ts"} {
-		write(t, filepath.Join(api, name), withoutMarker(t, read(t, filepath.Join(api, name))))
+		text := withoutMarker(t, read(t, filepath.Join(api, name)))
+		if name == "index.ts" {
+			text = indexOfV060(text)
+		}
+		write(t, filepath.Join(api, name), text)
 	}
 	router := filepath.Join(root, frontendDir, "src/app/router.ts")
 	write(t, router, withoutMarker(t, read(t, router)))
