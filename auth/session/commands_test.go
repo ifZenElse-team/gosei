@@ -13,6 +13,7 @@ import (
 	"github.com/ifzenelse-team/gosei/auth/session"
 	"github.com/ifzenelse-team/gosei/data"
 	"github.com/ifzenelse-team/gosei/data/datatest"
+	"github.com/ifzenelse-team/gosei/goseitest"
 	"github.com/ifzenelse-team/gosei/logger"
 )
 
@@ -107,5 +108,35 @@ func TestUsersCommand(t *testing.T) {
 	}
 	if _, err := users(t, cfg, "", "create"); err == nil || !strings.Contains(err.Error(), "e-mail") {
 		t.Errorf("create without an address: %v", err)
+	}
+}
+
+// AUTH__LOCAL_HTTP is said by the server, not by every command.
+func TestLocalHTTPIsSaidByTheServerOnly(t *testing.T) {
+	cfg := datatest.Config(t)
+	setupOn(t, data.New(cfg), newClock(), dev()) // the tables
+
+	var log bytes.Buffer
+	db := data.New(cfg)
+	app := gosei.New(gosei.Config{Name: "test", ShutdownTimeout: 5 * time.Second},
+		gosei.WithStdout(io.Discard), gosei.WithLogger(logger.New(logger.Config{Output: &log})))
+	app.Use(db, session.New(db, dev()))
+	if err := app.Execute(context.Background(), []string{"users", "list"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(log.String(), "local_http") {
+		t.Errorf("a command warned: %s", log.String())
+	}
+
+	served := goseitest.New()
+	db = data.New(cfg)
+	served.Use(db, session.New(db, dev()))
+	goseitest.Run(t, served)
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(strings.Join(goseitest.Logs(served, ""), "\n"), "auth.session.local_http") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the server did not warn: %q", goseitest.Logs(served, ""))
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

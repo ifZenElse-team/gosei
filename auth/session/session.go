@@ -212,16 +212,18 @@ func (m *Module) Init(app *gosei.App) error {
 	if !auth.ValidRole(m.cfg.AdminRole) {
 		return fmt.Errorf("session: AUTH__ADMIN_ROLE %q is not a valid role: lower-case letters, digits and _ . : -", m.cfg.AdminRole)
 	}
-	if m.cfg.LocalHTTP {
-		m.log.Warn("auth.session.local_http",
-			"message", "AUTH__LOCAL_HTTP is on: on plain HTTP to localhost the session cookie is sent without Secure; never set it in production")
-	}
 	return nil
 }
 
 // Run deletes expired sessions, tokens and counts of failed sign-ins once
-// an hour, until ctx is cancelled.
+// an hour, until ctx is cancelled. It runs only while the application
+// serves, so it is where a server says that AUTH__LOCAL_HTTP is on — not
+// every command of the binary.
 func (m *Module) Run(ctx context.Context) error {
+	if m.cfg.LocalHTTP {
+		m.log.WarnContext(ctx, "auth.session.local_http",
+			"message", "AUTH__LOCAL_HTTP is on: on plain HTTP to localhost the session cookie is sent without Secure; never set it in production")
+	}
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {

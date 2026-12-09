@@ -267,7 +267,8 @@ the table opens no session. It is sent in a cookie:
 The exception for development needs both the setting (the generated `.env`
 has it) and a request to the loopback host; a production server reached by
 its name always sets a secure cookie, even with the setting on, and logs a
-warning at startup when it is on. The cookie without the prefix is read
+warning (`auth.session.local_http`) when it starts serving with it on — the
+commands of the binary (`gosei routes`, `users`, …) do not. The cookie without the prefix is read
 only under the same condition.
 
 A session ends after `AUTH__IDLE_TIMEOUT` without use, and
