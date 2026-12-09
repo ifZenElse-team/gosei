@@ -218,6 +218,18 @@ func localReplaces(dir string) []string {
 	return found
 }
 
+// AppName is the name of the application the image sets (APP__NAME): the
+// one .env.example gives, which may differ from the last element of the
+// module path, or the latter.
+func (d templateData) AppName() string {
+	for _, v := range readEnvExample(d.ProjectDir) {
+		if v.Name == "APP__NAME" && v.Set && v.Value != "" {
+			return v.Value
+		}
+	}
+	return d.App
+}
+
 // GoImage is the image the Go stage of the Dockerfile builds in.
 func (d templateData) GoImage() string {
 	v := d.GoVersion

@@ -307,7 +307,7 @@ NOTIFIER__BASE_URL=http://127.0.0.1:9000
 # networks the gateway connects from, comma-separated
 GATEWAY__TRUSTED_NETWORKS=127.0.0.1/32
 `)
-	d := templateData{ProjectDir: dir}
+	d := templateData{App: "shop-service", ProjectDir: dir}
 	var got []string
 	for _, e := range d.ConfigMap() {
 		got = append(got, strings.Join([]string{e.Name, e.Value, map[bool]string{true: "set", false: "commented"}[e.Active], e.Note}, "|"))
@@ -321,6 +321,12 @@ GATEWAY__TRUSTED_NETWORKS=127.0.0.1/32
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("ConfigMap:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if name := d.AppName(); name != "shop" {
+		t.Errorf("AppName = %q, want the APP__NAME of .env.example", name)
+	}
+	if name := (templateData{App: "shop-api", ProjectDir: t.TempDir()}).AppName(); name != "shop-api" {
+		t.Errorf("AppName without .env.example = %q", name)
 	}
 	if keys := d.SecretKeys(); len(keys) != 1 || keys[0].Name != "NOTIFIER__TOKEN" || keys[0].Doc != "token of the notifier" {
 		t.Errorf("SecretKeys: %+v", keys)

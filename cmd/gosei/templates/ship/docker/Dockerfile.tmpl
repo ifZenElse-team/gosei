@@ -64,7 +64,7 @@ WORKDIR /app
 USER <%.RuntimeUser%>:<%.RuntimeUser%>
 # The settings come from the environment (gosei env lists them); the image
 # sets only the name, which every instance shares. No .env is copied in.
-ENV APP__NAME=<%.App%>
+ENV APP__NAME=<%.AppName%>
 # The defaults of WEB__PORT<% if .GRPC %> and GRPC__PORT<% end %>.
 EXPOSE <%.HTTPPort%><% if .GRPC %> <%.GRPCPortInImage%><% end %>
 # The binary asks its own /healthz: there is no curl here. Orchestrators
