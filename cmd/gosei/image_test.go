@@ -23,16 +23,13 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"go.yaml.in/yaml/v3"
 )
 
 // The end-to-end test of the image: a project of each kind builds its
 // image from the Dockerfile the generator wrote — the one a user gets —
 // and the image runs against PostgreSQL in a container: ready, as a user
 // without privileges, on a read-only root filesystem, and it stops cleanly
-// on docker stop with a request in flight. Before that, the commands of
-// the project's pipeline run here, step by step.
+// on docker stop with a request in flight.
 //
 // Released versions of gosei do not have the code of this tree. The
 // Dockerfile downloads gosei like any module, so the test serves this tree
@@ -83,10 +80,6 @@ func TestTheImagesOfTheTwoKinds(t *testing.T) {
 	t.Parallel()
 
 	proxy := serveFramework(t, repo)
-	bin := t.TempDir()
-	if out, err := exec.Command("go", "build", "-o", filepath.Join(bin, "gosei"), ".").CombinedOutput(); err != nil {
-		t.Fatalf("building gosei: %v\n%s", err, out)
-	}
 
 	pg := startContainer(t, "pg", dockerHub("postgres:18"), []string{"-e", "POSTGRES_USER=test", "-e", "POSTGRES_PASSWORD=test", "-e", "POSTGRES_DB=test"})
 	waitFor(t, "PostgreSQL", 60*time.Second, func() error {
@@ -96,8 +89,7 @@ func TestTheImagesOfTheTwoKinds(t *testing.T) {
 	databaseURL := "postgres://test:test@" + pg.ip + ":5432/test?sslmode=disable"
 
 	t.Run("app", func(t *testing.T) {
-		root := createForImage(t, repo, "shop", "--kind", "app", "--db", "pgx", "--auth", "session", "--frontend", "react", "--fsd", "--ci", "github")
-		runPipeline(t, root, bin, ciGitHub)
+		root := createForImage(t, repo, "shop", "--kind", "app", "--db", "pgx", "--auth", "session", "--frontend", "react", "--fsd")
 		image := buildTestImage(t, root, proxy)
 		c := runImage(t, image, []string{"-e", "DATABASE__URL=" + databaseURL}, 8080)
 		checkContainer(t, c, "shop")
@@ -116,15 +108,14 @@ func TestTheImagesOfTheTwoKinds(t *testing.T) {
 	})
 
 	t.Run("service", func(t *testing.T) {
-		root := createForImage(t, repo, "orders", "--kind", "service", "--db", "pgx", "--auth", "gateway", "--grpc", "--broker", "nats", "--ci", "gitlab", "--deploy", "k8s")
-		runPipeline(t, root, bin, ciGitLab)
+		root := createForImage(t, repo, "orders", "--kind", "service", "--db", "pgx", "--auth", "gateway", "--grpc", "--broker", "nats")
 		image := buildTestImage(t, root, proxy)
 		c := runImage(t, image, []string{
 			"-e", "DATABASE__URL=" + databaseURL,
 			"-e", "GATEWAY__TRUSTED_NETWORKS=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
 			"-e", "BROKER__NATS__URLS=nats://" + nats.ip + ":4222",
 			"-e", "BROKER__PREFIX=gosei-deploy", "-e", "BROKER__NATS__STREAM=GOSEI_DEPLOY",
-			// What the manifests set: the drain is tested here.
+			// A drain delay, as behind a load balancer: the drain is tested here.
 			"-e", "WEB__DRAIN_DELAY=2s",
 		}, 8080, 9090)
 		checkContainer(t, c, "orders")
@@ -148,98 +139,6 @@ func createForImage(t *testing.T, repo, name string, args ...string) string {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	return filepath.Join(dir, name)
-}
-
-// runPipeline runs the commands of the check jobs of the project's
-// pipeline in the project, in their order: what the CI will run, here. The
-// steps that install gosei and buf are left out — the gosei of this tree
-// and the buf of the machine are on the PATH — and so are the services,
-// which are the servers of the tests here (GOSEI_TEST_DATABASE_URL,
-// GOSEI_TEST_NATS_URL).
-func runPipeline(t *testing.T, root, bin, ci string) {
-	t.Helper()
-	dbURL := os.Getenv("GOSEI_TEST_DATABASE_URL")
-	if dbURL == "" {
-		t.Error("GOSEI_TEST_DATABASE_URL is not set: the steps of the pipeline need PostgreSQL (make db)")
-		return
-	}
-	env := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "GOSEI_TEST_DATABASE_URL="+dbURL)
-	if nats := os.Getenv("GOSEI_TEST_NATS_URL"); nats != "" {
-		env = append(env, "GOSEI_TEST_NATS_URL="+nats)
-	}
-	skip := regexp.MustCompile(`go install .*(cmd/gosei|bufbuild/buf)|^export PATH=|docker run`)
-
-	type step struct{ dir, script string }
-	var steps []step
-	switch ci {
-	case ciGitHub:
-		var wf struct {
-			Jobs map[string]struct {
-				Steps []struct {
-					Run string `yaml:"run"`
-					Dir string `yaml:"working-directory"`
-				} `yaml:"steps"`
-			} `yaml:"jobs"`
-		}
-		if err := yaml.Unmarshal([]byte(read(t, filepath.Join(root, filepath.FromSlash(githubWorkflow)))), &wf); err != nil {
-			t.Fatal(err)
-		}
-		for _, s := range wf.Jobs["check"].Steps {
-			if s.Run != "" && !skip.MatchString(s.Run) {
-				steps = append(steps, step{s.Dir, s.Run})
-			}
-		}
-	case ciGitLab:
-		var pipeline map[string]any
-		if err := yaml.Unmarshal([]byte(read(t, filepath.Join(root, gitlabPipeline))), &pipeline); err != nil {
-			t.Fatal(err)
-		}
-		for _, job := range []string{"go", "frontend"} {
-			var lines []string
-			var flatten func([]any)
-			flatten = func(items []any) {
-				for _, item := range items {
-					switch v := item.(type) {
-					case string:
-						if !skip.MatchString(v) {
-							lines = append(lines, v)
-						}
-					case []any:
-						flatten(v)
-					}
-				}
-			}
-			if j, ok := pipeline[job].(map[string]any); ok {
-				script, _ := j["script"].([]any)
-				flatten(script)
-			}
-			if len(lines) > 0 {
-				// One shell for the job, as GitLab runs it: a variable set by a
-				// line is seen by the next.
-				steps = append(steps, step{"", strings.Join(lines, "\n")})
-			}
-		}
-	}
-	commands := 0
-	for _, s := range steps {
-		commands += strings.Count(strings.TrimSpace(s.script), "\n") + 1
-	}
-	if commands < 6 {
-		t.Fatalf("the pipeline has %d commands to run:\n%v", commands, steps)
-	}
-	for _, s := range steps {
-		cmd := exec.Command("bash", "-e", "-o", "pipefail", "-c", s.script)
-		cmd.Dir = filepath.Join(root, s.dir)
-		cmd.Env = env
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("the step of the pipeline failed: %s\n%v\n%s", s.script, err, out)
-		}
-		if strings.Contains(s.script, "go test") && (strings.Contains(string(out), "SKIP") || strings.Contains(string(out), "no test files") && !strings.Contains(string(out), "ok ")) {
-			t.Errorf("the tests of the pipeline did not all run:\n%s", out)
-		}
-	}
-	t.Logf("ran the %d commands of the %s pipeline, in %d steps", commands, ci, len(steps))
 }
 
 // buildTestImage points go.mod of the project at the framework the proxy
@@ -279,7 +178,7 @@ func buildTestImage(t *testing.T, root string, proxy *frameworkProxy) string {
 		"--add-host=host.docker.internal:host-gateway",
 		"--build-arg", "GOPROXY=" + proxy.docker + ",https://proxy.golang.org",
 		"--build-arg", "REVISION=test",
-		// The images of Docker Hub, through the prefix the pipelines pass.
+		// The images of Docker Hub, through the prefix of the Dockerfile.
 		"--build-arg", "IMAGE_PREFIX=" + dockerHubPrefix()}
 	for _, arg := range dockerfileArgs(t, filepath.Join(root, "Dockerfile")) {
 		if !strings.HasPrefix(arg[1], "${IMAGE_PREFIX}") {

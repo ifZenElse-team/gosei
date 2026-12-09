@@ -393,41 +393,6 @@ func newChoices() []*choice {
 			validate: func(_ env, v string) error { return validatePort(v) },
 		},
 		{
-			Name: "ci", Flag: "ci", Title: "CI", Label: "CI",
-			Help: "the pipeline of a CI: the checks AGENTS.md asks of a change, then the image",
-			Description: func(*newOptions) string {
-				return "A pipeline that runs what a change must pass — formatting, go vet, the tests\nwith PostgreSQL, the generated files up to date, the frontend — and then builds\nthe image. It pushes the image only when you turn that on."
-			},
-			Type: answerSelect,
-			Values: []choiceValue{
-				{Value: ciNone, Label: "None", Meaning: "no pipeline; every project has its Dockerfile anyway"},
-				{Value: ciGitHub, Label: "GitHub Actions — .github/workflows/ci.yml", Meaning: "GitHub Actions in .github/workflows/ci.yml"},
-				{Value: ciGitLab, Label: "GitLab CI — .gitlab-ci.yml", Meaning: "GitLab CI in .gitlab-ci.yml"},
-			},
-			Kinds:   bothKinds(),
-			def:     func(*newOptions) string { return ciNone },
-			get:     func(o *newOptions) string { return o.CI },
-			set:     func(o *newOptions, v string) error { o.CI = v; return nil },
-			display: func(o *newOptions) string { return ciLabel(o.CI) },
-		},
-		{
-			Name: "deploy", Flag: "deploy", Title: "Deployment", Label: "Deployment",
-			Help: "manifests of a deployment next to the Dockerfile",
-			Description: func(*newOptions) string {
-				return "Every project gets a Dockerfile. Kubernetes: plain manifests in deploy/k8s for\nkubectl apply -k — the Deployment with its probes, the Service, the settings in\na ConfigMap, and a template of the Secret."
-			},
-			Type: answerSelect,
-			Values: []choiceValue{
-				{Value: deployNone, Label: "None — the Dockerfile only", Meaning: "the Dockerfile only"},
-				{Value: deployK8s, Label: "Kubernetes — manifests in deploy/k8s", Meaning: "plain Kubernetes manifests in deploy/k8s (Kustomize): Deployment, Service, ConfigMap, a Secret template"},
-			},
-			Kinds:   bothKinds(),
-			def:     func(*newOptions) string { return deployNone },
-			get:     func(o *newOptions) string { return o.Deploy },
-			set:     func(o *newOptions, v string) error { o.Deploy = v; return nil },
-			display: func(o *newOptions) string { return deployLabel(o.Deploy) },
-		},
-		{
 			Name: "git", Flag: "git", Title: "Initialize a git repository?", Label: "Git",
 			Help: "initialize a git repository, with a first commit when git has user.name and user.email",
 			Description: func(*newOptions) string {
@@ -540,8 +505,9 @@ func kindArticle(kind string) string {
 	return "a service"
 }
 
-// The listing of the choices: "gosei new --choices [--json]". The JSON may
-// only grow: fields are added, never renamed or removed.
+// The listing of the choices: "gosei new --choices [--json]". Its fields
+// only grow: they are added, never renamed or removed. A choice, or a value
+// of one, goes when gosei stops offering it.
 
 type choicesListing struct {
 	Format  int             `json:"format"`

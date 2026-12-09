@@ -59,7 +59,7 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 | `frontend.md` | work on a JavaScript frontend (React, Vue, Svelte, Astro), or on how it is served and built |
 | `pages.md` | work on server-rendered pages: templates, htmx, the site shell |
 | `cli.md` | use the `gosei` command |
-| `deployment.md` | ship it: the image, the settings and secrets of a deployment, probes, shutdown, several instances, CI, Kubernetes |
+| `deployment.md` | ship it: the image, the settings and secrets of a deployment, probes, shutdown, several instances |
 
 The API reference is the Go documentation, also offline:
 
@@ -156,15 +156,13 @@ goes between the two `gosei:project` lines at the end of each: gosei
 carries that text over when it rewrites the rest. An edit anywhere else
 makes the file the project's, left alone from then on.
 
-The files that ship the project — <% if .Docker %>`Dockerfile`, `.dockerignore`<% else %>none yet (`gosei add docker`)<% end %><% if .GitHub %>,
-`.github/workflows/ci.yml`<% end %><% if .GitLab %>, `.gitlab-ci.yml`<% end %><% if .K8s %>, `deploy/k8s/`<% end %> — are generated like this
+The files that ship the project — <% if .Docker %>`Dockerfile`, `.dockerignore`<% else %>none yet (`gosei add docker`)<% end %> — are generated like this
 file and end with the same kind of marker: `gosei add` and `gosei docs`
 regenerate them for a new shape of the project while they are unchanged.
 Edit one only when the project needs it to differ; it is the project's
 from then on. A new setting needs no change to them: the image takes its
-settings from the environment.<% if .K8s %> `deploy/k8s/configmap.yaml` follows `.env.example`
-until the values of a deployment are set in it; a secret goes into the
-Secret of the cluster, never into a file.<% end %>
+settings from the environment. gosei writes no pipeline of a CI and no
+manifests of a deployment: those are the project's own files.
 
 ## Layout
 

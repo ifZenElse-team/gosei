@@ -152,20 +152,15 @@ type templateData struct {
 	// is never stored: projectBroker reads it from main.go.
 	Broker string
 
-	// What the project has for shipping it (ship.go), read from its files,
-	// never stored: Docker its Dockerfile, CI the pipeline of its CI (none,
-	// github or gitlab), Deploy its manifests (none or k8s).
+	// Docker tells that the project has the Dockerfile of its image
+	// (ship.go), read from its files, never stored.
 	Docker bool
-	CI     string
-	Deploy string
 	// GoVersion is the Go version of go.mod, major.minor: the Go image of
 	// the Dockerfile.
 	GoVersion string
-	// Redis tells that the project uses the cache store on Redis, which its
-	// CI starts a server for.
-	Redis bool
-	// ProjectDir is the directory of the project, where the manifests read
-	// .env.example from; "" where nothing reads it.
+	// ProjectDir is the directory of the project, where the Dockerfile
+	// reads the name of the application from .env.example; "" where
+	// nothing reads it.
 	ProjectDir string
 }
 

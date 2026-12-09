@@ -111,9 +111,9 @@ var docsWithStamp = map[string]bool{"README.md": true, "AGENTS.md": true}
 var stampPattern = regexp.MustCompile(`^<!-- gosei:generated format=(\d+) kind=([a-z]+) sha256=([0-9a-f]{64})\b.*-->$`)
 
 // commentStampPattern is the same marker in a file whose comments start
-// with "#" — the Dockerfile, .dockerignore, the YAML of the CI and of the
-// manifests (ship.go) — or with "//": the framework's files of a frontend
-// (frontendfiles.go). The hash is taken the same way.
+// with "#" — the Dockerfile and .dockerignore (ship.go) — or with "//": the
+// framework's files of a frontend (frontendfiles.go). The hash is taken the
+// same way.
 var commentStampPattern = regexp.MustCompile(`^(?:#|//) gosei:generated format=(\d+) kind=([a-z]+) sha256=([0-9a-f]{64})\b.*$`)
 
 // stampHash is the hash of the text a marker of format 1 covers.

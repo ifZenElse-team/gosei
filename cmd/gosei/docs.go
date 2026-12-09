@@ -18,11 +18,13 @@ func newDocsCommand(e env) *cobra.Command {
 		Long: `Refresh the files gosei wrote for the project and keeps current to what
 this version of gosei writes for it: the documents README.md and AGENTS.md
 (the rules of the framework, the guide pages, the stack of the project),
-the files of shipping (Dockerfile, the pipeline of the CI, the manifests)
-and, in a React, Vue or Svelte frontend with the skeleton, the framework's
-files of the frontend — the API client, the query layer, errors, paging,
-the guards and the router, and their tests (docs/frontend.md, "The
-framework's files"). A framework's file the frontend lacks is written.
+the files of shipping (the Dockerfile and .dockerignore) and, in a React,
+Vue or Svelte frontend with the skeleton, the framework's files of the
+frontend — the API client, the query layer, errors, paging, the guards and
+the router, and their tests (docs/frontend.md, "The framework's files"). A
+framework's file the frontend lacks is written. A file an earlier gosei
+wrote and this one does not — the pipeline of a CI, the manifests of a
+deployment — is the project's: it is neither read nor reported.
 
 A file is refreshed only while its marker (the last line,
 <!-- gosei:generated … --> or the same in a # or // comment) says it is
