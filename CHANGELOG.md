@@ -213,6 +213,12 @@ command:
 
 ### Added
 
+- `config`: the tag `example:"value"` on a variable, and `doc.KEY` and
+  `example.KEY` on a section field — the application's description and
+  example of a variable of a framework section
+  (``Tracking httpclient.Config `doc.BASE_URL:"the analytics service; empty: tracking is off"` ``).
+  `config.Var.Example`; `gosei env`, `.env.example` and the problems of
+  the variable show it (`e.g. http://analytics:8080`).
 - `sessiontest.User(t, app, roles…)` (in `auth/session`): a real user of
   the accounts of the application under test, for a test that acts as a
   user where a table refers to `gosei_auth_users (id)`. The generated
@@ -704,6 +710,10 @@ command:
 
 ### Fixed
 
+- `config.Load` reported the problems of the `Validate` methods only once
+  every required variable was set and every value parsed: a configuration
+  took two rounds to fix. All problems are reported together, a variable
+  once.
 - A failed start was silent: an application whose module failed `Init`
   while serving — a service behind a gateway without
   `GATEWAY__TRUSTED_NETWORKS` — exited with status 1 and printed nothing,

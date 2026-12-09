@@ -49,6 +49,8 @@ An embedded struct adds no segment. `config.WithPrefix("SHOP")` puts
 | `required:"KEY,…"` | on a section: its variables `KEY`, … are required too (below) |
 | `secret:"true"` | marks the value as sensitive (reported by `Describe`) |
 | `doc:"text"` | description (reported by `Describe`) |
+| `example:"value"` | a value shown with the description and in a problem of the variable (`e.g. value`) |
+| `doc.KEY:"text"`, `example.KEY:"value"` | on a section: the application's description or example of the section's variable `KEY` (below) |
 
 ### Requiring a setting of the framework
 
@@ -67,6 +69,26 @@ type Config struct {
 Loading then fails with `NOTIFIER__BASE_URL is required` when it is not
 set, and `Describe` reports it as required. A key the section does not
 read is an error of the program, reported at load time.
+
+### Describing a setting of the framework
+
+The description of a framework section's variable is the framework's:
+"base URL of the remote service". What the application needs said about
+it — which service, what an empty value means here, a value to copy — goes
+on the field of the section, with the variable without its prefix:
+
+```go
+type Config struct {
+	// Tracking is the analytics service; without a base URL tracking is off.
+	Tracking httpclient.Config `doc.BASE_URL:"the analytics service; empty: tracking is off" example.BASE_URL:"http://analytics:8080"`
+}
+```
+
+`gosei env` and `.env.example` show the application's text, and a problem
+of the variable its example: `TRACKING__BASE_URL (off) is not an absolute
+http or https URL; give the scheme, the host and at most a path; e.g.
+http://analytics:8080`. As with `required`, a key the section does not read
+is an error of the program.
 
 ## Types
 
@@ -94,20 +116,26 @@ quotes with `\n`, `\t`, `\"`, `\\` escapes.
 
 ## Validation
 
-All problems are reported at once, each naming its variable:
+All problems are reported at once, each naming its variable — the
+required variables that are not set, the values that do not parse, and
+what the `Validate` methods find, together:
 
 ```
 BILLING__API_KEY is required
 WEB__PORT: invalid int "eighty"
 BILLING__TIMEOUT: invalid duration "10" (want e.g. 500ms, 10s, 5m)
+TRACKING__BASE_URL (off) is not an absolute http or https URL; give the scheme, the host and at most a path; e.g. http://analytics:8080
 ```
 
 A section can check its own invariants by implementing `config.Validator`
 with a pointer receiver; nested sections are validated before the struct
-that contains them. A section does not know the name of its variables — the
-application chooses the name of the field — so a problem about one field
-is `config.Invalid(field, message)`, with the Go name of the field, and
-`Load` reports it with the name of its variable:
+that contains them. `Validate` runs on what did load, also when other
+variables are missing or do not parse (those fields hold their zero
+value); a variable already reported is not reported again. A section does
+not know the name of its variables — the application chooses the name of
+the field — so a problem about one field is `config.Invalid(field,
+message)`, with the Go name of the field, and `Load` reports it with the
+name of its variable, followed by the variable's example when it has one:
 
 ```go
 func (b *Billing) Validate() error {
@@ -134,9 +162,9 @@ uses it to run the commands that need none of them (below).
 ## Describing the configuration
 
 `config.Describe(&cfg)` returns every variable the struct is loaded from —
-name, Go type, default, `required`, `secret`, `doc` — in declaration order,
-without reading the environment. The `env` command of the application is
-built on it.
+name, Go type, default, `required`, `secret`, `doc`, `example` — in
+declaration order, without reading the environment. The `env` command of
+the application is built on it.
 
 ## .env.example
 
