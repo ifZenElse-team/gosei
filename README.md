@@ -32,7 +32,9 @@ Svelte; an Astro site; or pages rendered by the application with Go
 templates and htmx) and for React, Vue and Svelte its layout (flat, or
 [Feature-Sliced Design](https://feature-sliced.design) checked by its
 linter Steiger), gRPC, for a service with a database a broker of events
-(NATS), an example module, the HTTP port, a git repository.
+(NATS), an example module, the HTTP port, a pipeline of CI (GitHub
+Actions or GitLab CI), manifests for Kubernetes, a git repository. Every
+project gets a Dockerfile.
 Flags set the suggested answers; `--yes` skips the questions;
 `gosei new --choices` lists them all. An AI agent asked to create an
 application settles the stack with the person first:
@@ -55,6 +57,7 @@ go test ./...
 gosei routes              # list the API operations
 gosei openapi -o api.yaml # write the OpenAPI document
 gosei migrate status      # list the database migrations
+gosei build --image       # the image: one static binary on distroless, non-root, read-only root filesystem
 ```
 
 `gosei dev` rebuilds and restarts the application when a `.go` or `.env`
@@ -436,13 +439,23 @@ See [docs/data.md](docs/data.md).
 - [x] `auth`: identity, access declared at the operation, gateway headers, own accounts with sessions
 - [x] Events between services: a broker interface, NATS JetStream, an inbox
 - [ ] OpenID Connect sign-in
-- [ ] Deployment: Dockerfile, CI and Helm scaffolding
+- [x] Deployment: a Dockerfile in every project, a pipeline of CI, Kubernetes manifests; draining on shutdown
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
 - [x] Server-rendered pages: Go templates and htmx
 - [x] JavaScript frontends: API types and a typed client generated from OpenAPI
 - [x] JavaScript frontends: Feature-Sliced Design as an option
 - [x] JavaScript frontends: the skeleton of an application — routes, a query layer over the typed client, field errors, pages of a list, guards of signed-in pages, a page per module
 - [x] `gosei new`: an application or a microservice; the stack recorded in the project; every choice listed for agents
+
+## Deployment
+
+Every project has a `Dockerfile`: a static binary — the frontend, the
+migrations, the time zones embedded — on distroless, as a user without
+privileges, with a read-only root filesystem. `gosei build --image` builds
+it. `/healthz` and `/readyz` are the probes; on SIGTERM the server drains
+(`/readyz` answers 503 for `WEB__DRAIN_DELAY`), finishes the requests in
+flight and exits with 0. `--ci github|gitlab` adds the pipeline,
+`--deploy k8s` plain manifests. See [docs/deployment.md](docs/deployment.md).
 
 ## Development
 
@@ -456,6 +469,9 @@ make test   # go test -race in every module
 make lint   # golangci-lint in every module
 make gate   # formatting, tests and lint: run before every commit
 ```
+
+CI runs the gate on every pull request and push to `main`
+(`.github/workflows/ci.yml`; see [AGENTS.md](AGENTS.md#ci)).
 
 Contributors — human or AI — start with [AGENTS.md](AGENTS.md).
 
