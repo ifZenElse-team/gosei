@@ -19,6 +19,26 @@ minor version may change the API.
   they are and keep working; to move one, `git mv
   src/features/save-order src/features/order/save` and change its imports
   (`@/features/order/save`).
+- **The ConfigMap of the manifests keeps the values of `.env.example`**:
+  a value it sets is written set, "as in .env.example" — the names of a
+  gateway's headers, `GATEWAY__ROLE_MAP`, a timeout —, or, when it is for
+  development only (the development database's host, port, user and name,
+  or a value naming `localhost`, `127.0.0.1`, `::1`), commented out with
+  the value shown; a required one without a value fit for a deployment is
+  a key left empty, marked. It wrote every variable `.env.example` set
+  commented out and empty, its value and its default lost
+  ([Deployment](docs/deployment.md#kubernetes)). An unchanged
+  `deploy/k8s/configmap.yaml` gets it with `gosei docs`: check the values
+  it now sets.
+- **One variable for a mirror or a proxy of Docker Hub**: `IMAGE_PREFIX`
+  goes in front of every image of Docker Hub the generated pipelines name
+  (GitHub: the repository variable; GitLab: a CI/CD variable, `""` in the
+  file) and is passed to `docker build`; the Dockerfile takes it as a build
+  argument and puts it in front of `GO_IMAGE` and `NODE_IMAGE`. Empty, as
+  by default, nothing changes. The service of Docker in Docker on GitLab
+  has the alias `docker`, which a prefixed image needs
+  ([Deployment](docs/deployment.md#ci)). Unchanged files get it with
+  `gosei docs`.
 
 ### Added
 

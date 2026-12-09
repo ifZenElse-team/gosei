@@ -5,6 +5,11 @@
 #
 # The actions are pinned by major version; to update one, take the latest
 # release of its repository (github.com/actions/checkout, …).
+#
+# The repository variable IMAGE_PREFIX, unset by default, is a prefix of
+# every image of Docker Hub this workflow names and of those the Dockerfile
+# builds from: a mirror or a proxy of Docker Hub, with the slash —
+# "mirror.gcr.io/library/" for Google's mirror.
 name: ci
 
 on:
@@ -27,7 +32,7 @@ jobs:
     services:
 <%- if ne .DB "none" %>
       postgres:
-        image: <%.PostgresImage%>
+        image: ${{ vars.IMAGE_PREFIX }}<%.PostgresImage%>
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
@@ -42,7 +47,7 @@ jobs:
 <%- end %>
 <%- if .Redis %>
       redis:
-        image: <%.RedisImage%>
+        image: ${{ vars.IMAGE_PREFIX }}<%.RedisImage%>
         ports:
           - 6379:6379
 <%- end %>
@@ -78,7 +83,9 @@ jobs:
 <%- if .NATS %>
       # A service container takes no arguments, and JetStream needs -js.
       - name: NATS with JetStream
-        run: docker run --detach --name nats --publish 4222:4222 <%.NATSImage%> -js
+        run: docker run --detach --name nats --publish 4222:4222 "${IMAGE_PREFIX}<%.NATSImage%>" -js
+        env:
+          IMAGE_PREFIX: ${{ vars.IMAGE_PREFIX }}
 <%- end %>
       # The gosei of the framework version go.mod requires: the generated
       # files are checked against what that version writes.
@@ -158,7 +165,9 @@ jobs:
           push: ${{ env.PUSH == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: REVISION=${{ github.sha }}
+          build-args: |
+            REVISION=${{ github.sha }}
+            IMAGE_PREFIX=${{ vars.IMAGE_PREFIX }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 <%- end %>

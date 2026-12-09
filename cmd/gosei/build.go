@@ -35,7 +35,7 @@ with a directory, a frontend without its package-lock.json.`,
   gosei build -o shop
   gosei build --image         # the image <project>:latest
   gosei build --image registry.example.com/shop:1.4.0
-  gosei build --image --build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.27-alpine3.25`,
+  gosei build --image --build-arg IMAGE_PREFIX=mirror.gcr.io/library/`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if image {
@@ -59,7 +59,7 @@ with a directory, a frontend without its package-lock.json.`,
 	}
 	cmd.Flags().StringVarP(&output, "output", "o", "", "where to write the binary (default: bin/<project>)")
 	cmd.Flags().BoolVar(&image, "image", false, "build the image of the project from its Dockerfile, tagged with the argument (default: <project>:latest)")
-	cmd.Flags().StringArrayVar(&buildArgs, "build-arg", nil, "with --image: a build argument of the Dockerfile, `NAME=value` (GO_IMAGE=… for a mirror, GOPROXY=…); repeatable")
+	cmd.Flags().StringArrayVar(&buildArgs, "build-arg", nil, "with --image: a build argument of the Dockerfile, `NAME=value` (IMAGE_PREFIX=… for a mirror of Docker Hub, GOPROXY=…); repeatable")
 	return cmd
 }
 
