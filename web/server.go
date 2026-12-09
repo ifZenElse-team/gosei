@@ -338,7 +338,12 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 		remaining -= delay
 	}
-	if err := s.app.ShutdownWithTimeout(remaining); err != nil {
+	err := s.app.ShutdownWithTimeout(remaining)
+	// A shutdown that comes before the server began to accept on the
+	// socket closes nothing, and the server would then accept for ever:
+	// closing the socket ends it (an accept on it returns at once).
+	_ = s.ln.Close()
+	if err != nil {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	return <-served
