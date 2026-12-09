@@ -44,6 +44,13 @@ minor version may change the API.
   the runner, the queue and `jobstest.Recorder` implement; a fake of
   `jobs.Scheduler` of an application's own needs it too
   ([Jobs](docs/jobs.md#schedules-that-are-data)).
+- `gosei env --check` names every difference of `.env.example` in one
+  run, each with its variable: a refused value, a variable missing or read
+  by no field, a description or a default that changed, a line `--write`
+  writes otherwise, a variable out of its place or written twice
+  ([Configuration](docs/configuration.md#envexample)). It named the
+  unknown variables first and, once they were gone, said "out of date"
+  without naming the missing ones.
 
 ## [v0.6.0] — 2026-12-09
 

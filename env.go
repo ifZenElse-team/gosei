@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -31,7 +32,11 @@ import (
 // config), and its value is the one the file held. --write and --check
 // refuse a value the configuration refuses — one that does not parse, or
 // that a Validate rejects —, naming the variable; a required variable left
-// empty is not a problem there, it is filled in .env.
+// empty is not a problem there, it is filled in .env. --check names every
+// difference in one run, each with its variable: a refused value, a
+// variable missing or read by no field, a description or a default that
+// changed, a line --write writes otherwise, a variable out of its place or
+// written twice.
 //
 // --check FILE checks a local configuration — .env, as a person edited it
 // — against the struct: a variable of a section of the configuration that
@@ -129,16 +134,20 @@ func (a *App) envCommand(args []string) error {
 		return fmt.Errorf("%s:%w", envExampleFile, err)
 	}
 	fresh := envExample(vars, values)
-	if problems := a.refused(values, false); len(problems) > 0 {
-		return fmt.Errorf("%s holds values the configuration refuses:\n  %s\nfix them in %s, then run: gosei env --write",
-			envExampleFile, strings.Join(problems, "\n  "), envExampleFile)
-	}
+	refused := a.refused(values, false)
 	if *check {
-		if bytes.Equal(old, fresh) {
+		if old == nil {
+			return fmt.Errorf("%s does not exist; write it with: gosei env --write", envExampleFile)
+		}
+		if bytes.Equal(old, fresh) && len(refused) == 0 {
 			fmt.Fprintf(a.stdout, "%s is up to date: %d variables\n", envExampleFile, len(vars))
 			return nil
 		}
-		return outOfDate(vars, values, old == nil)
+		return outOfDate(refused, old, fresh)
+	}
+	if len(refused) > 0 {
+		return fmt.Errorf("%s holds values the configuration refuses:\n  %s\nfix them in %s, then run: gosei env --write",
+			envExampleFile, strings.Join(refused, "\n  "), envExampleFile)
 	}
 	if bytes.Equal(old, fresh) {
 		fmt.Fprintf(a.stdout, "%s is up to date: %d variables\n", envExampleFile, len(vars))
@@ -228,39 +237,159 @@ func (a *App) checkLocal(file string, vars []config.Var) error {
 	return nil
 }
 
-// outOfDate says how .env.example differs from what --write would write.
-func outOfDate(vars []config.Var, values map[string]string, absent bool) error {
-	if absent {
-		return fmt.Errorf("%s does not exist; write it with: gosei env --write", envExampleFile)
+// outOfDate says every way .env.example (old) differs from what --write
+// would write (fresh), each with its variable, after the values the
+// configuration refuses.
+func outOfDate(refused []string, old, fresh []byte) error {
+	problems := append([]string{}, refused...)
+	problems = append(problems, exampleDifferences(old, fresh)...)
+	hint := "update it with: gosei env --write"
+	if len(refused) > 0 {
+		hint = "fix the values in " + envExampleFile + ", then run: gosei env --write"
 	}
-	known := map[string]bool{}
-	var missing []string
-	for _, v := range vars {
-		known[v.Name] = true
-		if _, ok := values[v.Name]; !ok && v.Required {
-			missing = append(missing, v.Name)
+	return fmt.Errorf("%s is not what gosei env --write writes:\n  %s\n%s", envExampleFile, strings.Join(problems, "\n  "), hint)
+}
+
+// exampleEntry is a variable of a .env.example: the comment right above
+// it, whether it is commented out, and the text of its value.
+type exampleEntry struct {
+	doc       string
+	commented bool
+	value     string
+}
+
+// exampleVariable is the line of a variable in a .env.example: set, or
+// commented out ("# NAME=default").
+var exampleVariable = regexp.MustCompile(`^(# )?([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
+
+// example is what a .env.example holds: its variables in their order, and
+// those written twice.
+type example struct {
+	names   []string
+	entries map[string]exampleEntry
+	twice   []string
+}
+
+// readExample reads the text of a .env.example.
+func readExample(text []byte) example {
+	e := example{entries: map[string]exampleEntry{}}
+	var doc []string
+	for line := range strings.SplitSeq(strings.ReplaceAll(string(text), "\r\n", "\n"), "\n") {
+		m := exampleVariable.FindStringSubmatch(line)
+		// A commented line is a variable only when it is named like one
+		// of the configuration, upper case, so that a sentence of a
+		// comment is not taken for one.
+		if m != nil && (m[1] == "" || strings.ToUpper(m[2]) == m[2]) {
+			if _, seen := e.entries[m[2]]; seen {
+				e.twice = append(e.twice, m[2])
+			} else {
+				e.names = append(e.names, m[2])
+			}
+			e.entries[m[2]] = exampleEntry{doc: strings.Join(doc, "\n"), commented: m[1] != "", value: m[3]}
+			doc = nil
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			doc = append(doc, line)
+			continue
+		}
+		doc = nil
+	}
+	return e
+}
+
+// exampleDifferences lists every way old differs from fresh, the text
+// --write writes, each with its variable: a variable missing or read by no
+// field, a description, a default or a line that changed, a variable out
+// of its place. Lines of neither (the header, the blank lines between the
+// sections) are named last, once.
+func exampleDifferences(old, fresh []byte) []string {
+	have, want := readExample(old), readExample(fresh)
+	oldNames, oldEntries, freshNames, freshEntries := have.names, have.entries, want.names, want.entries
+	var problems []string
+	for _, name := range freshNames {
+		want := freshEntries[name]
+		have, ok := oldEntries[name]
+		if !ok {
+			problems = append(problems, name+" is missing")
+			continue
+		}
+		switch {
+		case have.doc != want.doc && want.doc == "":
+			problems = append(problems, name+": it has no description now")
+		case have.doc != want.doc:
+			problems = append(problems, fmt.Sprintf("%s: the description changed to %q", name, strings.TrimPrefix(want.doc, "# ")))
+		}
+		switch {
+		case have.commented && want.commented && have.value != want.value:
+			problems = append(problems, fmt.Sprintf("%s: the default changed from %q to %q", name, have.value, want.value))
+		case have.commented != want.commented || have.value != want.value:
+			line := name + "=" + want.value
+			if want.commented {
+				line = "# " + line
+			}
+			problems = append(problems, fmt.Sprintf("%s: its line is %q", name, line))
 		}
 	}
-	var unknown []string
-	for name := range values {
-		if !known[name] {
-			unknown = append(unknown, name)
+	for _, name := range oldNames {
+		if _, ok := freshEntries[name]; !ok {
+			problems = append(problems, name+" is read by no field of the configuration")
 		}
 	}
-	slices.Sort(unknown)
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s is out of date with the configuration", envExampleFile)
-	if len(missing) > 0 {
-		fmt.Fprintf(&b, "; required and missing: %s", strings.Join(missing, ", "))
+	// The variables both have, in the order of old, as positions in fresh:
+	// those outside a longest increasing run are out of their place.
+	position := map[string]int{}
+	for i, name := range freshNames {
+		position[name] = i
 	}
-	if len(unknown) > 0 {
-		fmt.Fprintf(&b, "; read by no field of the configuration: %s", strings.Join(unknown, ", "))
+	var common []string
+	for _, name := range oldNames {
+		if _, ok := freshEntries[name]; ok {
+			common = append(common, name)
+		}
 	}
-	if len(missing) == 0 && len(unknown) == 0 {
-		b.WriteString(" (a line out of its place, or a description or a default that changed)")
+	for _, name := range outOfOrder(common, position) {
+		problems = append(problems, name+" is out of its place")
 	}
-	b.WriteString("; update it with: gosei env --write")
-	return errors.New(b.String())
+	for _, name := range have.twice {
+		problems = append(problems, name+" is written twice")
+	}
+	if len(problems) == 0 && !bytes.Equal(old, fresh) {
+		// What is left are the lines of no variable: the header, the blank
+		// lines, a comment of no variable.
+		problems = append(problems, "the header, a comment of no variable or the blank lines between the sections differ")
+	}
+	return problems
+}
+
+// outOfOrder returns the names that are not part of a longest run of names
+// whose positions increase: the fewest names that, moved, put all in order.
+func outOfOrder(names []string, position map[string]int) []string {
+	n := len(names)
+	length, prev := make([]int, n), make([]int, n)
+	best := -1
+	for i := range names {
+		length[i], prev[i] = 1, -1
+		for j := range i {
+			if position[names[j]] < position[names[i]] && length[j]+1 > length[i] {
+				length[i], prev[i] = length[j]+1, j
+			}
+		}
+		if best < 0 || length[i] > length[best] {
+			best = i
+		}
+	}
+	inRun := make([]bool, n)
+	for i := best; i >= 0; i = prev[i] {
+		inRun[i] = true
+	}
+	var out []string
+	for i, name := range names {
+		if !inRun[i] {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // listVars prints the variables as a table.
