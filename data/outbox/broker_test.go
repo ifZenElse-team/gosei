@@ -459,8 +459,10 @@ func TestAnEventOfAnotherServiceReachesItsHandlerOnce(t *testing.T) {
 		t.Errorf("handled %+v", call.e)
 	}
 	d := call.d
+	// The time of the event goes through PostgreSQL, which keeps microseconds;
+	// the clock of Linux gives nanoseconds, that of macOS does not.
 	if d.ID != env.ID || d.Event != "payments.received" || d.Subscriber != "orders:payments.received" || d.Source != "billing" ||
-		d.Attempt != 1 || !d.PublishedAt.Equal(env.Time) {
+		d.Attempt != 1 || !d.PublishedAt.Equal(env.Time.Truncate(time.Microsecond)) {
 		t.Errorf("delivery %+v, envelope %+v", d, env)
 	}
 	if call.requestID != "req-from-billing" || call.traceID != traceID {
