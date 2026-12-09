@@ -70,12 +70,36 @@ The client:
 The response: `Status`, `Header`, `Body`, and
 
 - `RequireStatus(code)` — fails the test with the response body in the
-  message; returns the response for chaining;
+  message; returns the response for chaining. When the response is an
+  unexpected 5xx, the message also holds what the application logged for
+  that request — the error behind the 500, which the body hides;
 - `JSON(&v)` — decodes the body;
 - `Problem()` — decodes an error response into `web.Problem`.
 
 Assert on `errorCode`, not on `detail`: the code is the contract, the text
 is for people.
+
+### The log of the application
+
+The application of `webtest.New`, `rpctest.New` and `goseitest.New` keeps
+its log in memory, every level, in the text format, sensitive attributes
+masked. A passing test prints none of it. A failing test prints all of it
+after the application stopped, through `t.Log`, so the cause of the
+failure is in the output without wiring a logger:
+
+```
+--- FAIL: TestCreateOrder (0.04s)
+    handler_test.go:31: POST /v1/orders: status 500, want 201; body: {"errorCode":"internal_error",…}
+        the application logged for this request:
+        	time=… level=ERROR msg=http.request.failed method=POST path=/v1/orders status=500 causes="[insert orders: ERROR: insert or update on table \"orders\" violates foreign key constraint …]" request_id=…
+    goseitest.go:…: the log of the application:
+        time=… level=INFO msg=app.starting …
+```
+
+`goseitest.Logs(c.App, requestID)` returns the records — of one request,
+or all of them with `""` — for a test that looks at the log itself. An
+application the test assembled with a logger of its own (`webtest.Run`)
+keeps its log where that logger writes.
 
 ## A module through gRPC
 
@@ -184,7 +208,7 @@ shell of the site among the modules; the body is HTML. See
 ## Without HTTP
 
 ```go
-app := goseitest.New()          // named "test", logs nothing
+app := goseitest.New()          // named "test", its log kept for a failing test
 app.Use(worker)
 goseitest.Run(t, app)           // returns when every module has started
 ```
