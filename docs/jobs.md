@@ -668,7 +668,8 @@ the queue. Its outcome is recorded afterwards, only if the row is still
 the attempt that was claimed — **in batches**: the outcomes that finish
 while one batch is written go together into the next statement. If the
 instance dies in between, nothing is recorded, the lease runs out and
-another instance claims the job again. An attempt that never finished
+another instance claims the job again, logging `jobs.reclaimed` with the
+kind, the job ID, the new attempt and when the lease ended. An attempt that never finished
 counts, so a job that crashes the process every time is parked like any
 other failure.
 
@@ -798,6 +799,7 @@ the payload:
 | `jobs.group.paused`, `jobs.group.resumed`, `jobs.group.cancelled` | info | the durable queue steered a group |
 | `jobs.schedule.stored` | info | the durable queue stored a dynamic schedule |
 | `jobs.parked` | error | a job failed for the last time; it waits for `jobs retry` |
+| `jobs.reclaimed` | warn | the durable queue took back a job whose lease ran out — the instance that ran it died, or its handler outlived the lease — with `lease_ended`; the attempt it logs is the new one |
 | `jobs.scheduled` | info | a schedule enqueued a tick |
 | `jobs.schedule.missed` | warn | a schedule skipped ticks missed while no instance ran |
 | `jobs.queue.failed` | warn | the queue could not reach the database; it tries again |

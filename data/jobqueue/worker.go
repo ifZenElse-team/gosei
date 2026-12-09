@@ -23,7 +23,8 @@ import (
 // its own, outside any transaction, and its outcome is recorded only if
 // the row is still the attempt that was claimed. An instance that dies
 // leaves its rows running; when the lease runs out another instance claims
-// them again — at least once. Since the attempt is counted at the claim, a
+// them again — at least once — and logs jobs.reclaimed (kind, job ID, the
+// new attempt, when the lease ended). Since the attempt is counted at the claim, a
 // job that kills the process every time is parked like any other failure.
 //
 // A kind with a concurrency or rate limit is claimed in a transaction of
@@ -43,7 +44,7 @@ import (
 // not turn into a scan of every group) and only when the group is not
 // found active.
 const claimDue = `WITH due AS (
-	SELECT id, group_key FROM gosei_jobs j
+	SELECT id, group_key, state, run_at FROM gosei_jobs j
 	WHERE state IN ('pending', 'running') AND run_at <= $1 AND kind = ANY($2)
 		AND NOT EXISTS (SELECT 1 FROM gosei_jobs_groups g WHERE g.group_key = j.group_key AND g.state <> 'active')
 	ORDER BY run_at, id
@@ -60,7 +61,8 @@ FROM due, unnest($2::text[], $4::bigint[]) AS l(kind, lease)
 WHERE j.id = due.id AND l.kind = j.kind
 	AND (due.group_key IS NULL OR due.group_key IN (SELECT group_key FROM active)
 		OR (SELECT count(*) FROM gosei_jobs_groups g WHERE g.group_key = due.group_key) = 0)
-RETURNING j.id, j.uid::text, j.kind, j.payload, j.attempts, coalesce(j.group_key, ''), j.request_id, j.trace_id, j.user_id, j.scheduled_at, j.enqueued_at`
+RETURNING j.id, j.uid::text, j.kind, j.payload, j.attempts, coalesce(j.group_key, ''), j.request_id, j.trace_id, j.user_id, j.scheduled_at, j.enqueued_at,
+	CASE WHEN due.state = 'running' THEN due.run_at END`
 
 type claimed struct {
 	id          int64  // the row
@@ -74,6 +76,10 @@ type claimed struct {
 	userID      string
 	scheduledAt time.Time
 	enqueuedAt  time.Time
+	// leaseEnded is, for a job taken back — claimed while running, its
+	// lease run out —, when the lease of the attempt before ended; nil for
+	// a job that was pending.
+	leaseEnded *time.Time
 }
 
 // claimResult is what one round of claiming found.
@@ -234,7 +240,7 @@ func (q *Queue) scan(rows pgx.Rows) ([]*claimed, error) {
 	for rows.Next() {
 		var c claimed
 		var kind, group string
-		if err := rows.Scan(&c.id, &c.uid, &kind, &c.payload, &c.attempt, &group, &c.requestID, &c.traceID, &c.userID, &c.scheduledAt, &c.enqueuedAt); err != nil {
+		if err := rows.Scan(&c.id, &c.uid, &kind, &c.payload, &c.attempt, &group, &c.requestID, &c.traceID, &c.userID, &c.scheduledAt, &c.enqueuedAt, &c.leaseEnded); err != nil {
 			return nil, err
 		}
 		if group != "" {
@@ -299,6 +305,13 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 		attrs = append(attrs, "group", c.group.String())
 	}
 	maxAttempts := q.maxAttempts(k)
+	if c.leaseEnded != nil {
+		// The attempt before was claimed and never recorded: the instance
+		// that ran it is gone, or its handler outlived the lease. Without
+		// this record an operator would see only the next attempt.
+		q.log.WarnContext(ctx, "jobs.reclaimed", append(attrs, "lease_ended", *c.leaseEnded,
+			"detail", "taken back after its lease ran out: the instance that ran the attempt before stopped without recording it, or its handler outlived the lease (twice the timeout)")...)
+	}
 
 	var err error
 	started := time.Now()

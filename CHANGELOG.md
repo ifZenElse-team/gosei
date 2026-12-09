@@ -27,6 +27,16 @@ minor version may change the API.
   sent as `[]`, and a request decoded alike), where `omitempty` leaves out
   both ([HTTP](docs/http.md#lists)). `web` already honoured both tags; a
   test now holds it.
+- `goseitest.Child(t, name, env...)` runs a test of the same test binary
+  in a process of its own, to be killed (`Kill`, SIGKILL) in the middle of
+  its work; `WaitFor` waits for a line it writes, `Output` returns what it
+  wrote, `goseitest.IsChild(t)` tells the child. Standard library only
+  ([Testing](docs/testing.md#an-instance-killed)).
+- The durable queue logs `jobs.reclaimed` (warn) when it takes back a job
+  whose lease ran out — the instance that ran it died, or its handler
+  outlived the lease — with the kind, the job ID, the new attempt and
+  `lease_ended` ([Jobs](docs/jobs.md#logs)). Before, the next attempt's
+  `jobs.done … attempt=2` was all an operator saw.
 
 ## [v0.6.0] — 2026-12-09
 

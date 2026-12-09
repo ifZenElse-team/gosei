@@ -1,13 +1,11 @@
 package jobqueue_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -891,48 +889,38 @@ func TestTheRateLimitOnTheSystemClock(t *testing.T) {
 
 // TestAJobInterruptedByACrashRunsAgain kills a process in the middle of a
 // job, with SIGKILL: nothing of it is recorded, and the next instance runs
-// the job once its lease runs out.
+// the job once its lease runs out, and logs that it took it back.
 func TestAJobInterruptedByACrashRunsAgain(t *testing.T) {
-	if url := os.Getenv("JOBQUEUE_CRASH_URL"); url != "" {
-		crashingInstance(url)
+	if goseitest.IsChild(t) {
+		crashingInstance(os.Getenv("JOBQUEUE_CRASH_URL"))
 		return
 	}
 	cfg := datatest.Config(t)
-	child := exec.Command(os.Args[0], "-test.run=^TestAJobInterruptedByACrashRunsAgain$")
-	child.Env = append(os.Environ(), "JOBQUEUE_CRASH_URL="+cfg.URL)
-	stdout, err := child.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	child.Stderr = os.Stderr
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
-	}
-	lines := bufio.NewScanner(stdout)
-	var jobID string
-	for lines.Scan() {
-		if id, ok := strings.CutPrefix(lines.Text(), "running "); ok {
-			jobID = id
-			break
-		}
-	}
-	if jobID == "" {
-		_ = child.Process.Kill()
-		t.Fatalf("the instance did not start the job: %v", lines.Err())
-	}
-	if err := child.Process.Kill(); err != nil { // SIGKILL: no shutdown at all
-		t.Fatal(err)
-	}
-	_ = child.Wait()
+	child := goseitest.Child(t, t.Name(), "JOBQUEUE_CRASH_URL="+cfg.URL)
+	jobID := strings.TrimPrefix(child.WaitFor(t, "running ", 60*time.Second), "running ")
+	child.Kill() // SIGKILL: no shutdown at all
 
 	got := newRecord()
-	_, q := start(t, cfg, jobqueue.Config{PollInterval: 100 * time.Millisecond}, nil, handles(got.handle, jobs.Timeout(250*time.Millisecond)))
+	db := data.New(cfg)
+	q := jobqueue.New(db, jobqueue.Config{PollInterval: 100 * time.Millisecond})
+	app := goseitest.New()
+	app.Use(db, handles(got.handle, jobs.Timeout(250*time.Millisecond)), q)
+	goseitest.Run(t, app)
 	wait(t, q)
 	got.mu.Lock()
 	defer got.mu.Unlock()
 	infos := got.got[jobID]
 	if len(got.got) != 1 || len(infos) != 1 || infos[0].Attempt != 2 {
 		t.Errorf("after the crash: %+v", got.got)
+	}
+	var reclaimed []string
+	for _, line := range goseitest.Logs(app, "") {
+		if strings.Contains(line, "msg=jobs.reclaimed") {
+			reclaimed = append(reclaimed, line)
+		}
+	}
+	if len(reclaimed) != 1 || !strings.Contains(reclaimed[0], "kind=campaigns.send job_id="+jobID+" attempt=2 lease_ended=") {
+		t.Errorf("the job taken back is not logged as such: %q", reclaimed)
 	}
 }
 
@@ -952,5 +940,4 @@ func crashingInstance(url string) {
 		return nil
 	})
 	_ = app.Run(context.Background())
-	os.Exit(1)
 }
