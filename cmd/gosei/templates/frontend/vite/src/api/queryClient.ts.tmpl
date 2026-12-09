@@ -1,7 +1,8 @@
 <%- $package := "react-query" %><% if eq .Frontend "vue" %><% $package = "vue-query" %><% else if eq .Frontend "svelte" %><% $package = "svelte-query" %><% end -%>
 // The one query client of the application: the cache of every answer of
 // the API, and what happens around every call — a refusal (4xx) is not
-// asked again, a mutation refetches the queries of its module<% if .AuthSession %>, and a
+// asked again, a mutation refetches the queries of its module and of the
+// modules it names<% if .AuthSession %>, and a
 // call refused because nobody is signed in ends the session in the browser<% end %>.
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/<% $package %>'
 import { ApiError } from './client'
@@ -15,6 +16,9 @@ declare module '@tanstack/<% $package %>' {
     // Every call of the query layer fails with ApiError: the Problem the
     // backend answered, or status 0 when it could not be reached.
     defaultError: ApiError
+    // The modules whose queries refetch once a mutation succeeds; the
+    // mutations of the query layer set it (mutationOptions in query.ts).
+    mutationMeta: { invalidates?: readonly string[] }
   }
 }
 <% if .AuthSession %>
@@ -48,9 +52,9 @@ export const queryClient: QueryClient = new QueryClient({
 <%- end %>
   mutationCache: new MutationCache({
     onSuccess: (_data, _variables, _context, mutation) => {
-      const module = mutation.options.meta?.invalidates
-      if (typeof module === 'string') {
-        return queryClient.invalidateQueries({ predicate: (query) => belongsTo(query.queryKey, module) })
+      const modules = mutation.options.meta?.invalidates
+      if (modules?.length) {
+        return queryClient.invalidateQueries({ predicate: (query) => belongsTo(query.queryKey, modules) })
       }
     },
 <%- if .AuthSession %>
