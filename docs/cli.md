@@ -77,10 +77,14 @@ the answers so far lead to: a database adds its port, gRPC its port.
 | 11 | broker | `--broker` | `none`; `nats` (NATS JetStream, fed by the outbox) — see [Events between services](broker.md) | `none` | `none` | for a service with a database |
 | 12 | first module | `--first-module` | a working example; empty for none | `hello` | `hello` | always |
 | 13 | HTTP port | `--port` | | `8080` | `8080` | always |
-| 14 | git | `--git` | a repository with a first commit, `Initial commit`, when git knows your `user.name` and `user.email` | yes | yes | always |
+| 14 | CI | `--ci` | `none`; `github` (GitHub Actions); `gitlab` (GitLab CI) — the checks of a change, then the image; see [Deployment](deployment.md#ci) | `none` | `none` | always |
+| 15 | deployment | `--deploy` | `none`; `k8s` (plain Kubernetes manifests in `deploy/k8s`) — see [Deployment](deployment.md#kubernetes) | `none` | `none` | always |
+| 16 | git | `--git` | a repository with a first commit, `Initial commit`, when git knows your `user.name` and `user.email` | yes | yes | always |
 
 The choices 1, 4, 6, 7, 8, 9 and 11 are the **stack**; the others are
-settings of the project. `gosei new --choices` prints this list from the
+settings of the project. Every project gets a `Dockerfile` and
+`.dockerignore`, whatever the answers: the image of the project
+([Deployment](deployment.md)); the CI and the deployment add to it. `gosei new --choices` prints this list from the
 CLI itself, so it is always the list of the installed version (below).
 
 **The defaults of an application** are what `gosei new` did before there
@@ -159,6 +163,8 @@ shows in the output:
 | `--broker none\|nats` | `none` | a broker of events between services: NATS JetStream, fed by the outbox; needs a database |
 | `--first-module name` | `hello` | example module; `""` for none |
 | `--port n` | `8080` | HTTP port for local development |
+| `--ci none\|github\|gitlab` | `none` | the pipeline of a CI: `.github/workflows/ci.yml` or `.gitlab-ci.yml` |
+| `--deploy none\|k8s` | `none` | manifests for Kubernetes in `deploy/k8s` |
 | `--git` | `true` | run `git init` and commit the generated project as `Initial commit` (skipped inside a repository, or without git; see below) |
 | `--no-install` | | do not install the dependencies of the frontend |
 | `--no-tidy` | | do not run `go mod tidy` |
@@ -174,6 +180,7 @@ gosei new shop --db gorm --yes             # ask nothing
 gosei new shop --frontend react --fsd --yes   # React, laid out by Feature-Sliced Design
 gosei new shop --db pgx --grpc --yes       # with gRPC next to the HTTP API
 gosei new orders --kind service --db pgx --grpc --broker nats --yes   # a service
+gosei new shop --db pgx --ci github --deploy k8s --yes   # with its pipeline and manifests
 gosei init . --module github.com/acme/shop --first-module orders --yes
 ```
 
@@ -719,6 +726,9 @@ gosei add db pgx             # pgx or gorm
 gosei add auth gateway       # gateway headers, or session (own accounts; needs a database)
 gosei add grpc               # a gRPC server next to the HTTP API
 gosei add broker nats        # events between services through NATS; needs a database
+gosei add docker             # the Dockerfile and .dockerignore of the image
+gosei add ci github          # the pipeline of a CI: github or gitlab
+gosei add deploy k8s         # manifests for Kubernetes in deploy/k8s
 ```
 
 `gosei add auth` wires the way of signing in into `main.go` and
@@ -850,6 +860,19 @@ that publish. A `main.go` that creates an outbox already is left alone, as
 is `config.go`, and the lines to add are printed — the existing outbox
 takes `outbox.WithBroker(broker)`. Without arguments, `gosei add` offers a
 broker to a service with a database.
+
+**`add docker`**, **`add ci github|gitlab`** and **`add deploy k8s`**
+write the files that ship the project ([Deployment](deployment.md)) into
+a project that lacks them — one made before they existed, or without the
+choice. Each writes only files that are not there: a `.dockerignore` of the
+project, say, stops `add docker`, naming it. The pipeline of a project
+without a Dockerfile runs the checks only; `add docker` then gives it the
+image too, and gives the README its Ship section. A project has one
+pipeline: asking for the other is refused. None of them is offered by
+`gosei add` without arguments. From then on they are generated files:
+`gosei add` and `gosei docs` keep each current while it is unchanged — a
+frontend added later gets its stage in the Dockerfile and its steps in the
+pipeline, `add grpc` the port.
 
 When the variant is not given and there is no terminal, `gosei add` fails
 and names the command with the variants instead of choosing one; an agent
@@ -1041,11 +1064,25 @@ again only after the generation has worked in between.
 ```sh
 gosei build              # bin/<project>
 gosei build -o shop
+gosei build --image      # the image <project>:latest, from the Dockerfile
+gosei build --image registry.example.com/shop:1.4.0 --build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.27-alpine3.25
 ```
 
 Builds the project into one binary. With a frontend: installs its
 dependencies if needed, builds it into `internal/frontend/dist`, then builds
-the Go binary, which embeds it.
+the Go binary, which embeds it. The binary carries the zone database
+(`-tags timetzdata`), like the image: the time zones of the schedules of
+jobs need nothing of the machine.
+
+With `--image` it builds the image instead, from the project's
+`Dockerfile`: `docker build --tag <tag> .`, the tag the argument or
+`<project>:latest`, with the commit as `REVISION` when git knows it and
+each `--build-arg` passed on. Before Docker runs it refuses what the image
+cannot be built from, naming it: a `go.mod` that replaces a module with a
+directory (a project of `--local`), a frontend without its
+`package-lock.json` or with another package manager. A project without a
+Dockerfile gets one with `gosei add docker`. See
+[Deployment](deployment.md#the-image).
 
 ## gosei db
 

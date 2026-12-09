@@ -1048,8 +1048,10 @@ page saying so and pointing at the dev server and at `gosei build`;
 programs get the usual 404.
 
 Building by hand is the same two steps: `npm run build` in `frontend/`, then
-`go build`. In a Dockerfile, build the frontend in a Node stage, copy
-`internal/frontend/dist` into the Go stage, build the binary.
+`go build`. The `Dockerfile` of the project does them in two stages — the
+frontend with `npm ci` from `package-lock.json` in a Node stage, its
+`internal/frontend/dist` copied into the Go stage — and `gosei build
+--image` builds it ([Deployment](deployment.md#the-image)).
 
 ## Checks
 

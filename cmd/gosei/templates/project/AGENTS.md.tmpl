@@ -58,6 +58,7 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 | `frontend.md` | work on a JavaScript frontend (React, Vue, Svelte, Astro), or on how it is served and built |
 | `pages.md` | work on server-rendered pages: templates, htmx, the site shell |
 | `cli.md` | use the `gosei` command |
+| `deployment.md` | ship it: the image, the settings and secrets of a deployment, probes, shutdown, several instances, CI, Kubernetes |
 
 The API reference is the Go documentation, also offline:
 
@@ -83,7 +84,7 @@ gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
 gosei env --check         # .env.example matches the Config struct (--write rewrites it)
 gosei env --check .env    # .env: no misspelt, missing or refused variable
-gosei docs                # refresh README.md and AGENTS.md after moving to a new gosei
+gosei docs                # refresh README.md, AGENTS.md and the files of shipping after moving to a new gosei
 gosei gen module <name>   # add a module<% if .Pages %>, with its pages<% end %>
 gosei pin <version>       # require gosei at another release or commit (every module)
 <%- if .ModuleContracts %>
@@ -107,6 +108,9 @@ gosei db reset --yes      # delete it with its data and start an empty one
 <%- if .AuthSession %>
 gosei users create <email> --role admin  # a user; the password is printed once
 gosei users list          # the users (also: disable, enable, set-password, set-roles)
+<%- end %>
+<%- if .Docker %>
+gosei build --image       # the image, from the Dockerfile
 <%- end %>
 <%- if .JSFrontend %>
 gosei build               # the frontend, then one binary that embeds it
@@ -143,6 +147,16 @@ The API is at http://127.0.0.1:<%.Port%><% if .Pages %>/v1/…<% end %>, its doc
 In development open the frontend at <%.DevServerURL%>, not on the API
 port: the API port serves pages only from a built frontend.
 <%- end %>
+
+The files that ship the project — <% if .Docker %>`Dockerfile`, `.dockerignore`<% else %>none yet (`gosei add docker`)<% end %><% if .GitHub %>,
+`.github/workflows/ci.yml`<% end %><% if .GitLab %>, `.gitlab-ci.yml`<% end %><% if .K8s %>, `deploy/k8s/`<% end %> — are generated like this
+file and end with the same kind of marker: `gosei add` and `gosei docs`
+regenerate them for a new shape of the project while they are unchanged.
+Edit one only when the project needs it to differ; it is the project's
+from then on. A new setting needs no change to them: the image takes its
+settings from the environment.<% if .K8s %> `deploy/k8s/configmap.yaml` follows `.env.example`
+until the values of a deployment are set in it; a secret goes into the
+Secret of the cluster, never into a file.<% end %>
 
 ## Layout
 

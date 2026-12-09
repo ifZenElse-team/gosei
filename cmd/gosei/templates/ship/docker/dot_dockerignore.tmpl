@@ -1,0 +1,23 @@
+# What the image is not built from: a change here does not rebuild it, and
+# no local secret enters the build context.
+.env
+.env.*
+!.env.example
+.git
+.github
+.gitlab-ci.yml
+.idea
+.vscode
+.DS_Store
+bin/
+tmp/
+deploy/
+/*.md
+Dockerfile
+.dockerignore
+<%- if .JSFrontend %>
+# The frontend is installed and built in the image.
+frontend/node_modules
+internal/frontend/dist/*
+!internal/frontend/dist/.gitkeep
+<%- end %>

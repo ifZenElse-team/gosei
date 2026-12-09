@@ -301,7 +301,7 @@ func TestBuild(t *testing.T) {
 	if err := run(ctx, []string{"build"}, e); err != nil {
 		t.Fatal(err)
 	}
-	r.ran(t, "go build -trimpath -o "+filepath.Join("bin", "shop")+" .")
+	r.ran(t, "go build -trimpath -tags timetzdata -o "+filepath.Join("bin", "shop")+" .")
 	if !strings.Contains(out.String(), "✔ Built "+filepath.Join("bin", "shop")) {
 		t.Errorf("got:\n%s", out)
 	}
@@ -313,7 +313,7 @@ func TestBuild(t *testing.T) {
 	if err := run(ctx, []string{"build", "-o", "out/app"}, e); err != nil {
 		t.Fatal(err)
 	}
-	r.ran(t, "[frontend] npm install", "[frontend] npm run build", "go build -trimpath -o out/app .")
+	r.ran(t, "[frontend] npm install", "[frontend] npm run build", "go build -trimpath -tags timetzdata -o out/app .")
 
 	// Installed dependencies are not installed again; the lock file picks the tool.
 	r = &recorder{}
@@ -323,7 +323,7 @@ func TestBuild(t *testing.T) {
 	if err := run(ctx, []string{"build"}, e); err != nil {
 		t.Fatal(err)
 	}
-	r.ran(t, "[frontend] pnpm run build", "go build -trimpath -o "+filepath.Join("bin", "shop")+" .")
+	r.ran(t, "[frontend] pnpm run build", "go build -trimpath -tags timetzdata -o "+filepath.Join("bin", "shop")+" .")
 
 	// A failing step stops the build and shows what the tool said.
 	r = &recorder{fail: map[string]string{"pnpm run build": "src/App.tsx(3,1): error TS2304: Cannot find name 'x'."}}

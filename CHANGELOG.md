@@ -252,6 +252,8 @@ command:
   "passport.admin")`) declares its own role and maps the gateway's in the
   deployment: `GATEWAY__ROLE_MAP=system_user:admin,passport.admin:admin`.
   Run `gosei env --write` to get the new variable into `.env.example`.
+- `web.Config` has `DrainDelay` (`WEB__DRAIN_DELAY`): `gosei env --check`
+  fails until `gosei env --write` adds it to `.env.example`.
 - `gosei routes`, the `routes` command and `gosei grpc-methods` print an
   `ACCESS` column (the last one: a script that reads the earlier columns
   by position still reads them).
@@ -284,9 +286,54 @@ command:
   is the same as before; an Astro site keeps it too.
 - `gosei new --local` points only the modules the project uses at the
   checkout.
+- **Every new project gets a `Dockerfile` and `.dockerignore`**, whatever
+  the flags: `gosei new` with the flags of before creates the same project
+  plus those two files, a "Ship" section in `README.md`, the guide page
+  `deployment.md` and `gosei build --image` in `AGENTS.md`. The wizard asks
+  two questions more after the HTTP port — CI and deployment, both `none`
+  by default: a script that feeds it its answers (`ACCESSIBLE=1`) answers
+  two lines more before git. They are no stack choices: `--explicit` does
+  not require them. A project made before gets the files with
+  `gosei add docker` (and `gosei add ci …`, `gosei add deploy k8s`).
+- `gosei build` builds with `-tags timetzdata`: the binary carries the zone
+  database, about 450 kB more.
+- `gosei docs` and `gosei add` also regenerate the `Dockerfile`, the
+  pipeline and the manifests while they are unchanged, and `gosei docs
+  --check` fails when one is behind.
 
 ### Added
 
+- Deployment ([docs/deployment.md](docs/deployment.md)): every project
+  gets a `Dockerfile` — a Node stage for a JavaScript frontend (`npm ci`,
+  the build into `internal/frontend/dist`), a Go stage with the modules in
+  a cached layer and a static binary carrying the time zones, and
+  `gcr.io/distroless/static-debian13:nonroot` as user 65532, which writes
+  nothing, so the root filesystem may be read-only; `HEALTHCHECK` runs the
+  binary's `health` command; the images, `GOPROXY` and `GOPRIVATE` are
+  build arguments. `gosei build --image [tag] [--build-arg …]` builds it
+  and refuses a `replace` to a directory or a frontend without its lock
+  file. `gosei new --ci none|github|gitlab` writes the pipeline that runs
+  what a change must pass — formatting, vet, the tests with PostgreSQL
+  (Redis, NATS when used), `gosei env/docs --check`, `gen proto`/`gen api
+  --check`, the frontend's checks — with the gosei of the framework
+  version `go.mod` requires, then builds the image, pushed only when
+  `PUSH_IMAGE` is `true`. `--deploy none|k8s` writes plain manifests for
+  `kubectl apply -k` in `deploy/k8s`: the Deployment with its probes and
+  the securityContext of the image, the Service, a ConfigMap made from
+  `.env.example`, a template of the Secret with the keys marked secret.
+  `gosei add docker`, `gosei add ci github|gitlab` and `gosei add deploy
+  k8s` add them to an existing project.
+- `web` drains on shutdown: from the request to stop, `/readyz` answers
+  503 (`"reason": "shutting down"`) while requests are still served, each
+  response closing its connection, for `WEB__DRAIN_DELAY` (`0s` by
+  default; `5s` behind a load balancer); then the server stops accepting
+  and waits for the requests in flight for the rest of
+  `APP__SHUTDOWN_TIMEOUT`. A delay not shorter than the shutdown timeout
+  refuses to start.
+- The `health` command of the application binary (`web`): asks the running
+  server of the same configuration for `/healthz` (`--ready`: `/readyz`)
+  and fails unless it answers 200 — the `HEALTHCHECK` of an image without
+  a shell or `curl`.
 - **Groups of jobs are steered while they run.** `jobs.Groups` —
   `PauseGroup`, `ResumeGroup`, `CancelGroup`, `SealGroup` (each
   `(ctx, kind, key)`) — implemented by the in-memory runner and the

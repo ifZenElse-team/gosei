@@ -40,6 +40,11 @@ var docsWithStamp = map[string]bool{"README.md": true, "AGENTS.md": true}
 
 var stampPattern = regexp.MustCompile(`^<!-- gosei:generated format=(\d+) kind=([a-z]+) sha256=([0-9a-f]{64})\b.*-->$`)
 
+// commentStampPattern is the same marker in a file whose comments start
+// with "#": the Dockerfile, .dockerignore, the YAML of the CI and of the
+// manifests (ship.go). The hash is taken the same way.
+var commentStampPattern = regexp.MustCompile(`^# gosei:generated format=(\d+) kind=([a-z]+) sha256=([0-9a-f]{64})\b.*$`)
+
 // stampHash is the hash of the text a marker covers.
 func stampHash(body []byte) string {
 	sum := sha256.Sum256(normalizeDoc(body))
@@ -66,6 +71,20 @@ func stamp(content []byte, kind string) []byte {
 	return out.Bytes()
 }
 
+// stampComment ends a generated file of shipping with its marker, a
+// comment line.
+func stampComment(content []byte, kind string) []byte {
+	if kind == "" {
+		kind = kindApp
+	}
+	body := normalizeDoc(content)
+	var out bytes.Buffer
+	out.Write(body)
+	fmt.Fprintf(&out, "\n\n# gosei:generated format=%d kind=%s sha256=%s — gosei docs and gosei add regenerate this file while it is unchanged; once edited, it is left alone\n",
+		stampFormat, kind, stampHash(body))
+	return out.Bytes()
+}
+
 // docStamp is what the marker of a document says.
 type docStamp struct {
 	found bool   // the document ends with a marker
@@ -79,7 +98,11 @@ type docStamp struct {
 func readStamp(content []byte) docStamp {
 	text := normalizeDoc(content)
 	start := bytes.LastIndexByte(text, '\n') + 1
-	m := stampPattern.FindSubmatch(bytes.TrimSpace(text[start:]))
+	last := bytes.TrimSpace(text[start:])
+	m := stampPattern.FindSubmatch(last)
+	if m == nil {
+		m = commentStampPattern.FindSubmatch(last)
+	}
 	if m == nil {
 		return docStamp{}
 	}

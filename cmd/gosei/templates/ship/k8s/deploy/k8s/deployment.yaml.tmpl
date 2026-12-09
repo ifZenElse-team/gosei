@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: <%.App%>
+  labels:
+    app.kubernetes.io/name: <%.App%>
+spec:
+<%- if eq .DB "none" %>
+  # One instance: the modules keep their data in memory, and two instances
+  # would each have their own.
+  replicas: 1
+<%- else %>
+  # Two instances are safe: the migrations at start take an advisory lock,
+  # so one instance applies them and the other waits; sessions are in the
+  # database; the outbox and the durable queue of jobs hand each delivery
+  # and job to one instance. What is per instance: the in-memory cache (the
+  # Redis store is shared) and the in-memory runner of jobs, which runs its
+  # schedules in every instance — use the durable queue (data/jobqueue)
+  # before adding a schedule. See deployment.md of the gosei guide.
+  replicas: <%.Replicas%>
+<%- end %>
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: <%.App%>
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: <%.App%>
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "<%.HTTPPort%>"
+        prometheus.io/path: /metrics
+    spec:
+      # APP__SHUTDOWN_TIMEOUT (15s), which covers the drain (WEB__DRAIN_DELAY,
+      # 5s) and the requests in flight, and time for the process to exit.
+      terminationGracePeriodSeconds: <%.GracePeriod%>
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: <%.RuntimeUser%>
+        runAsGroup: <%.RuntimeUser%>
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: <%.App%>
+          image: <%.App%>
+          ports:
+            - name: http
+              containerPort: <%.HTTPPort%>
+<%- if .GRPC %>
+            - name: grpc
+              containerPort: <%.GRPCPortInImage%>
+<%- end %>
+          envFrom:
+            - configMapRef:
+                name: <%.App%>
+            - secretRef:
+                name: <%.App%>
+                optional: true
+          # The migrations run before the server listens: the startup probe
+          # gives them a minute.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          # /readyz runs the checks of the modules (the database<% if .NATS %>, the broker<% end %>) and
+          # answers 503 from the moment the application is asked to stop.
+<%- if .GRPC %>
+          # The gRPC health service (grpc.health.v1) answers the same checks;
+          # one readiness probe takes the pod out of both ports.
+<%- end %>
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          # Placeholders: measure the application and set its own.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
