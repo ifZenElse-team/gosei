@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -34,8 +36,8 @@ import (
 //
 // Released versions of gosei do not have the code of this tree. The
 // Dockerfile downloads gosei like any module, so the test serves this tree
-// as a module proxy — every framework module at testFrameworkVersion —,
-// points the project at that version and hands the proxy to the build as
+// as a module proxy — every framework module at one version made of the
+// content of the tree (frameworkVersion) —, points the project at it and hands the proxy to the build as
 // the argument GOPROXY, which the Dockerfile takes for a proxy of one's
 // own. Nothing in the generated files changes for the test but go.mod.
 //
@@ -46,9 +48,20 @@ import (
 // mirror. The images and containers it creates are named gosei-deploy-*
 // and removed.
 
-// testFrameworkVersion is the version this tree is served at: above every
-// release, so that nothing resolves to a released module instead.
-const testFrameworkVersion = "v0.999.0"
+// frameworkVersion is the version the tree is served at, the same for
+// every module: v0.999.0-test-<the first 16 hex digits of the SHA-256 of
+// what the modules hold>. It is above every release, so that nothing
+// resolves to a released module instead, and a pre-release, which Go
+// accepts from a proxy like any version. It must change with the content:
+// the module cache — the BuildKit cache mount of /go/pkg/mod, which
+// outlives the build — keeps what it downloaded under a version forever,
+// and a fixed version would hand the next run the previous tree, refused
+// by its go.sum ("checksum mismatch"). Unchanged content keeps its version
+// and its entry in the cache; each changed tree adds one, a few megabytes,
+// until BuildKit collects the cache or "docker builder prune" clears it.
+func frameworkVersion(sum []byte) string {
+	return "v0.999.0-test-" + hex.EncodeToString(sum)[:16]
+}
 
 func TestTheImagesOfTheTwoKinds(t *testing.T) {
 	if testing.Short() {
@@ -233,7 +246,7 @@ func runPipeline(t *testing.T, root, bin, ci string) {
 // serves and builds the image of its Dockerfile, as it is.
 func buildTestImage(t *testing.T, root string, proxy *frameworkProxy) string {
 	t.Helper()
-	// Instead of the checkout: the same code at testFrameworkVersion. The
+	// Instead of the checkout: the same code at proxy.version. The
 	// module cache of the test is its own, filled from the one of the
 	// machine, so that the version served here never reaches the latter.
 	cache := t.TempDir()
@@ -247,7 +260,7 @@ func buildTestImage(t *testing.T, root string, proxy *frameworkProxy) string {
 	edit := []string{"mod", "edit"}
 	for _, m := range proxy.modules {
 		if requiresModule(root, m.path) {
-			edit = append(edit, "-dropreplace="+m.path, "-require="+m.path+"@"+testFrameworkVersion)
+			edit = append(edit, "-dropreplace="+m.path, "-require="+m.path+"@"+proxy.version)
 		}
 	}
 	for _, args := range [][]string{edit, {"mod", "tidy"}} {
@@ -540,38 +553,59 @@ func tail(out []byte, lines int) string {
 type frameworkModule struct {
 	path string // the module path
 	dir  string // its directory in the checkout
-	mod  []byte // go.mod, pointing at the other modules at testFrameworkVersion
+	src  []byte // go.mod as in the checkout
+	mod  []byte // go.mod, pointing at the other modules at the version served
 	zip  []byte
 }
 
 type frameworkProxy struct {
+	version string // frameworkVersion of the tree
 	modules []*frameworkModule
 	local   string // the address for the go command of the test
 	docker  string // the address for a build in Docker
 }
 
 // serveFramework serves the framework modules of the checkout at repo as a
-// module proxy (the GOPROXY protocol), at testFrameworkVersion. Everything
+// module proxy (the GOPROXY protocol), at frameworkVersion. Everything
 // else is not found, and the go command goes on to the next proxy.
 func serveFramework(t *testing.T, repo string) *frameworkProxy {
 	t.Helper()
 	p := &frameworkProxy{}
+	// The version is the hash of every file of every module, by its path:
+	// the same tree, the same version.
+	sum := sha256.New()
 	for _, dir := range []string{"", "web", "rpc", "data", "data/gormdb", "cache/redis", "events/nats", "auth/session"} {
 		path := corePath
 		if dir != "" {
 			path += "/" + dir
 		}
 		m := &frameworkModule{path: path, dir: filepath.Join(repo, filepath.FromSlash(dir))}
-		gomod, err := os.ReadFile(filepath.Join(m.dir, "go.mod"))
+		files, err := moduleFiles(m.dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		m.mod = releasedGoMod(gomod)
-		if m.zip, err = moduleZip(m); err != nil {
-			t.Fatal(err)
+		for _, rel := range files {
+			content, err := os.ReadFile(filepath.Join(m.dir, filepath.FromSlash(rel)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rel == "go.mod" {
+				m.src = content
+			}
+			fmt.Fprintf(sum, "%s\x00%s\x00%d\x00", path, rel, len(content))
+			sum.Write(content)
 		}
 		p.modules = append(p.modules, m)
 	}
+	p.version = frameworkVersion(sum.Sum(nil))
+	for _, m := range p.modules {
+		m.mod = releasedGoMod(m.src, p.version)
+		var err error
+		if m.zip, err = moduleZip(m, p.version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("the tree is served at %s", p.version)
 
 	mux := http.NewServeMux()
 	var mu sync.Mutex
@@ -585,12 +619,12 @@ func serveFramework(t *testing.T, repo string) *frameworkProxy {
 			}
 			switch rest {
 			case "list":
-				fmt.Fprintln(w, testFrameworkVersion)
-			case testFrameworkVersion + ".info":
-				_ = json.NewEncoder(w).Encode(map[string]string{"Version": testFrameworkVersion, "Time": "2099-01-01T00:00:00Z"})
-			case testFrameworkVersion + ".mod":
+				fmt.Fprintln(w, p.version)
+			case p.version + ".info":
+				_ = json.NewEncoder(w).Encode(map[string]string{"Version": p.version, "Time": "2099-01-01T00:00:00Z"})
+			case p.version + ".mod":
 				_, _ = w.Write(m.mod)
-			case testFrameworkVersion + ".zip":
+			case p.version + ".zip":
 				_, _ = w.Write(m.zip)
 			default:
 				http.NotFound(w, r)
@@ -617,7 +651,7 @@ func serveFramework(t *testing.T, repo string) *frameworkProxy {
 // releasedGoMod is go.mod of a framework module as a release has it: the
 // other framework modules required at the version of the release, no
 // replace into the repository.
-func releasedGoMod(gomod []byte) []byte {
+func releasedGoMod(gomod []byte, release string) []byte {
 	var out []string
 	inReplace := false
 	version := regexp.MustCompile(`^(\s*(?:require\s+)?` + regexp.QuoteMeta(corePath) + `(?:/[\w./-]+)?\s+)v\S+(.*)$`)
@@ -635,23 +669,21 @@ func releasedGoMod(gomod []byte) []byte {
 		case strings.HasPrefix(trimmed, "replace "):
 			continue
 		}
-		out = append(out, version.ReplaceAllString(line, "${1}"+testFrameworkVersion+"${2}"))
+		out = append(out, version.ReplaceAllString(line, "${1}"+release+"${2}"))
 	}
 	return []byte(strings.Join(out, "\n"))
 }
 
-// moduleZip makes the zip of a module as the module proxy serves it: the
-// files of its directory under module@version/, without the directories of
-// other modules, hidden directories, node_modules and symlinks.
-func moduleZip(m *frameworkModule) ([]byte, error) {
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	prefix := m.path + "@" + testFrameworkVersion + "/"
-	err := filepath.WalkDir(m.dir, func(p string, d fs.DirEntry, err error) error {
+// moduleFiles lists the files of the module in dir that its zip holds,
+// by their slash-separated path, sorted: not the directories of other
+// modules, hidden directories, node_modules or symlinks.
+func moduleFiles(dir string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(m.dir, p)
+		rel, _ := filepath.Rel(dir, p)
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
 			if rel == "." {
@@ -662,27 +694,39 @@ func moduleZip(m *frameworkModule) ([]byte, error) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
-			return nil
+		if d.Type().IsRegular() {
+			files = append(files, rel)
 		}
-		w, err := zw.Create(prefix + rel)
-		if err != nil {
-			return err
-		}
-		if rel == "go.mod" {
-			_, err = w.Write(m.mod)
-			return err
-		}
-		f, err := os.Open(p)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
-		_, err = io.Copy(w, f)
-		return err
+		return nil
 	})
+	sort.Strings(files)
+	return files, err
+}
+
+// moduleZip makes the zip of a module as the module proxy serves it: its
+// files under module@version/, go.mod pointing at the version.
+func moduleZip(m *frameworkModule, version string) ([]byte, error) {
+	files, err := moduleFiles(m.dir)
 	if err != nil {
 		return nil, err
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	prefix := m.path + "@" + version + "/"
+	for _, rel := range files {
+		w, err := zw.Create(prefix + rel)
+		if err != nil {
+			return nil, err
+		}
+		content := m.mod
+		if rel != "go.mod" {
+			if content, err = os.ReadFile(filepath.Join(m.dir, filepath.FromSlash(rel))); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := w.Write(content); err != nil {
+			return nil, err
+		}
 	}
 	if err := zw.Close(); err != nil {
 		return nil, err

@@ -343,7 +343,10 @@ server by hand.
 The end-to-end test of the image (`TestTheImagesOfTheTwoKinds`) needs
 Docker, `npm` and `buf`, and skips without them. It builds the image of an
 app and of a service from their generated Dockerfiles, against this tree
-served as a module proxy at `v0.999.0`, and runs them against PostgreSQL
+served as a module proxy at a version made of the hash of the tree
+(`frameworkVersion`, `v0.999.0-test-<hash>`: the BuildKit cache of
+modules outlives a build, so a version that did not change with the
+content would bring back an earlier tree), and runs them against PostgreSQL
 in a container on the default bridge (no `docker compose`: it cannot
 create networks everywhere); its images and containers are named
 `gosei-deploy-*` and removed. It pulls the base images of Docker Hub from
