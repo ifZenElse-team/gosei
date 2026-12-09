@@ -1,0 +1,15 @@
+// The public API of the api segment: the rest of the application imports
+// from '@/shared/api', never from the files of this directory.
+export { ApiError, client, describeError, readiness, unwrap } from './client'
+export type { Check, Problem, Readiness } from './client'
+export { errorCode, fieldOf, formErrors, userMessage } from './errors'
+export type { ErrorCode, FieldCode, FormErrors } from './errors'
+export { pageInfo, pageOf, pageParam, withPage } from './paging'
+export { belongsTo, moduleOf, mutationOptions, postQueryOptions, queryOptions } from './query'
+export type { Data, Init, MutationScope, PathsWith, QueryKey } from './query'
+export { queryClient, whenTheSessionEnds } from './queryClient'
+export type { components, paths } from './schema'
+export { mayDo, mayOpen, meQuery, redirectFor, safeNext, signInMutation, signInPath, signInRoute, signOutMutation } from './access'
+export type { Access } from './access'
+export { me, signIn, signOut } from './session'
+export type { Me } from './session'

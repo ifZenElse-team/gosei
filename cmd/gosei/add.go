@@ -1507,16 +1507,19 @@ func appendSection(dir, name, present, from string, data templateData) error {
 // state of the project before the change. Either way it is written anew
 // from the current templates, with a marker.
 func refreshDocs(dir string, u *ui, before, after templateData) {
-	var updated, updatedShip, kept, keptShip []string
-	for _, name := range keptFiles(dir) {
+	var updated, updatedShip, updatedFrontend, kept, keptShip, keptFrontend []string
+	for _, name := range keptFiles(dir, after) {
 		d := examineDoc(dir, name, before, after)
 		switch d.state {
 		case docMissing, docCurrent:
 			continue
 		case docEdited:
-			if isShipFile(name) {
+			switch {
+			case isShipFile(name):
 				keptShip = append(keptShip, name)
-			} else {
+			case isFrameworkFileName(name):
+				keptFrontend = append(keptFrontend, name)
+			default:
 				kept = append(kept, name)
 			}
 			continue
@@ -1525,11 +1528,23 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 			kept = append(kept, name)
 			continue
 		}
-		if isShipFile(name) {
+		switch {
+		case isShipFile(name):
 			updatedShip = append(updatedShip, name)
-		} else {
+		case isFrameworkFileName(name):
+			updatedFrontend = append(updatedFrontend, name)
+		default:
 			updated = append(updated, name)
 		}
+	}
+	if len(updatedFrontend) > 0 {
+		u.done("Updated the framework's files of the frontend · " + strings.Join(updatedFrontend, ", "))
+		if behind := librariesBehind(dir, after); len(behind) > 0 {
+			u.note(librariesNote(behind))
+		}
+	}
+	if len(keptFrontend) > 0 {
+		u.skipped(joinAnd(keptFrontend), "framework's files edited in the project, left as they are; gosei docs writes what gosei would next to each, in <name>.gosei")
 	}
 	if len(updated) > 0 {
 		u.done("Updated " + joinAnd(updated))
@@ -1557,9 +1572,11 @@ func joinAnd(names []string) string {
 var projectDocs = []string{"README.md", "AGENTS.md"}
 
 // keptFiles are the files of the project at dir the generator keeps
-// current: its documents, and the files of shipping it has.
-func keptFiles(dir string) []string {
-	return append(append([]string{}, projectDocs...), shipFilesIn(dir)...)
+// current: its documents, the files of shipping it has, and the framework's
+// files of its frontend as data describes it (frontendfiles.go).
+func keptFiles(dir string, data templateData) []string {
+	names := append(append([]string{}, projectDocs...), shipFilesIn(dir)...)
+	return append(names, frameworkFileNames(data)...)
 }
 
 // isShipFile reports whether name is one of the generated files of
@@ -1589,6 +1606,9 @@ type doc struct {
 // renderings before the marker, is the generator's; any other is the
 // user's.
 func examineDoc(dir, name string, before, after templateData) doc {
+	if isFrameworkFileName(name) {
+		return examineFrameworkFile(dir, name, after)
+	}
 	current, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 	if err != nil {
 		return doc{state: docMissing}
