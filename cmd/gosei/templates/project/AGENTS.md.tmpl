@@ -81,6 +81,7 @@ go test ./...             # tests
 go vet ./... && test -z "$(gofmt -l .)" # must pass before a commit
 gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
+gosei env --check         # .env.example matches the Config struct (--write rewrites it)
 gosei gen module <name>   # add a module<% if .Pages %>, with its pages<% end %>
 <%- if .ModuleContracts %>
 gosei modules             # the modules, what each depends on, its tables
@@ -265,7 +266,14 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
     package, never the other way round;
   - **handlers must be idempotent**: an event may be delivered more than
     once. Store `events.DeliveryFrom(ctx).ID` with the effect, under a
-    unique key;
+    unique key — one key per effect: a handler that makes several calls
+    keys each by the ID and what tells the calls apart (`d.ID + ":" +
+    recipient`);
+  - `gosei modules` shows who publishes and who subscribes to every event.
+    An event nobody subscribes to is delivered to nobody — not to a
+    subscriber added later — and is logged as `events.unheard`. When a
+    subscriber comes after its publisher, the events published before it
+    is deployed never reach it: say so at the rollout;
   - a handler's work is its own transaction. **Never publish from inside
     another module's transaction.**
 - **Event or job.** An event says what happened, and the subscribers
@@ -284,7 +292,10 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
     transaction of its change; `jobs.Unique` for work that must not be
     asked for twice, `jobs.Group` to report progress (`jobs.Tracker`);
   - **job handlers must be idempotent** too: a job may run more than
-    once. Store `jobs.InfoFrom(ctx).ID` with the effect, under a unique key.
+    once. Store `jobs.InfoFrom(ctx).ID` (a UUID string, like an event ID)
+    with the effect, under a unique key;
+  - enqueue a fan-out with `EnqueueMany`, one `jobs.Item` per job, not
+    `Enqueue` in a loop.
 - **Events between services** (`broker.md`), with a broker in `main.go`:
   - an event leaves the application only when `main.go` lists it in
     `outbox.WithBroker`. Its name, its JSON and the envelope are a
@@ -397,10 +408,13 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   modules that call it, each of which declares an interface with what it
   uses. Never `http.DefaultClient`, `http.Get` or an `http.Client` of your
   own: they forward no request ID and have no timeout. Test the calls
-  against `httpclienttest.New(t)`.
+  against `httpclienttest.New(t)` (`OnFunc` for a fake that answers by the
+  request). A service that takes its idempotency key in the body is called
+  with `httpclient.Idempotent(ctx)`, so that the client may retry it.
 - Cache only through the framework's cache (`cache.md`): one store in
   `main.go`, a `cache.Of[T](store, "<module>", ttl)` view per module built
-  in its constructor, `GetOrLoad` to read. Never a map with a mutex of
+  in its constructor, `GetOrLoad` to read (`GetOrLoadMany` for a page of
+  keys, one load for the missing ones). Never a map with a mutex of
   your own. The database stays the source of truth: never cache what must
   be exact (a balance, stock, a permission checked for a write), never
   fill the cache inside a transaction, and delete what a write changes
@@ -699,8 +713,17 @@ with htmx. There is no JavaScript build and no `node_modules`.
 **Configuration**
 
 - A new setting is a field of `Config` (or of a section struct), with
-  `default`, `required`, `secret` and `doc` tags, and a line in
-  `.env.example`. Nothing reads `os.Getenv` outside `main.go`.
+  `default`, `required`, `secret` and `doc` tags; then run
+  `gosei env --write`, which writes it into `.env.example` with its
+  description. Change a description or a default in the struct, a local
+  value in `.env.example`; `gosei env --check` fails when they disagree.
+  Nothing reads `os.Getenv` outside `main.go`.
+- A setting of a framework section that this application needs (the base
+  URL of a client) is required on the field:
+  ``Notifier httpclient.Config `required:"BASE_URL"` ``.
+- A `Validate` reports a problem of one field with
+  `config.Invalid("Field", "message")`, so that the error names the
+  variable.
 - `App.Name` is `APP__NAME`; sections are joined with a double underscore.
 - Never commit `.env`; never put a real secret into `.env.example`.
 
@@ -716,7 +739,16 @@ with htmx. There is no JavaScript build and no `node_modules`.
 
 - Test a module through its HTTP API with `webtest`: see
   `internal/*/<% if .ModuleContracts %>internal/core/<% end %>handler_test.go` for the pattern.
-- Assert on `errorCode`, not on the error text.
+- Assert on `errorCode`, not on the error text. A failing test prints the
+  log of the application, and an unexpected 5xx shows what was logged for
+  its request: read it before guessing.
+<%- if ne .DB "none" %>
+- Prove that what a request writes in a transaction is rolled back
+  together (the row, its event, its job) with
+  `datatest.FailNextCommit(t, db, "<table>")` before the request: it
+  answers 500, and nothing of it may be stored or delivered. Never copy a
+  module's adapter into a test.
+<%- end %>
 - No mocking libraries. For a unit test of a service, write a small
   in-memory fake of its `Repository` interface.
 - A change is not finished until `go vet ./...` and `go test ./...` pass
