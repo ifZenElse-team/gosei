@@ -27,13 +27,25 @@ minor version may change the API.
   the query layer, errors, paging, the guards, the router, their tests)
   get the marker that keeps them current from then on. The files v0.6.0
   wrote are recognised by their text; one the project changed is left
-  alone, with what gosei writes now next to it in `<name>.gosei` — move
+  alone — `gosei docs --offer` writes what gosei writes now next to it, in
+  `<name>.gosei` — move
   the project's change into a file of its own ([The framework's
   files](docs/frontend.md#the-frameworks-files)) and copy the `.gosei`
   over it to make it gosei's again. Add `gosei docs --check` to CI if it
   is not there.
 
 ### Changed
+
+- **`gosei docs` offers `<name>.gosei` only when it has something new**
+  ([CLI](docs/cli.md#gosei-docs)). For a file edited under its marker, the
+  side file is written while what gosei writes differs from what the
+  marker records it wrote; copying its marker line into the file settles
+  the offer. A file without a marker — a README of the project's own, or
+  one whose marker the project removed — gets none unless `gosei docs
+  --offer`. The side file is never rewritten with the same content, so
+  `gosei docs` run twice leaves the tree as it was; `gosei docs --check`
+  says per edited file whether gosei has something new for it. It stays
+  out of `.gitignore`: it shows that there is something to read.
 
 - **The features of a module are grouped by its entity** in a
   Feature-Sliced Design frontend: `gosei gen module orders` writes
@@ -83,6 +95,30 @@ minor version may change the API.
 
 ### Added
 
+- The framework's files of a single-page frontend keep `Retry-After`:
+  `ApiError.retryAfter` (seconds, from the header — seconds or a date —,
+  `retryAfterSeconds`), `formErrors(…).retryAfter`, and `userMessage` of
+  a 429 `rate_limited` says how long to wait ("Too many requests. Try
+  again in 45 seconds."), so the sign-in page over its limit says it
+  without reading the detail; `waitInWords` words a wait for a page of
+  its own ([Frontend](docs/frontend.md)). `gosei docs` brings them to a
+  project whose files are unchanged.
+- `web.OnRefusal(render)` among the handlers of a plain route: how the
+  route answers a request its guard refuses — over a rate limit, without
+  the access, a bad signature — in place of the error page; a form shows
+  itself again with a message ([Pages](docs/pages.md#errors)).
+- The generated pipelines (GitHub, GitLab) have a variable
+  `RUNTIME_IMAGE`, empty by default: set, it is passed to the build of the
+  image in place of the Dockerfile's runtime image — for runners that
+  reach `gcr.io` only through a proxy or a mirror
+  ([Deployment](docs/deployment.md#ci)). An unchanged pipeline gets it
+  with the next `gosei docs`.
+- `webtest.NewBehindProxy`: the server of a test configured as a
+  deployment behind a proxy (`WEB__TRUST_PROXY`, the loopback network in
+  `WEB__TRUSTED_PROXIES`), the test being the proxy — the rightmost
+  address of `X-Forwarded-For` is the client's, so a test of a rate limit
+  by address no longer assembles the application by hand
+  ([Testing](docs/testing.md#as-a-user), [HTTP](docs/http.md#rate-limits)).
 - Rate limits declared on an operation or a plain route, next to its
   access ([HTTP](docs/http.md#rate-limits)): `web.RateLimit(n, per,
   web.ByIP() | web.ByUser() | web.ByHeader(name))`, several per operation,
@@ -111,7 +147,11 @@ minor version may change the API.
   `SIGN__PREVIOUS_SECRETS`, `ErrExpired` only for a valid token. The
   `Signer` is a module that refuses to start without `SIGN__SECRET`.
 - `sign.Compact[T](signer, purpose)`: the typed view of a value of fixed
-  size — `uuid.UUID`s, `uint16`s — laid out in bytes; two UUIDs are a token
+  size — `uuid.UUID`s, `uint16`s — laid out in bytes, a
+  `sign.CompactToken[T]` whose `Issue` returns the token alone (every
+  value of the type encodes; an application on `main` that kept the view
+  in a `sign.Token[T]` field names `sign.CompactToken[T]` and drops the
+  error of `Issue`); two UUIDs are a token
   of 66 characters, where their JSON through `sign.Of` is 139. A token of
   `Compact` never verifies as one of `Of` or `signer.Issue`, nor the other
   way round; tokens of `Of` and `Issue` are unchanged. The guide has a
@@ -169,7 +209,8 @@ minor version may change the API.
   router, and `shared/api/index.ts` of Feature-Sliced Design — end with
   the marker of the files of shipping in a `//` comment. `gosei docs` and
   `gosei add` refresh each one while it is unchanged and write a missing
-  one; an edited one is the project's and gets `<name>.gosei` next to it;
+  one; an edited one is the project's and gets `<name>.gosei` next to it
+  when what gosei writes for it changes;
   `gosei docs --check` fails on one behind. The versions of the libraries
   they are written for are compared with `package.json`, which is only
   read: an older one is reported with the `npm install` that takes it.
@@ -187,6 +228,17 @@ minor version may change the API.
   came before it took its socket.
 - A client address forged in `X-Forwarded-For` or `X-Real-Ip` behind a
   proxy (see Upgrading).
+- A form a browser posts and the server refuses before its handler (a
+  rate limit, a cross-site request, a body too large) shows the site's
+  error page instead of a JSON problem: the page was shown for `GET`
+  only. The sign-in form of own accounts over its rate limit is the
+  sign-in page again, saying how long to wait (`SignInPage.RetryAfter`).
+- `nullable:"true"` on a member whose type is a struct no longer makes
+  the application panic at start-up in Huma: the server does not start,
+  with an error naming the member, the type declaring it and the way that
+  works — the struct says it may be `null` with the field
+  ``_ struct{} `nullable:"true"` `` (`docs/http.md`, "An object that may be
+  null"), which the document shows as `type: [object, "null"]`.
 
 ## [v0.6.0] — 2026-12-09
 

@@ -171,6 +171,10 @@ res, err := http.DefaultClient.Do(req)
 is — for the tests that sign in for real. `webtest.Run` runs an application
 the test assembled itself (with a logger of its own, say). See
 [Authentication](auth.md#testing).
+`webtest.NewBehindProxy` runs the server as a deployment behind a proxy
+configures it, with the test as the proxy: the rightmost address of the
+`X-Forwarded-For` a request carries is its client's, which is what rate
+limits by address count ([HTTP](http.md#rate-limits)).
 
 ## With a database
 

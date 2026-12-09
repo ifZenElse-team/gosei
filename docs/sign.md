@@ -56,7 +56,7 @@ working; after the longest expiry, for tokens that expire).
 | `signer.Issue(purpose, payload, opts...) string` | a token of the payload (up to 2048 bytes) for the purpose |
 | `signer.Verify(purpose, token) ([]byte, error)` | the payload; `sign.ErrInvalid` or `sign.ErrExpired` |
 | `sign.ExpiresIn(d)`, `sign.ExpiresAt(t)` | an expiry, in whole seconds rounded up; without one, a token is valid for as long as its secret |
-| `sign.Compact[T](signer, purpose)` | the typed view of a value of fixed size — IDs, numbers — laid out in bytes: `Issue(v T) (string, error)`, `Verify(token) (T, error)` |
+| `sign.Compact[T](signer, purpose)` | the typed view of a value of fixed size — IDs, numbers — laid out in bytes, a `sign.CompactToken[T]`: `Issue(v T) string` (it cannot fail), `Verify(token) (T, error)` |
 | `sign.Of[T](signer, purpose)` | the same view of any value, encoded to JSON |
 
 - **The purpose binds a token.** A token issued for
@@ -93,7 +93,7 @@ type unsubscribeRef struct {
 	Mailing    uuid.UUID
 }
 links := sign.Compact[unsubscribeRef](signer, "newsletter.unsubscribe")
-token, err := links.Issue(unsubscribeRef{Subscriber: id, Mailing: mailing})
+token := links.Issue(unsubscribeRef{Subscriber: id, Mailing: mailing})
 ref, err := links.Verify(token)
 ```
 
@@ -110,10 +110,13 @@ ref, err := links.Verify(token)
   big-endian: the fields in their order, without names — what a payload
   packed by hand is (a `MarshalBinary` of the type is not used).
   `Compact` panics on any other type (a string, a slice, a pointer, `int`):
-  a mistake of the code, found when the module is built. An optional ID
-  is the zero UUID.
+  a mistake of the code, found when the module is built. So every value
+  of the type encodes, and its `Issue` returns the token alone, with no
+  error to handle. An optional ID is the zero UUID.
 - **`Of` takes anything JSON encodes** — strings, slices, optional fields —
   up to 2048 bytes, and is about twice as long; keep its field names short.
+  Its `Issue` returns an error: a value that does not encode, or one too
+  long, is known only when it is issued.
 - **The type is the format.** Adding or resizing a field of a `Compact`
   type makes the tokens issued before invalid (a payload of another size
   never decodes); swapping two fields of one size would read them into the
@@ -142,7 +145,7 @@ type unsubscribeRef struct {
 }
 
 type Links struct {
-	tokens  sign.Token[unsubscribeRef]
+	tokens  sign.CompactToken[unsubscribeRef]
 	baseURL string
 }
 
@@ -151,12 +154,8 @@ func NewLinks(signer *sign.Signer, baseURL string) *Links {
 }
 
 // Unsubscribe is the URL of the link in an e-mail of the mailing.
-func (l *Links) Unsubscribe(subscriber, mailing uuid.UUID) (string, error) {
-	token, err := l.tokens.Issue(unsubscribeRef{Subscriber: subscriber, Mailing: mailing})
-	if err != nil {
-		return "", err
-	}
-	return l.baseURL + "/v1/newsletter/unsubscribe/" + token, nil
+func (l *Links) Unsubscribe(subscriber, mailing uuid.UUID) string {
+	return l.baseURL + "/v1/newsletter/unsubscribe/" + l.tokens.Issue(unsubscribeRef{Subscriber: subscriber, Mailing: mailing})
 }
 
 // internal/newsletter/internal/core/handler.go

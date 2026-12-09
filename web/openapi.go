@@ -18,7 +18,7 @@ const (
 
 func (s *Server) humaConfig() huma.Config {
 	cfg := huma.DefaultConfig(s.title, s.version)
-	cfg.Components.Schemas = huma.NewMapRegistry("#/components/schemas/", schemaName)
+	cfg.Components.Schemas = newSchemaRegistry("#/components/schemas/", schemaName)
 	// uuid.UUID is a byte array to reflection; in the API it is a string of
 	// format uuid, which Huma checks before the body is decoded.
 	cfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[uuid.UUID](), reflect.TypeFor[uuidString]())

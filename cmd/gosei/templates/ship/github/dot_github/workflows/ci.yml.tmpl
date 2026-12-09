@@ -9,7 +9,10 @@
 # The repository variable IMAGE_PREFIX, unset by default, is a prefix of
 # every image of Docker Hub this workflow names and of those the Dockerfile
 # builds from: a mirror or a proxy of Docker Hub, with the slash —
-# "mirror.gcr.io/library/" for Google's mirror.
+# "mirror.gcr.io/library/" for Google's mirror.<% if .Docker %> The repository variable
+# RUNTIME_IMAGE, unset by default, is the image the application runs on in
+# place of the Dockerfile's (<%.RuntimeImage%>): the same
+# image, by its full name, in a registry the runner reaches.<% end %>
 name: ci
 
 on:
@@ -168,6 +171,7 @@ jobs:
           build-args: |
             REVISION=${{ github.sha }}
             IMAGE_PREFIX=${{ vars.IMAGE_PREFIX }}
+            ${{ vars.RUNTIME_IMAGE && format('RUNTIME_IMAGE={0}', vars.RUNTIME_IMAGE) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 <%- end %>

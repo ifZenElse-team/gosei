@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/gofiber/fiber/v3"
@@ -136,4 +137,35 @@ func TestRequireProblemChecksTheMediaType(t *testing.T) {
 	}
 	// A problem of the framework passes.
 	c.Get("/v1/nothing-here").RequireProblem(http.StatusNotFound, "not_found")
+}
+
+// perAddress allows one request a minute per client address.
+type perAddress struct{}
+
+func (perAddress) Name() string { return "per-address" }
+
+func (perAddress) Routes(r *web.Router) {
+	huma.Get(r.Group("/v1/once"), "", func(context.Context, *struct{}) (*struct{}, error) { return nil, nil },
+		web.Public(), web.RateLimit(1, time.Minute, web.ByIP()))
+}
+
+// Behind the proxy that the test is, the client is the rightmost address of
+// X-Forwarded-For; without it, every request comes from the test.
+func TestAServerBehindAProxy(t *testing.T) {
+	c := webtest.NewBehindProxy(t, []gosei.Module{perAddress{}})
+	visitor := c.With("X-Forwarded-For", "203.0.113.7")
+	visitor.Get("/v1/once").RequireStatus(http.StatusNoContent)
+	visitor.Get("/v1/once").RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
+	// What a client writes to the left is not its address.
+	c.With("X-Forwarded-For", "198.51.100.1, 203.0.113.7").Get("/v1/once").
+		RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
+	// Another address is another client, and so is the proxy itself.
+	c.With("X-Forwarded-For", "203.0.113.8").Get("/v1/once").RequireStatus(http.StatusNoContent)
+	c.Get("/v1/once").RequireStatus(http.StatusNoContent)
+
+	// New trusts no proxy: the header changes nothing.
+	plain := webtest.New(t, []gosei.Module{perAddress{}})
+	plain.With("X-Forwarded-For", "203.0.113.7").Get("/v1/once").RequireStatus(http.StatusNoContent)
+	plain.With("X-Forwarded-For", "203.0.113.8").Get("/v1/once").
+		RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
 }

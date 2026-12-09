@@ -944,6 +944,7 @@ has no `archtest` yet, it says so and how to upgrade.
 ```sh
 gosei docs           # refresh README.md, AGENTS.md, the files of shipping, the framework's files of the frontend
 gosei docs --check   # fail when one gosei wrote is behind (CI)
+gosei docs --offer   # also write what gosei would next to every file that is the project's
 ```
 
 `README.md` and `AGENTS.md` carry the rules of the framework for whoever
@@ -955,18 +956,37 @@ wrote, and says per file what it did:
 ```text
   ✔ README.md is up to date
   ✔ Updated AGENTS.md
-  – AGENTS.md · edited by hand: the project's, left alone; what gosei writes now is in AGENTS.md.gosei — compare (git diff --no-index AGENTS.md AGENTS.md.gosei), take what you want, delete AGENTS.md.gosei
+  – AGENTS.md · edited by hand: the project's, left alone; what gosei writes now is in AGENTS.md.gosei — compare (git diff --no-index AGENTS.md AGENTS.md.gosei), take what you want and its last line, the marker, then delete AGENTS.md.gosei: gosei offers again only when what it writes changes
 ```
 
 A document edited by hand, or without its marker, is the project's and is
-never touched: the current text goes next to it, into `<name>.gosei`, to
-compare and adopt by hand — copy it over the document to make it gosei's
-again — and then delete. A section the project added to such a document
-goes into the region of `<name>.gosei` before it is copied over; from
-then on `gosei docs` keeps it by itself. `--check` writes nothing and fails when a
-document gosei wrote is behind; an edited one does not fail it. Run it
-after moving the project to a new gosei, or in CI. `gosei dev` says once,
-at its start, when a document is behind.
+never touched. What gosei offers for it, next to it in `<name>.gosei`,
+follows one rule:
+
+- **Edited, with its marker**: the marker records the hash of the text
+  gosei wrote. While what gosei writes now is that same text, nothing is
+  offered (`what gosei writes for it has not changed since`). When it
+  differs — a newer gosei — the new text goes into `<name>.gosei`, to
+  compare and adopt by hand: copy it over the document to make it gosei's
+  again, or take what you want and its last line, the marker, which
+  records that the project has seen this text; then delete
+  `<name>.gosei`. It comes back only when gosei writes something else.
+- **Without a marker** — a README the project wrote itself, or a document
+  whose marker the project removed to say "this one is ours": nothing is
+  offered, ever, until asked: `gosei docs --offer` writes `<name>.gosei`
+  next to every file that is the project's, with a marker or without.
+
+`<name>.gosei` is written only when its content changes, so running
+`gosei docs` again leaves the tree as it was. It is not in the generated
+`.gitignore` on purpose: it appears only when gosei has something new for
+the project, and an untracked file is how that shows; delete it once
+read. A section the project added to an edited document goes into the
+region of `<name>.gosei` before it is copied over; from then on
+`gosei docs` keeps it by itself. `--check` writes nothing and fails when a
+document gosei wrote is behind; an edited one does not fail it, and the
+check says whether gosei has something new for it. Run it after moving
+the project to a new gosei, or in CI. `gosei dev` says once, at its start,
+when a document is behind.
 
 The same goes for the other files gosei keeps current, each with the
 marker in a comment of its syntax: the files of shipping
@@ -978,7 +998,7 @@ their tests:
 ```text
   ✔ Updated frontend/src/shared/api/query.ts
   ✔ Wrote frontend/src/shared/api/paging.ts
-  – frontend/src/shared/api/index.ts · edited by hand: the project's, left alone; what gosei writes now is in frontend/src/shared/api/index.ts.gosei — compare (…), take what you want, delete frontend/src/shared/api/index.ts.gosei
+  – frontend/src/shared/api/index.ts · edited by hand: the project's, left alone; what gosei writes now is in frontend/src/shared/api/index.ts.gosei — compare (…), take what you want and its last line, the marker, then delete frontend/src/shared/api/index.ts.gosei: …
   The framework's files of the frontend are written for newer libraries than frontend/package.json asks (@tanstack/react-query: ^5.90.0 → ^5.108.7); in frontend/: npm install @tanstack/react-query@^5.108.7
 ```
 

@@ -123,11 +123,41 @@ routes (`r.Fiber()`), the probes, `/metrics` and the documentation take
 any query.
 
 A member that is a pointer to a struct (``Context *ContextRequest
-`json:"context,omitempty"` ``) is optional, and `null` is taken as absent.
-The document cannot say so: Huma supports `nullable:"true"` on scalars and
-lists only, and refuses it on an object at startup (`nullable is not
-supported for field …`). Leave the tag out and say it in the `doc` of the
-member (`doc:"… null is the same as absent"`).
+`json:"context,omitempty"` ``) is optional, and `null` is taken as absent;
+the document says it is an object.
+
+#### An object that may be null
+
+To say in the document that an object may be `null`, the struct says it,
+with a blank field:
+
+```go
+type ContextRequest struct {
+	_         struct{} `nullable:"true"`
+	Placement string   `json:"placement,omitempty" pattern:"^[a-z_]{1,64}$"`
+}
+
+type CreateSubmissionRequest struct {
+	Context *ContextRequest `json:"context,omitempty"` // absent or null: none
+	Origin  *ContextRequest `json:"origin"`            // required; null allowed
+}
+```
+
+The schema of the object is then `type: [object, "null"]`, and every
+member of that type refers to it: a client generated from the document
+gets `ContextRequest | null` (`openapi-typescript`:
+`components["schemas"]["…ContextRequest"] | null`). A request may send
+`null` for such a member whether it is required or not; a required one
+must still be present. An error inside the object is reported at its own
+location (`body.context.placement`). In a response, a nil pointer is sent
+as `null`. The rule is the type's, not the member's: a type that must not
+be `null` somewhere — a response that always has the object — is a type of
+its own.
+
+`nullable:"true"` on the member itself works on scalars and lists, not on
+an object: Huma cannot document it there, and the server does not start,
+naming the member, the type that declares it and the struct to put the
+blank field into.
 
 ### Lists
 
@@ -561,16 +591,32 @@ In a test, move the clock of the server instead of sleeping:
 
 ```go
 clock := cachetest.NewClock()
-server := web.New(web.Config{Host: "127.0.0.1"}, web.WithClock(clock.Now))
-app := goseitest.New()
-app.Use(newsletter.New(), server)
-c := webtest.Run(t, app, server)
+c := webtest.New(t, []gosei.Module{newsletter.New()}, web.WithClock(clock.Now))
 for range 10 {
 	c.Post("/v1/newsletter/subscribe", body).RequireStatus(http.StatusAccepted)
 }
 c.Post("/v1/newsletter/subscribe", body).RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
 clock.Advance(time.Minute)
 c.Post("/v1/newsletter/subscribe", body).RequireStatus(http.StatusAccepted)
+```
+
+Every request of such a test comes from one address, the test's. To count
+clients by address as a deployment behind a proxy does
+([Client address](#client-address)), run the server with
+`webtest.NewBehindProxy`: it is configured with `WEB__TRUST_PROXY` and the
+loopback network in `WEB__TRUSTED_PROXIES`, so the test is the proxy, and
+the address it writes as the rightmost entry of `X-Forwarded-For` is the
+client's:
+
+```go
+c := webtest.NewBehindProxy(t, []gosei.Module{newsletter.New()}, web.WithClock(clock.Now))
+visitor := c.With("X-Forwarded-For", "203.0.113.7")
+// … 10 subscriptions, then:
+visitor.Post("/v1/newsletter/subscribe", body).RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
+// A forged entry on the left changes nothing; another address is another client.
+c.With("X-Forwarded-For", "198.51.100.1, 203.0.113.7").Post("/v1/newsletter/subscribe", body).
+	RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
+c.With("X-Forwarded-For", "203.0.113.8").Post("/v1/newsletter/subscribe", body).RequireStatus(http.StatusAccepted)
 ```
 
 ### Signed requests: webhooks

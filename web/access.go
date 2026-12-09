@@ -253,9 +253,56 @@ func crossSite(c fiber.Ctx) error {
 
 // --- plain routes -----------------------------------------------------------
 
+// Refusal answers a request that the guard of a plain route refuses, in
+// place of the error handler. See OnRefusal.
+type Refusal func(c fiber.Ctx, p *Problem) error
+
+// OnRefusal declares, among the handlers of a plain route, how the route
+// answers a request it refuses before its handlers run: over a rate limit
+// (429 rate_limited, with Retry-After already set), without the access it
+// declares, or with a bad signature. A form posted by a browser answers
+// with its page again and a message, rather than with the error page:
+//
+//	f.Post("/subscribe", web.Public(), web.RateLimit(5, time.Minute, web.ByIP()),
+//		web.OnRefusal(func(c fiber.Ctx, p *web.Problem) error {
+//			return c.Status(p.Status).Render("subscribe", form{Email: c.FormValue("email"), Error: p.Detail})
+//		}), h.subscribe)
+//
+// render gets the problem the error handler would have answered with. It
+// is not called for an error of the route's own handlers, and a browser
+// that is not signed in is still sent to the sign-in page of
+// WithSignInPage. It is declared on a route, once, not on a Group or in
+// Use.
+func OnRefusal(render func(c fiber.Ctx, p *Problem) error) Refusal {
+	if render == nil {
+		panic("web.OnRefusal: give the function that answers a refused request")
+	}
+	return render
+}
+
+func splitRefusal(args []any) (Refusal, []any) {
+	var (
+		refusal Refusal
+		rest    = make([]any, 0, len(args))
+	)
+	for _, a := range args {
+		r, ok := a.(Refusal)
+		if !ok {
+			rest = append(rest, a)
+			continue
+		}
+		if refusal != nil {
+			panic("web: a route declares OnRefusal twice; declare it once")
+		}
+		refusal = r
+	}
+	return refusal, rest
+}
+
 // guard is the handler that checks the rate limits and the access of a
-// plain route before its handlers.
-func (s *Server) guard(rule accessRule, limits []rateLimit) fiber.Handler {
+// plain route before its handlers; refused answers what it refuses, when
+// the route declares OnRefusal.
+func (s *Server) guard(rule accessRule, limits []rateLimit, refused Refusal) fiber.Handler {
 	if len(limits) > 0 {
 		s.limited = true
 	}
@@ -265,9 +312,15 @@ func (s *Server) guard(rule accessRule, limits []rateLimit) fiber.Handler {
 	if rule.kind == accessPublic && len(limits) == 0 {
 		return func(c fiber.Ctx) error { return c.Next() }
 	}
+	refuse := func(c fiber.Ctx, err error) error {
+		if refused == nil {
+			return err
+		}
+		return refused(c, problemFor(err))
+	}
 	return func(c fiber.Ctx) error {
 		if err := s.checkLimits(c, c.Method()+" "+c.Route().Path, limits); err != nil {
-			return err
+			return refuse(c, err)
 		}
 		err := s.check(c, rule)
 		if err == nil {
@@ -282,7 +335,7 @@ func (s *Server) guard(rule accessRule, limits []rateLimit) fiber.Handler {
 			}
 			return c.Redirect().Status(fiber.StatusSeeOther).To(target)
 		}
-		return err
+		return refuse(c, err)
 	}
 }
 
@@ -331,6 +384,7 @@ func (g guardedRouter) handlers(handler any, handlers []any) (any, []any) {
 			limits = append(limits, l)
 		}
 	}
+	refused, args := splitRefusal(args)
 	rule, rest := splitAccess(args)
 	switch {
 	case rule != nil:
@@ -343,7 +397,7 @@ func (g guardedRouter) handlers(handler any, handlers []any) (any, []any) {
 	if len(rest) == 0 {
 		panic("web: a route declares its access or a rate limit but has no handler")
 	}
-	return g.s.guard(*rule, limits), rest
+	return g.s.guard(*rule, limits, refused), rest
 }
 
 func splitAccess(args []any) (*accessRule, []any) {
@@ -379,6 +433,9 @@ func (g guardedRouter) Use(args ...any) fiber.Router {
 	}
 	if slices.ContainsFunc(args, func(a any) bool { _, ok := a.(Limit); return ok }) {
 		panic("web: Use registers middleware; declare a rate limit on the routes or on a Group")
+	}
+	if slices.ContainsFunc(args, func(a any) bool { _, ok := a.(Refusal); return ok }) {
+		panic("web: Use registers middleware; declare OnRefusal on a route")
 	}
 	return g.wrap(g.r.Use(args...))
 }
@@ -436,6 +493,9 @@ func (g guardedRouter) All(path string, handler any, handlers ...any) fiber.Rout
 // Limit applies to every route of the group, counted per route; the other
 // handlers are middleware of the group.
 func (g guardedRouter) Group(prefix string, handlers ...any) fiber.Router {
+	if slices.ContainsFunc(handlers, func(a any) bool { _, ok := a.(Refusal); return ok }) {
+		panic("web: a Group has no OnRefusal; declare it on a route")
+	}
 	limits, args := splitLimits(handlers)
 	rule, rest := splitAccess(args)
 	inner := guardedRouter{r: g.r.Group(prefix, rest...), s: g.s, group: g.group, limits: append(slices.Clone(g.limits), limits...)}

@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestDocsRefreshesWhatGoseiWrote makes AGENTS.md what an earlier gosei
@@ -38,7 +40,11 @@ func TestDocsRefreshesWhatGoseiWrote(t *testing.T) {
 	body := agents[:strings.LastIndex(agents, "<!-- gosei:generated")]
 	old := stamp([]byte(strings.Replace(body, "## ", "## Old ", 1)), kindApp)
 	write(t, filepath.Join(root, "AGENTS.md"), string(old))
-	edited := readme + "\nOur own notes.\n"
+	// README.md is what an earlier gosei wrote, edited by hand above its
+	// marker: gosei has something new for it.
+	readmeBody := readme[:strings.LastIndex(readme, "<!-- gosei:generated")]
+	edited := strings.Replace(string(stamp([]byte(strings.Replace(readmeBody, "## ", "## Old ", 1)), kindApp)),
+		"\n\n<!-- gosei:generated", "\nOur own notes.\n\n<!-- gosei:generated", 1)
 	write(t, filepath.Join(root, "README.md"), edited)
 	if behind := docsBehind(root); strings.Join(behind, ",") != "AGENTS.md" {
 		t.Errorf("docsBehind = %v", behind)
@@ -141,11 +147,100 @@ func TestDocsKeepsTheSectionOfTheProject(t *testing.T) {
 
 	// Edited outside the region, the document is the project's; what gosei
 	// writes now, next to it, carries the section.
-	write(t, filepath.Join(root, "AGENTS.md"), strings.Replace(withSection, "## ", "## Mine ", 1))
+	write(t, filepath.Join(root, "AGENTS.md"), strings.Replace(
+		string(stamp([]byte(strings.Replace(body, "## ", "## Old ", 1)), kindApp)), "## Old ", "## Mine ", 1))
 	if _, err := docs(); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, filepath.Join(root, "AGENTS.md.gosei")); got != withSection {
 		t.Errorf("AGENTS.md.gosei lacks the section:\n%s", got)
+	}
+}
+
+// TestDocsOffersOnlyWhatIsNew: a document without a marker is the
+// project's and gets no README.md.gosei unless asked (--offer); an edited
+// one with its marker gets one only while what gosei writes differs from
+// what the marker records, and it is not rewritten when it would not
+// change. Taking the marker line of the offer settles it.
+func TestDocsOffersOnlyWhatIsNew(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	r := &recorder{}
+	e, created := r.env(dir)
+	if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, created)
+	}
+	root := filepath.Join(dir, "shop")
+	readme := read(t, filepath.Join(root, "README.md"))
+	side := filepath.Join(root, "README.md.gosei")
+	docs := func(args ...string) string {
+		t.Helper()
+		project, out := testEnv(root)
+		if err := run(ctx, append([]string{"docs"}, args...), project); err != nil {
+			t.Fatalf("gosei docs %v: %v\n%s", args, err, out)
+		}
+		return out.String()
+	}
+	body := readme[:strings.LastIndex(readme, "<!-- gosei:generated")]
+
+	// The project's own README, without a marker.
+	write(t, filepath.Join(root, "README.md"), "# Shop\n\nOur own README.\n")
+	for range 2 {
+		if out := docs(); !strings.Contains(out, "README.md · the project's (it has no marker), left alone; gosei docs --offer") || exists(side) {
+			t.Fatalf("a README without a marker:\n%s", out)
+		}
+	}
+	if out := docs("--check"); !strings.Contains(out, "README.md · the project's (it has no marker)") {
+		t.Errorf("--check on a README without a marker:\n%s", out)
+	}
+	docs("--offer")
+	if got := read(t, side); got != readme {
+		t.Errorf("--offer wrote:\n%s", got)
+	}
+	project, out := testEnv(root)
+	if err := run(ctx, []string{"docs", "--check", "--offer"}, project); err == nil {
+		t.Errorf("--check with --offer ran:\n%s", out)
+	}
+	if err := os.Remove(side); err != nil {
+		t.Fatal(err)
+	}
+
+	// Edited by hand under the marker of what gosei writes now: nothing new.
+	edited := strings.Replace(readme, "\n\n<!-- gosei:generated", "\nOur own notes.\n\n<!-- gosei:generated", 1)
+	write(t, filepath.Join(root, "README.md"), edited)
+	if out := docs(); !strings.Contains(out, "README.md · edited by hand: the project's, left alone; what gosei writes for it has not changed since") || exists(side) {
+		t.Fatalf("an edited README with nothing new:\n%s", out)
+	}
+
+	// Edited under the marker of an earlier gosei: offered, once.
+	old := strings.Replace(string(stamp([]byte(strings.Replace(body, "## ", "## Old ", 1)), kindApp)),
+		"\n\n<!-- gosei:generated", "\nOur own notes.\n\n<!-- gosei:generated", 1)
+	write(t, filepath.Join(root, "README.md"), old)
+	if out := docs("--check"); !strings.Contains(out, "what gosei writes for it has changed — gosei docs writes it next to it, in README.md.gosei") || exists(side) {
+		t.Fatalf("--check on an edited README with something new:\n%s", out)
+	}
+	if out := docs(); !strings.Contains(out, "what gosei writes now is in README.md.gosei") || read(t, side) != readme {
+		t.Fatalf("an edited README with something new:\n%s", out)
+	}
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(side, past, past); err != nil {
+		t.Fatal(err)
+	}
+	docs()
+	if info, err := os.Stat(side); err != nil || !info.ModTime().Equal(past) {
+		t.Errorf("README.md.gosei was written again with the same content: %v", err)
+	}
+
+	// The project takes the marker line of the offer: settled.
+	marker := readme[strings.LastIndex(readme, "<!-- gosei:generated"):]
+	write(t, filepath.Join(root, "README.md"), old[:strings.LastIndex(old, "<!-- gosei:generated")]+marker)
+	if err := os.Remove(side); err != nil {
+		t.Fatal(err)
+	}
+	if out := docs(); !strings.Contains(out, "has not changed since") || exists(side) {
+		t.Fatalf("after taking the marker:\n%s", out)
+	}
+	if got := read(t, filepath.Join(root, "README.md")); !strings.Contains(got, "Our own notes.") {
+		t.Errorf("the README was changed:\n%s", got)
 	}
 }

@@ -18,8 +18,9 @@ a marker in a comment, and `gosei add` and `gosei docs` regenerate it for
 the new shape of the project while it is unchanged — a frontend added
 later gets its stage in the Dockerfile, gRPC its port, a new gosei moves
 the pinned images. Edit one when the project needs it to differ; from then
-on it is the project's, and `gosei docs` writes what gosei would next to
-it (`Dockerfile.gosei`) to compare. `gosei docs --check` in CI fails when
+on it is the project's, and when what gosei writes for it changes,
+`gosei docs` puts the new text next to it (`Dockerfile.gosei`) to compare
+([CLI](cli.md#gosei-docs)). `gosei docs --check` in CI fails when
 one gosei wrote is behind.
 
 ## The image
@@ -73,7 +74,7 @@ framework").
 | Argument | Default | For |
 |----------|---------|-----|
 | `IMAGE_PREFIX` | empty | a mirror or a proxy of Docker Hub, in front of the images of Docker Hub (`GO_IMAGE`, `NODE_IMAGE`): `mirror.gcr.io/library/`, a Harbor proxy, the dependency proxy of GitLab; the pipelines pass theirs |
-| `GO_IMAGE`, `NODE_IMAGE`, `RUNTIME_IMAGE` | the pinned images | another image, or a digest pin (`golang:1.27-alpine3.25@sha256:…`) |
+| `GO_IMAGE`, `NODE_IMAGE`, `RUNTIME_IMAGE` | the pinned images | another image, or a digest pin (`golang:1.27-alpine3.25@sha256:…`); the pipelines pass their variable `RUNTIME_IMAGE` when it is set |
 | `GOPROXY`, `GOPRIVATE` | Go's | a module proxy of one's own; private modules |
 | `REVISION` | empty | the commit, in the label `org.opencontainers.image.revision`; `gosei build --image` and the pipelines pass it |
 
@@ -280,8 +281,16 @@ image, of `gcr.io`, is left as it is. Write it with the slash at the end:
 `$CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX/` for the dependency proxy of
 GitLab (the build of the image, in Docker in Docker, then needs a `docker
 login` to it), `harbor.example.com/dockerhub/library/` for a Harbor
-proxy. The generated file stays unchanged, so `gosei docs` keeps it
-current.
+proxy.
+
+**The runtime image** (`gcr.io/distroless/static-debian13:nonroot`) is a
+variable of its own, `RUNTIME_IMAGE`, empty by default: set, the pipeline
+passes it to the build as the argument of that name, in place of the
+Dockerfile's — the same image by its full name in a registry the runner
+reaches (`harbor.example.com/gcr/distroless/static-debian13:nonroot`), or
+a digest pin. Empty, nothing is passed and the Dockerfile's pinned image
+is used. Both variables live in the settings of the repository, so the
+generated file stays unchanged, and `gosei docs` keeps it current.
 
 The actions and images of the pipelines are pinned by major version; the
 CLI moves them, and `gosei docs` brings them to an unchanged file.

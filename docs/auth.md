@@ -381,7 +381,11 @@ In a project with server-rendered pages, `session.WithPages()` serves the
 sign-in page: `GET /sign-in` renders the template `sign-in` of the site with
 `.Email`, `.Error` and `.Next`, `POST /sign-in` signs in and redirects to
 `next` — only to a path of the site (`web.LocalPath`), never elsewhere —
-and `POST /sign-out` signs out. `web.WithSignInPage(session.SignInPath)`
+and `POST /sign-out` signs out. A refused sign-in is the page again with
+`.Error` for a person: a wrong password (401), the wait after failures
+(429 `too_many_attempts`), and over the rate limit of the address (429
+`rate_limited`), "Too many sign-ins from this address. Try again in 45
+seconds.", with the seconds in `.RetryAfter` too. `web.WithSignInPage(session.SignInPath)`
 makes a browser that opens a page for signed-in users go there instead of
 getting a 401 (`HX-Redirect` for htmx); a program gets the problem.
 

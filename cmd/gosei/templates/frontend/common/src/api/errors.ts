@@ -24,6 +24,12 @@ export type FormErrors<Field extends string = string> = {
   message: string
   /** The errorCode of the answer, for branching; '' when there is none. */
   code: string
+  /**
+   * The seconds to wait before sending again, when the backend says so
+   * (Retry-After of a 429 rate_limited); 0 otherwise. message says it in
+   * words already; this is for a countdown, or for disabling the button.
+   */
+  retryAfter: number
 }
 
 /**
@@ -50,7 +56,7 @@ export function fieldOf(location: string | undefined): string | null {
  * attempt as it is.
  */
 export function formErrors<Field extends string>(error: unknown, fields: readonly Field[]): FormErrors<Field> {
-  const out: FormErrors<Field> = { fields: {}, rules: {}, message: '', code: errorCode(error) }
+  const out: FormErrors<Field> = { fields: {}, rules: {}, message: '', code: errorCode(error), retryAfter: error instanceof ApiError ? error.retryAfter : 0 }
   if (error === null || error === undefined) return out
   const entries = error instanceof ApiError ? (error.problem.errors ?? []) : []
   if (entries.length === 0) {
@@ -89,16 +95,31 @@ function closestField<Field extends string>(path: string | null, fields: readonl
  * A line to show the person using the application. Unlike describeError,
  * which is for developers, it does not show the errorCode or locations; an
  * error of the server says only that it happened, with the request ID to
- * quote.
+ * quote. Too many requests (429 rate_limited) say how long to wait, from
+ * Retry-After.
  */
 export function userMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    const { status = 0, detail, title, requestId } = error.problem
+    const { status = 0, detail, title, requestId, errorCode } = error.problem
     if (status === 0) return 'The server cannot be reached. Check the connection and try again.'
     if (status >= 500) return `Something went wrong on the server${requestId ? ` (request ${requestId})` : ''}. Try again later.`
+    if (status === 429 && errorCode === 'rate_limited') return `Too many requests. Try again in ${waitInWords(error.retryAfter)}.`
     return detail || title || `The request failed with status ${status}.`
   }
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * A wait of seconds as a person reads it: "1 second", "45 seconds",
+ * "2 minutes" (rounded up from a minute on), "a moment" when it is not
+ * known (0).
+ */
+export function waitInWords(seconds: number): string {
+  if (!(seconds > 0)) return 'a moment'
+  if (seconds === 1) return '1 second'
+  if (seconds < 60) return `${Math.ceil(seconds)} seconds`
+  const minutes = Math.ceil(seconds / 60)
+  return minutes === 1 ? '1 minute' : `${minutes} minutes`
 }
 
 /** The errorCode of an answer of the backend, or '' for any other error. */

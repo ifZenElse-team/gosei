@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -87,4 +88,36 @@ func TestSignInPages(t *testing.T) {
 	form.With("Sec-Fetch-Site", "cross-site").Post("/sign-out", "").RequireStatus(http.StatusForbidden)
 	form.Post("/sign-out", "").RequireStatus(http.StatusSeeOther)
 	browser.Get("/orders").RequireStatus(http.StatusSeeOther)
+}
+
+// A browser over the limit of sign-ins of its address gets the sign-in
+// page again, with the e-mail it typed and how long to wait in words, not
+// a problem.
+func TestARateLimitedSignInFormIsTheSignInPage(t *testing.T) {
+	shell := fstest.MapFS{
+		"templates/layout.html":  file(`{{block "content" .}}{{end}}`),
+		"templates/error.html":   file(`{{define "content"}}error {{.Status}}{{end}}`),
+		"templates/sign-in.html": file(`{{define "content"}}sign in|{{.Email}}|{{.Error}}|{{.Next}}|{{.RetryAfter}}{{end}}`),
+	}
+	engine := view.New(view.Config{}, shell)
+	db := data.New(datatest.Config(t))
+	accounts := session.New(db, session.Config{LocalHTTP: true, MaxFailures: 1000, MaxIPFailures: 1000}, session.WithPages())
+	// 15 seconds into a minute, for the whole test.
+	now := time.Date(2026, 12, 10, 12, 0, 15, 0, time.UTC)
+	c := webtest.New(t, []gosei.Module{db, accounts, engine, orders{}},
+		web.WithViews(engine), web.WithSignInPage(session.SignInPath), web.WithClock(func() time.Time { return now }))
+	form := c.With("Accept", "text/html").WithoutRedirects().With("Content-Type", "application/x-www-form-urlencoded")
+	body := url.Values{"email": {"ann@example.com"}, "password": {"wrong"}, "next": {"/orders"}}.Encode()
+	for range 20 {
+		form.Post("/sign-in", body).RequireStatus(http.StatusUnauthorized)
+	}
+	res := form.Post("/sign-in", body).RequireStatus(http.StatusTooManyRequests)
+	if got, want := string(res.Body), "sign in|ann@example.com|Too many sign-ins from this address. Try again in 45 seconds.|/orders|45"; got != want {
+		t.Errorf("the page:\n%q\nwant\n%q", got, want)
+	}
+	if res.Header.Get("Retry-After") != "45" || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") || res.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("headers: %v", res.Header)
+	}
+	c.WithoutRedirects().With("Content-Type", "application/x-www-form-urlencoded").Post("/sign-in", body).
+		RequireStatus(http.StatusTooManyRequests)
 }

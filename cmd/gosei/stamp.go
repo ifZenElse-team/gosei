@@ -180,6 +180,9 @@ type docStamp struct {
 	// intact tells that the text above the marker is what the hash
 	// covers: nobody edited the document.
 	intact bool
+	// hash is the hash the marker records: of the text gosei wrote, in a
+	// format this CLI reads; empty otherwise.
+	hash string
 }
 
 // readStamp reads the marker at the end of a document.
@@ -205,7 +208,7 @@ func readStamp(content []byte) docStamp {
 		// and is left alone.
 		return docStamp{found: true, kind: string(m[2])}
 	}
-	return docStamp{found: true, kind: string(m[2]), intact: hash == string(m[3])}
+	return docStamp{found: true, kind: string(m[2]), intact: hash == string(m[3]), hash: string(m[3])}
 }
 
 // projectKind tells what the project at dir is, app or service, by the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -53,7 +54,7 @@ func (m *Module) Routes(r *web.Router) {
 	if m.pages {
 		f := r.Fiber()
 		f.Get(SignInPath, web.Public(), m.signInPage)
-		f.Post(SignInPath, web.Public(), signInLimit, m.signInForm)
+		f.Post(SignInPath, web.Public(), signInLimit, web.OnRefusal(m.refusedSignIn), m.signInForm)
 		f.Post(SignOutPath, web.Public(), m.signOutForm)
 	}
 }
@@ -424,8 +425,12 @@ const (
 // SignInPage is what the template SignInTemplate is rendered with.
 type SignInPage struct {
 	Email string // what was typed, to show again
-	Error string // why the sign-in failed, or ""
+	Error string // why the sign-in failed, for a person, or ""
 	Next  string // where to go after signing in: a path of the site
+	// RetryAfter is the seconds to wait before signing in again, when the
+	// sign-ins of the address are over their limit (429 rate_limited); 0
+	// otherwise. Error says it already, in words.
+	RetryAfter int
 }
 
 func (m *Module) signInPage(c fiber.Ctx) error {
@@ -450,6 +455,36 @@ func (m *Module) signInForm(c fiber.Ctx) error {
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	return c.Status(p.Status).Render(SignInTemplate, SignInPage{Email: email, Error: p.Detail, Next: next})
+}
+
+// refusedSignIn is the sign-in page again for a sign-in refused before the
+// password is checked: over the rate limit of the sign-ins of an address,
+// with how long to wait, in words a person reads.
+func (m *Module) refusedSignIn(c fiber.Ctx, p *web.Problem) error {
+	page := SignInPage{Email: c.FormValue("email"), Error: p.Detail, Next: web.LocalPath(c.FormValue("next"))}
+	if p.Code == web.CodeRateLimited {
+		page.RetryAfter, _ = strconv.Atoi(string(c.Response().Header.Peek(fiber.HeaderRetryAfter)))
+		page.Error = "Too many sign-ins from this address. Try again in " + waitWords(page.RetryAfter) + "."
+	}
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	return c.Status(p.Status).Render(SignInTemplate, page)
+}
+
+// waitWords says a wait of seconds as a person reads it: "1 second", "45
+// seconds", "2 minutes" (rounded up from a minute on), "a moment" when it
+// is not known.
+func waitWords(seconds int) string {
+	switch {
+	case seconds <= 0:
+		return "a moment"
+	case seconds == 1:
+		return "1 second"
+	case seconds < 60:
+		return strconv.Itoa(seconds) + " seconds"
+	case seconds == 60:
+		return "1 minute"
+	}
+	return strconv.Itoa((seconds+59)/60) + " minutes"
 }
 
 func (m *Module) signOutForm(c fiber.Ctx) error {
