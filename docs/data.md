@@ -103,6 +103,15 @@ memory:
   overlap. The partial index `<table>_live` serves exactly that list.
 - `created_at` and `updated_at`: set on insert, `updated_at` on every
   update.
+- **A write answers with what is stored.** Create and update return the row
+  as PostgreSQL holds it — `RETURNING` with pgx and with GORM — so the
+  answer of a `POST` or `PATCH` equals what the next `GET` gives, to the
+  last digit of every time. PostgreSQL keeps microseconds while the clock
+  of Linux has nanoseconds: a time taken in the application and returned
+  without the round trip would differ from the stored one on Linux, and
+  only there (the clock of macOS has microseconds). The generated tests
+  compare the created item with the one read back exactly; keep that
+  comparison in the tests of your own writes.
 
 **Uniqueness among live rows.** A deleted row keeps its values, so a
 unique column must be unique among the live rows only — a partial unique
@@ -589,22 +598,43 @@ func (r *repository) Get(ctx context.Context, id uuid.UUID) (*Order, error) {
   struct, and convert between them in the repository. A table of the
   generated shape is a struct that embeds `gormdb.Model` (see [Keys and
   soft delete](#keys-and-soft-delete)).
-- **The answer of an update is what the database holds.** GORM puts its own
-  time into `updated_at` (the clock of the application, not `now()`) and
-  sets it on the struct given to `Model`, nothing else. A whole row passed
-  to `Updates` while `Model` is another, empty struct keeps its old
-  `UpdatedAt`, and an API that answers with it shows a stale time:
+- **The answer of a write is what the database holds.** Write with
+  `clause.Returning{}` (`gorm.io/gorm/clause`): PostgreSQL returns the
+  stored row from the `INSERT` or `UPDATE` itself and GORM scans it into the
+  struct — one statement, and whatever the struct held before (a time the
+  application set, a default or a trigger of the table) is replaced by
+  what is stored. The generated repository does it in `Create` and
+  `Update`:
+
+  ```go
+  rw := row{Name: item.Name}
+  err := r.orm.Conn(ctx).Clauses(clause.Returning{}).Create(&rw).Error
+
+  var rw row
+  res := r.orm.Conn(ctx).Model(&rw).Clauses(clause.Returning{}).Where("id = ?", id).Updates(set)
+  // res.RowsAffected == 0: no live row with the id (ErrNotFound); otherwise rw is the row.
+  ```
+
+  The times GORM sets itself (`CreatedAt`, `UpdatedAt`, the `deleted_at`
+  of a soft delete) come from its `NowFunc`, which `gormdb` truncates to
+  microseconds, the precision of PostgreSQL — also a `NowFunc` given with
+  `gormdb.WithConfig`. So a struct GORM fills in holds the stored times
+  even without `RETURNING`, but only the times GORM set: one the
+  application set at nanoseconds stays so in the struct.
+
+  GORM sets `UpdatedAt` on the struct given to `Model`, nothing else. A
+  whole row passed to `Updates` while `Model` is another, empty struct
+  keeps its old `UpdatedAt`, and an API that answers with it shows a stale
+  time:
 
   ```go
   // Wrong: rw.UpdatedAt is still the time before the update.
   r.orm.Conn(ctx).Model(&row{}).Where("id = ?", rw.ID).Select("name", "updated_at").Updates(&rw)
   ```
 
-  Read the row back after the update, as the generated repository's
-  `Update` does (`Updates` with a map, then `Get`) — or update through the
-  row itself, `Model(&rw).Select(...).Updates(&rw)`, and GORM sets the time
-  it writes on `rw`. With pgx, `UPDATE … SET updated_at = now() RETURNING …`
-  answers with the database's own time in the same statement.
+  Update through the row itself, `Model(&rw).Select(...).Updates(&rw)`, or
+  with `RETURNING` as above. With pgx, `UPDATE … SET updated_at = now()
+  RETURNING …` answers with the database's own time in the same statement.
 
 ## Transactions
 
