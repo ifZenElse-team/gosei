@@ -23,12 +23,31 @@ export type Problem = components['schemas']['Problem']
 
 export class ApiError extends Error {
   problem: Problem
+  /**
+   * The seconds the backend asks to wait before trying again — its
+   * Retry-After header, on a 429 rate_limited or a 503 —; 0 when it does
+   * not say.
+   */
+  retryAfter: number
 
-  constructor(problem: Problem) {
+  constructor(problem: Problem, retryAfter = 0) {
     super(problem.detail || problem.title)
     this.name = 'ApiError'
     this.problem = problem
+    this.retryAfter = retryAfter
   }
+}
+
+/**
+ * The seconds a Retry-After header asks to wait: it holds seconds, or an
+ * HTTP date (counted from now, in milliseconds); 0 without a header, or
+ * with one that is neither.
+ */
+export function retryAfterSeconds(header: string | null | undefined, now = Date.now()): number {
+  const value = header?.trim() ?? ''
+  if (/^\d+$/.test(value)) return Number(value)
+  const date = /[a-z]/i.test(value) ? Date.parse(value) : Number.NaN
+  return Number.isNaN(date) ? 0 : Math.max(0, Math.ceil((date - now) / 1000))
 }
 
 /**
@@ -48,7 +67,7 @@ export async function unwrap<T>(call: Promise<{ data?: T; error?: unknown; respo
     // The backend answers every error with a Problem; something between
     // it and the browser (a proxy) may not.
     const fallback: Problem = { type: 'about:blank', title: response.statusText, status: response.status }
-    throw new ApiError(typeof error === 'object' && error !== null ? (error as Problem) : fallback)
+    throw new ApiError(typeof error === 'object' && error !== null ? (error as Problem) : fallback, retryAfterSeconds(response.headers.get('Retry-After')))
   }
   return data as T
 }

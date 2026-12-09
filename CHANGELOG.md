@@ -95,6 +95,14 @@ minor version may change the API.
 
 ### Added
 
+- The framework's files of a single-page frontend keep `Retry-After`:
+  `ApiError.retryAfter` (seconds, from the header — seconds or a date —,
+  `retryAfterSeconds`), `formErrors(…).retryAfter`, and `userMessage` of
+  a 429 `rate_limited` says how long to wait ("Too many requests. Try
+  again in 45 seconds."), so the sign-in page over its limit says it
+  without reading the detail; `waitInWords` words a wait for a page of
+  its own ([Frontend](docs/frontend.md)). `gosei docs` brings them to a
+  project whose files are unchanged.
 - `web.OnRefusal(render)` among the handlers of a plain route: how the
   route answers a request its guard refuses — over a rate limit, without
   the access, a bad signature — in place of the error page; a form shows

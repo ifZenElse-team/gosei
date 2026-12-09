@@ -720,7 +720,9 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   `web.Conflict(code, detail, web.FieldError("body.email", …))` — and
   `formErrors` puts it under the field. Do not
   repeat in the frontend the validation the backend does: send the form and
-  show what it answers.
+  show what it answers. Over a rate limit (429 `rate_limited`) `message`
+  already says how long to wait; the seconds are `errors.retryAfter`
+  (`waitInWords` for a message of your own).
 <%- else %>
 - Errors of the backend arrive as `ApiError` carrying a `Problem`. Branch on
   `problem.errorCode`, show `describeError(e)`; do not parse the text.

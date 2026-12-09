@@ -70,10 +70,10 @@ frontend/                 the sources of the application
     OrderList.*, OrderForm.*, DeleteOrderButton.*   the parts of OrdersPage
   src/api/                  the client for the backend, and its layer
     schema.d.ts               the types of the API, generated; never edited
-    client.ts                 the client, ApiError, describeError, readiness()
+    client.ts                 the client, ApiError, retryAfterSeconds, describeError, readiness()
     query.ts                  queryOptions, mutationOptions: the query layer
     queryClient.ts            the one query client of the application
-    errors.ts                 formErrors, userMessage, errorCode, ErrorCode, FieldCode
+    errors.ts                 formErrors, userMessage, waitInWords, errorCode, ErrorCode, FieldCode
     paging.ts                 pageOf, withPage, pageInfo
     session.ts, access.ts     own accounts: who is signed in, the guards
     orders.ts                 the module orders: its type, queries, mutations
@@ -331,6 +331,7 @@ errors.fields.name   // the message of the field name, or undefined
 errors.rules.name    // the code of the rule it breaks ('blank'), when the backend gives one
 errors.message       // the rest, once: errors of no field of the form, or the detail
 errors.code          // the errorCode, for branching; '' for none
+errors.retryAfter    // the seconds to wait (Retry-After of a 429 rate_limited); 0 for none
 ```
 
 **The rule of locations.** The field of an entry of `errors[]` is its
@@ -379,7 +380,13 @@ rules.
 
 - `userMessage(error)` is a line for the person using the application: the
   detail of a refusal; for a failure of the server only that it happened,
-  with the request ID to quote; for a backend that cannot be reached, that.
+  with the request ID to quote; for a backend that cannot be reached, that;
+  over a rate limit (429 `rate_limited`), how long to wait — "Too many
+  requests. Try again in 45 seconds." — from `Retry-After`, which `unwrap`
+  keeps on the error (`ApiError.retryAfter`, in seconds; `0` when the
+  backend does not say). A page that says it its own way — "Too many
+  sign-ins from this address" — branches on the code and words the wait
+  with `waitInWords(errors.retryAfter)`, never by reading the detail.
   `describeError(error)` (`client.ts`) is for developers: code, detail and
   locations.
 - `errorCode(error)` is the code of any error, `''` for one that is not an
