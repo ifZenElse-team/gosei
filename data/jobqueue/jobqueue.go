@@ -222,8 +222,8 @@ const (
 	notifyChannel = "gosei_jobs"
 
 	insertJob = `WITH job AS (
-	INSERT INTO gosei_jobs (kind, payload, run_at, scheduled_at, unique_key, group_key, request_id, trace_id, user_id, enqueued_at)
-	VALUES ($1, $2::jsonb, $3, $3, NULLIF($4, ''), NULLIF($5, ''), $6, $7, $8, $9)
+	INSERT INTO gosei_jobs (uid, kind, payload, run_at, scheduled_at, unique_key, group_key, request_id, trace_id, user_id, enqueued_at)
+	VALUES ($10::uuid, $1, $2::jsonb, $3, $3, NULLIF($4, ''), NULLIF($5, ''), $6, $7, $8, $9)
 	ON CONFLICT (kind, unique_key) WHERE unique_key IS NOT NULL DO NOTHING
 	RETURNING 1
 )
@@ -250,7 +250,8 @@ func (q *Queue) Enqueue(ctx context.Context, job jobs.Job, opts ...jobs.Option) 
 	o := jobs.NewOptions(opts...)
 	now := q.clock.Now()
 	runAt := o.RunAt(now)
-	args := []any{kind, string(payload), runAt, o.Unique, o.Group, logger.RequestID(ctx), logger.TraceID(ctx), logger.UserID(ctx), now}
+	id := jobs.NewID()
+	args := []any{kind, string(payload), runAt, o.Unique, o.Group, logger.RequestID(ctx), logger.TraceID(ctx), logger.UserID(ctx), now, id}
 	if exec, ok := q.db.TxExecutor(ctx); ok {
 		err = exec(ctx, insertJob, args...)
 	} else {
@@ -259,7 +260,7 @@ func (q *Queue) Enqueue(ctx context.Context, job jobs.Job, opts ...jobs.Option) 
 	if err != nil {
 		return wrap("store the job "+kind, err)
 	}
-	q.log.DebugContext(ctx, "jobs.enqueued", "kind", kind, "run_at", runAt, "group", o.Group, "unique", o.Unique)
+	q.log.DebugContext(ctx, "jobs.enqueued", "kind", kind, "job_id", id, "run_at", runAt, "group", o.Group, "unique", o.Unique)
 	return nil
 }
 

@@ -127,7 +127,8 @@ const (
 )
 
 type entry struct {
-	id          int64
+	id          int64  // the order of enqueueing
+	uid         string // the ID handlers see
 	kind        string
 	payload     []byte
 	state       string
@@ -240,7 +241,7 @@ func (r *Runner) enqueue(ctx context.Context, kind string, payload []byte, o Opt
 	now := r.clock.Now()
 	r.nextID++
 	e := &entry{
-		id: r.nextID, kind: kind, payload: payload, state: statePending,
+		id: r.nextID, uid: NewID(), kind: kind, payload: payload, state: statePending,
 		runAt: o.RunAt(now), enqueuedAt: now, unique: o.Unique, group: o.Group,
 		ctx: handlerContext(context.Background(), ctx),
 	}
@@ -256,7 +257,7 @@ func (r *Runner) enqueue(ctx context.Context, kind string, payload []byte, o Opt
 		r.groups[e.group][e.id] = true
 	}
 	heap.Push(&r.kinds[kind].queue, e)
-	r.log.DebugContext(ctx, "jobs.enqueued", "kind", kind, "job_id", e.id, "run_at", e.runAt)
+	r.log.DebugContext(ctx, "jobs.enqueued", "kind", kind, "job_id", e.uid, "run_at", e.runAt)
 	r.signal()
 }
 
@@ -421,8 +422,8 @@ func (r *Runner) execute(k *runnerKind, e *entry) {
 		maxAttempts = k.MaxAttempts
 	}
 	ctx, cancel := context.WithTimeout(handlerContext(r.base, e.ctx), timeout)
-	info := Info{ID: e.id, Kind: e.kind, Attempt: e.attempts, Group: e.group, RunAt: e.scheduledAt, EnqueuedAt: e.enqueuedAt}
-	attrs := []any{"kind", e.kind, "job_id", e.id, "attempt", e.attempts}
+	info := Info{ID: e.uid, Kind: e.kind, Attempt: e.attempts, Group: e.group, RunAt: e.scheduledAt, EnqueuedAt: e.enqueuedAt}
+	attrs := []any{"kind", e.kind, "job_id", e.uid, "attempt", e.attempts}
 	started := time.Now()
 	err := k.Run(ctx, info, e.payload)
 	cancel()

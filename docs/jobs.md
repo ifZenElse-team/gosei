@@ -113,8 +113,10 @@ handler that outlived its lease, a job that has already done its work runs
 again. Handlers must be idempotent: running a job twice must have the
 effect of running it once.
 
-The job ID, the same on every attempt, is the key. Store it with the
-effect, under a unique constraint, in the same transaction:
+The job ID, the same on every attempt, is the key. It is a UUID, a
+string like the ID of an event (`events.DeliveryFrom(ctx).ID`), so one
+`uuid` column records what was done for jobs and events alike. Store it
+with the effect, under a unique constraint, in the same transaction:
 
 ```go
 func (s *Service) Send(ctx context.Context, j campaigns.Send) error {
@@ -130,9 +132,13 @@ func (s *Service) Send(ctx context.Context, j campaigns.Send) error {
 ```
 
 When the effect is outside your database — a mail provider — pass a key
-derived from the job (the campaign and the recipient) to the provider as
-its idempotency key when it accepts one, so that a second attempt is not a
-second e-mail.
+derived from the job to the provider as its idempotency key when it
+accepts one, so that a second attempt is not a second e-mail: the job ID
+when the job makes one call, the job ID and what tells the calls apart
+(the recipient) when it makes several. The job ID is unique beyond your
+database — after a `gosei db reset`, in another environment — so a
+provider shared by staging and production does not take one job for
+another.
 
 ## Enqueueing
 
@@ -502,15 +508,15 @@ SCHEDULE           CRON         ZONE           JOB              NEXT RUN        
 newsletter:weekly  0 9 * * MON  Europe/Moscow  newsletter.build  2026-12-14 06:00:00 UTC  2026-12-07 06:00:00 UTC
 
 Jobs with errors, newest first:
-ID      KIND            STATE     ATTEMPTS  NEXT ATTEMPT         LAST ERROR
-120501  campaigns.send  retrying  2         2026-12-08 10:15:03  smtp: 421 too many connections
-120377  campaigns.send  failed    5         -                    smtp: 550 mailbox unavailable
+ID                                    KIND            STATE     ATTEMPTS  NEXT ATTEMPT         LAST ERROR
+3f2b8c1e-9d4a-4e6f-a1b2-7c5d9e0f3a18  campaigns.send  retrying  2         2026-12-08 10:15:03  smtp: 421 too many connections
+b71e04d9-2c3f-4a58-9e6d-0f1a2b3c4d5e  campaigns.send  failed    5         -                    smtp: 550 mailbox unavailable
 
 $ gosei jobs retry campaigns.send
 re-queued 3 failed jobs of campaigns.send
 
-$ gosei jobs cancel 120501
-cancelled job 120501
+$ gosei jobs cancel 3f2b8c1e-9d4a-4e6f-a1b2-7c5d9e0f3a18
+cancelled job 3f2b8c1e-9d4a-4e6f-a1b2-7c5d9e0f3a18
 ```
 
 - `PENDING` waits for its first attempt (perhaps for a later time),
@@ -557,7 +563,7 @@ idempotent, run one job twice with `jobstest.RunWith` and one `jobs.Info`:
 ```go
 for attempt := 1; attempt <= 2; attempt++ {
 	err := jobstest.RunWith(ctx, campaigns.New(db, rec), campaigns.Send{Campaign: 42, Batch: 7},
-		jobs.Info{ID: 99, Attempt: attempt})
+		jobs.Info{ID: "4f6c2a8e-55d1-4c1e-9b7a-3d2f1e0a9c88", Attempt: attempt})
 	…
 }
 // the batch was sent once

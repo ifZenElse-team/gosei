@@ -6,8 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -191,7 +191,7 @@ func (q *Queue) errorList(ctx context.Context, out io.Writer) error {
 	if total == 0 {
 		return nil
 	}
-	rows, err := q.db.Pool().Query(ctx, `SELECT id, kind, state, attempts, run_at, coalesce(last_error, '')
+	rows, err := q.db.Pool().Query(ctx, `SELECT uid::text, kind, state, attempts, run_at, coalesce(last_error, '')
 		FROM gosei_jobs WHERE `+where+` ORDER BY id DESC LIMIT $1`, listed)
 	if err != nil {
 		return wrap("read the jobs", err)
@@ -202,8 +202,7 @@ func (q *Queue) errorList(ctx context.Context, out io.Writer) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "ID\tKIND\tSTATE\tATTEMPTS\tNEXT ATTEMPT\tLAST ERROR")
 	for rows.Next() {
-		var id int64
-		var kind, state, lastErr string
+		var id, kind, state, lastErr string
 		var attempts int
 		var next time.Time
 		if err := rows.Scan(&id, &kind, &state, &attempts, &next, &lastErr); err != nil {
@@ -217,7 +216,7 @@ func (q *Queue) errorList(ctx context.Context, out io.Writer) error {
 		if len(lastErr) > 80 {
 			lastErr = lastErr[:77] + "..."
 		}
-		fmt.Fprintf(w, "%d\t%s\t%s\t%d\t%s\t%s\n", id, kind, state, attempts, when, lastErr)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", id, kind, state, attempts, when, lastErr)
 	}
 	if err := rows.Err(); err != nil {
 		return wrap("read the jobs", err)
@@ -241,7 +240,7 @@ func (q *Queue) retry(ctx context.Context, out io.Writer, who string) error {
 	var n int64
 	err := pgx.BeginFunc(ctx, q.db.Pool(), func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE gosei_jobs SET state = 'pending', attempts = 0, run_at = $4, finished_at = NULL
-			WHERE state = 'failed' AND ($1 = '' OR kind = $1 OR ($2 AND id = $3))`, who, byID, id, q.clock.Now())
+			WHERE state = 'failed' AND ($1 = '' OR kind = $1 OR ($2 AND uid::text = $3))`, who, byID, id, q.clock.Now())
 		if err != nil {
 			return err
 		}
@@ -254,9 +253,9 @@ func (q *Queue) retry(ctx context.Context, out io.Writer, who string) error {
 	}
 	switch {
 	case byID && n == 0:
-		return fmt.Errorf("jobs retry: job %d is not failed (or does not exist); only a failed job is retried", id)
+		return fmt.Errorf("jobs retry: job %s is not failed (or does not exist); only a failed job is retried", id)
 	case byID:
-		fmt.Fprintf(out, "re-queued job %d\n", id)
+		fmt.Fprintf(out, "re-queued job %s\n", id)
 	default:
 		subject := "failed jobs"
 		if n == 1 {
@@ -277,29 +276,33 @@ func (q *Queue) cancelJob(ctx context.Context, out io.Writer, arg string) error 
 		return fmt.Errorf("jobs cancel: %q is not the ID of a job; \"jobs status\" lists the jobs with errors", arg)
 	}
 	var state string
-	err := q.db.Pool().QueryRow(ctx, `WITH old AS (SELECT state FROM gosei_jobs WHERE id = $1 FOR UPDATE),
-		upd AS (UPDATE gosei_jobs SET state = 'cancelled', finished_at = $2 WHERE id = $1 AND state IN ('pending', 'failed') RETURNING 1)
+	err := q.db.Pool().QueryRow(ctx, `WITH old AS (SELECT state FROM gosei_jobs WHERE uid::text = $1 FOR UPDATE),
+		upd AS (UPDATE gosei_jobs SET state = 'cancelled', finished_at = $2 WHERE uid::text = $1 AND state IN ('pending', 'failed') RETURNING 1)
 		SELECT state FROM old`, id, q.clock.Now()).Scan(&state)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return fmt.Errorf("jobs cancel: no job %d (a finished job is deleted after the retention)", id)
+		return fmt.Errorf("jobs cancel: no job %s (a finished job is deleted after the retention)", id)
 	case err != nil:
 		return wrap("cancel the job", err)
 	case state == "running":
-		return fmt.Errorf("jobs cancel: job %d is running; a running job cannot be cancelled", id)
+		return fmt.Errorf("jobs cancel: job %s is running; a running job cannot be cancelled", id)
 	case state == "done" || state == "cancelled":
-		return fmt.Errorf("jobs cancel: job %d is already %s", id, state)
+		return fmt.Errorf("jobs cancel: job %s is already %s", id, state)
 	}
-	fmt.Fprintf(out, "cancelled job %d\n", id)
+	fmt.Fprintf(out, "cancelled job %s\n", id)
 	return nil
 }
 
-func parseID(s string) (int64, bool) {
-	if s == "" || strings.TrimLeft(s, "0123456789") != "" {
-		return 0, false
+// jobID matches the ID of a job, a UUID.
+var jobID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// parseID returns s in the form the table shows a job ID in, and whether
+// it is one.
+func parseID(s string) (string, bool) {
+	if !jobID.MatchString(s) {
+		return "", false
 	}
-	id, err := strconv.ParseInt(s, 10, 64)
-	return id, err == nil
+	return strings.ToLower(s), true
 }
 
 // knownKind reports whether kind is handled in this application or has

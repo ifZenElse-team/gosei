@@ -99,7 +99,7 @@ func Enqueued[J jobs.Job](r *Recorder) []J {
 
 // Run runs the handler module registered for job, synchronously, the way
 // an implementation would: job goes through JSON, and the context carries
-// an Info with ID 1 and attempt 1. It returns the error of the handler, a
+// an Info with a new ID (jobs.NewID) and attempt 1. It returns the error of the handler, a
 // panic of the handler as a *gosei.PanicError, and an error when the
 // module does not handle the job. The settings of the kind (timeout,
 // limits) are not applied.
@@ -107,7 +107,7 @@ func Enqueued[J jobs.Job](r *Recorder) []J {
 // To run one job twice — to test that the handler is idempotent — use
 // RunWith with one Info.
 func Run(ctx context.Context, module gosei.Module, job jobs.Job) error {
-	return RunWith(ctx, module, job, jobs.Info{ID: 1, Attempt: 1})
+	return RunWith(ctx, module, job, jobs.Info{ID: jobs.NewID(), Attempt: 1})
 }
 
 // RunWith is Run with the given Info. Its Kind is set to the name of the

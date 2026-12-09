@@ -927,7 +927,7 @@ gosei events retry broker     # … the events the broker rejected
 gosei jobs status             # the jobs of every kind, the schedules, the failed jobs
 gosei jobs retry              # run the failed jobs again
 gosei jobs retry campaigns.send    # … those of one kind; or give the ID of one job
-gosei jobs cancel 120501      # cancel a job that waits
+gosei jobs cancel <id>        # cancel a job that waits; its ID is a UUID
 gosei users create you@example.com --role admin   # own accounts: the password is printed once
 echo "$PASSWORD" | gosei users set-password ann@example.com --password-stdin
 ```

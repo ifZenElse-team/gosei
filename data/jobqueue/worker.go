@@ -45,10 +45,11 @@ UPDATE gosei_jobs j
 SET state = 'running', attempts = j.attempts + 1, run_at = $1 + l.lease * interval '1 millisecond'
 FROM due, unnest($2::text[], $4::bigint[]) AS l(kind, lease)
 WHERE j.id = due.id AND l.kind = j.kind
-RETURNING j.id, j.kind, j.payload, j.attempts, coalesce(j.group_key, ''), j.request_id, j.trace_id, j.user_id, j.scheduled_at, j.enqueued_at`
+RETURNING j.id, j.uid::text, j.kind, j.payload, j.attempts, coalesce(j.group_key, ''), j.request_id, j.trace_id, j.user_id, j.scheduled_at, j.enqueued_at`
 
 type claimed struct {
-	id          int64
+	id          int64  // the row
+	uid         string // the ID the handler sees
 	kind        *jobs.Kind
 	payload     []byte
 	attempt     int
@@ -218,7 +219,7 @@ func (q *Queue) scan(rows pgx.Rows) ([]*claimed, error) {
 	for rows.Next() {
 		var c claimed
 		var kind string
-		if err := rows.Scan(&c.id, &kind, &c.payload, &c.attempt, &c.group, &c.requestID, &c.traceID, &c.userID, &c.scheduledAt, &c.enqueuedAt); err != nil {
+		if err := rows.Scan(&c.id, &c.uid, &kind, &c.payload, &c.attempt, &c.group, &c.requestID, &c.traceID, &c.userID, &c.scheduledAt, &c.enqueuedAt); err != nil {
 			return nil, err
 		}
 		c.kind = q.kinds[kind]
@@ -266,7 +267,7 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 		ctx = logger.WithUserID(ctx, c.userID)
 	}
 	k := c.kind
-	attrs := []any{"kind", k.Name, "job_id", c.id, "attempt", c.attempt}
+	attrs := []any{"kind", k.Name, "job_id", c.uid, "attempt", c.attempt}
 	if c.group != "" {
 		attrs = append(attrs, "group", c.group)
 	}
@@ -282,7 +283,7 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 	default:
 		hctx, cancel := context.WithTimeout(ctx, q.timeout(k))
 		err = k.Run(hctx, jobs.Info{
-			ID: c.id, Kind: k.Name, Attempt: c.attempt, Group: c.group, RunAt: c.scheduledAt, EnqueuedAt: c.enqueuedAt,
+			ID: c.uid, Kind: k.Name, Attempt: c.attempt, Group: c.group, RunAt: c.scheduledAt, EnqueuedAt: c.enqueuedAt,
 		}, c.payload)
 		cancel()
 	}

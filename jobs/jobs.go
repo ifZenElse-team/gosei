@@ -40,6 +40,7 @@ package jobs
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -475,9 +476,12 @@ func Collect(modules ...gosei.Module) ([]*Kind, []*Schedule, error) {
 
 // Info describes the job a handler runs for.
 type Info struct {
-	// ID identifies the job: the same on every attempt. Use it to
-	// recognise a job already done.
-	ID int64
+	// ID identifies the job: a UUID, the same on every attempt, unique
+	// beyond the database — like the ID of an event, so that one column
+	// of one type records what was done for either, and it can be sent to
+	// another service as an idempotency key. Use it to recognise a job
+	// already done.
+	ID string
 	// Kind is the name of the job.
 	Kind string
 	// Attempt is 1 for the first attempt and grows with every retry.
@@ -498,6 +502,16 @@ type infoKey struct{}
 func InfoFrom(ctx context.Context) (info Info, ok bool) {
 	info, ok = ctx.Value(infoKey{}).(Info)
 	return info, ok
+}
+
+// NewID returns a random UUID (version 4), the ID of a job. Implementations
+// of Enqueuer give every job one.
+func NewID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // never fails
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 // Encode checks the name of job and encodes it to JSON.

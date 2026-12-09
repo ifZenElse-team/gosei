@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,11 +51,19 @@ func handles(handle func(ctx context.Context, s Send) error, settings ...jobs.Se
 // record collects what handlers got: job ID → the attempts that ran.
 type record struct {
 	mu      sync.Mutex
-	got     map[int64][]jobs.Info
+	got     map[string][]jobs.Info
 	batches []int
 }
 
-func newRecord() *record { return &record{got: map[int64][]jobs.Info{}} }
+// noJob is the ID of no job.
+const noJob = "0d1f6a3c-7b2e-4c59-8a0d-5e9f3b7c1a24"
+
+// isUUID reports whether id is a UUID, in lower case.
+func isUUID(id string) bool {
+	return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`).MatchString(id)
+}
+
+func newRecord() *record { return &record{got: map[string][]jobs.Info{}} }
 
 func (r *record) handle(ctx context.Context, s Send) error {
 	info, _ := jobs.InfoFrom(ctx)
@@ -176,7 +184,7 @@ func TestTheHandlerGetsTheInfoAndTheRequestID(t *testing.T) {
 	}
 	cancel() // the request ends before the job runs
 	s := <-ch
-	if s.info.ID == 0 || s.info.Kind != "campaigns.send" || s.info.Attempt != 1 || s.info.Group != "campaign-1" ||
+	if !isUUID(s.info.ID) || s.info.Kind != "campaigns.send" || s.info.Attempt != 1 || s.info.Group != "campaign-1" ||
 		s.info.RunAt.IsZero() || s.info.EnqueuedAt.IsZero() {
 		t.Errorf("info %+v", s.info)
 	}
@@ -313,9 +321,8 @@ func TestFailuresAreRetriedParkedAndRetriedOnRequest(t *testing.T) {
 	if n := attempts.Load(); n != 3 {
 		t.Errorf("%d attempts, want MaxAttempts = 3", n)
 	}
-	var id int64
-	var state, lastErr string
-	if err := db.Pool().QueryRow(context.Background(), "SELECT id, state, last_error FROM gosei_jobs").Scan(&id, &state, &lastErr); err != nil {
+	var id, state, lastErr string
+	if err := db.Pool().QueryRow(context.Background(), "SELECT uid::text, state, last_error FROM gosei_jobs").Scan(&id, &state, &lastErr); err != nil {
 		t.Fatal(err)
 	}
 	if state != "failed" || lastErr != "the mail server is down" {
@@ -332,7 +339,7 @@ func TestFailuresAreRetriedParkedAndRetriedOnRequest(t *testing.T) {
 	for _, want := range []string{
 		"KIND            PENDING  RUNNING  RETRYING  FAILED  DONE\ncampaigns.send  0        0        0         1       0\n",
 		"Jobs with errors, newest first:",
-		fmt.Sprintf("%d   campaigns.send  failed  3         -             the mail server is down", id),
+		id + "  campaigns.send  failed  3         -             the mail server is down",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("jobs status lacks %q:\n%s", want, out)
@@ -367,19 +374,19 @@ func TestFailuresAreRetriedParkedAndRetriedOnRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(t, q)
-	if err := db.Pool().QueryRow(context.Background(), "SELECT id FROM gosei_jobs WHERE state = 'failed'").Scan(&id); err != nil {
+	if err := db.Pool().QueryRow(context.Background(), "SELECT uid::text FROM gosei_jobs WHERE state = 'failed'").Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := command(t, q, "retry", "999999"); err == nil || !strings.Contains(err.Error(), "job 999999 is not failed") {
+	if _, err := command(t, q, "retry", noJob); err == nil || !strings.Contains(err.Error(), "job "+noJob+" is not failed") {
 		t.Errorf("retry of a job that is not failed: %v", err)
 	}
 	broken.Store(false)
-	out, err = command(t, q, "retry", strconv.FormatInt(id, 10))
-	if err != nil || out != fmt.Sprintf("re-queued job %d\n", id) {
+	out, err = command(t, q, "retry", strings.ToUpper(id)) // as some tools print it
+	if err != nil || out != "re-queued job "+id+"\n" {
 		t.Fatalf("retry <id>: %v %q", err, out)
 	}
 	wait(t, q)
-	if _, err := command(t, q, "cancel", strconv.FormatInt(id, 10)); err == nil || !strings.Contains(err.Error(), "is already done") {
+	if _, err := command(t, q, "cancel", id); err == nil || !strings.Contains(err.Error(), "is already done") {
 		t.Errorf("cancel of a done job: %v", err)
 	}
 }
@@ -390,29 +397,31 @@ func TestCancelAWaitingJob(t *testing.T) {
 	if err := q.Enqueue(context.Background(), Send{Batch: 1}, jobs.After(time.Hour), jobs.Group("g")); err != nil {
 		t.Fatal(err)
 	}
-	var id int64
-	if err := db.Pool().QueryRow(context.Background(), "SELECT id FROM gosei_jobs").Scan(&id); err != nil {
+	var id string
+	if err := db.Pool().QueryRow(context.Background(), "SELECT uid::text FROM gosei_jobs").Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	out, err := command(t, q, "cancel", strconv.FormatInt(id, 10))
-	if err != nil || out != fmt.Sprintf("cancelled job %d\n", id) {
+	out, err := command(t, q, "cancel", id)
+	if err != nil || out != "cancelled job "+id+"\n" {
 		t.Fatalf("cancel: %v %q", err, out)
 	}
 	if c, _ := q.Progress(context.Background(), "g"); c != (jobs.Counts{Cancelled: 1}) {
 		t.Errorf("progress %+v", c)
 	}
-	if _, err := command(t, q, "cancel", strconv.FormatInt(id, 10)); err == nil || !strings.Contains(err.Error(), "is already cancelled") {
+	if _, err := command(t, q, "cancel", id); err == nil || !strings.Contains(err.Error(), "is already cancelled") {
 		t.Errorf("cancel twice: %v", err)
 	}
-	if _, err := command(t, q, "cancel", "424242"); err == nil || !strings.Contains(err.Error(), "no job 424242") {
+	if _, err := command(t, q, "cancel", noJob); err == nil || !strings.Contains(err.Error(), "no job "+noJob) {
 		t.Errorf("cancel of no job: %v", err)
 	}
-	if _, err := command(t, q, "cancel", "abc"); err == nil || !strings.Contains(err.Error(), `"abc" is not the ID of a job`) {
-		t.Errorf("cancel of a non-ID: %v", err)
+	for _, notAnID := range []string{"abc", "42"} {
+		if _, err := command(t, q, "cancel", notAnID); err == nil || !strings.Contains(err.Error(), `"`+notAnID+`" is not the ID of a job`) {
+			t.Errorf("cancel of a non-ID: %v", err)
+		}
 	}
 
 	// A running job cannot be cancelled.
-	started, release := make(chan int64), make(chan struct{})
+	started, release := make(chan string), make(chan struct{})
 	db2, q2 := start(t, datatest.Config(t), fast, nil, handles(func(ctx context.Context, s Send) error {
 		info, _ := jobs.InfoFrom(ctx)
 		started <- info.ID
@@ -424,7 +433,7 @@ func TestCancelAWaitingJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	running := <-started
-	if _, err := command(t, q2, "cancel", strconv.FormatInt(running, 10)); err == nil || !strings.Contains(err.Error(), "is running; a running job cannot be cancelled") {
+	if _, err := command(t, q2, "cancel", running); err == nil || !strings.Contains(err.Error(), "is running; a running job cannot be cancelled") {
 		t.Errorf("cancel of a running job: %v", err)
 	}
 	close(release)
@@ -678,7 +687,7 @@ func TestSeveralInstancesRunEachJobOnce(t *testing.T) {
 	}
 	for id, infos := range got.got {
 		if len(infos) != 1 {
-			t.Errorf("job %d ran %d times", id, len(infos))
+			t.Errorf("job %s ran %d times", id, len(infos))
 		}
 	}
 	working := 0
@@ -889,14 +898,14 @@ func TestAJobInterruptedByACrashRunsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := bufio.NewScanner(stdout)
-	var jobID int64
+	var jobID string
 	for lines.Scan() {
 		if id, ok := strings.CutPrefix(lines.Text(), "running "); ok {
-			jobID, _ = strconv.ParseInt(id, 10, 64)
+			jobID = id
 			break
 		}
 	}
-	if jobID == 0 {
+	if jobID == "" {
 		_ = child.Process.Kill()
 		t.Fatalf("the instance did not start the job: %v", lines.Err())
 	}
@@ -924,7 +933,7 @@ func crashingInstance(url string) {
 	app := gosei.New(gosei.Config{Name: "crashing"}, gosei.WithLogger(logger.Discard()))
 	app.Use(db, handles(func(ctx context.Context, s Send) error {
 		info, _ := jobs.InfoFrom(ctx)
-		fmt.Printf("running %d\n", info.ID)
+		fmt.Printf("running %s\n", info.ID)
 		select {} // until killed
 	}, jobs.Timeout(250*time.Millisecond)), q)
 	app.OnStart("enqueue", func(ctx context.Context) error {

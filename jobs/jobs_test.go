@@ -164,10 +164,10 @@ func TestKindRunDecodesAndRecoversAPanic(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := kinds[0]
-	if err := k.Run(context.Background(), jobs.Info{ID: 7, Kind: "campaigns.send", Attempt: 2}, []byte(`{"Campaign":42,"Batch":1}`)); err != nil {
+	if err := k.Run(context.Background(), jobs.Info{ID: "job-7", Kind: "campaigns.send", Attempt: 2}, []byte(`{"Campaign":42,"Batch":1}`)); err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != 7 || got.Attempt != 2 || job.Campaign != 42 {
+	if got.ID != "job-7" || got.Attempt != 2 || job.Campaign != 42 {
 		t.Errorf("info %+v, job %+v", got, job)
 	}
 	var pe *gosei.PanicError

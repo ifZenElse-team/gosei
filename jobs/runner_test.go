@@ -3,6 +3,7 @@ package jobs_test
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,11 @@ import (
 	"github.com/ifzenelse-team/gosei/jobs/jobstest"
 	"github.com/ifzenelse-team/gosei/logger"
 )
+
+// isUUID reports whether id is a UUID of version 4, in lower case.
+func isUUID(id string) bool {
+	return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(id)
+}
 
 // monday0855 is a Monday, 08:55 in Moscow.
 var monday0855 = time.Date(2026, 12, 14, 5, 55, 0, 0, time.UTC)
@@ -87,7 +93,7 @@ func TestRunnerRunsTypedJobs(t *testing.T) {
 	}
 	cancel() // the request ends before the job runs
 	info := got.next(t)
-	if info.ID == 0 || info.Kind != "campaigns.send" || info.Attempt != 1 || info.Group != "campaign-42" || info.EnqueuedAt.IsZero() || info.RunAt.IsZero() {
+	if !isUUID(info.ID) || info.Kind != "campaigns.send" || info.Attempt != 1 || info.Group != "campaign-42" || info.EnqueuedAt.IsZero() || info.RunAt.IsZero() {
 		t.Errorf("info %+v", info)
 	}
 	waitRunner(t, r)
