@@ -68,9 +68,27 @@ const (
 
 // HeaderIdempotencyKey is the header that makes a request of any method
 // safe to retry: the remote service promises to apply a request with the
-// same key once. Inside an event handler, the ID of the delivery is the key
-// (events.DeliveryFrom(ctx).ID).
+// same key once. The key names one effect: inside an event handler that
+// makes one call, the ID of the delivery (events.DeliveryFrom(ctx).ID);
+// one that makes several, the ID of the delivery and what tells the calls
+// apart (d.ID + ":" + recipient).
 const HeaderIdempotencyKey = "Idempotency-Key"
+
+type idempotentKey struct{}
+
+// Idempotent returns a context that makes the requests sent with it safe
+// to retry whatever their method, as HeaderIdempotencyKey does: for a
+// service that takes its idempotency key elsewhere — a member of the body,
+// say — and promises to apply a request with the same key once. It works
+// for the requests of code that only takes a context, a third-party SDK on
+// Client.Client included.
+//
+//	ctx = httpclient.Idempotent(ctx)
+//	req, _ := httpclient.NewJSONRequest(ctx, http.MethodPost, "/notifications/send",
+//		sendRequest{IdempotencyKey: d.ID + ":" + recipient, …})
+func Idempotent(ctx context.Context) context.Context {
+	return context.WithValue(ctx, idempotentKey{}, true)
+}
 
 // Limits of the connections of a Client.
 const (

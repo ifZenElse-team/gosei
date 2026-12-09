@@ -337,9 +337,14 @@ A handler calls another service through [the framework's
 client](httpclient.md), like a request does. The context of the handler
 carries the request and trace IDs of the publisher, and the call forwards
 them, so the logs of the other service join the request that published the
-event. Send the event ID as the idempotency key: the other service applies
-a delivery that comes twice once, and the key lets the client retry the
-`POST` when the service is briefly unavailable.
+event. Send an idempotency key: the other service applies a delivery that
+comes twice once, and the key lets the client retry the `POST` when the
+service is briefly unavailable. A key names one effect: the event ID for a
+handler that makes one call, the event ID and what tells the calls apart
+(`d.ID + ":" + recipient`) for one that makes several — with one key for
+all, the service would take the second call for the first one again. A
+service that takes its key in the body is called with
+`httpclient.Idempotent(ctx)` ([Retries](httpclient.md#what-every-call-gets)).
 
 ```go
 func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
