@@ -499,6 +499,11 @@ type Scheduler interface {
 	// Scheduled returns the schedule name with its next and last tick, or
 	// ErrNoSchedule.
 	Scheduled(ctx context.Context, name string) (ScheduleInfo, error)
+	// ScheduledMany returns, by name, the schedules of names that exist —
+	// each as Scheduled returns it — in one read: a page of rows with a
+	// schedule each asks for their next ticks once, not once per row. A
+	// name without a schedule is not in the map; that is not an error.
+	ScheduledMany(ctx context.Context, names ...string) (map[string]ScheduleInfo, error)
 }
 
 // ErrNoSchedule is returned by Scheduler.Scheduled for a schedule that

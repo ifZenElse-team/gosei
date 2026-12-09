@@ -408,7 +408,10 @@ Then:
   job runs at least once, with retries, like any job, with the settings
   given to `OnGroupDone`; `jobs status` lists it under that kind.
 - **It receives the final counts** (`jobs.GroupDone`: the group and its
-  `Counts`; `Pending`, `Paused`, `Running` and `Retrying` are zero).
+  `Counts`; `Pending`, `Paused`, `Running` and `Retrying` are zero). The
+  key is the string given to `jobs.Group`, as stored: the handler parses
+  it back into the ID it was made of, as above — one line, the same as
+  for the ID of a path.
 - **At least once, not exactly once.** Without failures it runs once per
   time the group becomes done, whatever the number of instances; after a
   crash it may run twice. Make it idempotent — the group is the key.
@@ -539,6 +542,7 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 | `Schedule(ctx, name, spec, zone, job)` | creates the schedule, or changes it |
 | `Unschedule(ctx, name)` | deletes it: it fires no more; a job it already enqueued stays; deleting one that does not exist is not an error |
 | `Scheduled(ctx, name)` | the schedule with its next and last tick (`jobs.ScheduleInfo`), or `jobs.ErrNoSchedule` — a schedule of the code too |
+| `ScheduledMany(ctx, names...)` | the schedules of the names that exist, by name, in one read — for a page of rows with a schedule each: `found, err := s.scheduler.ScheduledMany(ctx, names...)`, then `found[name].Next` for a row, absent for one without |
 
 - **The same guarantees as a schedule of the code**: the cron syntax, a
   named zone, the rules for the changes of the clocks, every tick enqueued

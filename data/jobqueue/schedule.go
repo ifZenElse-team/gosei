@@ -86,36 +86,68 @@ func (q *Queue) Unschedule(ctx context.Context, name string) error {
 // Scheduled returns a schedule of the code or a dynamic one, in the
 // transaction of db.Tx ctx carries if there is one. See jobs.Scheduler.
 func (q *Queue) Scheduled(ctx context.Context, name string) (jobs.ScheduleInfo, error) {
-	var (
-		info       jobs.ScheduleInfo
-		next, last *time.Time
-		kind       *string
-	)
-	err := q.db.Conn(ctx).QueryRow(ctx, `SELECT spec, zone, next_tick, last_tick, dynamic, kind FROM gosei_jobs_schedules WHERE name = $1`, name).
-		Scan(&info.Spec, &info.Zone, &next, &last, &info.Dynamic, &kind)
-	code := q.schedules[name]
-	switch {
-	case errors.Is(err, pgx.ErrNoRows) && code != nil:
-		// Not yet registered by a running instance: its first tick.
-		return jobs.ScheduleInfo{Name: name, Spec: code.Spec, Zone: code.Zone, Kind: code.Kind, Next: code.Next(q.clock.Now())}, nil
-	case errors.Is(err, pgx.ErrNoRows) || (err == nil && !info.Dynamic && code == nil):
+	found, err := q.ScheduledMany(ctx, name)
+	if err != nil {
+		return jobs.ScheduleInfo{}, err
+	}
+	info, ok := found[name]
+	if !ok {
 		return jobs.ScheduleInfo{}, jobs.ErrNoSchedule
-	case err != nil:
-		return jobs.ScheduleInfo{}, wrap("read schedule "+name, err)
-	}
-	info.Name = name
-	if kind != nil {
-		info.Kind = *kind
-	} else {
-		info.Kind = code.Kind
-	}
-	if next != nil {
-		info.Next = *next
-	}
-	if last != nil {
-		info.Last = *last
 	}
 	return info, nil
+}
+
+// ScheduledMany returns the schedules of names that exist, in one
+// statement, in the transaction of db.Tx ctx carries if there is one. See
+// jobs.Scheduler.
+func (q *Queue) ScheduledMany(ctx context.Context, names ...string) (map[string]jobs.ScheduleInfo, error) {
+	found := make(map[string]jobs.ScheduleInfo, len(names))
+	if len(names) == 0 {
+		return found, nil
+	}
+	rows, err := q.db.Conn(ctx).Query(ctx, `SELECT name, spec, zone, next_tick, last_tick, dynamic, kind FROM gosei_jobs_schedules WHERE name = ANY($1)`, names)
+	if err != nil {
+		return nil, wrap("read schedules", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			info       jobs.ScheduleInfo
+			next, last *time.Time
+			kind       *string
+		)
+		if err := rows.Scan(&info.Name, &info.Spec, &info.Zone, &next, &last, &info.Dynamic, &kind); err != nil {
+			return nil, wrap("read schedules", err)
+		}
+		code := q.schedules[info.Name]
+		if !info.Dynamic && code == nil {
+			continue // of the code of another version, which this one does not declare
+		}
+		if kind != nil {
+			info.Kind = *kind
+		} else {
+			info.Kind = code.Kind
+		}
+		if next != nil {
+			info.Next = *next
+		}
+		if last != nil {
+			info.Last = *last
+		}
+		found[info.Name] = info
+	}
+	if err := rows.Err(); err != nil {
+		return nil, wrap("read schedules", err)
+	}
+	for _, name := range names {
+		if _, ok := found[name]; !ok {
+			if code := q.schedules[name]; code != nil {
+				// Not yet registered by a running instance: its first tick.
+				found[name] = jobs.ScheduleInfo{Name: name, Spec: code.Spec, Zone: code.Zone, Kind: code.Kind, Next: code.Next(q.clock.Now())}
+			}
+		}
+	}
+	return found, nil
 }
 
 // scheduler runs the schedules until ctx ends.
