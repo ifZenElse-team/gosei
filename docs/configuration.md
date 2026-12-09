@@ -181,7 +181,8 @@ So the sections of the framework check:
 | Section | At load (`Validate`) | At `Start` |
 |---------|----------------------|------------|
 | `gosei.Config` (`APP__`) | — | — |
-| `web.Config`, `rpc.Config` | — (the server binds its port in `Start`) | the port is free |
+| `web.Config`, `rpc.Config` | `TRUSTED_PROXIES` are networks | the port is free; every `web.Signed` operation with `web.HMAC` has a secret |
+| `sign.Config` (`SIGN__`) | the secrets, when set, are 32 characters or more | `SECRET` is set |
 | `data.Config` (`DATABASE__`) | `URL` is a URL | `URL`, or `HOST`, `USER` and `NAME`, are set (also `migrate`) |
 | `httpclient.Config` | `BASE_URL`, when set, is an absolute http(s) URL | — (empty is "not configured"; a request without a host fails) |
 | `rpc.ClientConfig` | not both `INSECURE` and `CA_FILE` | the CA file reads (empty `TARGET` is "not configured"; a call fails) |

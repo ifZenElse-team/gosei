@@ -7,6 +7,22 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Upgrading
+
+- **`cache.Store` has `Increment`** (an atomic count with an expiry set at
+  creation). A store of the application's own implements it and runs
+  `cachetest.RunStoreTests`, which tests it; the in-memory and the Redis
+  store have it.
+- **The client address behind a proxy is read from the right of
+  `X-Forwarded-For`**, and `X-Real-Ip` only without it. It was the
+  leftmost entry, and `X-Real-Ip` first — both of which a client writes
+  when its proxy appends to the header, so a client chose its own address
+  in the access log and the limits of sign-in. Behind several proxies in a
+  row (a CDN, then a load balancer), set `WEB__TRUSTED_PROXIES` to their
+  networks, or the address is that of the proxy before the last one. Run
+  `gosei env --write`: `.env.example` gains `WEB__TRUSTED_PROXIES`.
+- `gosei routes` has a column `LIMIT`.
+
 ### Changed
 
 - **The features of a module are grouped by its entity** in a
@@ -49,6 +65,45 @@ minor version may change the API.
 
 ### Added
 
+- Rate limits declared on an operation or a plain route, next to its
+  access ([HTTP](docs/http.md#rate-limits)): `web.RateLimit(n, per,
+  web.ByIP() | web.ByUser() | web.ByHeader(name))`, several per operation,
+  on a `Group` of routes too. A fixed window aligned on the epoch — at most
+  `n` requests of a client in each window — counted in the cache store of
+  the application (shared by the instances with Redis; per instance in
+  memory, said once at start, `web.ratelimit.local`), failing open to the
+  memory of the instance while the store fails; checked before the access,
+  a signature and the input; 429 `rate_limited` with `Retry-After`; in the
+  OpenAPI document (the 429 response, `x-gosei-rate-limits`) and in
+  `gosei routes`. `web.WithClock` gives the server the clock of a test.
+- Signed requests — webhooks — declared as the access of an operation or a
+  route ([HTTP](docs/http.md#signed-requests-webhooks)):
+  `web.Signed(web.HMAC{Secret: …})` checks `Webhook-Signature:
+  t=<unix>,v1=<hex HMAC-SHA256 of "t.body">` within a tolerance (5 minutes),
+  with previous secrets and several `v1`, before the body is decoded or
+  validated (401 `invalid_signature`); `web.VerifierFunc` takes the scheme
+  of a provider. The handler has both `Body` and `RawBody`. The server does
+  not start while a signed `HMAC` has no secret. `HMAC.Sign` computes the
+  header; `webtest.Client.SignedWith` signs the requests of a test.
+- Package `sign` (core) ([Signed tokens](docs/sign.md)): tokens without
+  storage for links in e-mail, confirmations and downloads —
+  `signer.Issue(purpose, payload, sign.ExpiresIn(d))`, `signer.Verify`,
+  the typed `sign.Of[T]`; bound to their purpose, 128-bit HMAC-SHA256
+  compared in constant time, base64url, rotation through
+  `SIGN__PREVIOUS_SECRETS`, `ErrExpired` only for a valid token. The
+  `Signer` is a module that refuses to start without `SIGN__SECRET`.
+- `cache.CounterOf(store, namespace)`: a counting view of the cache store,
+  `Increment(ctx, key, window)`, with the failures of the store counted,
+  logged and skipped like those of `cache.Of`.
+- `WEB__TRUSTED_PROXIES`: with `WEB__TRUST_PROXY`, the networks of the
+  proxies; forwarding headers from another peer are ignored, and trusted
+  hops are skipped in `X-Forwarded-For`
+  ([HTTP](docs/http.md#client-address)).
+- The project `AGENTS.md` asks for a rate limit on public endpoints that
+  change something, `web.Signed` for webhooks and `sign` for links in
+  e-mail, and lists `sign.md`.
+
+
 - The guide and the project `AGENTS.md` say how a response tells an absent
   list from an empty one: `omitzero` (a nil slice left out, an empty one
   sent as `[]`, and a request decoded alike), where `omitempty` leaves out
@@ -82,6 +137,17 @@ minor version may change the API.
   region. A document edited by hand gets the region in `<name>.gosei`:
   move the project's section into it and copy it over to make the
   document gosei's again ([CLI](docs/cli.md#gosei-new)).
+### Fixed
+
+- An operation whose `RawBody` is tagged with a JSON content type is
+  refused when it is registered, with the way out: Huma validated every
+  JSON body against the schema of `RawBody`, a binary string, and answered
+  422 to every request.
+- An application stopped right after it started no longer waits for the
+  whole shutdown timeout: the HTTP server accepted for ever when the stop
+  came before it took its socket.
+- A client address forged in `X-Forwarded-For` or `X-Real-Ip` behind a
+  proxy (see Upgrading).
 
 ## [v0.6.0] — 2026-12-09
 

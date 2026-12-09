@@ -48,7 +48,8 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 | `jobs.md` | do work outside a request: background jobs, limits, delays, schedules, the durable queue |
 <%- end %>
 | `configuration.md` | add or change a setting |
-| `http.md` | add a route, an error, pagination, middleware |
+| `http.md` | add a route, an error, a rate limit, a webhook (signed requests), pagination, middleware |
+| `sign.md` | put a link into an e-mail, a confirmation or a download: signed tokens without storage |
 | `httpclient.md` | call another service over HTTP |
 | `grpc.md` | serve gRPC, or call another service over gRPC |
 | `cache.md` | cache a query, a computed value or the answer of another service |
@@ -499,6 +500,27 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   against `httpclienttest.New(t)` (`OnFunc` for a fake that answers by the
   request). A service that takes its idempotency key in the body is called
   with `httpclient.Idempotent(ctx)`, so that the client may retry it.
+- **A public endpoint that changes something or costs work declares a
+  rate limit** next to its access — a form, a sign-up, a link in an
+  e-mail, a webhook, a search: `web.Public(), web.RateLimit(10,
+  time.Minute, web.ByIP())` (`http.md`, "Rate limits"). Never
+  count requests yourself, and never read `X-Forwarded-For` or `X-Real-Ip`:
+  `web.ClientIP(ctx)` is the client address, behind the proxies the
+  configuration trusts.
+- **A webhook or any call another system signs is `web.Signed`**:
+  `web.Signed(web.HMAC{Secret: cfg.WebhookSecret})`, or a
+  `web.VerifierFunc` for a provider's own scheme (`http.md`, "Signed
+  requests"). The framework checks it before the body is decoded; the
+  handler declares `Body` and `RawBody []byte` to have both. Never check a
+  signature in the handler, never compare one with `==`, never tag
+  `RawBody` with a content type, and take each event once by its ID (a
+  unique key): a provider retries, and a request may be replayed within
+  the tolerance. Test it with `c.SignedWith(hook)`.
+- **A link in an e-mail, a confirmation or a download carries a token of
+  `sign`** (`sign.md`): `signer.Issue("<module>.<what>", payload)` or the
+  typed `sign.Of[T](signer, purpose)`, verified by the same purpose; never
+  an ID alone, never a token of your own with `crypto/hmac`, and never a
+  secret in the payload, which anyone holding the link can read.
 - Cache only through the framework's cache (`cache.md`): one store in
   `main.go`, a `cache.Of[T](store, "<module>", ttl)` view per module built
   in its constructor, `GetOrLoad` to read (`GetOrLoadMany` for a page of

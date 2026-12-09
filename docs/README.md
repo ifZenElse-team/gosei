@@ -11,10 +11,11 @@ one configuration, and modules that keep their boundaries.
 | [Events between services](broker.md) | announcing events to other services and reacting to theirs through a broker: making an event public, the envelope and subjects as a contract, `events.OnExternal`, the inbox, NATS JetStream, duplicates and ordering, testing with the in-memory broker |
 | [Jobs](jobs.md) | background jobs: declaring, enqueueing, limits, delays, schedules (cron, time zones, missed ticks); the in-memory runner and the durable queue, their guarantees, progress of a group, the `jobs` command |
 | [Configuration](configuration.md) | typed configuration from the environment and `.env` files |
-| [HTTP](http.md) | routes, typed operations, OpenAPI, errors, pagination, middleware, probes and metrics |
+| [HTTP](http.md) | routes, typed operations, OpenAPI, errors, rate limits, signed requests (webhooks), pagination, middleware, probes and metrics, the client address behind proxies |
 | [Authentication and access](auth.md) | who sends a request: the identity in the context, access declared at every operation and page (public, signed in, a role), the secure default; signing in through a trusted gateway's headers, or with own accounts and server-side sessions; CSRF, users, tests as a user |
 | [Calling other services](httpclient.md) | the HTTP client for another service: forwarded request and trace IDs, logging, timeouts, safe retries, the fake service for tests |
 | [gRPC](grpc.md) | serving the modules over gRPC next to HTTP: contracts in `proto/` and buf, the error model and its status table, health and reflection, the client of another service, testing |
+| [Signed tokens](sign.md) | tokens an application hands out and takes back without storing them — links in e-mail, confirmations, downloads: purposes, expiry, rotation of the secret |
 | [Cache](cache.md) | one cache store per application, in memory or on Redis; a typed view per module, `GetOrLoad`, time to live, invalidation after the commit and through events, failures, metrics, testing |
 | [Data](data.md) | PostgreSQL: connection, migrations, transactions, pgx/sqlc and GORM |
 | [Testing](testing.md) | running an application in a test, HTTP tests, tests against a real database |

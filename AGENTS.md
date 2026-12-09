@@ -17,7 +17,7 @@ The repository holds several Go modules, tied together by `go.work`.
 
 | Directory | Go module | Depends on |
 |-----------|-----------|-----------|
-| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `cache/`, `jobs/`, `problem/`, `auth/`, `auth/gateway/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
+| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `cache/`, `jobs/`, `problem/`, `auth/`, `auth/gateway/`, `sign/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
 | `web/` (+ `web/webtest`, `web/view`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
 | `rpc/` (+ `rpc/rpctest`) | `…/gosei/rpc` | grpc-go, protobuf, Prometheus client (tests: `web`) |
 | `data/` (+ `data/datatest`, `data/outbox`, `data/jobqueue`) | `…/gosei/data` | pgx v5, goose v3 |
@@ -238,8 +238,10 @@ The repository holds several Go modules, tied together by `go.work`.
   adds to a module, rendered at the root of the project; the shared
   project templates carry the server behind `.GRPC`.
 - `cache/` (core) is the cache: the `Store` interface, the typed view
-  `cache.Of[T]` with `GetOrLoad`, the `Monitor` (statistics, logging,
-  skipping a failed store) and the in-memory store; `cache/cachetest` the
+  `cache.Of[T]` with `GetOrLoad`, the counting view `cache.CounterOf`
+  (`Store.Increment`, which the rate limits of `web` count with), the
+  `Monitor` (statistics, logging, skipping a failed store) and the
+  in-memory store; `cache/cachetest` the
   clock, the failing store and `RunStoreTests`, the behaviour every store
   must have, which the tests of both stores run — a change of behaviour
   goes there, once. `cache/redis` is the store on Redis. The web module
@@ -289,6 +291,27 @@ The repository holds several Go modules, tied together by `go.work`.
     method (`Registrar.With`, `rpc.Method`) with the same default, and never
     checks health or reflection (`rpc/auth_test.go`); `auth.Error` is a
     `problem.Carrier`, so both transports answer it from one place.
+  - the client address (`web/clientip.go`) comes from forwarding headers
+    only with `WEB__TRUST_PROXY`, only from a peer in
+    `WEB__TRUSTED_PROXIES` when that is set, read from the right of
+    `X-Forwarded-For`, and never from what is not an address
+    (`TestTheClientAddressCannotBeSpoofed`); a rate limit by IP cannot be
+    escaped with those headers
+    (`TestARateLimitByIPCannotBeEscapedWithForwardingHeaders`);
+  - a rate limit (`web/ratelimit.go`) is checked before the access, the
+    signature and the input (`TestTheLimitIsCheckedBeforeTheInputAndTheAccess`)
+    and a failing store fails open to the memory of the instance, never to
+    no limit and never to a 500 (`TestAFailingStoreDoesNotTakeTheAPIDown`);
+  - a `web.Signed` operation (`web/signature.go`) is checked before its
+    body is decoded (`TestABadSignatureIsRefusedBeforeTheBody`), its time
+    window holds (`TestAReplayOutsideTheToleranceIsRefused`), MACs are
+    compared with `hmac.Equal`, and the server does not start while an
+    `HMAC` has no secret (`TestAWebhookWithoutASecretDoesNotStart`).
+  `sign/` (core) is the signed tokens of an application; its rules —
+  purpose-bound, constant-time, `ErrExpired` only for a valid token, the
+  secret never in an error — are in `sign/sign_test.go`. `auth/session`
+  keeps its own tokens: they are random and stored (single use,
+  revocable), which `sign` is not.
   `auth/authtest` (core) is the authenticator of tests behind
   `webtest.Auth` and `rpctest.Auth`.
   The session module owns `gosei_auth_*` through its own migrations

@@ -15,8 +15,8 @@ import (
 	"github.com/ifzenelse-team/gosei/auth"
 )
 
-// Access is who may call an operation or a route: Public, SignedIn or
-// Role. Declare it where the operation is registered, next to its error
+// Access is who may call an operation or a route: Public, SignedIn, Role
+// or Signed. Declare it where the operation is registered, next to its error
 // codes:
 //
 //	huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
@@ -60,12 +60,14 @@ const (
 	accessPublic accessKind = iota + 1
 	accessSignedIn
 	accessRole
+	accessSigned
 )
 
 // accessRule is what an Access declares.
 type accessRule struct {
-	kind  accessKind
-	roles []string
+	kind     accessKind
+	roles    []string
+	verifier RequestVerifier // of accessSigned
 }
 
 func (r accessRule) String() string {
@@ -76,6 +78,8 @@ func (r accessRule) String() string {
 		return "signed-in"
 	case accessRole:
 		return "role:" + strings.Join(r.roles, "|")
+	case accessSigned:
+		return "signed"
 	}
 	return "?"
 }
@@ -146,10 +150,14 @@ func (s *Server) ruleFor(op *huma.Operation) accessRule {
 }
 
 // check decides the access of a request: nil, or the refusal.
-func check(ctx context.Context, rule accessRule) error {
-	if rule.kind == accessPublic {
+func (s *Server) check(c fiber.Ctx, rule accessRule) error {
+	switch rule.kind {
+	case accessPublic:
 		return nil
+	case accessSigned:
+		return s.verifySignature(c, rule.verifier)
 	}
+	ctx := c.Context()
 	id, ok := auth.From(ctx)
 	if !ok {
 		return auth.ErrUnauthenticated
@@ -245,14 +253,23 @@ func crossSite(c fiber.Ctx) error {
 
 // --- plain routes -----------------------------------------------------------
 
-// guard is the handler that checks the access of a plain route before its
-// handlers.
-func (s *Server) guard(rule accessRule) fiber.Handler {
-	if rule.kind == accessPublic {
+// guard is the handler that checks the rate limits and the access of a
+// plain route before its handlers.
+func (s *Server) guard(rule accessRule, limits []rateLimit) fiber.Handler {
+	if len(limits) > 0 {
+		s.limited = true
+	}
+	if rule.kind == accessSigned {
+		s.signed = append(s.signed, signedRoute{"a plain route", rule.verifier})
+	}
+	if rule.kind == accessPublic && len(limits) == 0 {
 		return func(c fiber.Ctx) error { return c.Next() }
 	}
 	return func(c fiber.Ctx) error {
-		err := check(c.Context(), rule)
+		if err := s.checkLimits(c, c.Method()+" "+c.Route().Path, limits); err != nil {
+			return err
+		}
+		err := s.check(c, rule)
 		if err == nil {
 			return c.Next()
 		}
@@ -293,21 +310,28 @@ func LocalPath(next string) string {
 // every route gets the check of its access — the one it declares with an
 // Access among its handlers, the one of its group, or the default.
 type guardedRouter struct {
-	r     fiber.Router
-	s     *Server
-	group *accessRule // the access declared on the group, if any
+	r      fiber.Router
+	s      *Server
+	group  *accessRule // the access declared on the group, if any
+	limits []rateLimit // the rate limits declared on the group
 }
 
 var _ fiber.Router = guardedRouter{}
 
 func (g guardedRouter) wrap(r fiber.Router) fiber.Router {
-	return guardedRouter{r: r, s: g.s, group: g.group}
+	return guardedRouter{r: r, s: g.s, group: g.group, limits: g.limits}
 }
 
-// handlers takes the Access out of the arguments of a route and puts the
-// guard in front of the rest.
+// handlers takes the Access and the Limits out of the arguments of a route
+// and puts the guard in front of the rest.
 func (g guardedRouter) handlers(handler any, handlers []any) (any, []any) {
-	rule, rest := splitAccess(append([]any{handler}, handlers...))
+	limits, args := splitLimits(append([]any{handler}, handlers...))
+	for _, l := range g.limits {
+		if !slices.Contains(limits, l) {
+			limits = append(limits, l)
+		}
+	}
+	rule, rest := splitAccess(args)
 	switch {
 	case rule != nil:
 	case g.group != nil:
@@ -317,9 +341,9 @@ func (g guardedRouter) handlers(handler any, handlers []any) (any, []any) {
 		rule = &r
 	}
 	if len(rest) == 0 {
-		panic("web: a route declares its access but has no handler")
+		panic("web: a route declares its access or a rate limit but has no handler")
 	}
-	return g.s.guard(*rule), rest
+	return g.s.guard(*rule, limits), rest
 }
 
 func splitAccess(args []any) (*accessRule, []any) {
@@ -347,11 +371,14 @@ func (g guardedRouter) route(add func(handler any, handlers ...any) fiber.Router
 	return g.wrap(add(first, rest...))
 }
 
-// Use registers middleware, which is not checked. An Access among its
-// arguments is refused: declare it on a route or a group.
+// Use registers middleware, which is not checked. An Access or a Limit
+// among its arguments is refused: declare it on a route or a group.
 func (g guardedRouter) Use(args ...any) fiber.Router {
 	if slices.ContainsFunc(args, func(a any) bool { _, ok := a.(Access); return ok }) {
 		panic("web: Use registers middleware, which has no access of its own; declare the access on the routes or on a Group")
+	}
+	if slices.ContainsFunc(args, func(a any) bool { _, ok := a.(Limit); return ok }) {
+		panic("web: Use registers middleware; declare a rate limit on the routes or on a Group")
 	}
 	return g.wrap(g.r.Use(args...))
 }
@@ -405,11 +432,13 @@ func (g guardedRouter) All(path string, handler any, handlers ...any) fiber.Rout
 }
 
 // Group returns a group of routes. An Access among its handlers is the
-// access of every route of the group that declares none of its own; the
-// other handlers are middleware of the group.
+// access of every route of the group that declares none of its own; a
+// Limit applies to every route of the group, counted per route; the other
+// handlers are middleware of the group.
 func (g guardedRouter) Group(prefix string, handlers ...any) fiber.Router {
-	rule, rest := splitAccess(handlers)
-	inner := guardedRouter{r: g.r.Group(prefix, rest...), s: g.s, group: g.group}
+	limits, args := splitLimits(handlers)
+	rule, rest := splitAccess(args)
+	inner := guardedRouter{r: g.r.Group(prefix, rest...), s: g.s, group: g.group, limits: append(slices.Clone(g.limits), limits...)}
 	if rule != nil {
 		inner.group = rule
 	}
@@ -493,19 +522,34 @@ func (r guardedRegister) RouteChain(path string) fiber.Register {
 
 // --- operations ---------------------------------------------------------------
 
-// operationGuard checks the access of an operation, in the adapter, before
-// Huma reads and validates its input. The routes Huma registers for itself
-// — the documentation, the OpenAPI document, the schemas — are public: they
-// are served only when WEB__DOCS turns them on.
+// operationGuard checks the rate limits and then the access of an
+// operation, in the adapter, before Huma reads and validates its input.
+// The routes Huma registers for itself — the documentation, the OpenAPI
+// document, the schemas — are public: they are served only when WEB__DOCS
+// turns them on.
 func (s *Server) operationGuard(op *huma.Operation) func(fiber.Ctx) error {
 	if s.docsPath(op.Path) {
 		return nil
 	}
+	refuseRawJSON(op)
 	rule := s.ruleFor(op)
-	if rule.kind == accessPublic {
+	limits := limitsOf(op)
+	if len(limits) > 0 {
+		s.limited = true
+	}
+	route := op.Method + " " + op.Path
+	if rule.kind == accessSigned {
+		s.signed = append(s.signed, signedRoute{"the operation " + route, rule.verifier})
+	}
+	if rule.kind == accessPublic && len(limits) == 0 {
 		return nil
 	}
-	return func(c fiber.Ctx) error { return check(c.Context(), rule) }
+	return func(c fiber.Ctx) error {
+		if err := s.checkLimits(c, route, limits); err != nil {
+			return err
+		}
+		return s.check(c, rule)
+	}
 }
 
 // docsPath reports whether path is one of the routes of the documentation.
@@ -522,6 +566,10 @@ func (s *Server) docsPath(path string) bool {
 // security requirement and the refusals it can answer with.
 func (s *Server) documentAccess(op *huma.Operation, codes map[int][]string) {
 	if len(s.authenticators) == 0 {
+		if r, ok := declaredRule(op); ok && r.kind == accessSigned {
+			documentSigned(op, r.verifier, codes)
+			return
+		}
 		if r, ok := declaredRule(op); ok && r.kind != accessPublic {
 			// Declared for users, in an application nobody can sign in to.
 			codes[http.StatusUnauthorized] = append(codes[http.StatusUnauthorized], auth.CodeUnauthenticated)
@@ -532,12 +580,15 @@ func (s *Server) documentAccess(op *huma.Operation, codes map[int][]string) {
 		return
 	}
 	rule := s.ruleFor(op)
+	if rule.kind == accessSigned {
+		documentSigned(op, rule.verifier, codes)
+	}
 	var roles []string
 	if rule.kind == accessRole {
 		roles = rule.roles
 	}
 	requirement := make([]map[string][]string, 0, len(s.authenticators)+1)
-	if rule.kind == accessPublic {
+	if rule.kind == accessPublic || rule.kind == accessSigned {
 		// Anonymous, or with a credential: the handler sees the identity.
 		requirement = append(requirement, map[string][]string{})
 	}
