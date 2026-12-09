@@ -269,14 +269,17 @@ func (q *Queue) nextDue(ctx context.Context, res claimResult) time.Time {
 	if len(open) == 0 {
 		return at
 	}
-	var next *time.Time
-	err := q.db.Pool().QueryRow(ctx, `SELECT min(run_at) FROM gosei_jobs j WHERE state IN ('pending', 'running') AND kind = ANY($1)
-		AND NOT EXISTS (SELECT 1 FROM gosei_jobs_groups g WHERE g.group_key = j.group_key AND g.state <> 'active')`,
+	// The first in the order of the index, not min(): the jobs of a group
+	// that is not active are skipped from the front, not all counted.
+	var next time.Time
+	err := q.db.Pool().QueryRow(ctx, `SELECT run_at FROM gosei_jobs j WHERE state IN ('pending', 'running') AND kind = ANY($1)
+		AND NOT EXISTS (SELECT 1 FROM gosei_jobs_groups g WHERE g.group_key = j.group_key AND g.state <> 'active')
+		ORDER BY run_at LIMIT 1`,
 		open).Scan(&next)
-	if err != nil || next == nil || !next.Before(at) {
-		return at
+	if err != nil || !next.Before(at) {
+		return at // none (pgx.ErrNoRows), or later
 	}
-	return *next
+	return next
 }
 
 func (q *Queue) execute(handlers context.Context, c *claimed) {
