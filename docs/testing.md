@@ -211,6 +211,25 @@ later test drops them: only databases `datatest` created
 (`gosei_test_<time>_<random>`), more than an hour old, and with nobody
 connected to them; nothing else on the server is touched.
 
+### A transaction that fails at its commit
+
+To prove that what a module writes in a transaction — the row, the event
+it publishes, the job it enqueues — is rolled back together, make the
+commit fail after the module's code ran, with the module assembled as in
+`main.go`:
+
+```go
+datatest.FailNextCommit(t, db, "orders")
+c.Post("/v1/orders", map[string]any{"name": "Chair"}).RequireStatus(http.StatusInternalServerError)
+// nothing of the chair is stored, delivered or run
+```
+
+The database refuses the commit of the next transaction that writes to the
+table — of `db.Tx` or of `orm.Tx` alike — so the code under test is not
+changed and the request answers 500. Only that one commit fails; later
+requests pass, so a test can go on to show what a committed one does. Call
+it after the application started (`webtest.New`).
+
 ## Pages
 
 Server-rendered pages are tested the same way, with the view engine and the
@@ -246,6 +265,10 @@ stub of it — see [Modules and their boundaries](modules.md#using-another-modul
   with the modules, act, then `bus.Wait(ctx)` returns once every delivery
   is done — no sleeping. A test of failures sets `MaxAttempts` and
   `MinBackoff` low.
+- **Nothing on a rollback**: `datatest.FailNextCommit(t, db, "orders")`
+  makes the transaction of the next request fail at its commit, after the
+  event was published in it; after `bus.Wait(ctx)` nothing of it was
+  delivered ([above](#a-transaction-that-fails-at-its-commit)).
 
 - **Through a broker**: give the outbox `outbox.WithBroker(broker, …)` with
   `broker := events.NewMemoryBroker(events.BrokerConfig{})`. After `Wait`,

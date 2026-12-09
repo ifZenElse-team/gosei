@@ -13,6 +13,10 @@
 // database that could not be dropped — the server was too slow, the test
 // binary was killed — is dropped by a later test of any package once it is
 // an hour old and nobody is connected to it.
+//
+// FailNextCommit makes the commit of a transaction fail after the code under
+// test ran, to prove that what it wrote in that transaction — a row, an
+// event, a job — goes with it.
 package datatest
 
 import (
@@ -24,6 +28,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -184,6 +189,54 @@ func sweep(ctx context.Context, t testing.TB, conn *pgx.Conn, now time.Time) {
 		// The name matched the pattern above; it needs no quoting.
 		if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+name); err == nil {
 			t.Logf("datatest: dropped %s, left over by an earlier run", name)
+		}
+	}
+}
+
+// FailNextCommit makes the next transaction that writes to table fail at
+// its commit: after everything the code under test did in it — the row it
+// stored, the event it published, the job it enqueued — so that a test
+// proves all of it is rolled back together. It works on the module as
+// main.go assembles it, through its HTTP API, whatever opens the
+// transaction (data.DB.Tx, gormdb.DB.Tx): the database refuses the commit,
+// the code under test is not changed.
+//
+//	s := run(t)
+//	datatest.FailNextCommit(t, s.db, "orders")
+//	s.c.Post("/v1/orders", map[string]any{"name": "Chair"}).RequireStatus(http.StatusInternalServerError)
+//	// … nothing of the chair was delivered
+//
+// The failure is the error of the commit, so the operation answers 500 and
+// logs it. A statement outside a transaction is a transaction of its own:
+// the first write to table fails then. Only the next commit fails; later
+// ones pass. db must be started — call it after webtest.New or goseitest.Run.
+// table may be qualified by its schema ("public.orders").
+func FailNextCommit(t testing.TB, db *data.DB, table string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), serverWait)
+	defer cancel()
+
+	suffix := make([]byte, 8)
+	_, _ = rand.Read(suffix) // never fails
+	name := "gosei_test_fail_commit_" + hex.EncodeToString(suffix)
+	// A deferred constraint trigger runs at the commit; the sequence, which
+	// a rollback does not undo, makes it fail once.
+	statements := []string{
+		"CREATE SEQUENCE " + name,
+		"CREATE FUNCTION " + name + `() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	IF nextval('` + name + `') = 1 THEN
+		RAISE EXCEPTION 'datatest.FailNextCommit: the commit of a transaction that wrote to % fails, as the test asked', TG_TABLE_NAME;
+	END IF;
+	RETURN NULL;
+END $$`,
+		"CREATE CONSTRAINT TRIGGER " + name + " AFTER INSERT OR UPDATE OR DELETE ON " +
+			pgx.Identifier(strings.Split(table, ".")).Sanitize() +
+			" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION " + name + "()",
+	}
+	for _, statement := range statements {
+		if _, err := db.Pool().Exec(ctx, statement); err != nil {
+			t.Fatalf("datatest: FailNextCommit(%q): %v", table, err)
 		}
 	}
 }

@@ -491,3 +491,22 @@ if err := bus.Wait(ctx); err != nil {
 pending: each is delivered or parked. A test of failures sets
 `outbox.Config{MaxAttempts: 2, MinBackoff: time.Millisecond}` so that it
 does not wait for the real backoff.
+
+**Nothing on a rollback**: that an event published in a transaction that
+rolls back is never delivered is proven with the module as `main.go`
+assembles it. `datatest.FailNextCommit` makes the database refuse the
+commit of the next transaction that writes to a table — after the module
+stored its row and published its event:
+
+```go
+datatest.FailNextCommit(t, db, "orders")
+c.Post("/v1/orders", map[string]any{"name": "Chair"}).RequireStatus(http.StatusInternalServerError)
+c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated)
+if err := bus.Wait(ctx); err != nil {
+	t.Fatal(err)
+}
+// notifications saw the lamp only
+```
+
+[Modules and their boundaries](modules.md#reacting-to-another-module-events)
+has the whole test.

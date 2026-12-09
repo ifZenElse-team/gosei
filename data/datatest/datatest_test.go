@@ -46,6 +46,48 @@ func randomHex() string {
 	return hex.EncodeToString(b)
 }
 
+func TestFailNextCommit(t *testing.T) {
+	db := datatest.New(t)
+	ctx := context.Background()
+	if _, err := db.Pool().Exec(ctx, "CREATE TABLE orders (name text NOT NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(names ...string) error {
+		return db.Tx(ctx, func(ctx context.Context) error {
+			for _, name := range names {
+				if _, err := db.Conn(ctx).Exec(ctx, "INSERT INTO orders (name) VALUES ($1)", name); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	count := func() int {
+		var n int
+		if err := db.Pool().QueryRow(ctx, "SELECT count(*) FROM orders").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	datatest.FailNextCommit(t, db, "public.orders")
+	// The code in the transaction succeeds; the commit fails.
+	err := insert("chair", "table")
+	if err == nil || !strings.Contains(err.Error(), "datatest.FailNextCommit") || !strings.Contains(err.Error(), "orders") {
+		t.Fatalf("the commit must fail and say why: %v", err)
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("%d rows of a failed commit are stored", n)
+	}
+	// Only the next one.
+	if err := insert("lamp"); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("%d rows, want 1", n)
+	}
+}
+
 // A database that cannot be dropped when its test ends does not fail the
 // test, which passed: it is left for a later run.
 func TestADatabaseLeftBehindFailsNoTest(t *testing.T) {

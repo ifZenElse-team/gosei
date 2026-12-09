@@ -397,6 +397,49 @@ func TestEventsPublishedInATxAreWrittenInIt(t *testing.T) {
 	}
 }
 
+// A commit that fails after the code in the transaction ran — what
+// datatest.FailNextCommit provokes — takes the change and its event with it.
+func TestAFailedCommitTakesTheEventWithIt(t *testing.T) {
+	db := data.New(datatest.Config(t))
+	orm := gormdb.New(db)
+	box := outbox.New(db, outbox.Config{})
+	got := &ledger{}
+	app := goseitest.New()
+	app.Use(db, orm, schema{}, got, box)
+	goseitest.Run(t, app)
+	ctx := context.Background()
+
+	deposit := func(amount int) error {
+		return orm.Tx(ctx, func(ctx context.Context) error {
+			if err := orm.Conn(ctx).Model(&Account{}).Where("id = 2").Update("balance", gorm.Expr("balance + ?", amount)).Error; err != nil {
+				return err
+			}
+			return box.Publish(ctx, Deposited{AccountID: 2, Amount: amount})
+		})
+	}
+	datatest.FailNextCommit(t, db, "accounts")
+	if err := deposit(7); err == nil || !strings.Contains(err.Error(), "FailNextCommit") {
+		t.Fatalf("the commit must fail: %v", err)
+	}
+	if err := deposit(5); err != nil {
+		t.Fatal(err)
+	}
+	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := box.Wait(wctx); err != nil {
+		t.Fatal(err)
+	}
+	var balance int
+	if err := db.Pool().QueryRow(ctx, "SELECT balance FROM accounts WHERE id = 2").Scan(&balance); err != nil {
+		t.Fatal(err)
+	}
+	got.mu.Lock()
+	defer got.mu.Unlock()
+	if balance != 5 || len(got.got) != 1 || got.got[0].Amount != 5 {
+		t.Errorf("balance %d, delivered %+v; want the committed deposit of 5 only", balance, got.got)
+	}
+}
+
 // Credit is the job of the test below.
 type Credit struct {
 	AccountID int64

@@ -702,7 +702,6 @@ package core_test
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -712,7 +711,6 @@ import (
 	"github.com/ifzenelse-team/gosei/data/datatest"
 	"github.com/ifzenelse-team/gosei/data/jobqueue"
 	"github.com/ifzenelse-team/gosei/data/outbox"
-	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/web"
 	"github.com/ifzenelse-team/gosei/web/webtest"
 
@@ -775,35 +773,28 @@ func TestAPlacedOrderIsNotified(t *testing.T) {
 	}
 }
 
-// announce maps what the service announces to the event, as the module does.
-type announce struct{ events events.Publisher }
-
-func (a announce) OrderCreated(ctx context.Context, o *core.Order) error {
-	return a.events.Publish(ctx, orders.Created{ID: o.ID, Name: o.Name})
-}
-
 func TestARolledBackOrderIsNotNotified(t *testing.T) {
 	s := run(t)
-	service := core.NewService(core.NewRepository(s.db), nil, s.db, announce{s.bus})
-	refused := errors.New("payment refused")
-	err := s.db.Tx(context.Background(), func(ctx context.Context) error {
-		if _, err := service.Create(ctx, "Chair"); err != nil {
-			return err
-		}
-		return refused // after the order and its event were written
-	})
-	if !errors.Is(err, refused) {
-		t.Fatal(err)
-	}
-	lamp, err := service.Create(context.Background(), "Lamp")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The commit of the next transaction that writes to orders fails —
+	// after the module stored the chair and published its event.
+	datatest.FailNextCommit(t, s.db, "orders")
+	s.c.Post("/v1/orders", map[string]any{"name": "Chair"}).RequireStatus(http.StatusInternalServerError)
+
+	var lamp core.OrderResponse
+	s.c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated).JSON(&lamp)
 	if got := notified(t, s); len(got) != 1 || got[0] != "order "+lamp.ID.String()+" placed: Lamp" {
 		t.Fatalf("notifications: %q; want only the committed order", got)
 	}
 }
 ```
+
+The second test runs the module as `main.go` assembles it, its real
+adapter of events included: `datatest.FailNextCommit` makes the database
+refuse the commit of the next transaction that writes to `orders`, after
+the order and its event were written in it, so the request fails with 500
+and nothing of it may be delivered. A test that rolls back a transaction
+of its own around the service would have to build the service, and copy
+the adapter, by hand.
 
 `gosei modules` shows the new dependency, `gosei events status` the
 deliveries of the running application and `gosei jobs status` its jobs; see
