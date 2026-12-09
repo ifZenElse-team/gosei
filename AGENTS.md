@@ -282,6 +282,20 @@ The repository holds several Go modules, tied together by `go.work`.
   by the order of their paths: a change to an operation or a type of
   `auth/session` changes that template (the end-to-end test with
   `auth=session` fails on any difference).
+- `cmd/gosei/templates/ship/` — what ships a project (`cmd/gosei/ship.go`,
+  `docs/deployment.md`): `docker` (the `Dockerfile` and `.dockerignore`
+  every project gets), `github` and `gitlab` (the pipeline of `--ci`),
+  `k8s` (the manifests of `--deploy`, under `deploy/k8s`; the ConfigMap and
+  the Secret are made from the project's `.env.example`, `readEnvExample`).
+  A directory or file named `dot_x` is written as `.x` (`outputName`).
+  They are generated files with the marker of the documents in a `#`
+  comment (`stampComment`): `refreshDocs` and `gosei docs` regenerate each
+  while it is unchanged, `gosei docs --check` fails on one behind. What a
+  project has is read from its files (`projectCI`, `projectDeploy`, the
+  Dockerfile), never stored. The images, actions and tool versions they
+  name are pinned in `ship.go` and in the templates (see "CI" below for how
+  to move them). They are the same for both kinds, so `kindTemplates`
+  still has nothing to render.
 - `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
   by gosei v0.4.0. Never regenerate them with the current CLI: they are the
   proof that projects of the old layout keep working.
@@ -308,6 +322,16 @@ are not installed: generated projects run them as tools of their own
 `go.mod`. `grpcurl` (`go install
 github.com/fullstorydev/grpcurl/cmd/grpcurl@latest`) is for trying a
 server by hand.
+The end-to-end test of the image (`TestTheImagesOfTheTwoKinds`) needs
+Docker, `npm` and `buf`, and skips without them. It builds the image of an
+app and of a service from their generated Dockerfiles, against this tree
+served as a module proxy at `v0.999.0`, and runs them against PostgreSQL
+in a container on the default bridge (no `docker compose`: it cannot
+create networks everywhere); its images and containers are named
+`gosei-deploy-*` and removed. It pulls the base images of Docker Hub from
+`GOSEI_TEST_DOCKERHUB_MIRROR` — `mirror.gcr.io` by default, `docker.io`
+for Docker Hub itself. BuildKit keeps its cache of modules and npm
+packages between runs (`docker builder prune` frees it).
 Without a reachable server the database tests **skip**, they do not fail —
 when you touch `data/`, `data/gormdb/` or the templates, make sure they
 actually ran (`go test -v` shows `SKIP`). Likewise `make test` sets
@@ -335,6 +359,40 @@ at the first failure. Do not run `gofmt -l .` instead: it succeeds while
 it lists unformatted files. Do not commit on a red gate, and do not
 weaken a test to make it pass: a failing test is either a bug in the code or
 a wrong expectation, and you must know which before changing either.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request, every push to
+`main`, nightly and by hand:
+
+- **gate** (Linux): `make gate` — all of it, the end-to-end tests of
+  `cmd/gosei` and the image included — with PostgreSQL, Redis and NATS
+  started from `compose.yaml` as `make db`/`redis`/`nats` do, Node.js for
+  the frontends, `buf` for gRPC, Docker for the image;
+- **macos**: `make test-short` and `make fmt-check` — the core, the CLI's
+  own tests and every module's unit tests; the servers' tests skip there;
+- **govulncheck**: every module (`make modules`); it fails on a
+  vulnerability the code reaches.
+
+Nothing publishes and no secret is used. A pull request runs what the
+nightly run runs; the nightly run is there for what changes without a
+commit (npm, the base images, the vulnerability database). Windows is not
+run (issue #7). The first real run of a change to the workflow is on
+GitHub: validate it here with `actionlint` (with `shellcheck` on the
+`PATH`) and by running the commands of its jobs in their order.
+
+**Pinned versions.** The actions are pinned by major version, the tools by
+exact version — in the repository's workflow (`GOLANGCI_LINT_VERSION`,
+`BUF_VERSION`, `NODE_VERSION`, `GO_VERSION` as `1.27.x`) and in what the
+generated projects get (`ship.go`: the images of the Dockerfile and of the
+pipelines; the templates in `templates/ship`: the actions). To move one,
+take the latest release of the action's repository (`gh api
+repos/actions/checkout/releases/latest`) or the current tag of the image
+(Docker Hub, `gcr.io/distroless`), change it everywhere it is named
+(`grep -rn` for the old one), and run `TestTheFilesOfShippingAreValid`
+(with `actionlint`, `kubectl` and `kubeconform` on the `PATH`) and
+`TestTheImagesOfTheTwoKinds`. `bufVersion` (`grpc.go`) is the one buf of
+the CLI, the CI and the pipelines.
 
 ## Workflow
 

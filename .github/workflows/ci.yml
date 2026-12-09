@@ -1,0 +1,123 @@
+# The CI of gosei: the gate of AGENTS.md on Linux with the servers of the
+# tests, the parts that need no container on macOS, and govulncheck for
+# every module. Nothing here publishes anything, and no secret is used.
+#
+# Every pull request and every push to main runs the whole gate, the long
+# end-to-end tests of cmd/gosei included: they are what proves the
+# generated projects, and a pull request skipping them would merge what
+# the gate refuses locally. The nightly run repeats everything on main, for
+# what changes without a commit: the npm registry (caret ranges in the
+# frontend templates), the base images of the Dockerfile, the vulnerability
+# database.
+#
+# Windows (issue #7) is not run yet: the CLI's paths and tools are not
+# ready for it.
+#
+# The actions are pinned by major version, the tools by exact version; to
+# update them see "CI" in AGENTS.md.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request or branch cancels the run before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The latest patch release of the Go of go.work: a patch release is a
+  # security fix, which go-version-file (go 1.27.0) would not take.
+  GO_VERSION: "1.27.x"
+  NODE_VERSION: "26"
+  GOLANGCI_LINT_VERSION: v2.14.0
+  BUF_VERSION: v1.76.0
+
+jobs:
+  gate:
+    name: make gate (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+      # The end-to-end tests of the frontends install npm packages into
+      # throwaway projects; their downloads are cached by the templates
+      # that name them.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('cmd/gosei/templates/frontend/**/package.json.tmpl') }}
+          restore-keys: npm-${{ runner.os }}-
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          install-only: true
+      - name: buf, for the end-to-end tests of gRPC
+        run: go install "github.com/bufbuild/buf/cmd/buf@${BUF_VERSION}"
+      # The servers of the tests, as make db, make redis and make nats start
+      # them locally (compose.yaml): PostgreSQL, Redis, NATS with JetStream.
+      - name: PostgreSQL, Redis and NATS
+        run: docker compose up --detach --wait postgres redis nats
+      - name: make gate
+        run: make gate
+      - name: The servers' logs, when something failed
+        if: failure()
+        run: docker compose logs --tail 100
+
+  macos:
+    name: tests without containers (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+      # Every module with -short: the core, the CLI's own tests (the wizard,
+      # the templates, the edits of gosei add), the unit tests of the other
+      # modules. The database, Redis and NATS tests skip without their
+      # servers; the end-to-end tests skip with -short.
+      - name: make test-short
+        run: make test-short
+      - name: Formatting
+        run: make fmt-check
+
+  govulncheck:
+    name: govulncheck (every module)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+      # It fails only on a vulnerability the code reaches; one in a module
+      # whose vulnerable code is not called is reported and passes.
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          status=0
+          for m in $(make --no-print-directory modules); do
+            echo "::group::$m"
+            (cd "$m" && govulncheck ./...) || status=1
+            echo "::endgroup::"
+          done
+          exit $status

@@ -14,7 +14,7 @@ export GOSEI_TEST_REDIS_ADDRESS ?= 127.0.0.1:56379
 # are skipped without a reachable one. `make nats` starts it.
 export GOSEI_TEST_NATS_URL ?= nats://127.0.0.1:54222
 
-.PHONY: gate fmt-check test test-short lint fmt db redis nats db-down
+.PHONY: gate fmt-check test test-short lint fmt db redis nats db-down modules
 
 # The Go files of every module, the fixtures in testdata included. Hidden
 # directories (.git, .claude with the worktrees of agents, .idea) and
@@ -28,6 +28,10 @@ gate:
 	@$(MAKE) --no-print-directory fmt-check
 	@$(MAKE) --no-print-directory test
 	@$(MAKE) --no-print-directory lint
+
+# The Go modules, one per line, for scripts (the govulncheck job of CI).
+modules:
+	@for m in $(MODULES); do echo $$m; done
 
 db:
 	docker compose up -d --wait postgres
