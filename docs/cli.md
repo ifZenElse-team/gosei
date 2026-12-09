@@ -21,7 +21,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei db …` | manage the development database |
 | `gosei routes` | list the API operations |
 | `gosei openapi` | print the OpenAPI document |
-| `gosei env [--write\|--check]` | the configuration variables; write or check `.env.example` from them |
+| `gosei env [--write\|--check [.env]]` | the configuration variables; write or check `.env.example` from them, check `.env` |
 | `gosei migrate …` | apply or inspect database migrations |
 | `gosei users …` | administer the users of own accounts |
 | `gosei completion <shell>` | print a shell completion script |
@@ -962,7 +962,10 @@ corresponding command of the application binary in the project directory —
 misses required variables, after a warning naming them; only serving needs
 them ([Application](application.md#application)). `gosei env --check` fails
 when `.env.example` is not what `gosei env --write` writes from the
-`Config` struct: run it in CI ([Configuration](configuration.md#envexample)). See [HTTP](http.md#openapi), [Data](data.md#migrations),
+`Config` struct, or holds a value the configuration refuses: run it in CI.
+`gosei env --check .env` checks the local configuration — a misspelt
+variable, a required one not set, a refused value, a value
+`.env.example` sets and `.env` does not ([Configuration](configuration.md#envexample)). See [HTTP](http.md#openapi), [Data](data.md#migrations),
 [Events](events.md#failures-and-the-events-command),
 [Jobs](jobs.md#the-jobs-command) and
 [Authentication](auth.md#users-and-the-first-administrator). `gosei events`

@@ -220,16 +220,21 @@ names every variable the application reads, with its description, and
 nothing else:
 
 ```sh
-gosei env           # the variables: name, type, default, required, secret, description
-gosei env --write   # write .env.example from the Config struct
-gosei env --check   # fail when .env.example is not what --write would write (CI)
+gosei env              # the variables: name, type, default, required, secret, description
+gosei env --write      # write .env.example from the Config struct
+gosei env --check      # fail when .env.example is not what --write would write (CI)
+gosei env --check .env # fail when .env is not a configuration of the application
 ```
 
-(`gosei env` is `go run . env` in the project.) Every variable is written
-under its `doc`, marked `required` or `secret`; the sections are apart. A
-value the file holds is kept — it is the value for local development —; a
-variable without one is commented out with its default, or left empty when
-it is required:
+(`gosei env` is `go run . env` in the project.) The file is written wholly
+from the struct — one source of truth: every variable under its `doc` and
+its example, marked `required` or `secret`; the sections are apart. A
+comment written by hand in the file is not kept: an explanation of a
+variable belongs in its `doc` tag, and an explanation of a variable of a
+framework section in the tag `doc.KEY` of the section field
+([above](#describing-a-setting-of-the-framework)). A value the file holds
+is kept — it is the value for local development —; a variable without one
+is commented out with its default, or left empty when it is required:
 
 ```sh
 # base URL of the notifier; required
@@ -243,6 +248,31 @@ description or a default changes in the struct, a local value in the file.
 `--check` fails, naming the variables, when a required one is missing from
 the file or the file sets one no field reads; run it in CI next to the
 tests. A secret is marked, never filled: give it a value in `.env` only.
+
+A value the configuration refuses — one that does not parse, or that a
+`Validate` rejects — is never kept silently: `--write` and `--check` fail,
+naming the variable, and `--write` changes nothing until it is fixed in the
+file. A required variable left empty is not a problem there: it is filled
+in `.env`.
+
+### Checking .env
+
+`.env` is the configuration a person edits. `gosei env --check .env`
+checks it against the struct, without the process environment:
+
+```text
+.env is not a configuration of the application:
+  APP__LOG_LEVEL: invalid value "loud": slog: level string "loud": unknown name
+  GATEWAY__ROLE_HEADER is read by no field of the configuration; a misspelt name? `gosei env` lists them
+  GATEWAY__ROLES_HEADER is set in .env.example (X-User-Role) and not here
+```
+
+It reports a required variable that is not set, a value that is refused, a
+variable of a section of the configuration that no field reads (a
+misspelt name — variables of other tools, outside the sections, are not
+its business), and a variable `.env.example` sets that `.env` does not:
+`.env` starts as a copy of it, so a value left out there is usually one
+forgotten.
 
 ## Conventions
 

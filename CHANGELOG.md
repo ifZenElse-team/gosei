@@ -131,8 +131,12 @@ command:
   nothing else uses them. A setting that is not set then stops serving,
   not `gosei routes`, `openapi` or `gen api`;
 - run `gosei env --write` once: `.env.example` is rewritten from `Config`
-  (local values kept, hand-written comments replaced by the `doc` tags),
-  and add `gosei env --check` to CI;
+  (local values kept, hand-written comments replaced by the `doc` tags —
+  move an explanation of a framework section's variable into a `doc.KEY`
+  tag of the section field), and add `gosei env --check` to CI; it now
+  fails on a value the configuration refuses, which `--write` used to
+  keep. `gosei env --check .env` says what the local `.env` lacks or
+  misspells;
 - a section wrapped only to require a key of a framework section
   (`NotifierConfig` embedding `httpclient.Config` with a `Validate`)
   becomes ``Notifier httpclient.Config `required:"BASE_URL"` ``.
@@ -237,6 +241,11 @@ command:
 
 ### Added
 
+- `gosei env --check .env` (the `env` command of the application): checks
+  a local configuration against the `Config` struct — a variable of a
+  section that no field reads (a misspelt name), a required one not set, a
+  value the configuration refuses, a value `.env.example` sets that the
+  file does not.
 - `auth/gateway`: `GATEWAY__ROLE_MAP` (`gateway.Config.RoleMap`) maps the
   roles a gateway sends to the application's
   (`system_user:admin,passport.admin:admin`), so that modules declare
@@ -648,6 +657,11 @@ command:
 
 ### Changed
 
+- `gosei env --write` and `--check` refuse a value of `.env.example` the
+  configuration refuses (it does not parse, or a `Validate` rejects it),
+  naming the variable; `--write` kept it silently. `.env.example` is
+  written wholly from the struct: the application's words for a variable
+  of a framework section are its `doc.KEY` tag.
 - `auth/gateway` checks that its trust is configured
   (`GATEWAY__TRUSTED_NETWORKS` or `GATEWAY__SECRET`) in `Start` instead of
   `Init`: `routes`, `openapi` and `gosei gen api` run without it; serving
