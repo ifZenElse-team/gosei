@@ -108,6 +108,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/ifzenelse-team/gosei/data/gormdb"
 )
@@ -118,6 +119,10 @@ import (
 // context carries, if the caller started one with orm.Tx, and a regular
 // session otherwise. The repository does I/O only; decisions belong to the
 // service.
+//
+// What a write returns is the stored row: clause.Returning{} has
+// PostgreSQL return it from the INSERT or UPDATE itself, so an answer never
+// carries a value the next read would not repeat.
 type repository struct {
 	orm *gormdb.DB
 }
@@ -176,7 +181,7 @@ func (r *repository) Get(ctx context.Context, id uuid.UUID) (*<%.Entity%>, error
 
 func (r *repository) Create(ctx context.Context, item *<%.Entity%>) error {
 	rw := row{Name: item.Name}
-	if err := r.orm.Conn(ctx).Create(&rw).Error; err != nil {
+	if err := r.orm.Conn(ctx).Clauses(clause.Returning{}).Create(&rw).Error; err != nil {
 		return err
 	}
 	*item = *rw.toDomain()
@@ -188,15 +193,17 @@ func (r *repository) Update(ctx context.Context, id uuid.UUID, changes Changes) 
 	if changes.Name != nil {
 		set["name"] = *changes.Name
 	}
-	// Updates sets updated_at too.
-	res := r.orm.Conn(ctx).Model(&row{}).Where("id = ?", id).Updates(set)
+	// Updates sets updated_at too, and RETURNING fills rw with the whole
+	// stored row.
+	var rw row
+	res := r.orm.Conn(ctx).Model(&rw).Clauses(clause.Returning{}).Where("id = ?", id).Updates(set)
 	if res.Error != nil {
 		return nil, res.Error
 	}
 	if res.RowsAffected == 0 {
 		return nil, ErrNotFound
 	}
-	return r.Get(ctx, id)
+	return rw.toDomain(), nil
 }
 
 func (r *repository) Delete(ctx context.Context, id uuid.UUID) error {

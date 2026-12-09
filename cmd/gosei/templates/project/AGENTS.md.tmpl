@@ -587,6 +587,10 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 - The schema is changed by SQL migrations only. Never call `AutoMigrate`.
 - The storage struct (`row`, with `TableName`) is separate from the domain
   struct; convert in the repository.
+- A write answers with the stored row: `Clauses(clause.Returning{})` on
+  `Create` and `Updates`, as the generated repository does. Never answer
+  with a time the struct got before the write: PostgreSQL keeps
+  microseconds, the clock of Linux has nanoseconds.
 - Transactions are opened in the service with
   `orm.Tx(ctx, func(ctx context.Context) error { … })`; use the `ctx` the
   function receives. Repositories never begin or commit.
@@ -595,6 +599,10 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   context carries when one is running, and the pool otherwise.
 - Always pass query values as arguments (`$1`, `$2`); never build SQL by
   concatenating input.
+- A write answers with the stored row: `INSERT … RETURNING`,
+  `UPDATE … RETURNING`, as the generated repository does. Never answer with
+  a time taken in the application: PostgreSQL keeps microseconds, the
+  clock of Linux has nanoseconds.
 - Transactions are opened in the service with
   `db.Tx(ctx, func(ctx context.Context) error { … })`; use the `ctx` the
   function receives. Repositories never begin or commit.
