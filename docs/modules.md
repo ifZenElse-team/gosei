@@ -77,6 +77,32 @@ not in `internal/`, because the clients in other applications import its
 generated code; it is a contract with other *services*, like the HTTP API,
 not with other modules — those still use `api.go`. See [gRPC](grpc.md).
 
+### A pipeline
+
+A module that is work in the background — sending, importing, rendering:
+one job per item, and a table that records each item and how far it got —
+has no resource to serve. `gosei gen module delivery --pipeline` writes
+that shape instead:
+
+```
+internal/delivery/
+  module.go            package delivery: New, Name, Jobs — the handler of its job
+  api.go               the contract: the job Process ("delivery.process"), Item, Submit, Item
+  internal/core/
+    service.go         Submit (the item and its job, in one transaction) and Process, the handler
+    repository.go      the storage of the items: pgx, GORM or memory, as the project's
+    service_test.go    through the queue and its Wait, and through jobstest
+migrations/
+  00002_create_delivery.sql   the table delivery: id, state (pending, done), times
+```
+
+`New` takes the queue of jobs of the application (`jobs.Enqueuer`, the
+`queue` of `main.go`), so a pipeline goes into a project that has one —
+see [Jobs](jobs.md#wiring). The handler is idempotent the simple way: it
+locks the item and leaves a done one as it is. The work itself is one
+comment in `Process`; routes, events and more columns are added when the
+pipeline needs them.
+
 ### The name of a module
 
 A module name is lower-case letters and digits, starting with a letter:

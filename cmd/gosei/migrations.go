@@ -101,13 +101,14 @@ func writeMigrationsPackage(dir string, data templateData) error {
 }
 
 // writeModuleMigration writes the first migration of a module — the table
-// of its entity — into migrations/ of the project, numbered after the
-// last one there, and returns its path relative to the project.
-func writeModuleMigration(dir string, data templateData) (string, error) {
+// of its entity, or of the items of a pipeline, from the module templates
+// in templateDir — into migrations/ of the project, numbered after the last
+// one there, and returns its path relative to the project.
+func writeModuleMigration(dir, templateDir string, data templateData) (string, error) {
 	own := data
 	own.ProjectMigrations = false
 	own.IntoProjectMigrations = true
-	content, err := renderFile("templates/module", "migrations/00001_create_"+data.Name+".sql", own)
+	content, err := renderFile(templateDir, "migrations/00001_create_"+data.Name+".sql", own)
 	if err != nil {
 		return "", err
 	}

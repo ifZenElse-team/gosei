@@ -423,6 +423,7 @@ gosei gen module cache --db none
 gosei gen module audits --no-page   # no page in the frontend
 gosei gen module orders --grpc
 gosei gen module notifications --bare
+gosei gen module delivery --pipeline
 ```
 
 Creates `internal/<name>` — `module.go` with `New` and the routes for list,
@@ -540,6 +541,33 @@ comments how to add `Subscribe` and `Jobs`), `api.go`, a service in
 `internal/core/service.go` and a test that the module starts, registered
 in `main.go`. No table, no migration, no routes, nothing in the frontend.
 It takes no `--db`, `--entity` or `--grpc`.
+
+**A pipeline** — work in the background, one job per item, with a table
+that records each item and no routes — is
+`gosei gen module <name> --pipeline`: `module.go` (`New`, `Name`, `Jobs`
+registering the handler of its job), `api.go` (the job `Process`, named
+`<name>.process`, the `Item`, and `Submit` and `Item` for other modules),
+the service with the handler — idempotent: it locks the item and leaves a
+done one alone — the repository of the items on the project's storage
+(pgx, GORM, or memory with `--db none`), the migration of the table in
+`migrations/`, and tests through the queue's `Wait` and `jobstest`.
+Nothing in the frontend. It takes `--db`, not `--entity`, `--grpc`,
+`--no-page` or `--bare`. The module's `New` takes the queue of jobs of the
+application, the variable `queue` of `main.go`: in a project that has it,
+the module is registered (`delivery.New(db, queue)`); in one that does
+not, `main.go` is left alone and the command prints the lines to add —
+the queue (`jobqueue.New(db, cfg.Jobs)` with a database,
+`jobs.NewRunner(cfg.Jobs)` without), its section in `Config`, and the
+module:
+
+```
+  ✔ Created internal/delivery, a pipeline: the job delivery.process, its handler, the storage of its items, tests
+  ✔ Created migrations/00002_create_delivery.sql, the migration of its table
+  ! main.go was not changed (main.go declares no "queue" variable to pass to the module). The module runs its jobs on the queue of the application; add by hand:
+  …
+```
+
+See [Modules](modules.md#a-pipeline) and [Jobs](jobs.md).
 
 ## gosei gen migration
 
