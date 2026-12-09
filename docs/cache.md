@@ -159,6 +159,30 @@ func (s *Service) AddMember(ctx context.Context, id, email string) error {
 Build one view per namespace, in the constructor: the protection against
 concurrent loads is per view.
 
+### Counting
+
+`cache.CounterOf(store, namespace)` is the other view: it counts.
+`Increment(ctx, key, window)` adds one to the count under `key` and returns
+it — 1 for a key counted for the first time, or again after its window
+ended. The window starts with the first increment and is not extended by
+the next ones; the count is atomic in both stores (Redis counts with one
+script, `INCR` and `PEXPIRE` together), so instances sharing the Redis
+store share the count.
+
+```go
+attempts := cache.CounterOf(store, "exports")
+n, err := attempts.Increment(ctx, userID, time.Hour)
+if err == nil && n > 10 {
+	return web.Error(http.StatusTooManyRequests, "too_many_exports", "ten exports an hour; try again later")
+}
+```
+
+A failure of the store is an error, counted and logged like those of a
+`Cache[T]`, and while the store is left alone `Increment` returns
+`cache.ErrUnavailable` at once: decide what a count you cannot have means.
+The rate limits of the web module (`web.RateLimit`, [HTTP](http.md#rate-limits))
+are counted this way.
+
 ## `GetOrLoad`
 
 ```go
@@ -538,7 +562,8 @@ func TestSizeIsCachedUntilAMemberIsAdded(t *testing.T) {
   server that is down: build the module on it and check that it still
   answers from the source.
 - `cachetest.RunStoreTests(t, open)` is the behaviour every store must
-  have — `Get`, `GetMany`, `Set` and `Delete` of `cache.Store`, and the
+  have — `Get`, `GetMany`, `Set`, `Delete` and `Increment` of
+  `cache.Store`, and the
   views built on it; the in-memory and the Redis store both pass it. A
   store of your own runs it the same way.
 - The tests of the framework run the Redis store against a real server

@@ -3,11 +3,14 @@ package web_test
 import (
 	"io"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/goseitest"
+	"github.com/ifzenelse-team/gosei/web"
 	"github.com/ifzenelse-team/gosei/web/internal/testmods/alpha"
 	"github.com/ifzenelse-team/gosei/web/webtest"
 )
@@ -39,5 +42,17 @@ func TestShutdownDoesNotWaitForTheConnectionsOfTheTest(t *testing.T) {
 	})
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Errorf("the test took %s: the shutdown waited for the connections of the client", elapsed.Round(time.Millisecond))
+	}
+}
+
+// TestAStopRightAfterTheStartEnds: a shutdown that comes before the server
+// began to accept on its socket must still end it.
+func TestAStopRightAfterTheStartEnds(t *testing.T) {
+	for i := range 50 {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			app := goseitest.New()
+			app.Use(web.New(web.Config{Host: "127.0.0.1"}))
+			goseitest.Run(t, app) // stopped when the subtest ends: at once
+		})
 	}
 }

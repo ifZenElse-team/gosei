@@ -62,6 +62,9 @@ The client:
   body: the values, then each `webtest.File{Field, Name, ContentType,
   Content}` as a part ([Uploads](http.md#uploads)).
 - `c.With(header, value)` — a client that adds a header to every request.
+- `c.SignedWith(hook)` — a client that signs every request with a
+  `web.HMAC`, for a `web.Signed` operation ([Signed
+  requests](http.md#signed-requests-webhooks)).
 - `c.URL(path)`, `c.Header()`, `c.Server`, `c.App` — for what the helpers
   do not cover. `c.Header()` is a copy of the headers the client sends
   with every request — those of `With`, and the user of `As` —: a request

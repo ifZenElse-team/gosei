@@ -36,6 +36,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/auth"
@@ -51,6 +52,7 @@ type Client struct {
 	baseURL string
 	header  http.Header
 	http    *http.Client
+	signer  *web.HMAC
 
 	// Server is the server module of the application under test.
 	Server *web.Server
@@ -128,6 +130,22 @@ func (c *Client) With(header, value string) *Client {
 	clone := *c
 	clone.header = c.header.Clone()
 	clone.header.Set(header, value)
+	return &clone
+}
+
+// SignedWith returns a copy of the client that signs every request with h,
+// at the time of sending, as a sender of h's scheme does: the signature of
+// the body goes into h's header (see web.HMAC.Sign). It is how a test
+// calls a web.Signed operation:
+//
+//	hook := web.HMAC{Secret: secret}
+//	c.SignedWith(hook).Post("/v1/billing/webhook", event).RequireStatus(http.StatusAccepted)
+//
+// A test of a wrong or late signature sends its own header with With and
+// h.Sign.
+func (c *Client) SignedWith(h web.HMAC) *Client {
+	clone := *c
+	clone.signer = &h
 	return &clone
 }
 
@@ -238,6 +256,18 @@ func escapeQuotes(s string) string { return quoteEscaper.Replace(s) }
 // send sends a request with the body and its content type.
 func (c *Client) send(method, path string, reader io.Reader, contentType string) *Response {
 	c.t.Helper()
+	var signature string
+	if c.signer != nil {
+		var body []byte
+		if reader != nil {
+			var err error
+			if body, err = io.ReadAll(reader); err != nil {
+				c.t.Fatalf("webtest: read the request body: %v", err)
+			}
+			reader = bytes.NewReader(body)
+		}
+		signature = c.signer.Sign(time.Now(), body)
+	}
 	req, err := http.NewRequestWithContext(context.Background(), method, c.baseURL+path, reader)
 	if err != nil {
 		c.t.Fatalf("webtest: %v", err)
@@ -250,6 +280,13 @@ func (c *Client) send(method, path string, reader io.Reader, contentType string)
 	}
 	if host := c.header.Get("Host"); host != "" {
 		req.Host = host
+	}
+	if c.signer != nil {
+		name := c.signer.Header
+		if name == "" {
+			name = web.DefaultSignatureHeader
+		}
+		req.Header.Set(name, signature)
 	}
 
 	res, err := c.http.Do(req)

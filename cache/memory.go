@@ -3,6 +3,8 @@ package cache
 import (
 	"container/list"
 	"context"
+	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -175,6 +177,48 @@ func (m *Memory) Set(_ context.Context, key string, value []byte, ttl time.Durat
 		m.remove(m.lru.Back())
 	}
 	return nil
+}
+
+// Increment implements Store. The count is held as its decimal digits, the
+// form in which the Redis store holds it.
+func (m *Memory) Increment(_ context.Context, key string, ttl time.Duration) (int64, error) {
+	if ttl <= 0 {
+		return 0, fmt.Errorf("cache: Increment with a time to live of %s; every counter expires", ttl)
+	}
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if el, ok := m.items[key]; ok {
+		e := el.Value.(*memEntry)
+		if now.Before(e.expires) {
+			n, err := strconv.ParseInt(string(e.value), 10, 64)
+			if err != nil {
+				return 0, ErrNotACounter
+			}
+			n++
+			value := strconv.AppendInt(nil, n, 10)
+			size := int64(len(key)+len(value)) + entryOverhead
+			m.bytes += size - e.size
+			e.value, e.size = value, size
+			m.lru.MoveToFront(el)
+			for m.bytes > m.maxBytes && m.lru.Len() > 1 {
+				m.remove(m.lru.Back())
+			}
+			return n, nil
+		}
+		m.remove(el)
+	}
+	e := &memEntry{key: key, value: []byte("1"), expires: now.Add(ttl)}
+	e.size = int64(len(key)+len(e.value)) + entryOverhead
+	if e.size > m.maxBytes {
+		return 1, nil // counted, but too large to be held
+	}
+	m.items[key] = m.lru.PushFront(e)
+	m.bytes += e.size
+	for len(m.items) > m.maxEntries || m.bytes > m.maxBytes {
+		m.remove(m.lru.Back())
+	}
+	return 1, nil
 }
 
 // Delete implements Store.

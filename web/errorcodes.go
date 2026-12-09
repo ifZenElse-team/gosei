@@ -136,6 +136,7 @@ func (s *Server) documentErrors(doc *huma.OpenAPI, op *huma.Operation) {
 		codes[status] = slices.Clone(cs)
 	}
 	s.documentAccess(op, codes)
+	documentLimits(op, codes)
 	if len(op.Parameters) > 0 || op.RequestBody != nil {
 		codes[http.StatusUnprocessableEntity] = append(codes[http.StatusUnprocessableEntity], CodeInvalidArgument)
 	}
@@ -170,8 +171,13 @@ func (s *Server) documentErrors(doc *huma.OpenAPI, op *huma.Operation) {
 				},
 			}
 		}
+		var headers map[string]*huma.Param
+		if status == http.StatusTooManyRequests && len(limitsOf(op)) > 0 {
+			headers = map[string]*huma.Param{"Retry-After": retryAfterHeader}
+		}
 		op.Responses[key] = &huma.Response{
 			Description: description,
+			Headers:     headers,
 			Content: map[string]*huma.MediaType{
 				ProblemContentType: {Schema: &huma.Schema{AllOf: []*huma.Schema{
 					problem,

@@ -72,7 +72,7 @@ request or response type in Go shows up in the frontend's type check;
 
 | Module | Import path | Depends on |
 |--------|-------------|------------|
-| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/cache`, `/jobs`, `/problem`, `/auth`, `/auth/gateway`, `/goseitest`, `/archtest`) | standard library only |
+| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/cache`, `/jobs`, `/problem`, `/auth`, `/auth/gateway`, `/sign`, `/goseitest`, `/archtest`) | standard library only |
 | web    | `github.com/ifzenelse-team/gosei/web` (+ `/web/webtest`) | Fiber v3, Huma v2, Prometheus client |
 | rpc    | `github.com/ifzenelse-team/gosei/rpc` (+ `/rpc/rpctest`) | grpc-go, protobuf, Prometheus client |
 | data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`, `/data/outbox`, `/data/jobqueue`) | pgx v5, goose v3 |
@@ -383,6 +383,12 @@ func (m *Module) get(ctx context.Context, in *getInput) (*orderOutput, error) {
   to the client.
 - **Pagination.** `web.PageQuery` and `web.Page[T]`: `page`, `pageSize`,
   `{items, total, page, pageSize}`.
+- **Rate limits and webhooks.** `web.RateLimit(10, time.Minute,
+  web.ByIP())` next to the access of an operation: counted in the cache
+  store (shared by the instances with Redis), 429 with `Retry-After`.
+  `web.Signed(web.HMAC{Secret: …})` checks the signature of a webhook
+  before its body is decoded. Links in e-mail carry tokens of `sign`,
+  bound to a purpose, without storage.
 - **Built in.** Request id, access log, panic recovery, Prometheus metrics
   at `/metrics`, `/healthz`, and `/readyz` fed by modules implementing
   `gosei.HealthChecker`.
@@ -437,6 +443,7 @@ See [docs/data.md](docs/data.md).
 - [x] Cache: in memory or on Redis, a typed view per module, load-through
 - [x] Background jobs: delays, limits, schedules, an in-memory runner and a durable queue
 - [x] `auth`: identity, access declared at the operation, gateway headers, own accounts with sessions
+- [x] Rate limits, signed requests (webhooks) and signed tokens (links in e-mail)
 - [x] Events between services: a broker interface, NATS JetStream, an inbox
 - [ ] OpenID Connect sign-in
 - [x] Deployment: a Dockerfile in every project, a pipeline of CI, Kubernetes manifests; draining on shutdown

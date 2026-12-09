@@ -207,9 +207,11 @@ application with several instances.
 - **TLS ends at the proxy.** The application serves plain HTTP inside the
   network.
 - **The client's address**: set `WEB__TRUST_PROXY=true` only when a proxy
-  you control sets `X-Forwarded-For` / `X-Real-Ip` and clients cannot
-  reach the application around it; otherwise a client chooses its own
-  address in the log and in the limits of sign-in.
+  you control appends to `X-Forwarded-For` (or sets `X-Real-Ip`), and
+  `WEB__TRUSTED_PROXIES` to its networks when clients can reach the
+  application around it or when several proxies are in a row; otherwise a
+  client chooses its own address in the log, in the limits of sign-in and
+  in the rate limits (see [HTTP](http.md#client-address)).
 - **A service behind a gateway** (`auth/gateway`) trusts the identity
   headers only from `GATEWAY__TRUSTED_NETWORKS` — the network the gateway
   connects from, as narrow as the platform allows — and with
@@ -321,8 +323,9 @@ kubectl apply -k deploy/k8s
 - [ ] A service behind a gateway: `GATEWAY__TRUSTED_NETWORKS` as narrow as
       the platform allows, or `GATEWAY__SECRET`; the gateway strips the
       identity headers of clients.
-- [ ] `WEB__TRUST_PROXY` is `true` only behind a proxy that sets
-      `X-Forwarded-For` and that clients cannot go around.
+- [ ] `WEB__TRUST_PROXY` is `true` only behind a proxy that appends to
+      `X-Forwarded-For`; `WEB__TRUSTED_PROXIES` names its networks when
+      clients can go around it or several proxies are in a row.
 - [ ] `DATABASE__SSLMODE` is `require` or `verify-full`; the database user
       of the instances may migrate, or migrations run as a separate step
       with `DATABASE__MIGRATE=false`.
