@@ -58,12 +58,11 @@ func TestChoicesListEveryStepAndFlag(t *testing.T) {
 	title := regexp.MustCompile(`(?m)^(.+?)(?: \[[^\]]*\])?  \((\d+)/(\d+)\)\s*$`)
 	for kind, answers := range map[string][]string{
 		// kind, dir, module, PostgreSQL, port, own accounts, React,
-		// layout, gRPC yes, port, first module, HTTP port, GitHub Actions,
-		// Kubernetes, git, create
-		kindApp: {"1", "shop", "", "2", "", "3", "2", "", "2", "", "", "", "2", "2", "n", ""},
+		// layout, gRPC yes, port, first module, HTTP port, git, create
+		kindApp: {"1", "shop", "", "2", "", "3", "2", "", "2", "", "", "", "n", ""},
 		// kind, dir, module, PostgreSQL, port, auth, gRPC yes, port,
-		// NATS, first module, HTTP port, GitLab CI, Kubernetes, git, create
-		kindService: {"2", "orders", "", "2", "", "", "2", "", "2", "", "", "3", "2", "n", ""},
+		// NATS, first module, HTTP port, git, create
+		kindService: {"2", "orders", "", "2", "", "", "2", "", "2", "", "", "n", ""},
 	} {
 		we, wout := wizardEnv(t.TempDir(), answers...)
 		o := defaultNewOptions()
