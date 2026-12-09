@@ -10,6 +10,7 @@
 //	                           the check of the boundaries between them
 //	gosei list                 the projects created on this machine
 //	gosei remove <name>        delete a project and its development database
+//	gosei pin <version|commit> point the gosei modules of the project at one version
 //	gosei dev                  run the project and restart it on changes
 //	gosei build                build the frontend and the binary
 //	gosei db up | down | …     manage the database of the project
@@ -83,6 +84,7 @@ type command struct {
 	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
+	env    []string // variables set on top of the environment, NAME=value
 }
 
 func (c command) String() string {
@@ -101,6 +103,9 @@ func (e env) exec(ctx context.Context, c command) error {
 	}
 	cmd := exec.CommandContext(ctx, c.name, c.args...)
 	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = c.dir, c.stdin, c.stdout, c.stderr
+	if len(c.env) > 0 {
+		cmd.Env = append(os.Environ(), c.env...)
+	}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s: %w", c, err)
 	}
@@ -143,6 +148,7 @@ func newRoot(e env) *cobra.Command {
 		newModulesCommand(e),
 		newListCommand(e),
 		newRemoveCommand(e),
+		newPinCommand(e),
 		newDevCommand(e),
 		newBuildCommand(e),
 		newDBCommand(e),

@@ -16,6 +16,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei modules [--check]` | the modules, what each depends on, their tables, the events each publishes and subscribes to, its jobs; the check of their boundaries |
 | `gosei list` | the projects created on this machine |
 | `gosei remove <name>` | delete a project and its development database |
+| `gosei pin <version\|commit>` | require every gosei module of the project at one release or commit |
 | `gosei dev` | run the project — database, application, frontend — and restart on changes |
 | `gosei build` | build the frontend and the binary that embeds it |
 | `gosei db …` | manage the development database |
@@ -330,31 +331,23 @@ directory holds no migration yet. See [Data](data.md#migrations).
 
 A released CLI creates the project on the framework version it was built
 for: `gosei` v0.3.0 requires every gosei module at v0.3.0. To move a project
-to a newer framework, `go get` the modules it uses at the new version.
+to a newer framework, run [`gosei pin`](#gosei-pin) with the new version.
 
 **An unreleased framework.** To build a project on a commit of gosei's
-`main` that is not released yet, `go get` each gosei module the project
-requires at that commit; Go resolves a pseudo-version per module, with no
-`replace`:
+`main` that is not released yet, pin it to that commit:
+`gosei pin 3ab08bc` (or `gosei pin main`, the commit `main` is at now). Every
+gosei module the project requires gets the pseudo-version of that commit,
+with no `replace`: the project builds anywhere, like on a release; move it
+to the release later with `gosei pin v0.6.0`.
 
-```sh
-c=3ab08bc   # the commit
-for m in $(go list -m all | grep '^github.com/ifzenelse-team/gosei' | cut -d' ' -f1); do
-	go get "$m@$c"
-done
-go mod tidy
-```
-
-The project then builds anywhere, like on a release; move it to the
-release later with the same loop and the version. `--local dir` is for
-working on gosei itself: it points the modules the project uses at the
-checkout with `replace` directives — a project that cannot be built
-without that directory. Go requires a module replaced by a directory at
-some version: a module without a release is written as
+`--local dir` is for working on gosei itself: it points the modules the
+project uses at the checkout with `replace` directives — a project that
+cannot be built without that directory. Go requires a module replaced by a
+directory at some version: a module without a release is written as
 `v0.0.0-00010101000000-000000000000`, which only the `replace` resolves.
 `gosei add` points what it adds at the checkout too. Before publishing such
-a project, drop the replaces (`go mod edit -dropreplace=…`) and pin a
-commit as above.
+a project, `gosei pin` it to a commit that is on `main`: the pin drops
+these replaces and the placeholder versions with them.
 
 `.env` is a working copy of `.env.example`, so the project runs right away;
 it is in `.gitignore`. `.env.example` is what `gosei env --write` writes
@@ -413,6 +406,48 @@ asks; without a terminal it requires `--yes`.
   a Go module of that name with a `main.go`. Anything else at that path is
   left alone and the command says so.
 - When several projects share a name, name one by its path.
+
+## gosei pin
+
+```sh
+gosei pin v0.6.0     # a release
+gosei pin 3ab08bc    # a commit of main that is not released yet
+gosei pin main       # the commit main is at now
+```
+
+```
+  gosei · pin 3ab08bc
+
+  ✔ Resolved 3ab08bc · 5 modules · 4.1s
+  · gosei          v0.5.0 → v0.5.1-0.20261208120000-3ab08bc5d2e1
+  · auth/session   v0.0.0-00010101000000-000000000000 → v0.0.0-20261208120000-3ab08bc5d2e1
+  · data           v0.5.0 → v0.5.1-0.20261208120000-3ab08bc5d2e1
+  · data/gormdb    v0.0.0-00010101000000-000000000000 → v0.5.1-0.20261208120000-3ab08bc5d2e1
+  · web            v0.5.0 → v0.5.1-0.20261208120000-3ab08bc5d2e1
+  · Replaces       5, of the checkout /home/me/gosei (--local) — dropped
+
+  ✔ Pinned go.mod
+```
+
+Requires every gosei module the project requires — the core, `web`,
+`data`, whatever it uses — at the version Go resolves for the reference: a
+release, a commit or a branch, which is resolved once, so a branch that
+moves meanwhile cannot split the modules between two commits. All gosei
+modules are released together, so they are moved together. The replaces
+`--local` wrote are dropped, with the placeholder versions only they
+resolved; then `go mod tidy` runs.
+
+- Nothing is changed until every module is resolved. A reference that does
+  not exist, or a module proxy that cannot be reached, is reported, and
+  `go.mod` is left as it was.
+- A `replace` of a gosei module that `--local` did not write — by another
+  module, by a version, by directories of different checkouts — is refused:
+  the command does not guess what it is for. Drop it by hand
+  (`go mod edit -dropreplace=…`) and run the command again. Replaces of
+  other modules are kept.
+- When `go mod tidy` fails — the reference lacks a package the project
+  imports — `go.mod` and `go.sum` are put back as they were, and the output
+  of Go is shown.
 
 ## gosei gen module
 

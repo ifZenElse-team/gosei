@@ -83,6 +83,7 @@ gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
 gosei env --check         # .env.example matches the Config struct (--write rewrites it)
 gosei gen module <name>   # add a module<% if .Pages %>, with its pages<% end %>
+gosei pin <version>       # require gosei at another release or commit (every module)
 <%- if .ModuleContracts %>
 gosei modules             # the modules, what each depends on, its tables
 gosei modules --check     # the module boundaries (the architecture test does it too)
