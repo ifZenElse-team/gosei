@@ -135,7 +135,7 @@ func (db *DB) Init(app *gosei.App) error {
 // Start opens the connection pool, checks that the database answers and
 // applies the migrations.
 func (db *DB) Start(ctx context.Context) error {
-	if err := db.connect(ctx); err != nil {
+	if err := db.connect(ctx, slog.LevelInfo); err != nil {
 		return err
 	}
 	if !db.cfg.Migrate {
@@ -165,8 +165,14 @@ func (db *DB) CheckHealth(ctx context.Context) error {
 	return db.pool.Ping(ctx)
 }
 
-func (db *DB) connect(ctx context.Context) error {
+// connect opens the pool and logs db.connected at level: info when the
+// application starts, debug for a command, whose log shares the terminal
+// with its result.
+func (db *DB) connect(ctx context.Context, level slog.Level) error {
 	if err := db.cfg.Validate(); err != nil {
+		return fmt.Errorf("data: %w", err)
+	}
+	if err := db.cfg.configured(); err != nil {
 		return err
 	}
 	poolCfg, err := pgxpool.ParseConfig(db.cfg.ConnString())
@@ -198,7 +204,7 @@ func (db *DB) connect(ctx context.Context) error {
 			poolCfg.ConnConfig.Host+":"+fmt.Sprint(poolCfg.ConnConfig.Port), err)
 	}
 	db.pool = pool
-	db.log.InfoContext(ctx, "db.connected",
+	db.log.Log(ctx, level, "db.connected",
 		"host", poolCfg.ConnConfig.Host, "port", poolCfg.ConnConfig.Port,
 		"database", poolCfg.ConnConfig.Database, "max_conns", poolCfg.MaxConns)
 	return nil
@@ -278,11 +284,17 @@ type afterKey struct{ db *DB }
 //		return nil
 //	})
 //
-// It sees the transactions of Tx only; in a GORM transaction use
-// gormdb.DB.AfterCommit.
+// It sees the transactions of Tx and those handed to it with
+// WithAfterCommit — the transactions of gormdb —, so that what writes on
+// behalf of the caller, like the outbox of events, acts after the commit of
+// either.
 func (db *DB) AfterCommit(ctx context.Context, fn func(ctx context.Context)) {
 	if after, ok := ctx.Value(afterKey{db}).(*afterCommit); ok {
 		after.add(fn)
+		return
+	}
+	if add, ok := ctx.Value(afterHookKey{db}).(func(func(context.Context))); ok {
+		add(fn)
 		return
 	}
 	fn(ctx)
@@ -308,6 +320,19 @@ func (a *afterCommit) run(ctx context.Context) {
 	for _, fn := range fns {
 		fn(ctx)
 	}
+}
+
+// afterHookKey identifies how to run a function after the commit of a
+// transaction given with WithTxExecutor.
+type afterHookKey struct{ db *DB }
+
+// WithAfterCommit returns a context in which AfterCommit hands its
+// functions to add: for a transaction on this database that is not one of
+// Tx (see WithTxExecutor), whose owner runs them once it is committed and
+// never after a rollback. gormdb calls it in its Tx; an application does
+// not.
+func (db *DB) WithAfterCommit(ctx context.Context, add func(fn func(ctx context.Context))) context.Context {
+	return context.WithValue(ctx, afterHookKey{db}, add)
 }
 
 // InTx reports whether ctx carries a transaction of this database.
@@ -353,7 +378,7 @@ func (db *DB) Connected(ctx context.Context, fn func(ctx context.Context) error)
 	if db.pool != nil {
 		return fn(ctx)
 	}
-	if err := db.connect(ctx); err != nil {
+	if err := db.connect(ctx, slog.LevelDebug); err != nil {
 		return err
 	}
 	defer func() {

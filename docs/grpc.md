@@ -562,7 +562,8 @@ client of every method.
 system or of `CA_FILE`. Plaintext is the deliberate setting `INSECURE=true`
 — for a server on the same machine or in the same pod, or behind a mesh
 that encrypts the traffic itself — and a client configured both ways is
-refused when the application starts. A TLS client never falls back to
+refused when the configuration loads (`ORDERS__CA_FILE is TLS, and
+INSECURE of the section is plaintext; …`). A TLS client never falls back to
 plaintext.
 
 | Variable (section `Orders`) | Default | |
@@ -573,8 +574,11 @@ plaintext.
 | `ORDERS__CA_FILE` | none | PEM of the authorities that sign the server's certificate |
 
 Registered with `app.Use`, the client logs through the application logger,
-refuses to start without a target, and closes its connection when the
-application stops. Not registered — in a unit test — it works the same,
+refuses to start with a CA file it cannot read, and closes its connection
+when the application stops. An empty target is "not configured", like an
+empty base URL of [`httpclient`](httpclient.md#configuration): the client
+starts and every call fails, saying what to set; a service the application
+cannot do without is ``Orders rpc.ClientConfig `required:"TARGET"` ``. Not registered — in a unit test — it works the same,
 logs nothing and is closed with `Close`. Its module name is
 `grpcclient.orders`.
 

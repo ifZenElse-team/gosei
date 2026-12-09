@@ -37,6 +37,23 @@ status 1 on failure. With command-line arguments it runs a
 [command](#commands) instead. `app.Run(ctx)` does the same without touching
 signals, arguments or the exit status.
 
+A failure is never silent. `Main` prints it once on the standard error, for
+a person — `error: init auth-gateway: …`, `error: start db: …`, or
+`configuration:` and every problem — and, while serving, the log has it
+too, in its stream and format: `app.config.failed`, `app.init.failed`,
+`app.start.failed` or `app.run.failed`, with the module (`module`) and the
+error (`err`). `Run` logs the same records and prints nothing; the caller
+of `Run` decides what to print. A command does not log its failure: its
+log goes to the standard error, where `Main` prints the error already.
+
+```text
+$ ./shop
+{"time":"…","level":"ERROR","msg":"app.init.failed","service":"shop","module":"broken","err":"…"}
+error: init broken: …
+$ echo $?
+1
+```
+
 ## Modules
 
 A module is any value with a name:

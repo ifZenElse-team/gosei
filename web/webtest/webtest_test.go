@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/gofiber/fiber/v3"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/auth"
 	"github.com/ifzenelse-team/gosei/web"
 	"github.com/ifzenelse-team/gosei/web/webtest"
 )
@@ -70,4 +73,67 @@ func TestAnUnexpected5xxShowsItsCause(t *testing.T) {
 			t.Fatalf("%s: the failure must show what the application logged for the request:\n%s", name, msg)
 		}
 	}
+}
+
+// whoami answers who sends the request, to administrators only, and a
+// plain route an error that is not a problem.
+type whoami struct{}
+
+func (whoami) Name() string { return "whoami" }
+
+func (whoami) Routes(r *web.Router) {
+	huma.Get(r.Group("/v1/whoami"), "", func(ctx context.Context, _ *struct{}) (*struct{ Body string }, error) {
+		id, _ := auth.From(ctx)
+		return &struct{ Body string }{Body: id.UserID}, nil
+	}, web.Role("admin"))
+	r.Fiber().Get("/plain-error", func(c fiber.Ctx) error {
+		return c.Status(http.StatusNotFound).JSON(map[string]any{"status": 404, "errorCode": "not_found"})
+	}, web.Public())
+}
+
+func TestARequestOfTheTestActsAsTheUser(t *testing.T) {
+	c := webtest.New(t, []gosei.Module{webtest.Auth(), whoami{}})
+	const user = "0b0e5d2e-0000-4000-8000-000000000001"
+	send := func(header http.Header) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, c.URL("/v1/whoami"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header = header
+		hc := &http.Client{Transport: &http.Transport{}}
+		t.Cleanup(hc.CloseIdleConnections)
+		res, err := hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+	if status, body := send(c.As(user, "admin").With("X-Extra", "1").Header()); status != http.StatusOK || !strings.Contains(body, user) {
+		t.Errorf("as an administrator: %d %s", status, body)
+	}
+	if status, _ := send(c.As(user).Header()); status != http.StatusForbidden {
+		t.Errorf("as a user without the role: %d", status)
+	}
+	if status, _ := send(c.Header()); status != http.StatusUnauthorized {
+		t.Errorf("anonymous: %d", status)
+	}
+	// The copy is the test's: changing it changes nothing of the client.
+	h := c.As(user, "admin").Header()
+	h.Del("X-Gosei-Test-User")
+	c.Get("/v1/whoami").RequireUnauthenticated()
+}
+
+func TestRequireProblemChecksTheMediaType(t *testing.T) {
+	c := webtest.New(t, []gosei.Module{whoami{}})
+	msg := failure(t, func(tb testing.TB) {
+		webtest.New(tb, []gosei.Module{whoami{}}).Get("/plain-error").RequireProblem(http.StatusNotFound, "not_found")
+	})
+	if !strings.Contains(msg, `Content-Type "application/json`) || !strings.Contains(msg, "want application/problem+json") {
+		t.Errorf("a JSON error that is not a problem passed, or the failure does not say why: %q", msg)
+	}
+	// A problem of the framework passes.
+	c.Get("/v1/nothing-here").RequireProblem(http.StatusNotFound, "not_found")
 }

@@ -920,6 +920,12 @@ and let orders handle it in its own code.
 | `cannot-tell` | a migration statement the check cannot read (below) |
 | `directive` | an `archtest:allow` without a reason |
 
+A package of `internal/` without a `Name` method is not a module: the check
+does not count it, and any module may import it. A project has one such
+package by design, `internal/access` — the names of the roles of the
+application ([Authentication](auth.md#the-model)) —, and it holds constants
+only: a package of shared code would be a way around the contracts.
+
 `gosei modules` prints what the check sees — each module, its shape, what
 it depends on, the tables it owns, and the events it publishes (with who
 receives each), subscribes to and the jobs it executes — and

@@ -222,7 +222,9 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 	fmt.Fprintln(u.out)
 
 	var missing []string
-	if state.frontend == feNone {
+	// A frontend is offered to an application: a service has none (it can
+	// still be added by name).
+	if state.frontend == feNone && state.kind != kindService {
 		missing = append(missing, addFrontend)
 	}
 	if state.db == dbNone {
@@ -240,7 +242,7 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 	case "":
 		switch {
 		case len(missing) == 0:
-			u.note("The project has a database, a frontend and authentication; there is nothing to add.")
+			u.note("The project has everything gosei adds to its kind of project; there is nothing to add.")
 			return nil
 		case !e.interactive:
 			return fmt.Errorf("say what to add: %s", strings.Join(addHints(missing), " or "))
@@ -939,6 +941,23 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 		return err
 	}
 
+	// The roles of the application, unless the project names them already.
+	if access := filepath.Join(e.dir, "internal", "access", "access.go"); !exists(access) {
+		err := u.step("Writing the roles", "Wrote the roles of the application · internal/access/access.go", func() (string, error) {
+			content, err := renderFile("templates/project", "internal/access/access.go", after)
+			if err != nil {
+				return "", err
+			}
+			if err := os.MkdirAll(filepath.Dir(access), 0o755); err != nil {
+				return "", err
+			}
+			return "", os.WriteFile(access, content, 0o644)
+		})
+		if err != nil {
+			return err
+		}
+	}
+
 	var extra [][2]string
 	if o.Variant == authSession {
 		extra, err = writeSessionPieces(e, u, state, after)
@@ -979,7 +998,7 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 
 	facts := authFacts(o.Variant)
 	if names := modulesOf(e.dir); len(names) > 0 {
-		facts = append(facts, [2]string{"Existing modules", strings.Join(names, ", ") + " declare no access: their operations now require a signed-in user. Declare web.Public(), web.SignedIn() or web.Role(…) on each (docs/auth.md)"})
+		facts = append(facts, [2]string{"Existing modules", strings.Join(names, ", ") + " declare no access: their operations now require a signed-in user. Declare web.Public(), web.SignedIn() or web.Role(access.Admin) on each (docs/auth.md)"})
 	}
 	facts = append(facts, extra...)
 	commands := []string{"gosei dev"}
@@ -1463,30 +1482,16 @@ func appendSection(dir, name, present, from string, data templateData) error {
 // from the current templates, with a marker.
 func refreshDocs(dir string, u *ui, before, after templateData) {
 	var updated, kept []string
-	for _, name := range []string{"README.md", "AGENTS.md"} {
-		file := filepath.Join(dir, name)
-		current, err := os.ReadFile(file)
-		if err != nil {
+	for _, name := range projectDocs {
+		d := examineDoc(dir, name, before, after)
+		switch d.state {
+		case docMissing, docCurrent:
 			continue
-		}
-		fresh := after
-		generated := false
-		if s := readStamp(current); s.found {
-			generated = s.intact
-			fresh.Kind = s.kind
-		} else {
-			var contracts bool
-			generated, contracts = legacyDocument(name, current, before)
-			// A project generated before modules had a contract keeps
-			// documents of flat modules.
-			fresh.ModuleContracts = contracts
-		}
-		if !generated {
+		case docEdited:
 			kept = append(kept, name)
 			continue
 		}
-		content, err := renderFile("templates/project", name, fresh)
-		if err != nil || os.WriteFile(file, content, 0o644) != nil {
+		if os.WriteFile(filepath.Join(dir, name), d.fresh, 0o644) != nil {
 			kept = append(kept, name)
 			continue
 		}
@@ -1498,6 +1503,63 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 	if len(kept) > 0 {
 		u.skipped(strings.Join(kept, " and "), "edited by hand, left as it is; describe the change there yourself")
 	}
+}
+
+// projectDocs are the documents of a project the generator keeps current.
+var projectDocs = []string{"README.md", "AGENTS.md"}
+
+// docState is what a document of a project is to the generator.
+type docState int
+
+const (
+	docMissing docState = iota // the project has no such file
+	docCurrent                 // what gosei writes now
+	docBehind                  // what an earlier gosei wrote: refreshed
+	docEdited                  // edited by hand, or without its marker: the user's
+)
+
+// doc is a document of a project and its current rendering.
+type doc struct {
+	state docState
+	fresh []byte // the rendering for the project now, with its marker
+}
+
+// examineDoc tells what the document name of the project at dir is — the
+// project as before describes it, for the renderings of earlier versions —
+// and renders it as gosei writes it now for the project as after describes
+// it. A document whose marker matches its text, or that is one of the
+// renderings before the marker, is the generator's; any other is the
+// user's.
+func examineDoc(dir, name string, before, after templateData) doc {
+	current, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return doc{state: docMissing}
+	}
+	fresh := after
+	generated := false
+	if s := readStamp(current); s.found {
+		generated = s.intact
+		fresh.Kind = s.kind
+	} else {
+		var contracts bool
+		generated, contracts = legacyDocument(name, current, before)
+		// A project generated before modules had a contract keeps
+		// documents of flat modules.
+		if generated {
+			fresh.ModuleContracts = contracts
+		}
+	}
+	content, err := renderFile("templates/project", name, fresh)
+	if err != nil {
+		return doc{state: docEdited}
+	}
+	switch {
+	case !generated:
+		return doc{state: docEdited, fresh: content}
+	case bytes.Equal(current, content):
+		return doc{state: docCurrent, fresh: content}
+	}
+	return doc{state: docBehind, fresh: content}
 }
 
 // legacyDocument reports whether a document without a marker is one of the

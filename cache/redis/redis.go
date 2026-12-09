@@ -43,6 +43,7 @@ import (
 
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/cache"
+	"github.com/ifzenelse-team/gosei/config"
 )
 
 // Config is the configuration of the store. Embed it as the section Cache
@@ -50,7 +51,7 @@ import (
 // it connects to localhost:6379 without a password, with the timeouts
 // below.
 type Config struct {
-	Address  string `default:"localhost:6379" doc:"host:port of the Redis server"`
+	Address  string `default:"localhost:6379" doc:"host:port of the Redis server" example:"redis:6379"`
 	Username string `doc:"user name, when the server has ACL users"`
 	Password string `secret:"true" doc:"password of the user (or of the server)"`
 	DB       int    `default:"0" doc:"number of the Redis database"`
@@ -71,28 +72,36 @@ const (
 	DefaultWriteTimeout = 500 * time.Millisecond
 )
 
-// Validate implements config.Validator. It never quotes the address: a
-// misplaced URL may hold a password.
+// Validate implements config.Validator: the shape of what is given, each
+// problem naming its variable. It never quotes the address: a misplaced URL
+// may hold a password.
 func (c *Config) Validate() error {
-	return c.check()
-}
-
-func (c Config) check() error {
 	addr := c.Address
 	if addr == "" {
 		addr = DefaultAddress
 	}
-	if strings.Contains(addr, "://") || strings.Contains(addr, "@") {
-		return errors.New("cache/redis: CACHE__ADDRESS must be host:port, not a URL; put the user in CACHE__USERNAME and the password in CACHE__PASSWORD")
-	}
-	if _, _, err := net.SplitHostPort(addr); err != nil {
-		return errors.New("cache/redis: CACHE__ADDRESS must be host:port, e.g. redis:6379")
+	var errs []error
+	switch {
+	case strings.Contains(addr, "://") || strings.Contains(addr, "@"):
+		errs = append(errs, config.Invalid("Address", "must be host:port, not a URL; put the user and the password in USERNAME and PASSWORD of the section"))
+	default:
+		if _, _, err := net.SplitHostPort(addr); err != nil {
+			errs = append(errs, config.Invalid("Address", "must be host:port"))
+		}
 	}
 	if strings.Contains(c.Prefix, ":") {
-		return fmt.Errorf("cache/redis: CACHE__PREFIX %q must not contain ':', which separates the prefix from the namespace", c.Prefix)
+		errs = append(errs, config.Invalid("Prefix", fmt.Sprintf("%q must not contain ':', which separates the prefix from the namespace", c.Prefix)))
 	}
 	if c.DB < 0 {
-		return errors.New("cache/redis: CACHE__DB must be 0 or more")
+		errs = append(errs, config.Invalid("DB", "must be 0 or more"))
+	}
+	return errors.Join(errs...)
+}
+
+// check is Validate for a Config that config.Load did not load.
+func (c Config) check() error {
+	if err := c.Validate(); err != nil {
+		return fmt.Errorf("cache/redis: %w", err)
 	}
 	return nil
 }

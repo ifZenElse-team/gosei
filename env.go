@@ -8,6 +8,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -18,9 +20,25 @@ import (
 // EnvCommand is the name of the built-in command that describes the
 // configuration of the application (see WithConfig):
 //
-//	env          list the variables: name, type, default, required, secret, doc
-//	env --write  write .env.example from them, keeping the values it holds
-//	env --check  fail when .env.example is not what --write would write
+//	env               list the variables: name, type, default, required, secret, doc
+//	env --write       write .env.example from them, keeping the values it holds
+//	env --check       fail when .env.example is not what --write would write
+//	env --check FILE  fail when FILE (.env) is not a configuration of the application
+//
+// .env.example is written wholly from the Config struct: the description
+// of a variable is its doc tag (an application describes a variable of a
+// framework section with the tag doc.KEY on the section field, see package
+// config), and its value is the one the file held. --write and --check
+// refuse a value the configuration refuses — one that does not parse, or
+// that a Validate rejects —, naming the variable; a required variable left
+// empty is not a problem there, it is filled in .env.
+//
+// --check FILE checks a local configuration — .env, as a person edited it
+// — against the struct: a variable of a section of the configuration that
+// no field reads (a misspelt name), a required one that is not set, a value
+// that is refused, and a variable .env.example sets that the file does not
+// (.env starts as a copy of it: a value left out there is usually one
+// forgotten). The process environment is not consulted.
 const EnvCommand = "env"
 
 // envExampleFile is the file the env command writes and checks, in the
@@ -84,12 +102,12 @@ func (a *App) envCommand(args []string) error {
 	flags := flag.NewFlagSet(EnvCommand, flag.ContinueOnError)
 	flags.SetOutput(a.stdout)
 	write := flags.Bool("write", false, "write "+envExampleFile+" from the configuration, keeping the values it holds")
-	check := flags.Bool("check", false, "fail when "+envExampleFile+" is not what --write would write")
+	check := flags.Bool("check", false, "fail when "+envExampleFile+" is not what --write would write, or when the file given (.env) is not a configuration of the application")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() > 0 || *write && *check {
-		return errors.New("usage: env [--write | --check]")
+	if flags.NArg() > 1 || flags.NArg() == 1 && !*check || *write && *check {
+		return errors.New("usage: env [--write | --check [FILE]]")
 	}
 	vars, err := config.Describe(a.config)
 	if err != nil {
@@ -97,6 +115,9 @@ func (a *App) envCommand(args []string) error {
 	}
 	if !*write && !*check {
 		return listVars(a.stdout, vars)
+	}
+	if file := flags.Arg(0); file != "" && filepath.Clean(file) != envExampleFile {
+		return a.checkLocal(file, vars)
 	}
 
 	old, err := os.ReadFile(envExampleFile)
@@ -108,6 +129,10 @@ func (a *App) envCommand(args []string) error {
 		return fmt.Errorf("%s:%w", envExampleFile, err)
 	}
 	fresh := envExample(vars, values)
+	if problems := a.refused(values, false); len(problems) > 0 {
+		return fmt.Errorf("%s holds values the configuration refuses:\n  %s\nfix them in %s, then run: gosei env --write",
+			envExampleFile, strings.Join(problems, "\n  "), envExampleFile)
+	}
 	if *check {
 		if bytes.Equal(old, fresh) {
 			fmt.Fprintf(a.stdout, "%s is up to date: %d variables\n", envExampleFile, len(vars))
@@ -123,6 +148,83 @@ func (a *App) envCommand(args []string) error {
 		return err
 	}
 	fmt.Fprintf(a.stdout, "wrote %s: %d variables\n", envExampleFile, len(vars))
+	return nil
+}
+
+// refused returns the problems config.Load finds in values, a
+// configuration of the application, one per line: values that do not
+// parse, what the Validate methods refuse and, with required, the required
+// variables that are not set.
+func (a *App) refused(values map[string]string, required bool) []string {
+	fresh := reflect.New(reflect.TypeOf(a.config).Elem()).Interface()
+	err := config.Load(fresh, config.WithFiles(), config.WithLookup(func(name string) (string, bool) {
+		v, ok := values[name]
+		return v, ok
+	}))
+	var problems []string
+	var walk func(error)
+	walk = func(err error) {
+		if j, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, e := range j.Unwrap() {
+				walk(e)
+			}
+			return
+		}
+		var missing *config.RequiredError
+		if err == nil || errors.As(err, &missing) && !required {
+			return
+		}
+		problems = append(problems, err.Error())
+	}
+	walk(err)
+	return problems
+}
+
+// checkLocal checks a local configuration file (see EnvCommand).
+func (a *App) checkLocal(file string, vars []config.Var) error {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	values, err := config.ReadDotenv(data)
+	if err != nil {
+		return fmt.Errorf("%s:%w", file, err)
+	}
+	problems := a.refused(values, true)
+
+	known, sections := map[string]bool{}, map[string]bool{}
+	for _, v := range vars {
+		known[v.Name] = true
+		if s, _, ok := strings.Cut(v.Name, config.Separator); ok {
+			sections[s] = true
+		}
+	}
+	var unknown []string
+	for name := range values {
+		s, _, ok := strings.Cut(name, config.Separator)
+		if ok && sections[s] && !known[name] {
+			unknown = append(unknown, name)
+		}
+	}
+	slices.Sort(unknown)
+	for _, name := range unknown {
+		problems = append(problems, name+" is read by no field of the configuration; a misspelt name? `gosei env` lists them")
+	}
+
+	if example, err := os.ReadFile(envExampleFile); err == nil {
+		if want, err := config.ReadDotenv(example); err == nil {
+			for _, v := range vars {
+				value, set := want[v.Name]
+				if _, have := values[v.Name]; set && value != "" && !have {
+					problems = append(problems, fmt.Sprintf("%s is set in %s (%s) and not here", v.Name, envExampleFile, value))
+				}
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%s is not a configuration of the application:\n  %s", file, strings.Join(problems, "\n  "))
+	}
+	fmt.Fprintf(a.stdout, "%s is a configuration of the application: %d variables set\n", file, len(values))
 	return nil
 }
 
@@ -173,7 +275,7 @@ func listVars(w io.Writer, vars []config.Var) error {
 		if v.Secret {
 			flags = append(flags, "secret")
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", v.Name, v.Type, v.Default, strings.Join(flags, ","), v.Doc)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", v.Name, v.Type, v.Default, strings.Join(flags, ","), describe(v))
 	}
 	return tw.Flush()
 }
@@ -197,8 +299,8 @@ func envExample(vars []config.Var, values map[string]string) []byte {
 			b.WriteByte('\n')
 		}
 		var notes []string
-		if v.Doc != "" {
-			notes = append(notes, v.Doc)
+		if d := describe(v); d != "" {
+			notes = append(notes, d)
 		}
 		if v.Required {
 			notes = append(notes, "required")
@@ -220,6 +322,17 @@ func envExample(vars []config.Var, values map[string]string) []byte {
 		}
 	}
 	return b.Bytes()
+}
+
+// describe is the description of a variable: its doc and its example.
+func describe(v config.Var) string {
+	switch {
+	case v.Example == "":
+		return v.Doc
+	case v.Doc == "":
+		return "e.g. " + v.Example
+	}
+	return v.Doc + "; e.g. " + v.Example
 }
 
 // quoteDotenv writes a value so that config reads it back unchanged.

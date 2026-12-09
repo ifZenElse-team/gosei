@@ -626,7 +626,10 @@ func (s *Service) Pay(ctx context.Context, orderID uuid.UUID) error {
   `Tx` returns after the functions ran, in the order they were given.
 - GORM has the same API on `gormdb.DB`: `orm.Tx(ctx, fn)`,
   `orm.TxWith(ctx, &sql.TxOptions{…}, fn)`, `orm.InTx(ctx)`,
-  `orm.AfterCommit(ctx, fn)`.
+  `orm.AfterCommit(ctx, fn)`. Inside `orm.Tx`, `db.AfterCommit` waits for
+  the GORM transaction too (gormdb hands it to the data module with
+  `data.DB.WithAfterCommit`), which is how the outbox logs an event only
+  once it is committed.
 
 **The transactions of `data.DB` and of `gormdb.DB` are separate.** A
 `db.Tx` does not cover GORM calls and the other way round. A module uses one

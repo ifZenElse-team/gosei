@@ -52,6 +52,7 @@ import (
 
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/auth"
+	"github.com/ifzenelse-team/gosei/config"
 	"github.com/ifzenelse-team/gosei/data"
 	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/web"
@@ -79,6 +80,14 @@ type Config struct {
 	MaxLockout    time.Duration `default:"15m" doc:"the longest wait after failed sign-ins; nothing is locked for longer"`
 
 	LocalHTTP bool `default:"false" doc:"development only: on plain HTTP to localhost, the session cookie is sent without Secure"`
+}
+
+// Validate implements config.Validator: the shape of what is given.
+func (c *Config) Validate() error {
+	if c.AdminRole != "" && !auth.ValidRole(c.AdminRole) {
+		return config.Invalid("AdminRole", fmt.Sprintf("%q is not a valid role: lower-case letters, digits and _ . : -", c.AdminRole))
+	}
+	return nil
 }
 
 func (c Config) withDefaults() Config {
@@ -206,11 +215,12 @@ func (m *Module) Migrations() fs.FS {
 // accounts exist before the project's migrations refer to them.
 func (m *Module) MigrateBeforeProject() {}
 
-// Init checks the configuration.
+// Init checks the shape of the configuration (see Config.Validate), which
+// config.Load has already done for a loaded one.
 func (m *Module) Init(app *gosei.App) error {
 	m.log = app.Logger()
-	if !auth.ValidRole(m.cfg.AdminRole) {
-		return fmt.Errorf("session: AUTH__ADMIN_ROLE %q is not a valid role: lower-case letters, digits and _ . : -", m.cfg.AdminRole)
+	if err := m.cfg.Validate(); err != nil {
+		return fmt.Errorf("session: %w", err)
 	}
 	return nil
 }

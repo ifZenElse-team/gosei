@@ -665,6 +665,27 @@ func TestTheWiringOfABrokerIsChecked(t *testing.T) {
 	}
 }
 
+// The name of the application is the source of the events on the broker:
+// without it, the application does not start — its commands run.
+func TestWithABrokerTheApplicationNeedsAName(t *testing.T) {
+	broker := events.NewMemoryBroker(events.BrokerConfig{})
+	newApp := func() *gosei.App {
+		db := data.New(data.Config{URL: "postgres://localhost:1/none"})
+		a := gosei.New(gosei.Config{}, gosei.WithLogger(logger.Discard()), gosei.WithStdout(&bytes.Buffer{}))
+		return a.Use(db, outbox.New(db, outbox.Config{}, outbox.WithBroker(broker)))
+	}
+	if err := newApp().Execute(context.Background(), []string{"help"}); err != nil {
+		t.Errorf("a command without APP__NAME: %v", err)
+	}
+	o := outbox.New(data.New(data.Config{}), outbox.Config{}, outbox.WithBroker(broker))
+	if err := o.Init(gosei.New(gosei.Config{}, gosei.WithLogger(logger.Discard()))); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "APP__NAME") {
+		t.Errorf("the start without APP__NAME: %v", err)
+	}
+}
+
 // An application whose modules subscribe to nothing still wakes its relay
 // to the broker when a transaction commits a public event: it does not wait
 // for the poll.

@@ -181,6 +181,8 @@ func (g *DB) TxWith(ctx context.Context, opts *sql.TxOptions, fn func(ctx contex
 			_, err := tx.Statement.ConnPool.ExecContext(ctx, sql, args...)
 			return err
 		})
+		// And what it does after the commit, after this one.
+		ctx = g.data.WithAfterCommit(ctx, func(f func(context.Context)) { after = append(after, f) })
 		return fn(ctx)
 	}, opts)
 	if err != nil {

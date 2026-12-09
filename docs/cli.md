@@ -13,6 +13,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei gen migration <name>` | add the next SQL migration to `migrations/` |
 | `gosei gen api [--check]` | generate the TypeScript types of the API for the frontend |
 | `gosei add [frontend\|db\|auth\|grpc\|broker]` | add a frontend, a database, authentication, gRPC or a broker to a project created without one |
+| `gosei docs [--check]` | refresh `README.md` and `AGENTS.md` to what this gosei writes; check that they are current |
 | `gosei modules [--check]` | the modules, what each depends on, their tables, the events each publishes and subscribes to, its jobs; the check of their boundaries |
 | `gosei list` | the projects created on this machine |
 | `gosei remove <name>` | delete a project and its development database |
@@ -21,7 +22,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei db …` | manage the development database |
 | `gosei routes` | list the API operations |
 | `gosei openapi` | print the OpenAPI document |
-| `gosei env [--write\|--check]` | the configuration variables; write or check `.env.example` from them |
+| `gosei env [--write\|--check [.env]]` | the configuration variables; write or check `.env.example` from them, check `.env` |
 | `gosei migrate …` | apply or inspect database migrations |
 | `gosei users …` | administer the users of own accounts |
 | `gosei completion <shell>` | print a shell completion script |
@@ -282,11 +283,12 @@ current. Both end with a marker, an HTML comment that does not show when
 the file is rendered:
 
 ```
-<!-- gosei:generated format=1 kind=app sha256=… — gosei add regenerates this file while it is unchanged; once edited, it is left alone -->
+<!-- gosei:generated format=1 kind=app sha256=… — gosei docs and gosei add regenerate this file while it is unchanged; once edited, it is left alone -->
 ```
 
 The hash covers the text above it. While it matches, the file is as gosei
-wrote it, and `gosei add` regenerates it for the new shape of the project.
+wrote it: `gosei add` regenerates it for the new shape of the project, and
+`gosei docs` for a newer gosei ([below](#gosei-docs)).
 Once you edit the file — or remove the marker — it is yours and is left
 alone. Line endings (CRLF) and blank lines or whitespace at the end of the
 file, which editors and git change on their own, do not count as an edit.
@@ -818,6 +820,33 @@ the project requires: the command runs
 project (the CLI does not import the framework). In a project whose gosei
 has no `archtest` yet, it says so and how to upgrade.
 
+## gosei docs
+
+```sh
+gosei docs           # refresh README.md and AGENTS.md
+gosei docs --check   # fail when one gosei wrote is behind (CI)
+```
+
+`README.md` and `AGENTS.md` carry the rules of the framework for whoever
+works on the project — an AI agent first —, and those rules grow with
+gosei. `gosei docs` rewrites each document to what this version of gosei
+writes for the project, while its marker says it is still what gosei
+wrote, and says per file what it did:
+
+```text
+  ✔ README.md is up to date
+  ✔ Updated AGENTS.md
+  – AGENTS.md · edited by hand: the project's, left alone; what gosei writes now is in AGENTS.md.gosei — compare (git diff --no-index AGENTS.md AGENTS.md.gosei), take what you want, delete AGENTS.md.gosei
+```
+
+A document edited by hand, or without its marker, is the project's and is
+never touched: the current text goes next to it, into `<name>.gosei`, to
+compare and adopt by hand — copy it over the document to make it gosei's
+again — and then delete. `--check` writes nothing and fails when a
+document gosei wrote is behind; an edited one does not fail it. Run it
+after moving the project to a new gosei, or in CI. `gosei dev` says once,
+at its start, when a document is behind.
+
 ## gosei dev
 
 Runs everything the project needs in development, and stops it all on
@@ -962,7 +991,10 @@ corresponding command of the application binary in the project directory —
 misses required variables, after a warning naming them; only serving needs
 them ([Application](application.md#application)). `gosei env --check` fails
 when `.env.example` is not what `gosei env --write` writes from the
-`Config` struct: run it in CI ([Configuration](configuration.md#envexample)). See [HTTP](http.md#openapi), [Data](data.md#migrations),
+`Config` struct, or holds a value the configuration refuses: run it in CI.
+`gosei env --check .env` checks the local configuration — a misspelt
+variable, a required one not set, a refused value, a value
+`.env.example` sets and `.env` does not ([Configuration](configuration.md#envexample)). See [HTTP](http.md#openapi), [Data](data.md#migrations),
 [Events](events.md#failures-and-the-events-command),
 [Jobs](jobs.md#the-jobs-command) and
 [Authentication](auth.md#users-and-the-first-administrator). `gosei events`

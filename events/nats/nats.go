@@ -49,6 +49,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/config"
 	"github.com/ifzenelse-team/gosei/events"
 )
 
@@ -79,7 +80,7 @@ type Config struct {
 // application stores what it receives and acknowledges it; it only fails
 // to while its database is down), at most 1000 messages unacknowledged.
 type Settings struct {
-	URLs      []string `env:"URLS" default:"nats://localhost:4222" doc:"servers of the cluster, comma separated; no user or password in them"`
+	URLs      []string `env:"URLS" default:"nats://localhost:4222" doc:"servers of the cluster, comma separated; no user or password in them" example:"nats://nats:4222"`
 	User      string   `doc:"user name, with PASSWORD"`
 	Password  string   `secret:"true" doc:"password of USER"`
 	Token     string   `secret:"true" doc:"authentication token, instead of USER and PASSWORD"`
@@ -110,34 +111,39 @@ const (
 
 var validStream = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// Validate implements config.Validator. It never quotes a URL: a misplaced
-// one may hold a password.
+// Validate implements config.Validator: the shape of what is given, each
+// problem naming its variable. It never quotes a URL: a misplaced one may
+// hold a password.
 func (s *Settings) Validate() error {
 	var errs []error
 	for _, raw := range s.URLs {
 		u, err := url.Parse(raw)
 		if err != nil || u.Host == "" {
-			errs = append(errs, errors.New("events/nats: BROKER__NATS__URLS must be URLs like nats://nats:4222, comma separated"))
+			errs = append(errs, config.Invalid("URLs", "must be URLs, comma separated"))
 			continue
 		}
 		if u.User != nil {
-			errs = append(errs, errors.New("events/nats: BROKER__NATS__URLS must not contain a user or password; put them in BROKER__NATS__USER and BROKER__NATS__PASSWORD"))
+			errs = append(errs, config.Invalid("URLs", "must not contain a user or password; put them in USER and PASSWORD of the section"))
 		}
 	}
 	if s.Stream != "" && !validStream.MatchString(s.Stream) {
-		errs = append(errs, fmt.Errorf("events/nats: BROKER__NATS__STREAM %q must be letters, digits, - and _", s.Stream))
+		errs = append(errs, config.Invalid("Stream", fmt.Sprintf("%q must be letters, digits, - and _", s.Stream)))
 	}
 	if s.Replicas < 0 || s.Replicas > 5 {
-		errs = append(errs, errors.New("events/nats: BROKER__NATS__REPLICAS must be 1 to 5"))
+		errs = append(errs, config.Invalid("Replicas", "must be 1 to 5"))
 	}
 	if (s.CertFile == "") != (s.KeyFile == "") {
-		errs = append(errs, errors.New("events/nats: BROKER__NATS__CERT_FILE and BROKER__NATS__KEY_FILE go together"))
+		errs = append(errs, config.Invalid("KeyFile", "and CERT_FILE of the section go together"))
 	}
 	if s.Token != "" && (s.User != "" || s.CredsFile != "") || s.User != "" && s.CredsFile != "" {
-		errs = append(errs, errors.New("events/nats: give one way of authenticating: BROKER__NATS__USER and PASSWORD, TOKEN or CREDS_FILE"))
+		second := "CredsFile"
+		if s.Token != "" {
+			second = "Token"
+		}
+		errs = append(errs, config.Invalid(second, "is a second way of authenticating; give one: USER and PASSWORD, TOKEN or CREDS_FILE of the section"))
 	}
 	if s.DuplicateWindow > 0 && s.MaxAge > 0 && s.DuplicateWindow > s.MaxAge {
-		errs = append(errs, errors.New("events/nats: BROKER__NATS__DUPLICATE_WINDOW must not exceed BROKER__NATS__MAX_AGE"))
+		errs = append(errs, config.Invalid("DuplicateWindow", "must not exceed MAX_AGE of the section"))
 	}
 	return errors.Join(errs...)
 }
@@ -194,7 +200,10 @@ var (
 // New returns the broker. It does not connect: Start does. An invalid
 // Config fails Init — the start of the application.
 func New(cfg Config) *Broker {
-	cfgErr := errors.Join(cfg.Validate(), cfg.NATS.Validate())
+	var cfgErr error
+	if err := errors.Join(cfg.Validate(), cfg.NATS.Validate()); err != nil {
+		cfgErr = fmt.Errorf("events/nats: %w", err)
+	}
 	cfg.NATS = cfg.NATS.withDefaults()
 	b := &Broker{cfg: cfg, cfgErr: cfgErr, log: slog.New(slog.DiscardHandler), app: "gosei", manage: !cfg.NATS.Provisioned}
 	b.stream = cfg.NATS.Stream

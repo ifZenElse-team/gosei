@@ -49,6 +49,8 @@ An embedded struct adds no segment. `config.WithPrefix("SHOP")` puts
 | `required:"KEY,…"` | on a section: its variables `KEY`, … are required too (below) |
 | `secret:"true"` | marks the value as sensitive (reported by `Describe`) |
 | `doc:"text"` | description (reported by `Describe`) |
+| `example:"value"` | a value shown with the description and in a problem of the variable (`e.g. value`) |
+| `doc.KEY:"text"`, `example.KEY:"value"` | on a section: the application's description or example of the section's variable `KEY` (below) |
 
 ### Requiring a setting of the framework
 
@@ -67,6 +69,26 @@ type Config struct {
 Loading then fails with `NOTIFIER__BASE_URL is required` when it is not
 set, and `Describe` reports it as required. A key the section does not
 read is an error of the program, reported at load time.
+
+### Describing a setting of the framework
+
+The description of a framework section's variable is the framework's:
+"base URL of the remote service". What the application needs said about
+it — which service, what an empty value means here, a value to copy — goes
+on the field of the section, with the variable without its prefix:
+
+```go
+type Config struct {
+	// Tracking is the analytics service; without a base URL tracking is off.
+	Tracking httpclient.Config `doc.BASE_URL:"the analytics service; empty: tracking is off" example.BASE_URL:"http://analytics:8080"`
+}
+```
+
+`gosei env` and `.env.example` show the application's text, and a problem
+of the variable its example: `TRACKING__BASE_URL (off) is not an absolute
+http or https URL; give the scheme, the host and at most a path; e.g.
+http://analytics:8080`. As with `required`, a key the section does not read
+is an error of the program.
 
 ## Types
 
@@ -94,20 +116,26 @@ quotes with `\n`, `\t`, `\"`, `\\` escapes.
 
 ## Validation
 
-All problems are reported at once, each naming its variable:
+All problems are reported at once, each naming its variable — the
+required variables that are not set, the values that do not parse, and
+what the `Validate` methods find, together:
 
 ```
 BILLING__API_KEY is required
 WEB__PORT: invalid int "eighty"
 BILLING__TIMEOUT: invalid duration "10" (want e.g. 500ms, 10s, 5m)
+TRACKING__BASE_URL (off) is not an absolute http or https URL; give the scheme, the host and at most a path; e.g. http://analytics:8080
 ```
 
 A section can check its own invariants by implementing `config.Validator`
 with a pointer receiver; nested sections are validated before the struct
-that contains them. A section does not know the name of its variables — the
-application chooses the name of the field — so a problem about one field
-is `config.Invalid(field, message)`, with the Go name of the field, and
-`Load` reports it with the name of its variable:
+that contains them. `Validate` runs on what did load, also when other
+variables are missing or do not parse (those fields hold their zero
+value); a variable already reported is not reported again. A section does
+not know the name of its variables — the application chooses the name of
+the field — so a problem about one field is `config.Invalid(field,
+message)`, with the Go name of the field, and `Load` reports it with the
+name of its variable, followed by the variable's example when it has one:
 
 ```go
 func (b *Billing) Validate() error {
@@ -131,12 +159,58 @@ among the problems; `config.Missing(err)` lists those variables when they
 are all the problems there are, and returns nil otherwise. The application
 uses it to run the commands that need none of them (below).
 
+### Where a setting is checked
+
+One rule for every section, the framework's and the application's:
+
+- **The shape, when the configuration loads.** `Validate` checks that
+  each value that is given is well-formed — a URL is a URL, an address is
+  `host:port`, a role is a role, a number is in range — and reports it
+  with `config.Invalid`. It never decides whether what is given is enough:
+  an empty value is not a problem of the shape.
+- **That it is enough to serve, where it is used** — in the module's
+  `Start`, or in the command that uses it (`migrate` opens the database).
+  Never in `Init`: every command runs `Init`, and `routes`, `openapi` or
+  `gosei gen api` need no database, no gateway trust and no other service.
+- **What the application cannot do without** is `required` — on its own
+  field, or on a framework section with `required:"KEY"` — and is reported
+  with the other problems at load; the commands still run without it.
+
+So the sections of the framework check:
+
+| Section | At load (`Validate`) | At `Start` |
+|---------|----------------------|------------|
+| `gosei.Config` (`APP__`) | — | — |
+| `web.Config`, `rpc.Config` | — (the server binds its port in `Start`) | the port is free |
+| `data.Config` (`DATABASE__`) | `URL` is a URL | `URL`, or `HOST`, `USER` and `NAME`, are set (also `migrate`) |
+| `httpclient.Config` | `BASE_URL`, when set, is an absolute http(s) URL | — (empty is "not configured"; a request without a host fails) |
+| `rpc.ClientConfig` | not both `INSECURE` and `CA_FILE` | the CA file reads (empty `TARGET` is "not configured"; a call fails) |
+| `gateway.Config` (`GATEWAY__`) | networks, a secret of 16 characters or more, distinct headers, the role map | `TRUSTED_NETWORKS` or `SECRET` is set |
+| `session.Config` (`AUTH__`) | `ADMIN_ROLE` is a role | — |
+| `redis.Config` (`CACHE__`) | `ADDRESS` is `host:port`, `PREFIX` has no `:`, `DB` ≥ 0 | — (a server that does not answer is logged, not fatal) |
+| `events.BrokerConfig`, `nats.Settings` (`BROKER__`) | the prefix, the URLs, the stream name, one way of authenticating, … | the stream exists or can be created; with a broker, `APP__NAME` is set (outbox) |
+
+A new section follows the same rule: its `Validate` returns
+`config.Invalid` for each field (never a hard-coded prefix such as
+`NOTIFIER__`, which is the application's choice), its examples are
+`example` tags, and what it needs to serve is checked in `Start`.
+
+### An optional integration
+
+A client of another service whose base URL is empty is "not configured".
+An application that cannot do without the service marks it required
+(``Notifier httpclient.Config `required:"BASE_URL"` ``). One whose
+integration is optional — analytics, say — treats the empty base URL as
+"off", with no sentinel value: `main.go` registers no client then, and the
+module that would use it in a form that does nothing and says so when it
+starts ([HTTP client](httpclient.md#an-optional-service)).
+
 ## Describing the configuration
 
 `config.Describe(&cfg)` returns every variable the struct is loaded from —
-name, Go type, default, `required`, `secret`, `doc` — in declaration order,
-without reading the environment. The `env` command of the application is
-built on it.
+name, Go type, default, `required`, `secret`, `doc`, `example` — in
+declaration order, without reading the environment. The `env` command of
+the application is built on it.
 
 ## .env.example
 
@@ -146,16 +220,21 @@ names every variable the application reads, with its description, and
 nothing else:
 
 ```sh
-gosei env           # the variables: name, type, default, required, secret, description
-gosei env --write   # write .env.example from the Config struct
-gosei env --check   # fail when .env.example is not what --write would write (CI)
+gosei env              # the variables: name, type, default, required, secret, description
+gosei env --write      # write .env.example from the Config struct
+gosei env --check      # fail when .env.example is not what --write would write (CI)
+gosei env --check .env # fail when .env is not a configuration of the application
 ```
 
-(`gosei env` is `go run . env` in the project.) Every variable is written
-under its `doc`, marked `required` or `secret`; the sections are apart. A
-value the file holds is kept — it is the value for local development —; a
-variable without one is commented out with its default, or left empty when
-it is required:
+(`gosei env` is `go run . env` in the project.) The file is written wholly
+from the struct — one source of truth: every variable under its `doc` and
+its example, marked `required` or `secret`; the sections are apart. A
+comment written by hand in the file is not kept: an explanation of a
+variable belongs in its `doc` tag, and an explanation of a variable of a
+framework section in the tag `doc.KEY` of the section field
+([above](#describing-a-setting-of-the-framework)). A value the file holds
+is kept — it is the value for local development —; a variable without one
+is commented out with its default, or left empty when it is required:
 
 ```sh
 # base URL of the notifier; required
@@ -169,6 +248,31 @@ description or a default changes in the struct, a local value in the file.
 `--check` fails, naming the variables, when a required one is missing from
 the file or the file sets one no field reads; run it in CI next to the
 tests. A secret is marked, never filled: give it a value in `.env` only.
+
+A value the configuration refuses — one that does not parse, or that a
+`Validate` rejects — is never kept silently: `--write` and `--check` fail,
+naming the variable, and `--write` changes nothing until it is fixed in the
+file. A required variable left empty is not a problem there: it is filled
+in `.env`.
+
+### Checking .env
+
+`.env` is the configuration a person edits. `gosei env --check .env`
+checks it against the struct, without the process environment:
+
+```text
+.env is not a configuration of the application:
+  APP__LOG_LEVEL: invalid value "loud": slog: level string "loud": unknown name
+  GATEWAY__ROLE_HEADER is read by no field of the configuration; a misspelt name? `gosei env` lists them
+  GATEWAY__ROLES_HEADER is set in .env.example (X-User-Role) and not here
+```
+
+It reports a required variable that is not set, a value that is refused, a
+variable of a section of the configuration that no field reads (a
+misspelt name — variables of other tools, outside the sections, are not
+its business), and a variable `.env.example` sets that `.env` does not:
+`.env` starts as a copy of it, so a value left out there is usually one
+forgotten.
 
 ## Conventions
 

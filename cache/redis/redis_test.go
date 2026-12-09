@@ -21,6 +21,7 @@ import (
 	"github.com/ifzenelse-team/gosei/cache"
 	"github.com/ifzenelse-team/gosei/cache/cachetest"
 	"github.com/ifzenelse-team/gosei/cache/redis"
+	"github.com/ifzenelse-team/gosei/config"
 )
 
 // EnvAddress names the Redis server of the tests (`make redis` starts one).
@@ -158,14 +159,32 @@ func TestInvalidConfigFailsInit(t *testing.T) {
 			if strings.Contains(err.Error(), password) {
 				t.Fatalf("the error holds the password: %v", err)
 			}
-			if !strings.Contains(err.Error(), "CACHE__") {
-				t.Errorf("the error does not name the variable: %v", err)
-			}
 			if _, _, err := s.Get(t.Context(), "k"); err == nil {
 				t.Error("Get with an invalid config succeeded")
 			}
 			if err := cfg.Validate(); err == nil {
 				t.Error("Validate accepted the config")
+			}
+		})
+	}
+}
+
+func TestInvalidConfigNamesItsVariable(t *testing.T) {
+	const password = "pa55-in-a-url"
+	for name, tc := range map[string]struct{ env, want string }{
+		"url":      {"CACHE__ADDRESS=redis://:" + password + "@redis:6379", "CACHE__ADDRESS must be host:port, not a URL"},
+		"no port":  {"CACHE__ADDRESS=redis", "CACHE__ADDRESS must be host:port; e.g. redis:6379"},
+		"prefix":   {"CACHE__PREFIX=a:b", `CACHE__PREFIX "a:b" must not contain ':'`},
+		"negative": {"CACHE__DB=-1", "CACHE__DB must be 0 or more"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			key, value, _ := strings.Cut(tc.env, "=")
+			var cfg struct{ Cache redis.Config }
+			err := config.Load(&cfg, config.WithFiles(), config.WithLookup(func(k string) (string, bool) {
+				return value, k == key
+			}))
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) || strings.Contains(err.Error(), password) {
+				t.Errorf("got %v, want %s", err, tc.want)
 			}
 		})
 	}

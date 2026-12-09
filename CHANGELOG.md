@@ -17,11 +17,14 @@ clients of the API see.
 `go get` every gosei module the project requires at the commit, then
 `go mod tidy` ([CLI](docs/cli.md#gosei-new), "An unreleased framework") —
 a pseudo-version per module, no `replace`, so the project builds anywhere.
-A `replace` to a directory only works where that directory exists. The
-`README.md` and `AGENTS.md` of the project are refreshed by the next
-`gosei add` only while they are still what gosei wrote (see the marker,
-below); a project that edited its `AGENTS.md` takes the new rules by hand
-— compare it with the one of a fresh `gosei new` with the same choices.
+A `replace` to a directory only works where that directory exists. Then
+run `gosei docs`: it refreshes the `README.md` and `AGENTS.md` of the
+project while they are still what gosei wrote (see the marker, below), and
+for one edited by hand writes the new text next to it (`AGENTS.md.gosei`)
+to take the new rules from. These notes are cumulative for the release:
+they list everything since v0.5.0, not since a commit of `main`, so a
+project that follows `main` reads the whole section at every move and
+skips what it has already done.
 
 **What clients of the HTTP API see** — tell their owners, regenerate the
 clients (`gosei gen api`):
@@ -131,14 +134,56 @@ command:
   nothing else uses them. A setting that is not set then stops serving,
   not `gosei routes`, `openapi` or `gen api`;
 - run `gosei env --write` once: `.env.example` is rewritten from `Config`
-  (local values kept, hand-written comments replaced by the `doc` tags),
-  and add `gosei env --check` to CI;
+  (local values kept, hand-written comments replaced by the `doc` tags —
+  move an explanation of a framework section's variable into a `doc.KEY`
+  tag of the section field), and add `gosei env --check` to CI; it now
+  fails on a value the configuration refuses, which `--write` used to
+  keep. `gosei env --check .env` says what the local `.env` lacks or
+  misspells;
 - a section wrapped only to require a key of a framework section
   (`NotifierConfig` embedding `httpclient.Config` with a `Validate`)
   becomes ``Notifier httpclient.Config `required:"BASE_URL"` ``.
+- **`httpclient.Config` refuses, when the configuration loads, a base URL
+  that is not an absolute `http` or `https` URL** — also a sentinel of the
+  application such as `TRACKING__BASE_URL=off`, which nothing refused
+  before. The one way to switch an optional service off is an empty base
+  URL: drop the sentinel (and a section wrapped only to carry it, with a
+  `Validate` that required the URL unless off), and in `main.go` register
+  the client and the module that uses it only when the base URL is set
+  ([HTTP client](docs/httpclient.md#an-optional-service), "An optional
+  service"). An empty `TARGET` of `rpc.ClientConfig` is likewise "not
+  configured": the client starts and its calls fail, where `Init` refused
+  it — mark it ``required:"TARGET"`` where the service is needed.
+- What a module needs only to serve is checked when it starts, not in
+  `Init` and not when the configuration loads: the gateway's trust
+  (`GATEWAY__TRUSTED_NETWORKS` or `GATEWAY__SECRET`), the settings of the
+  database (`DATABASE__URL`, or `HOST`, `USER` and `NAME`; also checked by
+  `migrate`), the name of an application with a broker (`APP__NAME`) — so
+  `routes`, `openapi` and `gosei gen api` run without them. Serving
+  without them still fails, at the start.
+- The `Validate` of an application's section now runs also when required
+  variables are missing, and its problems are reported with them. One
+  that refused an empty value ("the URL is required unless …") therefore
+  refuses the commands too, which ran while only required variables were
+  missing: say "required" with the `required` tag and keep `Validate` for
+  the shape of what is given
+  ([Configuration](docs/configuration.md#where-a-setting-is-checked)).
+- The problems of the framework's sections name the variable of the
+  application's section (`ORDERS__CA_FILE`, `CACHE__ADDRESS` of whatever
+  the section is called) and give the example of the variable; they
+  hard-coded `DATABASE__`, `CACHE__`, `BROKER__`, `AUTH__` and the example
+  `http://notifier:8080`. A test that compared the text of such an error
+  compares the new one.
 
 **At run time**:
 
+- A failure to start or to run is printed on the standard error (`error:
+  start db: …`), besides the log record, which now exists for `Init`
+  (`app.init.failed`) and for a configuration that does not load
+  (`app.config.failed`) too, and names the module of `app.run.failed`
+  (`module`, with the error of the module alone in `err`). An alert that
+  matched the whole `err` of `app.run.failed` (`run <module>: …`) matches
+  the record's `module` and `err`.
 - The outbox and the durable queue of jobs bring new migrations of their
   own (`gosei_outbox_unheard`; the `uid` of a job and
   `gosei_jobs_groups`), applied at startup like their others and
@@ -159,6 +204,13 @@ command:
 
 **Tests**:
 
+- `RequireProblem` fails on an error answered as plain JSON
+  (`application/json`) rather than `application/problem+json`: a plain
+  route that wrote its error with `c.JSON` returns the error instead
+  (`return web.NotFound(…)`), and the server answers it as a problem.
+- A test that sent its own request as a user by finding the authenticator
+  among `c.App.Modules()` and setting `authtest.Header` uses
+  `c.As(id, roles…).Header()`.
 - A failing test prints the log of the application, and an unexpected
   5xx shows what was logged for its request (`goseitest.New`, and so
   `webtest` and `rpctest`). A passing test prints nothing.
@@ -171,6 +223,15 @@ command:
 
 **The CLI and the generated files**:
 
+- A project with authentication names its roles in `internal/access`
+  (`docs/auth.md`, "The model"). A project made before has none: write
+  `internal/access/access.go` with a constant per role (`const Admin =
+  "admin"`) and replace the role literals of the modules
+  (`web.Role("admin")` → `web.Role(access.Admin)`); a service behind a
+  gateway that wrote the gateway's names (`web.Role("system_user",
+  "passport.admin")`) declares its own role and maps the gateway's in the
+  deployment: `GATEWAY__ROLE_MAP=system_user:admin,passport.admin:admin`.
+  Run `gosei env --write` to get the new variable into `.env.example`.
 - `gosei routes`, the `routes` command and `gosei grpc-methods` print an
   `ACCESS` column (the last one: a script that reads the earlier columns
   by position still reads them).
@@ -206,6 +267,44 @@ command:
 
 ### Added
 
+- `gosei docs [--check]`: refreshes `README.md` and `AGENTS.md` of a
+  project to what this gosei writes, while their marker says they are
+  gosei's, and reports per file — up to date, updated, or edited by hand
+  and left alone with the current text in `<name>.gosei` to compare.
+  `--check` fails when one gosei wrote is behind, for CI. `gosei dev` says
+  once when a document is behind. The marker now names `gosei docs` too.
+- `data.DB.WithAfterCommit`: hands `data.DB.AfterCommit` to the owner of
+  a transaction that is not one of `Tx`; gormdb calls it, so that
+  `db.AfterCommit` inside `orm.Tx` waits for the GORM commit.
+- `webtest.Client.Header()`: a copy of the headers the client sends — those
+  of `With` and the user of `As` —, so that a request the test sends
+  itself (its own `http.Client`, a stream, a WebSocket dial) acts as the
+  same user.
+- A generated project with authentication names the roles of the
+  application in one place, `internal/access` (`const Admin = "admin"`): a
+  package of constants that modules import — `web.Role(access.Admin)` —,
+  not a module. `gosei new --auth …` writes it, and `gosei add auth`
+  when the project has none; the module template, `AGENTS.md` and
+  `docs/auth.md` refer to it, and `docs/modules.md` says why it is the one
+  package of `internal/` that is not a module.
+- `gosei env --check .env` (the `env` command of the application): checks
+  a local configuration against the `Config` struct — a variable of a
+  section that no field reads (a misspelt name), a required one not set, a
+  value the configuration refuses, a value `.env.example` sets that the
+  file does not.
+- `auth/gateway`: `GATEWAY__ROLE_MAP` (`gateway.Config.RoleMap`) maps the
+  roles a gateway sends to the application's
+  (`system_user:admin,passport.admin:admin`), so that modules declare
+  access in the application's words; with a map, a gateway role not in it
+  is dropped. `gateway.Config` has a `Validate`: the networks, the length
+  of the secret, distinct headers and the pairs of the map, each naming
+  its variable, when the configuration loads.
+- `config`: the tag `example:"value"` on a variable, and `doc.KEY` and
+  `example.KEY` on a section field — the application's description and
+  example of a variable of a framework section
+  (``Tracking httpclient.Config `doc.BASE_URL:"the analytics service; empty: tracking is off"` ``).
+  `config.Var.Example`; `gosei env`, `.env.example` and the problems of
+  the variable show it (`e.g. http://analytics:8080`).
 - `sessiontest.User(t, app, roles…)` (in `auth/session`): a real user of
   the accounts of the application under test, for a test that acts as a
   user where a table refers to `gosei_auth_users (id)`. The generated
@@ -604,6 +703,28 @@ command:
 
 ### Changed
 
+- `webtest.Response.RequireProblem` also checks the media type
+  `application/problem+json`. The generated module tests use it for every
+  error they expect.
+- `gosei env --write` and `--check` refuse a value of `.env.example` the
+  configuration refuses (it does not parse, or a `Validate` rejects it),
+  naming the variable; `--write` kept it silently. `.env.example` is
+  written wholly from the struct: the application's words for a variable
+  of a framework section are its `doc.KEY` tag.
+- `auth/gateway` checks that its trust is configured
+  (`GATEWAY__TRUSTED_NETWORKS` or `GATEWAY__SECRET`) in `Start` instead of
+  `Init`: `routes`, `openapi` and `gosei gen api` run without it; serving
+  still refuses.
+- One rule for where a section checks its settings
+  ([Configuration](docs/configuration.md#where-a-setting-is-checked)): the
+  shape of what is given when the configuration loads (`Validate`, each
+  problem with `config.Invalid`), whether it is enough to serve in
+  `Start`. Applied to every section of the framework: `data.Config`,
+  `redis.Config`, `events.BrokerConfig`, `nats.Settings`, `session.Config`
+  (new `Validate`), `rpc.ClientConfig` (new `Validate`; the client checks
+  its CA file in a new `Start`), `httpclient.Config` (its messages carry no
+  example of another service), and the outbox (the application's name with
+  a broker, in `Start`).
 - `jobs.Info.ID` is a string, a UUID (`jobs.NewID`), like the ID of an
   event; the durable queue stores it in a new column `uid` (a migration of
   the queue). `jobs status`, `jobs retry <id>` and `jobs cancel <id>` show
@@ -697,6 +818,36 @@ command:
 
 ### Fixed
 
+- A command that connects to the database (`events status`, `jobs`,
+  `users`, `migrate`) logged `db.connected` at INFO into the terminal next
+  to its result; it logs it at DEBUG there, and at INFO when the
+  application starts, as before.
+- `gosei add` and the banner of `gosei dev` suggested adding a frontend to
+  a service, whose kind is not asked for one; `gosei add frontend` still
+  adds one to it when named.
+- `docs/cache.md` says what a configuration polled from another service
+  takes instead of a view of the cache: a `Run` loop keeping the last good
+  value.
+- The outbox logged an event as published (`events.published`) and, with
+  no subscriber, as unheard (`events.unheard`) when it was stored, also
+  when its transaction then rolled back. Both are logged once the
+  transaction commits; a rolled-back event is neither (its count in
+  `events status` was already in the transaction).
+- `docs/testing.md` said a test's own request goes through
+  `http.DefaultClient` "like the client's"; `webtest.Client` has an
+  `http.Client` of its own on `http.DefaultTransport`, which such a request
+  shares.
+- `config.Load` reported the problems of the `Validate` methods only once
+  every required variable was set and every value parsed: a configuration
+  took two rounds to fix. All problems are reported together, a variable
+  once.
+- A failed start was silent: an application whose module failed `Init`
+  while serving — a service behind a gateway without
+  `GATEWAY__TRUSTED_NETWORKS` — exited with status 1 and printed nothing,
+  and a failed `Start` or `Run` was only in the log. `Run` logs every
+  failure (`app.config.failed`, `app.init.failed`, `app.start.failed`,
+  `app.run.failed`, with the module), and `Main` prints it once on the
+  standard error, for a command as for serving.
 - `web`: a query parameter an operation does not declare was reported with
   `"value": ""`; it carries the value sent, none for a parameter without
   one.
