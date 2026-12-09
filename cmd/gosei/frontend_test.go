@@ -312,25 +312,40 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 	for _, tc := range []struct {
 		frontend, db, module string
 		fsd                  bool
+		auth                 string
 	}{
-		{feReact, dbPgx, "orders", false},
-		{feReact, dbNone, "", false},
-		{feVue, dbGorm, "orders", false},
-		{feVue, dbNone, "", false},
-		{feSvelte, dbPgx, "orders", false},
-		{feSvelte, dbNone, "", false},
-		{feAstro, dbPgx, "orders", false},
-		{feAstro, dbNone, "", false},
-		{feReact, dbPgx, "orders", true},
-		{feReact, dbNone, "", true},
-		{feVue, dbGorm, "orders", true},
-		{feVue, dbNone, "", true},
-		{feSvelte, dbPgx, "orders", true},
-		{feSvelte, dbNone, "", true},
+		// Own accounts: the account block on the start page, the session
+		// calls, the operations of /v1/auth in the types; and the gateway,
+		// whose operations only gain their refusals.
+		{feReact, dbPgx, "orders", false, authSession},
+		{feReact, dbGorm, "", true, authSession},
+		{feVue, dbPgx, "orders", false, authSession},
+		{feVue, dbPgx, "orders", true, authSession},
+		{feSvelte, dbGorm, "orders", false, authSession},
+		{feSvelte, dbPgx, "orders", true, authSession},
+		{feAstro, dbPgx, "accounts", false, authSession}, // a module sorted before /v1/auth
+		{feReact, dbNone, "orders", false, authGateway},
+		{feReact, dbPgx, "orders", false, ""},
+		{feReact, dbNone, "", false, ""},
+		{feVue, dbGorm, "orders", false, ""},
+		{feVue, dbNone, "", false, ""},
+		{feSvelte, dbPgx, "orders", false, ""},
+		{feSvelte, dbNone, "", false, ""},
+		{feAstro, dbPgx, "orders", false, ""},
+		{feAstro, dbNone, "", false, ""},
+		{feReact, dbPgx, "orders", true, ""},
+		{feReact, dbNone, "", true, ""},
+		{feVue, dbGorm, "orders", true, ""},
+		{feVue, dbNone, "", true, ""},
+		{feSvelte, dbPgx, "orders", true, ""},
+		{feSvelte, dbNone, "", true, ""},
 	} {
 		name := tc.frontend + "/db=" + tc.db + "/module=" + tc.module
 		if tc.fsd {
 			name += "/fsd"
+		}
+		if tc.auth != "" {
+			name = "auth=" + tc.auth + "/" + name
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -340,6 +355,9 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 			args := []string{"new", "shop", "--frontend", tc.frontend, "--db", tc.db, "--first-module", tc.module, "--module", "example.com/acme/shop", "--local", repo, "--git=false"}
 			if tc.fsd {
 				args = append(args, "--fsd")
+			}
+			if tc.auth != "" {
+				args = append(args, "--auth", tc.auth)
 			}
 			if err := run(ctx, args, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)

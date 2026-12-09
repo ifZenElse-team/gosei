@@ -1,0 +1,18 @@
+{{/* The sign-in page of own accounts. The session module serves it at
+     /sign-in (session.WithPages) with .Email, .Error and .Next, and signs
+     in on POST /sign-in. A page for signed-in users sends a visitor here. */}}
+{{define "title"}}Sign in · {{appName}}{{end}}
+
+{{define "content"}}
+<section class="card">
+  <h2>Sign in</h2>
+  <form method="post" action="/sign-in">
+    <input type="hidden" name="next" value="{{.Next}}" />
+    <input name="email" type="email" value="{{.Email}}" placeholder="E-mail" aria-label="E-mail" autocomplete="username" required />
+    <input name="password" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" required />
+    <button type="submit">Sign in</button>
+  </form>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  <p class="hint">No account yet? An administrator creates one: <code>gosei users create you@example.com</code>.</p>
+</section>
+{{end}}

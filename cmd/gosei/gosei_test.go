@@ -508,6 +508,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		"example.com/acme/shop",
 		"7", "2", // database: there is no seventh option; the second is pgx
 		"0", "5544", // its port, asked because a database was chosen
+		"4", "3", // authentication: there is no fourth option; the third, own accounts, is there with a database
 		"3",      // frontend: the third option is Vue
 		"2",      // its layout, asked for a single-page frontend: Feature-Sliced Design
 		"3", "2", // gRPC: there is no third option; the second is yes
@@ -520,7 +521,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	want := newOptions{Dir: "shop", Module: "example.com/acme/shop", FirstModule: "orders", Port: 9300, DB: dbPgx, DBPort: 5544, Frontend: feVue, FSD: true, GRPC: true, Git: false}
+	want := newOptions{Dir: "shop", Module: "example.com/acme/shop", FirstModule: "orders", Port: 9300, DB: dbPgx, DBPort: 5544, Auth: authSession, Frontend: feVue, FSD: true, GRPC: true, Git: false}
 	if o != want {
 		t.Errorf("got  %+v\nwant %+v", o, want)
 	}
@@ -528,14 +529,15 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		"gosei", "new project",
 		// the questions, counted; a database adds one, so does a
 		// single-page frontend
-		"Project directory  (1/8)", "Go module path", "Database  (3/8)", "PostgreSQL with GORM",
-		"PostgreSQL port", "(4/9)", "Frontend  (5/9)", "Svelte",
-		"Frontend layout  (6/10)", "1. Flat — one App component", "2. Feature-Sliced Design — layers: app, pages, features, entities, shared",
-		"gRPC  (7/10)", "1. No — the HTTP API only", "2. Yes — gRPC next to the HTTP API",
-		"First module", "(8/10)", "HTTP port", "git repository", "Create the project?",
+		"Project directory  (1/9)", "Go module path", "Database  (3/9)", "PostgreSQL with GORM",
+		"PostgreSQL port", "(4/10)", "Authentication  (5/10)", "3. Own accounts — e-mail and password, a session cookie",
+		"Frontend  (6/10)", "Svelte",
+		"Frontend layout  (7/11)", "1. Flat — one App component", "2. Feature-Sliced Design — layers: app, pages, features, entities, shared",
+		"gRPC  (8/11)", "1. No — the HTTP API only", "2. Yes — gRPC next to the HTTP API",
+		"First module", "(9/11)", "HTTP port", "git repository", "Create the project?",
 		// every answer stays on screen as a line
 		"✔ Directory      shop", "✔ Module path    example.com/acme/shop", "✔ Database       PostgreSQL · pgx",
-		"✔ Database port  5544", "✔ Frontend       Vue", "✔ Layout         Feature-Sliced Design", "✔ gRPC           yes", "✔ First module   orders", "✔ HTTP port      9300", "✔ Git            no",
+		"✔ Database port  5544", "✔ Authentication Own accounts · sessions", "✔ Frontend       Vue", "✔ Layout         Feature-Sliced Design", "✔ gRPC           yes", "✔ First module   orders", "✔ HTTP port      9300", "✔ Git            no",
 		// invalid answers are explained
 		"not empty", "between 1 and 65535",
 	} {
@@ -546,8 +548,8 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 
 	// Empty answers keep what the flags suggested, and the plain prompts
 	// say what that is.
-	e, out = wizardEnv(dir, "", "", "", "", "", "", "", "", "", "", "")
-	o = newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, DBPort: 6000, Frontend: feSvelte, FSD: true, GRPC: true, Git: true}
+	e, out = wizardEnv(dir, "", "", "", "", "", "", "", "", "", "", "", "")
+	o = newOptions{Dir: "api", Module: "example.com/api", FirstModule: "users", Port: 7000, DB: dbGorm, DBPort: 6000, Auth: authGateway, Frontend: feSvelte, FSD: true, GRPC: true, Git: true}
 	kept := o
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatal(err)
@@ -563,19 +565,32 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 
 	// Without a database its port is not asked, and the module path is
 	// suggested from the directory.
-	e, out = wizardEnv(dir, "blog", "", "1", "", "", "", "", "", "")
+	// Nor are own accounts offered: there is nowhere to keep them.
+	e, out = wizardEnv(dir, "blog", "", "1", "", "", "", "", "", "", "")
 	o = defaults()
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatal(err)
 	}
-	if o.Module != "blog" || o.DB != dbNone || o.Frontend != feNone || strings.Contains(out.String(), "PostgreSQL port") || !strings.Contains(out.String(), "Go module path [blog]") {
+	if o.Module != "blog" || o.DB != dbNone || o.Auth != authNone || o.Frontend != feNone || strings.Contains(out.String(), "PostgreSQL port") || !strings.Contains(out.String(), "Go module path [blog]") ||
+		strings.Contains(out.String(), "3. Own accounts") || !strings.Contains(out.String(), "2. Gateway headers") {
+		t.Errorf("got %+v\n%s", o, out)
+	}
+	// An answer of a previous round that is no longer possible is dropped:
+	// own accounts suggested, then no database.
+	e, out = wizardEnv(dir, "blog", "", "1", "", "", "", "", "", "", "")
+	o = defaults()
+	o.DB, o.Auth = dbPgx, authSession
+	if err := wizard(&o, e, newUI(e)); err != nil {
+		t.Fatal(err)
+	}
+	if o.DB != dbNone || o.Auth != authNone {
 		t.Errorf("got %+v\n%s", o, out)
 	}
 
 	// "Change the answers" goes through the questions again, keeping what
 	// was answered.
 	e, out = wizardEnv(dir,
-		"first", "", "1", "2", "", "", "", "", "", "2", // React, flat; then the second option: change
+		"first", "", "1", "", "2", "", "", "", "", "", "2", // React, flat; then the second option: change
 		"second", "", "", "", "", "", "", "", "", "", // only the directory is retyped
 	)
 	o = defaults()
@@ -588,7 +603,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 
 	// Astro is the fifth frontend, between Svelte and the server-rendered
 	// pages.
-	e, out = wizardEnv(dir, "site", "", "1", "5", "", "", "", "n", "")
+	e, out = wizardEnv(dir, "site", "", "1", "", "5", "", "", "", "n", "")
 	o = defaults()
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -597,7 +612,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		t.Errorf("got %+v\n%s", o, out)
 	}
 	// Astro has no choice of layout.
-	if strings.Contains(out.String(), "Frontend layout") || strings.Contains(out.String(), "(9/9)") {
+	if strings.Contains(out.String(), "Frontend layout") || strings.Contains(out.String(), "(10/10)") {
 		t.Errorf("the layout must not be asked for Astro:\n%s", out)
 	}
 	for _, option := range []string{"4. Svelte", "5. Astro", "6. Go templates + htmx"} {
@@ -607,7 +622,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 	}
 
 	// Cancelling at the last question creates nothing.
-	e, _ = wizardEnv(dir, "shop", "", "", "", "", "", "", "", "3")
+	e, _ = wizardEnv(dir, "shop", "", "", "", "", "", "", "", "", "3")
 	if err := run(context.Background(), []string{"new", "--no-tidy"}, e); err == nil || err.Error() != "cancelled" {
 		t.Errorf("got %v", err)
 	}
@@ -620,7 +635,7 @@ func TestNewFromWizardAndFromFlags(t *testing.T) {
 	dir := t.TempDir()
 
 	// Through the wizard, without an example module.
-	e, out := wizardEnv(dir, "blank", "example.com/blank", "", "", "", "-", "", "8123", "n", "")
+	e, out := wizardEnv(dir, "blank", "example.com/blank", "", "", "", "", "-", "", "8123", "n", "")
 	// "-" is not a module name: the wizard asks again, the empty line that
 	// follows then keeps the suggestion, which the flag set to none.
 	if err := run(context.Background(), []string{"new", "--no-tidy", "--first-module", ""}, e); err != nil {
@@ -984,24 +999,28 @@ func TestReleasedProjectStillWorks(t *testing.T) {
 func TestFrameworkPins(t *testing.T) {
 	const core, web, data, gorm = "github.com/ifzenelse-team/gosei", "github.com/ifzenelse-team/gosei/web",
 		"github.com/ifzenelse-team/gosei/data", "github.com/ifzenelse-team/gosei/data/gormdb"
+	const session = "github.com/ifzenelse-team/gosei/auth/session"
 	for _, tc := range []struct {
-		version, db string
-		grpc        bool
-		want        []string
+		version, db, auth string
+		grpc              bool
+		want              []string
 	}{
-		{"v0.1.0", dbNone, false, []string{core + "@v0.1.0", web + "@v0.1.0"}},
-		{"v1.2.3", dbPgx, false, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3"}},
-		{"v1.2.3", dbGorm, false, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3", gorm + "@v1.2.3"}},
-		{"v1.2.3", dbPgx, true, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3", core + "/rpc@v1.2.3"}},
+		{"v0.1.0", dbNone, authNone, false, []string{core + "@v0.1.0", web + "@v0.1.0"}},
+		{"v1.2.3", dbPgx, authNone, false, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3"}},
+		{"v1.2.3", dbGorm, authNone, false, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3", gorm + "@v1.2.3"}},
+		{"v1.2.3", dbPgx, authNone, true, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3", core + "/rpc@v1.2.3"}},
+		// The gateway is in the core; own accounts are a module of their own.
+		{"v1.2.3", dbNone, authGateway, false, []string{core + "@v1.2.3", web + "@v1.2.3"}},
+		{"v1.2.3", dbGorm, authSession, true, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3", gorm + "@v1.2.3", session + "@v1.2.3", core + "/rpc@v1.2.3"}},
 		// Development builds and pseudo-versions pin nothing.
-		{"(devel)", dbPgx, true, nil},
-		{"v0.0.0-20261202012044-6ac6591b07aa", dbNone, false, nil},
-		{"v0.2.0-rc.1", dbNone, false, nil},
-		{"", dbNone, false, nil},
+		{"(devel)", dbPgx, authSession, true, nil},
+		{"v0.0.0-20261202012044-6ac6591b07aa", dbNone, authNone, false, nil},
+		{"v0.2.0-rc.1", dbNone, authNone, false, nil},
+		{"", dbNone, authNone, false, nil},
 	} {
-		got := frameworkPins(tc.version, tc.db, tc.grpc)
+		got := frameworkPins(tc.version, tc.db, tc.auth, tc.grpc)
 		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
-			t.Errorf("frameworkPins(%q, %q) = %v, want %v", tc.version, tc.db, got, tc.want)
+			t.Errorf("frameworkPins(%q, %q, %q) = %v, want %v", tc.version, tc.db, tc.auth, got, tc.want)
 		}
 	}
 }

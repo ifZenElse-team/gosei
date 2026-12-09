@@ -1,0 +1,590 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/ifzenelse-team/gosei/auth"
+)
+
+// Access is who may call an operation or a route: Public, SignedIn or
+// Role. Declare it where the operation is registered, next to its error
+// codes:
+//
+//	huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
+//		op.OperationID, op.Summary = "orders-get", "Get one by ID"
+//	}, web.SignedIn(), web.ErrorCodes(http.StatusNotFound, "order_not_found"))
+//
+// and on a plain route — a page, a form — before its handler:
+//
+//	r.Fiber().Get("/orders", web.SignedIn(), m.handler.Page)
+//	admin := r.Fiber().Group("/admin", web.Role("admin")) // every route of the group
+//
+// The secure default: an operation or a plain route that declares nothing
+// requires a signed-in user as soon as the application has an
+// authenticator (a module implementing auth.Authenticator), and is public
+// in an application without one. A forgotten declaration never exposes
+// anything.
+//
+// Access is checked before the handler and before the input is validated:
+// an anonymous caller learns nothing about the input of an operation it may
+// not call. A refusal is a problem: 401 "unauthenticated" without an
+// identity, 403 "forbidden" without the role; both are in the OpenAPI
+// document of every operation that can answer them, with the security
+// requirement of the operation. A person refused a page in a browser is
+// sent to the sign-in page instead (WithSignInPage).
+//
+// The probes and /metrics are never checked; /docs and the OpenAPI document
+// are public whenever they are served (WEB__DOCS); so are the files of the
+// frontend (WithFrontend) — the application must load to show its sign-in
+// form — and the static files of the view engine. Middleware (Use, WithMiddleware)
+// is not a route and is not checked: a middleware that answers a request
+// itself must look at auth.From.
+type Access func(*huma.Operation)
+
+// accessKey is the key of Operation.Metadata under which an Access records
+// the rule.
+const accessKey = "gosei.access"
+
+type accessKind int
+
+const (
+	accessPublic accessKind = iota + 1
+	accessSignedIn
+	accessRole
+)
+
+// accessRule is what an Access declares.
+type accessRule struct {
+	kind  accessKind
+	roles []string
+}
+
+func (r accessRule) String() string {
+	switch r.kind {
+	case accessPublic:
+		return "public"
+	case accessSignedIn:
+		return "signed-in"
+	case accessRole:
+		return "role:" + strings.Join(r.roles, "|")
+	}
+	return "?"
+}
+
+func declare(rule accessRule) Access {
+	return func(op *huma.Operation) {
+		if op.Metadata == nil {
+			op.Metadata = map[string]any{}
+		}
+		if prev, ok := op.Metadata[accessKey].(accessRule); ok {
+			panic(fmt.Sprintf("web: operation %s %s declares its access twice (%s and %s); declare it once", op.Method, op.Path, prev, rule))
+		}
+		op.Metadata[accessKey] = rule
+	}
+}
+
+// Public declares an operation or a route anyone may call, with an
+// identity or without one. The handler still sees the identity of a caller
+// who has one (auth.From).
+func Public() Access { return declare(accessRule{kind: accessPublic}) }
+
+// SignedIn declares an operation or a route for signed-in users, whatever
+// their roles. It is the default of an application with an authenticator;
+// declare it anyway, so that the reader of the code sees it.
+func SignedIn() Access { return declare(accessRule{kind: accessSignedIn}) }
+
+// Role declares an operation or a route for signed-in users with any of the
+// roles. Roles are plain strings the application defines (auth.ValidRole);
+// there is no hierarchy: Role("admin") does not let an "owner" in unless the
+// owner also has "admin". It panics on no role or an invalid one.
+func Role(roles ...string) Access {
+	if len(roles) == 0 {
+		panic("web.Role: name at least one role")
+	}
+	if err := auth.CheckRoles(roles); err != nil {
+		panic("web.Role: " + err.Error())
+	}
+	return declare(accessRule{kind: accessRole, roles: auth.NormalizeRoles(roles)})
+}
+
+// ruleOf is the rule an Access declares.
+func ruleOf(a Access) accessRule {
+	var op huma.Operation
+	a(&op)
+	return op.Metadata[accessKey].(accessRule)
+}
+
+// declaredRule is the rule declared on an operation, if any.
+func declaredRule(op *huma.Operation) (accessRule, bool) {
+	r, ok := op.Metadata[accessKey].(accessRule)
+	return r, ok
+}
+
+// defaultRule is the rule of what declares nothing.
+func (s *Server) defaultRule() accessRule {
+	if len(s.authenticators) > 0 {
+		return accessRule{kind: accessSignedIn}
+	}
+	return accessRule{kind: accessPublic}
+}
+
+// ruleFor is the rule an operation is checked with.
+func (s *Server) ruleFor(op *huma.Operation) accessRule {
+	if r, ok := declaredRule(op); ok {
+		return r
+	}
+	return s.defaultRule()
+}
+
+// check decides the access of a request: nil, or the refusal.
+func check(ctx context.Context, rule accessRule) error {
+	if rule.kind == accessPublic {
+		return nil
+	}
+	id, ok := auth.From(ctx)
+	if !ok {
+		return auth.ErrUnauthenticated
+	}
+	if rule.kind == accessRole && !id.HasRole(rule.roles...) {
+		return auth.Deny("this needs the role " + strings.Join(rule.roles, " or "))
+	}
+	return nil
+}
+
+// --- the authentication of requests -------------------------------------
+
+// fiberRequest is a request as an authenticator sees it.
+type fiberRequest struct{ c fiber.Ctx }
+
+func (r fiberRequest) Header(name string) string { return r.c.Get(name) }
+func (r fiberRequest) Cookie(name string) string { return r.c.Cookies(name) }
+func (r fiberRequest) RemoteAddr() string        { return r.c.RequestCtx().RemoteIP().String() }
+
+type clientIPKey struct{}
+
+// ClientIP returns the address of the client of the request the context
+// belongs to, as the access log records it: the peer, or — with
+// WEB__TRUST_PROXY — the address the proxy forwards. It is "" outside a
+// request.
+func ClientIP(ctx context.Context) string {
+	ip, _ := ctx.Value(clientIPKey{}).(string)
+	return ip
+}
+
+// codeCrossSite is the errorCode of an unsafe cross-site request refused
+// by the protection against cross-site request forgery.
+const codeCrossSite = "cross_site_request"
+
+// identify establishes the identity of every request but the probes: it
+// asks the authenticators, puts the identity into the context (and its user
+// ID into the logs), and refuses unsafe cross-site requests where cookies
+// authenticate.
+func (s *Server) identify() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		ctx := context.WithValue(c.Context(), clientIPKey{}, s.clientIP(c))
+		if len(s.authenticators) == 0 {
+			c.SetContext(ctx)
+			return c.Next()
+		}
+		id, scheme, err := auth.Resolve(ctx, s.authenticators, fiberRequest{c})
+		if err != nil {
+			c.SetContext(ctx)
+			return err
+		}
+		if id != nil {
+			ctx = auth.With(ctx, *id)
+		}
+		c.SetContext(ctx)
+		// A browser sends cookies by itself, also with a request a foreign
+		// site makes it send. Where cookies authenticate, an unsafe request
+		// from another site is refused — unless a header, which a browser
+		// never sends by itself, established the identity.
+		if s.cookieAuth && (id == nil || scheme.In == auth.InCookie) {
+			if err := crossSite(c); err != nil {
+				return err
+			}
+		}
+		return c.Next()
+	}
+}
+
+// crossOrigin is the check of the standard library, without trusted
+// origins or exceptions.
+var crossOrigin = http.NewCrossOriginProtection()
+
+// crossSite refuses an unsafe request a browser sends from another origin:
+// by its Sec-Fetch-Site header, or — from a browser too old to send one —
+// by an Origin that differs from the Host. Safe methods and requests
+// without either header (programs) pass. It is http.CrossOriginProtection
+// applied to the request.
+func crossSite(c fiber.Ctx) error {
+	switch c.Method() {
+	case fiber.MethodGet, fiber.MethodHead, fiber.MethodOptions:
+		return nil
+	}
+	req := &http.Request{Method: c.Method(), Host: string(c.Request().Host()), Header: http.Header{}}
+	for _, name := range []string{"Sec-Fetch-Site", "Origin"} {
+		if v := c.Get(name); v != "" {
+			req.Header.Set(name, v)
+		}
+	}
+	if err := crossOrigin.Check(req); err != nil {
+		return Forbidden(codeCrossSite, "a request from another site may not change anything here; send it from the application's own pages")
+	}
+	return nil
+}
+
+// --- plain routes -----------------------------------------------------------
+
+// guard is the handler that checks the access of a plain route before its
+// handlers.
+func (s *Server) guard(rule accessRule) fiber.Handler {
+	if rule.kind == accessPublic {
+		return func(c fiber.Ctx) error { return c.Next() }
+	}
+	return func(c fiber.Ctx) error {
+		err := check(c.Context(), rule)
+		if err == nil {
+			return c.Next()
+		}
+		if s.signInPage != "" && errors.Is(err, auth.ErrUnauthenticated) && acceptsHTML(c) {
+			target := s.signInPage + "?next=" + url.QueryEscape(string(c.Request().RequestURI()))
+			if c.Get("HX-Request") == "true" {
+				// htmx follows this header; it would swap a redirect.
+				c.Set("HX-Redirect", target)
+				return err
+			}
+			return c.Redirect().Status(fiber.StatusSeeOther).To(target)
+		}
+		return err
+	}
+}
+
+// LocalPath returns next when it is a path of this site — what a sign-in
+// page may send the user back to — and "/" otherwise: an absolute URL, a
+// path starting with "//" or "/\" (which browsers read as another host), or
+// anything that is not a path is never followed.
+func LocalPath(next string) string {
+	if next == "" || next[0] != '/' || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
+		return "/"
+	}
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return "/"
+	}
+	for _, r := range next {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return "/"
+		}
+	}
+	return next
+}
+
+// guardedRouter is the Fiber router a module registers plain routes on:
+// every route gets the check of its access — the one it declares with an
+// Access among its handlers, the one of its group, or the default.
+type guardedRouter struct {
+	r     fiber.Router
+	s     *Server
+	group *accessRule // the access declared on the group, if any
+}
+
+var _ fiber.Router = guardedRouter{}
+
+func (g guardedRouter) wrap(r fiber.Router) fiber.Router {
+	return guardedRouter{r: r, s: g.s, group: g.group}
+}
+
+// handlers takes the Access out of the arguments of a route and puts the
+// guard in front of the rest.
+func (g guardedRouter) handlers(handler any, handlers []any) (any, []any) {
+	rule, rest := splitAccess(append([]any{handler}, handlers...))
+	switch {
+	case rule != nil:
+	case g.group != nil:
+		rule = g.group
+	default:
+		r := g.s.defaultRule()
+		rule = &r
+	}
+	if len(rest) == 0 {
+		panic("web: a route declares its access but has no handler")
+	}
+	return g.s.guard(*rule), rest
+}
+
+func splitAccess(args []any) (*accessRule, []any) {
+	var (
+		rule *accessRule
+		rest = make([]any, 0, len(args))
+	)
+	for _, a := range args {
+		access, ok := a.(Access)
+		if !ok {
+			rest = append(rest, a)
+			continue
+		}
+		r := ruleOf(access)
+		if rule != nil {
+			panic(fmt.Sprintf("web: a route declares its access twice (%s and %s); declare it once", rule, r))
+		}
+		rule = &r
+	}
+	return rule, rest
+}
+
+func (g guardedRouter) route(add func(handler any, handlers ...any) fiber.Router, handler any, handlers []any) fiber.Router {
+	first, rest := g.handlers(handler, handlers)
+	return g.wrap(add(first, rest...))
+}
+
+// Use registers middleware, which is not checked. An Access among its
+// arguments is refused: declare it on a route or a group.
+func (g guardedRouter) Use(args ...any) fiber.Router {
+	if slices.ContainsFunc(args, func(a any) bool { _, ok := a.(Access); return ok }) {
+		panic("web: Use registers middleware, which has no access of its own; declare the access on the routes or on a Group")
+	}
+	return g.wrap(g.r.Use(args...))
+}
+
+func (g guardedRouter) Get(path string, handler any, handlers ...any) fiber.Router {
+	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Get(path, h, hs...) }, handler, handlers)
+}
+
+func (g guardedRouter) Head(path string, handler any, handlers ...any) fiber.Router {
+	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Head(path, h, hs...) }, handler, handlers)
+}
+
+func (g guardedRouter) Post(path string, handler any, handlers ...any) fiber.Router {
+	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Post(path, h, hs...) }, handler, handlers)
+}
+
+func (g guardedRouter) Put(path string, handler any, handlers ...any) fiber.Router {
+	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Put(path, h, hs...) }, handler, handlers)
+}
+
+func (g guardedRouter) Delete(path string, handler any, handlers ...any) fiber.Router {
+	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Delete(path, h, hs...) }, handler, handlers)
+}
+
+func (g guardedRouter) Connect(path string, handler any, handlers ...any) fiber.Router {
+	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Connect(path, h, hs...) }, handler, handlers)
+}
+
+func (g guardedRouter) Options(path string, handler any, handlers ...any) fiber.Router {
+	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Options(path, h, hs...) }, handler, handlers)
+}
+
+func (g guardedRouter) Trace(path string, handler any, handlers ...any) fiber.Router {
+	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Trace(path, h, hs...) }, handler, handlers)
+}
+
+func (g guardedRouter) Patch(path string, handler any, handlers ...any) fiber.Router {
+	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Patch(path, h, hs...) }, handler, handlers)
+}
+
+func (g guardedRouter) Query(path string, handler any, handlers ...any) fiber.Router {
+	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Query(path, h, hs...) }, handler, handlers)
+}
+
+func (g guardedRouter) Add(methods []string, path string, handler any, handlers ...any) fiber.Router {
+	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Add(methods, path, h, hs...) }, handler, handlers)
+}
+
+func (g guardedRouter) All(path string, handler any, handlers ...any) fiber.Router {
+	return g.route(func(h any, hs ...any) fiber.Router { return g.r.All(path, h, hs...) }, handler, handlers)
+}
+
+// Group returns a group of routes. An Access among its handlers is the
+// access of every route of the group that declares none of its own; the
+// other handlers are middleware of the group.
+func (g guardedRouter) Group(prefix string, handlers ...any) fiber.Router {
+	rule, rest := splitAccess(handlers)
+	inner := guardedRouter{r: g.r.Group(prefix, rest...), s: g.s, group: g.group}
+	if rule != nil {
+		inner.group = rule
+	}
+	return inner
+}
+
+func (g guardedRouter) Domain(host string) fiber.Router { return g.wrap(g.r.Domain(host)) }
+
+func (g guardedRouter) Route(prefix string, fn func(router fiber.Router), name ...string) fiber.Router {
+	return g.wrap(g.r.Route(prefix, func(r fiber.Router) { fn(g.wrap(r)) }, name...))
+}
+
+func (g guardedRouter) RouteChain(path string) fiber.Register {
+	return guardedRegister{reg: g.r.RouteChain(path), g: g}
+}
+
+func (g guardedRouter) Name(name string) fiber.Router { return g.wrap(g.r.Name(name)) }
+
+// guardedRegister is RouteChain with the checks of guardedRouter.
+type guardedRegister struct {
+	reg fiber.Register
+	g   guardedRouter
+}
+
+func (r guardedRegister) chain(add func(handler any, handlers ...any) fiber.Register, handler any, handlers []any) fiber.Register {
+	first, rest := r.g.handlers(handler, handlers)
+	return guardedRegister{reg: add(first, rest...), g: r.g}
+}
+
+func (r guardedRegister) All(handler any, handlers ...any) fiber.Register {
+	return r.chain(r.reg.All, handler, handlers)
+}
+
+func (r guardedRegister) Get(handler any, handlers ...any) fiber.Register {
+	return r.chain(r.reg.Get, handler, handlers)
+}
+
+func (r guardedRegister) Head(handler any, handlers ...any) fiber.Register {
+	return r.chain(r.reg.Head, handler, handlers)
+}
+
+func (r guardedRegister) Post(handler any, handlers ...any) fiber.Register {
+	return r.chain(r.reg.Post, handler, handlers)
+}
+
+func (r guardedRegister) Put(handler any, handlers ...any) fiber.Register {
+	return r.chain(r.reg.Put, handler, handlers)
+}
+
+func (r guardedRegister) Delete(handler any, handlers ...any) fiber.Register {
+	return r.chain(r.reg.Delete, handler, handlers)
+}
+
+func (r guardedRegister) Connect(handler any, handlers ...any) fiber.Register {
+	return r.chain(r.reg.Connect, handler, handlers)
+}
+
+func (r guardedRegister) Options(handler any, handlers ...any) fiber.Register {
+	return r.chain(r.reg.Options, handler, handlers)
+}
+
+func (r guardedRegister) Trace(handler any, handlers ...any) fiber.Register {
+	return r.chain(r.reg.Trace, handler, handlers)
+}
+
+func (r guardedRegister) Patch(handler any, handlers ...any) fiber.Register {
+	return r.chain(r.reg.Patch, handler, handlers)
+}
+
+func (r guardedRegister) Query(handler any, handlers ...any) fiber.Register {
+	return r.chain(r.reg.Query, handler, handlers)
+}
+
+func (r guardedRegister) Add(methods []string, handler any, handlers ...any) fiber.Register {
+	return r.chain(func(h any, hs ...any) fiber.Register { return r.reg.Add(methods, h, hs...) }, handler, handlers)
+}
+
+func (r guardedRegister) RouteChain(path string) fiber.Register {
+	return guardedRegister{reg: r.reg.RouteChain(path), g: r.g}
+}
+
+// --- operations ---------------------------------------------------------------
+
+// operationGuard checks the access of an operation, in the adapter, before
+// Huma reads and validates its input. The routes Huma registers for itself
+// — the documentation, the OpenAPI document, the schemas — are public: they
+// are served only when WEB__DOCS turns them on.
+func (s *Server) operationGuard(op *huma.Operation) func(fiber.Ctx) error {
+	if s.docsPath(op.Path) {
+		return nil
+	}
+	rule := s.ruleFor(op)
+	if rule.kind == accessPublic {
+		return nil
+	}
+	return func(c fiber.Ctx) error { return check(c.Context(), rule) }
+}
+
+// docsPath reports whether path is one of the routes of the documentation.
+func (s *Server) docsPath(path string) bool {
+	for _, p := range s.docsPaths {
+		if p != "" && (path == p || strings.HasPrefix(path, p+".") || strings.HasPrefix(path, p+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// documentAccess gives an operation, as it is added to the document, its
+// security requirement and the refusals it can answer with.
+func (s *Server) documentAccess(op *huma.Operation, codes map[int][]string) {
+	if len(s.authenticators) == 0 {
+		if r, ok := declaredRule(op); ok && r.kind != accessPublic {
+			// Declared for users, in an application nobody can sign in to.
+			codes[http.StatusUnauthorized] = append(codes[http.StatusUnauthorized], auth.CodeUnauthenticated)
+		}
+		if r, ok := declaredRule(op); ok && r.kind == accessRole {
+			codes[http.StatusForbidden] = append(codes[http.StatusForbidden], auth.CodeForbidden)
+		}
+		return
+	}
+	rule := s.ruleFor(op)
+	var roles []string
+	if rule.kind == accessRole {
+		roles = rule.roles
+	}
+	requirement := make([]map[string][]string, 0, len(s.authenticators)+1)
+	if rule.kind == accessPublic {
+		// Anonymous, or with a credential: the handler sees the identity.
+		requirement = append(requirement, map[string][]string{})
+	}
+	for _, a := range s.authenticators {
+		r := slices.Clone(roles)
+		if r == nil {
+			r = []string{}
+		}
+		requirement = append(requirement, map[string][]string{a.Scheme().Name: r})
+	}
+	op.Security = requirement
+
+	// Every authenticator may refuse a credential it cannot accept, on any
+	// operation.
+	codes[http.StatusUnauthorized] = append(codes[http.StatusUnauthorized], auth.CodeUnauthenticated)
+	if rule.kind == accessRole {
+		codes[http.StatusForbidden] = append(codes[http.StatusForbidden], auth.CodeForbidden)
+	}
+	if s.cookieAuth && unsafeMethod(op.Method) {
+		codes[http.StatusForbidden] = append(codes[http.StatusForbidden], codeCrossSite)
+	}
+}
+
+func unsafeMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	return true
+}
+
+// documentSchemes puts the schemes of the authenticators into the
+// components of the document.
+func (s *Server) documentSchemes(doc *huma.OpenAPI) {
+	if len(s.authenticators) == 0 {
+		return
+	}
+	if doc.Components.SecuritySchemes == nil {
+		doc.Components.SecuritySchemes = map[string]*huma.SecurityScheme{}
+	}
+	for _, a := range s.authenticators {
+		sc := a.Scheme()
+		doc.Components.SecuritySchemes[sc.Name] = &huma.SecurityScheme{
+			Type:        "apiKey",
+			In:          sc.In,
+			Name:        sc.Param,
+			Description: sc.Description,
+		}
+	}
+}

@@ -380,13 +380,14 @@ func (e *Engine) asset(name string) (string, error) {
 }
 
 // Routes implements web.RouteProvider: the static files and, in
-// development, the endpoint the page polls to learn about a restart.
+// development, the endpoint the page polls to learn about a restart. Both
+// are public: the sign-in page needs its styles too.
 func (e *Engine) Routes(r *web.Router) {
 	if e.static != nil {
-		r.Fiber().Get(StaticPath+"/*", e.serveStatic)
+		r.Fiber().Get(StaticPath+"/*", web.Public(), e.serveStatic)
 	}
 	if e.cfg.LiveReload {
-		r.Fiber().Get(livePath, func(c fiber.Ctx) error {
+		r.Fiber().Get(livePath, web.Public(), func(c fiber.Ctx) error {
 			c.Set(fiber.HeaderCacheControl, "no-store")
 			return c.SendString(e.boot)
 		})

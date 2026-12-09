@@ -13,7 +13,7 @@
 //	gosei dev                  run the project and restart it on changes
 //	gosei build                build the frontend and the binary
 //	gosei db up | down | …     manage the database of the project
-//	gosei openapi | routes | grpc-methods | migrate | events | jobs
+//	gosei openapi | routes | grpc-methods | migrate | events | jobs | users
 //	                           run a command of the project binary
 //
 // Install it with:
@@ -152,6 +152,7 @@ func newRoot(e env) *cobra.Command {
 		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module])"),
 		passThrough(e, "events", "Inspect the deliveries of events and retry the failed ones (status, retry [subscriber])"),
 		passThrough(e, "jobs", "Inspect the queue of jobs, retry failed jobs, cancel waiting ones (status, retry [kind|id], cancel <id>)"),
+		passThrough(e, "users", "Administer the users of own accounts (create, list, disable, enable, set-password, set-roles)"),
 	)
 	return root
 }
@@ -167,7 +168,12 @@ func passThrough(e env, name, short string) *cobra.Command {
 			if _, err := projectModulePath(e.dir); err != nil {
 				return err
 			}
-			return goTool(cmd.Context(), e, append([]string{"run", ".", name}, args...)...)
+			c := command{dir: e.dir, name: "go", args: append([]string{"run", ".", name}, args...), stdout: e.stdout, stderr: e.stderr}
+			if name == "users" {
+				// "gosei users create … --password-stdin" reads the password from it.
+				c.stdin = e.stdin
+			}
+			return e.exec(cmd.Context(), c)
 		},
 	}
 }

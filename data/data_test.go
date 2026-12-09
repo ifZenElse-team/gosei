@@ -356,6 +356,33 @@ func TestProjectMigrationsComeBeforeTheModulesInRegistrationOrder(t *testing.T) 
 	}
 }
 
+// base is an owner whose tables the project may refer to.
+type base struct{ owner }
+
+func (base) MigrateBeforeProject() {}
+
+var _ data.BaseMigrator = base{}
+
+func TestBaseMigratorsComeBeforeTheProject(t *testing.T) {
+	users := base{owner{name: "users", files: fstest.MapFS{
+		"00001_create.sql": sql("-- +goose Up\nCREATE TABLE gosei_users (id int PRIMARY KEY);\n-- +goose Down\nDROP TABLE gosei_users;\n"),
+	}}}
+	// The project refers to the table of the base module; registered
+	// after the database and after an ordinary module, it is still first.
+	own := fstest.MapFS{
+		"00001_create_notes.sql": sql("-- +goose Up\nCREATE TABLE posts (id int PRIMARY KEY, author int NOT NULL REFERENCES gosei_users (id));\n-- +goose Down\nDROP TABLE posts;\n"),
+	}
+	db := data.New(datatest.Config(t), data.WithMigrations(own))
+	app := goseitest.New()
+	app.Use(db, notes, users)
+	goseitest.Run(t, app)
+
+	q := db.Conn(context.Background())
+	if n := scalar[int](t, q, "SELECT count(*) FROM pg_tables WHERE tablename IN ('gosei_users', 'posts', 'notes')"); n != 3 {
+		t.Errorf("tables: %d", n)
+	}
+}
+
 func TestInstancesStartingAtOnceMigrateTheProjectOnce(t *testing.T) {
 	cfg := datatest.Config(t)
 	cfg.MaxConns = 3

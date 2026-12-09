@@ -1,5 +1,8 @@
 <script lang="ts">
   // The start page: composed of its own blocks and of the slices below.
+<%- if .AuthSession %>
+  import { Account } from '@/features/sign-in'
+<%- end %>
   import BackendStatus from './BackendStatus.svelte'
 <%- if .FirstModule %>
   import Demo from './Demo.svelte'
@@ -22,6 +25,10 @@
     <h1><span>gosei</span> + Svelte</h1>
     <p class="lead">Edit <code>frontend/src/pages/home/ui/HomePage.svelte</code> and save: the page updates in place.</p>
   </header>
+<%- if .AuthSession %>
+
+  <Account />
+<%- end %>
 
   <BackendStatus />
 <%- if .FirstModule %>

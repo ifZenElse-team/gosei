@@ -14,6 +14,9 @@
 //     web.Invalid and the like (or the errors of package problem), and the
 //     client gets the gRPC status of the same class with the errorCode in
 //     an ErrorInfo (see CodeFor);
+//   - the identity of every call from the authenticators of the
+//     application, as the HTTP server establishes it, and the access
+//     declared per method (see Access) checked before the handler;
 //   - the standard health service (grpc.health.v1), fed by the modules
 //     implementing gosei.HealthChecker, as /readyz is;
 //   - server reflection, when Config.Reflection is on;
@@ -50,6 +53,7 @@ import (
 	"google.golang.org/grpc/reflection"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/auth"
 )
 
 // ServiceProvider is implemented by modules that serve gRPC services.
@@ -63,10 +67,14 @@ type ServiceProvider interface {
 type Registrar struct {
 	s      *Server
 	module string
+	access *serviceAccess // declared with With; nil for the default
 }
 
-// RegisterService implements grpc.ServiceRegistrar.
+// RegisterService implements grpc.ServiceRegistrar. The access of the
+// methods of the service is the one declared with With, or the default
+// (see Access).
 func (r *Registrar) RegisterService(desc *grpc.ServiceDesc, impl any) {
+	r.declare(desc)
 	r.s.grpc.RegisterService(desc, impl)
 	r.s.owners[desc.ServiceName] = r.module
 }
@@ -75,10 +83,11 @@ func (r *Registrar) RegisterService(desc *grpc.ServiceDesc, impl any) {
 type Option func(*Server)
 
 // WithUnaryInterceptors adds unary interceptors. They run after the
-// built-in chain (request ID, access log, metrics, recovery), in the order
-// given, so they see the IDs in the context, their errors are answered in
-// the error model, logged and counted, and their panics recovered. It is
-// the place of authentication and access checks.
+// built-in chain (request ID, access log, metrics, recovery, identity and
+// access), in the order
+// given, so they see the IDs and the identity in the context, their errors
+// are answered in the error model, logged and counted, and their panics
+// recovered.
 func WithUnaryInterceptors(interceptors ...grpc.UnaryServerInterceptor) Option {
 	return func(s *Server) { s.unary = append(s.unary, interceptors...) }
 }
@@ -99,7 +108,9 @@ type Server struct {
 	log             *slog.Logger
 	domain          string
 	grpc            *grpc.Server
-	owners          map[string]string // service name → module
+	owners          map[string]string     // service name → module
+	access          map[string]accessRule // full method → declared access
+	authenticators  []auth.Authenticator
 	metrics         *metrics
 	health          *healthServer
 	shutdownTimeout time.Duration
@@ -111,7 +122,7 @@ type Server struct {
 
 // New creates the server module.
 func New(cfg Config, opts ...Option) *Server {
-	s := &Server{cfg: cfg, owners: map[string]string{}}
+	s := &Server{cfg: cfg, owners: map[string]string{}, access: map[string]accessRule{}}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -129,16 +140,21 @@ func (s *Server) Init(app *gosei.App) error {
 	s.shutdownTimeout = app.Config().ShutdownTimeout
 	s.metrics = newMetrics(s.domain)
 	s.metrics.server = s
+	if err := s.collectAuthenticators(app); err != nil {
+		return err
+	}
 
 	// The order is web's: the request ID first, so that every later record
 	// carries it; the access log and the metrics around recovery, so that
 	// both see the INTERNAL of a recovered panic. What the application adds
-	// comes last.
+	// comes last. The identity is established and the access of the method
+	// checked right after recovery, as the HTTP server does: what the
+	// application adds already sees the identity.
 	unary := append([]grpc.UnaryServerInterceptor{
-		s.unaryRequestID, s.unaryAccessLog, s.metrics.unary, s.unaryRecovery,
+		s.unaryRequestID, s.unaryAccessLog, s.metrics.unary, s.unaryRecovery, s.unaryAuth,
 	}, s.unary...)
 	stream := append([]grpc.StreamServerInterceptor{
-		s.streamRequestID, s.streamAccessLog, s.metrics.stream, s.streamRecovery,
+		s.streamRequestID, s.streamAccessLog, s.metrics.stream, s.streamRecovery, s.streamAuth,
 	}, s.stream...)
 
 	opts := []grpc.ServerOption{
@@ -265,7 +281,7 @@ func (s *Server) Commands() []gosei.Command {
 }
 
 func (s *Server) methodsCommand(_ context.Context, out io.Writer, _ []string) error {
-	type row struct{ method, kind, module string }
+	type row struct{ method, kind, module, access string }
 	var rows []row
 	for service, info := range s.grpc.GetServiceInfo() {
 		for _, m := range info.Methods {
@@ -278,15 +294,20 @@ func (s *Server) methodsCommand(_ context.Context, out io.Writer, _ []string) er
 			case m.IsServerStream:
 				kind = "server stream"
 			}
-			rows = append(rows, row{"/" + service + "/" + m.Name, kind, s.owners[service]})
+			full := "/" + service + "/" + m.Name
+			access := s.ruleFor(full).String()
+			if unchecked(full) {
+				access = "public"
+			}
+			rows = append(rows, row{full, kind, s.owners[service], access})
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].method < rows[j].method })
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "METHOD\tTYPE\tMODULE")
+	fmt.Fprintln(w, "METHOD\tTYPE\tMODULE\tACCESS")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", r.method, r.kind, r.module)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.method, r.kind, r.module, r.access)
 	}
 	return w.Flush()
 }

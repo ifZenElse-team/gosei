@@ -5,6 +5,12 @@ import (
 	"os"
 
 	"github.com/ifzenelse-team/gosei"
+<%- if .AuthGateway %>
+	"github.com/ifzenelse-team/gosei/auth/gateway"
+<%- end %>
+<%- if .AuthSession %>
+	"github.com/ifzenelse-team/gosei/auth/session"
+<%- end %>
 	"github.com/ifzenelse-team/gosei/config"
 <%- if ne .DB "none" %>
 	"github.com/ifzenelse-team/gosei/data"
@@ -39,6 +45,14 @@ func main() {
 	}
 
 	app := gosei.New(cfg.App)
+<%- if .AuthGateway %>
+
+	// The gateway in front of the service signs users in and passes who they
+	// are in request headers (X-User-ID, X-User-Roles). They are trusted only
+	// from GATEWAY__TRUSTED_NETWORKS (or with GATEWAY__SECRET); the gateway
+	// must remove them from the requests of clients.
+	app.Use(gateway.New(cfg.Gateway))
+<%- end %>
 <% if ne .DB "none" %>
 	// The database goes first: it is started before the modules that use
 <%- if .ProjectMigrations %>
@@ -55,6 +69,14 @@ func main() {
 	// GORM runs on the connection pool of the database module.
 	orm := gormdb.New(db)
 	app.Use(orm)
+<% end %>
+<%- if .AuthSession %>
+	// Users sign in with an e-mail address and a password; the session is
+	// kept in a cookie. The first administrator:
+	//   gosei users create you@example.com --role admin
+	userAccounts := session.New(db, cfg.Auth<% if eq .Frontend "templates" %>, session.WithPages()<% end %>)
+	app.Use(userAccounts)
+
 <% end %>
 <%- if eq .Frontend "templates" %>
 	// Pages are rendered on the server. The view engine collects the
@@ -86,6 +108,10 @@ func main() {
 		// Handlers render pages with c.Render; errors are shown to a
 		// browser as a page.
 		web.WithViews(pages),
+<%- if .AuthSession %>
+		// A browser refused a page for signed-in users is sent here.
+		web.WithSignInPage(session.SignInPath),
+<%- end %>
 	))
 <%- else if ne .Frontend "none" %>
 	app.Use(web.New(cfg.Web,

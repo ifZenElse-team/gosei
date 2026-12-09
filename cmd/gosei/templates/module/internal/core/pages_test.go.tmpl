@@ -40,7 +40,7 @@ func pages(t *testing.T) *webtest.Client {
 <%- else %>
 	db := data.New(datatest.Config(t))
 <%- end %>
-	modules := []gosei.Module{engine, db, <%.Name%>.New(db)}
+	modules := []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>engine, db, <%.Name%>.New(db)}
 <%- else if eq .DB "gorm" %>
 <%- if .ProjectMigrations %>
 	db := datatest.DB(t, migrations.Files())
@@ -48,11 +48,11 @@ func pages(t *testing.T) *webtest.Client {
 	db := data.New(datatest.Config(t))
 <%- end %>
 	orm := gormdb.New(db)
-	modules := []gosei.Module{engine, db, orm, <%.Name%>.New(orm)}
+	modules := []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>engine, db, orm, <%.Name%>.New(orm)}
 <%- else %>
-	modules := []gosei.Module{engine, <%.Name%>.New()}
+	modules := []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>engine, <%.Name%>.New()}
 <%- end %>
-	return webtest.New(t, modules, web.WithViews(engine))
+	return webtest.New(t, modules, web.WithViews(engine))<% if .HasAuth %>.As(testUser)<% end %>
 }
 
 func form(name string) string {

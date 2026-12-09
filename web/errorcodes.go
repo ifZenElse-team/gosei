@@ -34,7 +34,9 @@ var codePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 //
 // What the framework itself answers is in the document of every operation
 // without being declared: 422 "invalid_argument" for an operation with
-// parameters or a body, and 500 "internal_error". The response "default"
+// parameters or a body, 500 "internal_error", and the refusals of its
+// access (see Access): 401 "unauthenticated", 403 "forbidden" and
+// "cross_site_request". The response "default"
 // stays, a Problem with any code: what an operation does not declare, a
 // middleware may still answer.
 //
@@ -74,14 +76,17 @@ func ErrorCodes(status int, codes ...string) func(*huma.Operation) {
 
 // documentErrors gives an operation, as it is added to the document, a
 // response per status it can answer with a known errorCode: the statuses
-// declared with ErrorCodes and those of the framework. It runs for every
-// operation of the API (OpenAPI.OnAddOperation), however it is registered.
-func documentErrors(doc *huma.OpenAPI, op *huma.Operation) {
+// declared with ErrorCodes and those of the framework — the refusals of its
+// access among them, with its security requirement (documentAccess). It
+// runs for every operation of the API (OpenAPI.OnAddOperation), however it
+// is registered.
+func (s *Server) documentErrors(doc *huma.OpenAPI, op *huma.Operation) {
 	declared, _ := op.Metadata[errorCodesKey].(map[int][]string)
 	codes := map[int][]string{}
 	for status, cs := range declared {
 		codes[status] = slices.Clone(cs)
 	}
+	s.documentAccess(op, codes)
 	if len(op.Parameters) > 0 || op.RequestBody != nil {
 		codes[http.StatusUnprocessableEntity] = append(codes[http.StatusUnprocessableEntity], CodeInvalidArgument)
 	}

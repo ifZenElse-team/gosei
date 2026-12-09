@@ -263,7 +263,7 @@ func addGRPCTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 		quiet := e
 		quiet.stdout, quiet.stderr = &output, &output
 		err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
-			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, GRPC: true})
+			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: state.auth, GRPC: true})
 		})
 		if err != nil {
 			return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))

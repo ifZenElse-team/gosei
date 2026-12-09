@@ -30,6 +30,9 @@ const (
 	gormPath = dataPath + "/gormdb"
 	viewPath = webPath + "/view"
 	rpcPath  = corePath + "/rpc"
+	// The ways of signing in (see docs/auth.md).
+	gatewayPath = corePath + "/auth/gateway"
+	sessionPath = corePath + "/auth/session"
 
 	// Storage choices of a project.
 	dbNone = "none"
@@ -46,6 +49,12 @@ const (
 	// feTemplates is not a JavaScript frontend: the pages are rendered
 	// by the application itself, with html/template and htmx.
 	feTemplates = "templates"
+
+	// Authentication choices of a project: none, the headers of a trusted
+	// gateway, or own accounts with sessions (which need a database).
+	authNone    = "none"
+	authGateway = "gateway"
+	authSession = "session"
 
 	// frontendDir holds the sources of the frontend in a project.
 	frontendDir = "frontend"
@@ -105,6 +114,11 @@ type templateData struct {
 	Name         string // module (package) name: orders
 	Entity       string // main type of the module: Order
 	EntityLower  string // order
+	// Auth is how users sign in: none, gateway or session. It is never
+	// stored: projectAuth reads it from main.go. Everything it adds to a
+	// template is behind it, so a project without authentication renders
+	// as before.
+	Auth string
 
 	// GRPC tells that the project serves gRPC next to its HTTP API: the
 	// rpc server in main.go, its section in config.go and .env, buf.yaml.
@@ -112,6 +126,18 @@ type templateData struct {
 	// GRPCPort is the gRPC port for local development.
 	GRPCPort int
 }
+
+// HasAuth tells the templates that the project signs users in, one way or
+// another: its operations declare their access.
+func (d templateData) HasAuth() bool { return d.Auth == authGateway || d.Auth == authSession }
+
+// AuthGateway tells the templates that the identity comes from the headers
+// of a trusted gateway.
+func (d templateData) AuthGateway() bool { return d.Auth == authGateway }
+
+// AuthSession tells the templates that users sign in to accounts of the
+// application, with a session cookie.
+func (d templateData) AuthSession() bool { return d.Auth == authSession }
 
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
 
@@ -220,6 +246,32 @@ func validateDB(db string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown database choice %q: want none, pgx or gorm", db)
+}
+
+// validateAuth tells why the way of signing in cannot be chosen with the
+// storage, or returns nil when it can.
+func validateAuth(auth, db string) error {
+	switch auth {
+	case authNone, authGateway:
+		return nil
+	case authSession:
+		if db == dbNone {
+			return errors.New("own accounts (--auth session) keep their users and sessions in PostgreSQL: add --db pgx or --db gorm, or choose --auth gateway")
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown authentication choice %q: want none, gateway or session", auth)
+}
+
+// authLabel names a way of signing in.
+func authLabel(auth string) string {
+	switch auth {
+	case authGateway:
+		return "Gateway headers"
+	case authSession:
+		return "Own accounts · sessions"
+	}
+	return "None"
 }
 
 func validateFrontend(frontend string) error {
@@ -437,7 +489,8 @@ func renderFrontend(target string, data templateData) error {
 // file of the flat start page, which the slices replace.
 func fsdPath(rel string) (path string, keep bool) {
 	switch {
-	case strings.HasPrefix(rel, "src/App.") || strings.HasPrefix(rel, "src/main."):
+	case strings.HasPrefix(rel, "src/App.") || strings.HasPrefix(rel, "src/main.") || strings.HasPrefix(rel, "src/Account."):
+		// The account block of own accounts is the slice features/sign-in.
 		return "", false
 	case rel == "src/style.css":
 		return "src/app/styles/style.css", true
@@ -448,6 +501,15 @@ func fsdPath(rel string) (path string, keep bool) {
 		return "src/pages/home/ui/" + strings.TrimPrefix(rel, "src/assets/"), true
 	}
 	return rel, true
+}
+
+// isSessionFile reports whether a file of a frontend template is there for
+// own accounts only: the session calls of the API client and the block
+// that signs in.
+func isSessionFile(rel string) bool {
+	base := path.Base(rel)
+	return rel == "src/api/session.ts" || strings.HasPrefix(base, "Account.") ||
+		strings.HasPrefix(rel, "src/features/sign-in/")
 }
 
 // withDemo makes the start page of the frontend call the API of a module.
@@ -482,6 +544,22 @@ func projectDB(dir string) string {
 		return dbPgx
 	}
 	return dbNone
+}
+
+// projectAuth tells how users sign in to the project at dir, by what its
+// main.go imports.
+func projectAuth(dir string) string {
+	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
+	if err != nil {
+		return authNone
+	}
+	switch {
+	case bytes.Contains(main, []byte(`"`+sessionPath+`"`)):
+		return authSession
+	case bytes.Contains(main, []byte(`"`+gatewayPath+`"`)):
+		return authGateway
+	}
+	return authNone
 }
 
 // rendersPages reports whether the project at dir renders its pages on the
@@ -520,6 +598,9 @@ func generateModule(e env, name, entity, db string, withGRPC bool) (string, erro
 	if err != nil {
 		return "", err
 	}
+	if name == "auth" && projectAuth(e.dir) == authSession {
+		return "", errors.New(`the module of own accounts is named "auth" and serves /v1/auth; choose another name`)
+	}
 	target := filepath.Join(e.dir, "internal", name)
 	if _, err := os.Stat(target); err == nil {
 		return "", fmt.Errorf("internal/%s already exists", name)
@@ -542,6 +623,7 @@ func generateModule(e env, name, entity, db string, withGRPC bool) (string, erro
 		EntityLower: strings.ToLower(entity[:1]) + entity[1:],
 		DB:          db,
 		Frontend:    feNone,
+		Auth:        projectAuth(e.dir),
 
 		ProjectMigrations: project,
 	}
@@ -720,6 +802,11 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 		// The pages of a module exist only where pages are rendered on the
 		// server.
 		if base := path.Base(rel); !data.Pages() && (base == "pages.go" || base == "pages_test.go" || strings.HasPrefix(rel, "templates/")) {
+			return nil
+		}
+		// What only own accounts bring: the sign-in page of a site, the
+		// session calls and the account block of a frontend.
+		if !data.AuthSession() && (rel == "internal/site/templates/sign-in.html" || isSessionFile(rel)) {
 			return nil
 		}
 		if rel == "gitignore" || rel == "env.example" {

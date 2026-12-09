@@ -136,7 +136,9 @@ func CodeFor(status int) string {
 	case http.StatusBadRequest:
 		return "bad_request"
 	case http.StatusUnauthorized:
-		return "unauthorized"
+		// The one code of 401: the caller has no identity, or one that
+		// could not be established (package auth answers with it too).
+		return "unauthenticated"
 	case http.StatusForbidden:
 		return "forbidden"
 	case http.StatusNotFound:

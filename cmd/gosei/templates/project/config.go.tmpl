@@ -2,6 +2,12 @@ package main
 
 import (
 	"github.com/ifzenelse-team/gosei"
+<%- if .AuthGateway %>
+	"github.com/ifzenelse-team/gosei/auth/gateway"
+<%- end %>
+<%- if .AuthSession %>
+	"github.com/ifzenelse-team/gosei/auth/session"
+<%- end %>
 <%- if ne .DB "none" %>
 	"github.com/ifzenelse-team/gosei/data"
 <%- end %>
@@ -25,6 +31,12 @@ type Config struct {
 <%- end %>
 <%- if eq .Frontend "templates" %>
 	View view.Config
+<%- end %>
+<%- if .AuthGateway %>
+	Gateway gateway.Config
+<%- end %>
+<%- if .AuthSession %>
+	Auth session.Config
 <%- end %>
 <%- if .GRPC %>
 	GRPC rpc.Config

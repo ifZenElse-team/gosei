@@ -179,7 +179,7 @@ func TestErrorsAreAnsweredInTheErrorModel(t *testing.T) {
 		{"invalid", web.Invalid(web.FieldError("name", "expected length >= 1", ""), web.FieldError("email", "not an email", "x")),
 			codes.InvalidArgument, "invalid_argument", "validation failed", []string{"name: expected length >= 1", "email: not an email"}},
 		{"bad request", web.BadRequest("bad_cursor", "the cursor is not one we gave"), codes.InvalidArgument, "bad_cursor", "the cursor is not one we gave", nil},
-		{"unauthorized", web.Unauthorized("", "who are you"), codes.Unauthenticated, "unauthorized", "who are you", nil},
+		{"unauthorized", web.Unauthorized("", "who are you"), codes.Unauthenticated, "unauthenticated", "who are you", nil},
 		{"forbidden", web.Forbidden("not_yours", "no"), codes.PermissionDenied, "not_yours", "no", nil},
 		{"too many", web.Error(http.StatusTooManyRequests, "", "slow down"), codes.ResourceExhausted, "too_many_requests", "slow down", nil},
 		{"unavailable", web.Error(http.StatusServiceUnavailable, "", "maintenance"), codes.Unavailable, "unavailable", "maintenance", nil},
