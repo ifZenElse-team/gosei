@@ -93,12 +93,20 @@ func NewBus(cfg BusConfig) *Bus {
 func (b *Bus) Name() string { return "events" }
 
 // Init collects the subscriptions of the modules of the application. A
-// module subscribing twice to one event fails the start.
+// module subscribing twice to one event fails the start, and so does one
+// subscribing to an event of another service (OnExternal): the bus cannot
+// receive from a broker.
 func (b *Bus) Init(app *gosei.App) error {
 	b.log = app.Logger()
 	subs, err := Collect(app.Modules()...)
 	if err != nil {
 		return err
+	}
+	for _, s := range subs {
+		if s.External {
+			return fmt.Errorf("events: module %q subscribes to %q, an event of another service (events.OnExternal), "+
+				"but the in-process bus cannot receive events from a broker; use the outbox of the data module with outbox.WithBroker", s.Module, s.Event)
+		}
 	}
 	b.mu.Lock()
 	b.subs = ByEvent(subs)

@@ -23,6 +23,20 @@ const (
 	HeaderTraceparent = "traceparent"
 )
 
+// The attributes that carry the IDs of the context in the envelope of an
+// event on a broker (events.Envelope, a CloudEvents event). The trace ID
+// travels as HeaderTraceparent, which is also the name of the attribute of
+// the CloudEvents distributed tracing extension. The request ID cannot keep
+// the name of its header: a CloudEvents attribute name is lower-case
+// letters and digits only.
+const (
+	// AttributeRequestID carries the request ID (request_id).
+	AttributeRequestID = "requestid"
+	// AttributeTraceparent carries the trace ID (trace_id) as a W3C
+	// traceparent, the value of HeaderTraceparent.
+	AttributeTraceparent = HeaderTraceparent
+)
+
 // ValidRequestID reports whether a request ID received from a client is
 // one to keep: 8 to 128 ASCII letters, digits, dashes and underscores. A
 // server generates its own ID in place of any other value, so that a log
