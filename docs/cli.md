@@ -562,8 +562,8 @@ Created migrations/00004_create_payments.sql, the migration of its table.
       `access`) gets no file there.
     - Feature-Sliced Design: the entity slice of the module,
       `frontend/src/entities/<entity>/` — `api/<name>.ts`, `ui/<Entity>List`
-      and `index.ts`, its public API — the features `save-<entity>` and
-      `delete-<entity>`, and the page slice `pages/<name>`. The slices are
+      and `index.ts`, its public API — the features `<entity>/save` and
+      `<entity>/delete` (grouped by the entity), and the page slice `pages/<name>`. The slices are
       named after the entity in kebab case (`--entity OrderLine` →
       `order-line`). An existing slice is not overwritten, and a slice
       named like a segment of `shared` (`api`, `ui`) is refused.
@@ -591,7 +591,7 @@ In a frontend laid out by Feature-Sliced Design:
 ```
 Created internal/payments and registered the module in main.go.
   ✔ Wrote the module of the API for the frontend · frontend/src/entities/payment/
-  ✔ Wrote the page of the module · frontend/src/features/delete-payment/, frontend/src/features/save-payment/, frontend/src/pages/payments/
+  ✔ Wrote the page of the module · frontend/src/features/payment/delete/, frontend/src/features/payment/save/, frontend/src/pages/payments/
   ✔ Added the page to the routes and the navigation · frontend/src/app/routes.ts
   ✔ Generated the API types · frontend/src/shared/api/schema.d.ts · 2.1s
 ```

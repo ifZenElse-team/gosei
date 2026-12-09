@@ -7,6 +7,19 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Changed
+
+- **The features of a module are grouped by its entity** in a
+  Feature-Sliced Design frontend: `gosei gen module orders` writes
+  `features/order/save` and `features/order/delete` (a group, a folder
+  without segments) instead of `features/save-order` and
+  `features/delete-order`. Steiger's `fsd/excessive-slicing` refuses more
+  than 20 ungrouped slices in a layer, which two features per module
+  reached at ten modules. The features an earlier gosei wrote stay where
+  they are and keep working; to move one, `git mv
+  src/features/save-order src/features/order/save` and change its imports
+  (`@/features/order/save`).
+
 ## [v0.6.0] — 2026-12-09
 
 ### Upgrading from v0.5.0

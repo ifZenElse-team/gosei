@@ -53,7 +53,7 @@ The repository holds several Go modules, tied together by `go.work`.
   → `src/app/`, `Shell` →
   `widgets/shell/ui/`, `Pager` → `shared/ui/`, `src/pages/XPage.*` →
   `pages/x/ui/`, the parts of a module's page → its entity and the
-  features `save-<entity>`, `delete-<entity>`), and adds the public APIs of
+  features `<entity>/save`, `<entity>/delete`, grouped by entity), and adds the public APIs of
   the slices from `templates/frontend/fsd/common` and `fsd/module`. The
   layout of a project is never stored: `frontendFSD` reads it from which
   `client.ts` exists. In file names, `SLICE` is the entity slice

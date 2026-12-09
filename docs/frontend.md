@@ -125,9 +125,10 @@ frontend/src/
     not-found/                any path no page has
     sign-in/                  own accounts: the sign-in form
     orders/                   the page of the module orders
-  features/                 a slice per user action
-    save-order/               OrderForm: adds an order, or renames one
-    delete-order/             DeleteOrderButton
+  features/                 a slice per user action, grouped by entity
+    order/                    the group of the order: a folder, not a slice
+      save/                     OrderForm: adds an order, or renames one
+      delete/                   DeleteOrderButton
   entities/                 a slice per business entity
     order/
       index.ts                  Order, orderQueries, orderMutations, OrderList
@@ -143,8 +144,8 @@ frontend/src/
 its own — `app` → `pages` → `widgets` → `features` → `entities` → `shared`
 — and never from another slice of its own layer. `app` and `shared` have
 no slices; their segments may import each other. So the form of
-`save-order` may use the `order` entity and `shared/api`, but not the page,
-and the `order` entity may not use another entity.
+`order/save` may use the `order` entity and `shared/api`, but not the page
+nor `order/delete`, and the `order` entity may not use another entity.
 
 **Public API.** Every slice exposes what others may use in its `index.ts`,
 and the rest of the application imports only from there, through the `@/`
@@ -171,6 +172,14 @@ Why the pieces are where they are:
 - saving and deleting an order are user actions, so they are features; the
   table of orders shows the entity, so it belongs to the entity, and so do
   its queries and mutations;
+- the features of an entity are grouped in a folder named after it
+  (`features/order/save`, `features/order/delete`): every module brings
+  two, and Steiger refuses a layer of more than 20 ungrouped slices
+  (`fsd/excessive-slicing`), which ten modules would reach. A group is a
+  folder without segments; its slices are slices like any other and never
+  import each other. Pages and entities come one per module and are not
+  grouped: past twenty of either, the rule asks the project to group them
+  by domain, a choice only the project can make;
 - the logos are shown by the start page alone and live next to it; `shared`
   has no `assets` segment, because segments are named by purpose.
 
@@ -443,8 +452,8 @@ the module of the backend:
 |---|---|---|
 | the module of the API | `src/api/invoices.ts` | `src/entities/invoice/api/invoices.ts`, `index.ts` |
 | a table of invoices | `src/components/InvoiceList.*` | `src/entities/invoice/ui/InvoiceList.*` |
-| the form that adds and renames one | `src/components/InvoiceForm.*` | `src/features/save-invoice/` |
-| the button that deletes one | `src/components/DeleteInvoiceButton.*` | `src/features/delete-invoice/` |
+| the form that adds and renames one | `src/components/InvoiceForm.*` | `src/features/invoice/save/` |
+| the button that deletes one | `src/components/DeleteInvoiceButton.*` | `src/features/invoice/delete/` |
 | the page | `src/pages/InvoicesPage.*` | `src/pages/invoices/` |
 | its route and entry in the navigation | a line in `src/routes.ts` | a line in `src/app/routes.ts` |
 

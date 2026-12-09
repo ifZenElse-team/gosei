@@ -218,7 +218,8 @@ frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScrip
   src/app/         the entry point, the router; routes.ts lists the pages
   src/widgets/     shell/: the bar with the navigation around every page
   src/pages/       a slice per page: home/, not-found/<% if .AuthSession %>, sign-in/<% end %>, one per module
-  src/features/    a slice per user action: save-<entity>/ (the form), delete-<entity>/
+  src/features/    a slice per user action, grouped by entity: <entity>/save/ (the
+                   form), <entity>/delete/
   src/entities/    a slice per business entity: its queries and mutations (api/),
                    the UI that shows one (ui/)
   src/shared/      what has no business meaning
@@ -254,7 +255,7 @@ frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScrip
                  laid out by Feature-Sliced Design (see "Frontend layers" below)
   src/app/         the entry point, the root component, the global styles
   src/pages/       a slice per page; home/ is the start page
-  src/features/    a slice per user action, such as create-<entity>/: a form
+  src/features/    a slice per user action, such as <entity>/create/: a form
   src/entities/    a slice per business entity: its calls (api/) and its UI (ui/)
   src/shared/      what has no business meaning
     api/             the client for the backend; every request goes through it
@@ -789,7 +790,12 @@ slice into segments by purpose: `ui`, `api`, `model`, `lib`, `config`.
 <%- end %>
   - a block of one page only — stays in `ui/` of that page;
   - a user action that changes something (create, edit, delete, log in) —
-    `src/features/<verb>-<entity>/`;
+    `src/features/<entity>/<verb>/`, in the group of its entity (a folder
+    without segments, as `gosei gen module` writes `save` and `delete`):
+    Steiger refuses more than 20 ungrouped slices in a layer
+    (`fsd/excessive-slicing`); an action of no one entity is a slice of
+    its own (`src/features/sign-in/`). The slices of a group are still
+    slices: they never import each other;
   - a business entity, its calls and the UI that shows one —
     `src/entities/<entity>/`;
   - code with no business meaning (the API client, UI kit, helpers) —
