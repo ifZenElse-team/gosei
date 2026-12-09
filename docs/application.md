@@ -6,10 +6,21 @@ standard library only.
 ## Application
 
 ```go
-app := gosei.New(cfg.App)   // cfg.App is a gosei.Config
+var cfg Config
+err := config.Load(&cfg)
+app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err)) // cfg.App is a gosei.Config
 app.Use(moduleA, moduleB)
 app.Main()
 ```
+
+`gosei.WithConfig` hands the application its configuration and the error of
+loading it. A configuration that does not load does not serve: `Main`
+prints `configuration:` and every problem, each naming its variable, and
+exits with status 1. The commands below still run when the only problems
+are required variables that are not set — printing the routes needs no
+base URL of another service —, after a warning `config.incomplete` that
+names them; any other problem (a value that does not parse, a failed
+`Validate`) refuses them too. See [Configuration](configuration.md).
 
 `gosei.Config` is the part of the configuration the core needs:
 
@@ -141,6 +152,7 @@ The application binary can do more than serve:
 ```
 shop                 run the application (same as "shop serve")
 shop help            list the commands
+shop env             list the configuration variables; --write, --check: .env.example
 shop openapi         print the OpenAPI document      (from the web module)
 shop routes          list the API operations         (from the web module)
 shop migrate status  list the database migrations    (from the data module)
@@ -158,6 +170,11 @@ func (m *Module) Commands() []gosei.Command {
 	}}
 }
 ```
+
+`env` is built in (with `gosei.WithConfig`): it describes the configuration
+from the `Config` struct and keeps `.env.example` in step with it
+([Configuration](configuration.md#envexample)). It runs before `Init`, also
+with a configuration that does not load.
 
 A command runs **after the `Init` phase and without the `Start` phase**:
 modules are wired, nothing is connected. A command that needs a resource

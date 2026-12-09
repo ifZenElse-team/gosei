@@ -120,6 +120,9 @@ type App struct {
 	stderr io.Writer
 	logOut *switchWriter // nil when the logger was supplied by WithLogger
 
+	config    any   // the configuration of WithConfig, nil without it
+	configErr error // the error of loading it
+
 	mu          sync.Mutex
 	components  []*component
 	modules     []Module
@@ -292,6 +295,9 @@ func (a *App) initialize() ([]*component, error) {
 //
 // An App runs once.
 func (a *App) Run(ctx context.Context) error {
+	if err := a.checkConfig(true); err != nil {
+		return err
+	}
 	components, err := a.initialize()
 	if err != nil {
 		return err
@@ -392,8 +398,13 @@ func (a *App) Main() {
 	err := a.Execute(ctx, os.Args[1:])
 	stop()
 	if err != nil {
-		// Run has already logged its failure; a command has not.
-		if !isServe(os.Args[1:]) {
+		// Run has already logged its failure; a command has not, and
+		// neither has a configuration that refused either.
+		var cfgErr *ConfigError
+		switch {
+		case errors.As(err, &cfgErr):
+			fmt.Fprintln(os.Stderr, err)
+		case !isServe(os.Args[1:]):
 			fmt.Fprintln(os.Stderr, "error:", err)
 		}
 		os.Exit(1)

@@ -16,11 +16,13 @@ type Config struct {
 }
 
 var cfg Config
-if err := config.Load(&cfg); err != nil {
-	fmt.Fprintln(os.Stderr, err)
-	os.Exit(1)
-}
+err := config.Load(&cfg)
+app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))
 ```
+
+The application refuses to serve while `err` is not nil and prints every
+problem; the commands that need none of the missing variables still run
+([Application](application.md#application)).
 
 ## Names
 
@@ -133,8 +135,40 @@ uses it to run the commands that need none of them (below).
 
 `config.Describe(&cfg)` returns every variable the struct is loaded from —
 name, Go type, default, `required`, `secret`, `doc` — in declaration order,
-without reading the environment. It is the source for generated
-`.env.example` files and reference tables.
+without reading the environment. The `env` command of the application is
+built on it.
+
+## .env.example
+
+`.env.example` is the configuration for local development, and `.env`
+starts as a copy of it. It is written from the `Config` struct, so that it
+names every variable the application reads, with its description, and
+nothing else:
+
+```sh
+gosei env           # the variables: name, type, default, required, secret, description
+gosei env --write   # write .env.example from the Config struct
+gosei env --check   # fail when .env.example is not what --write would write (CI)
+```
+
+(`gosei env` is `go run . env` in the project.) Every variable is written
+under its `doc`, marked `required` or `secret`; the sections are apart. A
+value the file holds is kept — it is the value for local development —; a
+variable without one is commented out with its default, or left empty when
+it is required:
+
+```sh
+# base URL of the notifier; required
+NOTIFIER__BASE_URL=http://127.0.0.1:18091
+# total time of one call: every attempt, the waits between them and reading the answer
+# NOTIFIER__TIMEOUT=10s
+```
+
+So a new setting is a field with its tags, then `gosei env --write`; a
+description or a default changes in the struct, a local value in the file.
+`--check` fails, naming the variables, when a required one is missing from
+the file or the file sets one no field reads; run it in CI next to the
+tests. A secret is marked, never filled: give it a value in `.env` only.
 
 ## Conventions
 

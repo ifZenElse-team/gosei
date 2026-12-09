@@ -89,8 +89,6 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"os"
 
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/config"
@@ -111,12 +109,8 @@ func (g *greeter) Start(ctx context.Context) error {
 
 func main() {
 	var cfg Config
-	if err := config.Load(&cfg); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-
-	app := gosei.New(cfg.App)
+	err := config.Load(&cfg) // a configuration that does not load stops serving
+	app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))
 	app.Use(&greeter{app: app})
 	app.Main() // runs until SIGINT/SIGTERM, then shuts down gracefully
 }
@@ -340,8 +334,9 @@ type Config struct {
   `encoding.TextUnmarshaler`, comma-separated slices, nested structs.
 - Every problem is reported at once: missing required variables, values that
   do not parse, and errors from `Validate() error` on any section.
-- `config.Describe` lists the variables of a struct — the source for
-  generated `.env.example` files and documentation.
+- `config.Describe` lists the variables of a struct; `gosei env --write`
+  writes `.env.example` from them and `gosei env --check` keeps it in step
+  in CI.
 
 ## Logging
 

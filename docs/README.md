@@ -90,9 +90,8 @@ internal/orders/   a module
 ```go
 func main() {
 	var cfg Config
-	if err := config.Load(&cfg); err != nil { … }
-
-	app := gosei.New(cfg.App)
+	err := config.Load(&cfg)
+	app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))
 
 	db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 	app.Use(db)                          // started first, stopped last
