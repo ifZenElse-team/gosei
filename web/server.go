@@ -43,6 +43,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"text/tabwriter"
 	"time"
@@ -129,6 +130,13 @@ func WithSignInPage(path string) Option {
 	return func(s *Server) { s.signInPage = path }
 }
 
+// WithClock replaces time.Now as the clock of the rate limits and of the
+// time window of signed requests, so that a test moves time on instead of
+// sleeping (cachetest.Clock).
+func WithClock(now func() time.Time) Option {
+	return func(s *Server) { s.now = now }
+}
+
 // Server is the HTTP server module.
 type Server struct {
 	cfg        Config
@@ -139,10 +147,14 @@ type Server struct {
 	frontend   fs.FS
 	views      fiber.Views
 	signInPage string
+	now        func() time.Time
 
 	authenticators []auth.Authenticator
 	cookieAuth     bool     // an authenticator reads a cookie
 	docsPaths      []string // the routes Huma registers for the documentation
+	limiter        *limiter
+	limited        bool          // a route or an operation declares a rate limit
+	signed         []signedRoute // the routes and operations declared Signed
 
 	log             *slog.Logger
 	app             *fiber.App
@@ -160,7 +172,7 @@ type Server struct {
 
 // New creates the server module.
 func New(cfg Config, opts ...Option) *Server {
-	s := &Server{cfg: cfg, version: "0.0.0"}
+	s := &Server{cfg: cfg, version: "0.0.0", now: time.Now}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -185,6 +197,7 @@ func (s *Server) Init(app *gosei.App) error {
 	if s.signInPage != "" && LocalPath(s.signInPage) != s.signInPage {
 		return fmt.Errorf("web: WithSignInPage(%q): the sign-in page must be a path of this site, like /sign-in", s.signInPage)
 	}
+	s.limiter, s.limited, s.signed = newLimiter(app, s.now), false, nil
 	if cc := newCacheCollector(app, serviceLabels(name)); cc != nil {
 		s.metrics.registry.MustRegister(cc)
 	}
@@ -296,6 +309,13 @@ func (s *Server) collectAuthenticators(app *gosei.App) error {
 // Start binds the listening socket, so that a busy port fails the startup
 // of the application rather than surfacing later.
 func (s *Server) Start(ctx context.Context) error {
+	for _, r := range s.signed {
+		if c, ok := r.verifier.(readyChecker); ok {
+			if err := c.ready(); err != nil {
+				return fmt.Errorf("web: %s is Signed, but %w", r.name, err)
+			}
+		}
+	}
 	if s.cfg.DrainDelay < 0 || s.cfg.DrainDelay > 0 && s.cfg.DrainDelay >= s.shutdownTimeout {
 		return fmt.Errorf("web: the drain delay (%s) must be shorter than the shutdown timeout of the application (%s), which it is taken from", s.cfg.DrainDelay, s.shutdownTimeout)
 	}
@@ -306,6 +326,10 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 	s.ln = ln
 	s.log.InfoContext(ctx, "web.listening", "address", ln.Addr().String(), "docs", s.cfg.Docs)
+	if s.limited && s.limiter.shared == nil {
+		s.log.WarnContext(ctx, "web.ratelimit.local",
+			"message", "the application has no cache store: rate limits are counted in the memory of each instance, so their limits are per instance; register a cache store (the Redis store for several instances) to share them")
+	}
 	return nil
 }
 
@@ -470,7 +494,7 @@ func (s *Server) openapiCommand(_ context.Context, out io.Writer, args []string)
 }
 
 func (s *Server) routesCommand(_ context.Context, out io.Writer, _ []string) error {
-	type row struct{ method, path, id, tags, access string }
+	type row struct{ method, path, id, tags, access, limits string }
 	var rows []row
 	for path, item := range s.api.OpenAPI().Paths {
 		for method, op := range map[string]*huma.Operation{
@@ -478,7 +502,14 @@ func (s *Server) routesCommand(_ context.Context, out io.Writer, _ []string) err
 			"DELETE": item.Delete, "HEAD": item.Head, "OPTIONS": item.Options,
 		} {
 			if op != nil {
-				rows = append(rows, row{method, path, op.OperationID, fmt.Sprint(op.Tags), s.ruleFor(op).String()})
+				limits := make([]string, 0, 1)
+				for _, l := range limitsOf(op) {
+					limits = append(limits, l.String())
+				}
+				if len(limits) == 0 {
+					limits = append(limits, "-")
+				}
+				rows = append(rows, row{method, path, op.OperationID, fmt.Sprint(op.Tags), s.ruleFor(op).String(), strings.Join(limits, ",")})
 			}
 		}
 	}
@@ -490,9 +521,9 @@ func (s *Server) routesCommand(_ context.Context, out io.Writer, _ []string) err
 	})
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "METHOD\tPATH\tOPERATION\tTAGS\tACCESS")
+	fmt.Fprintln(w, "METHOD\tPATH\tOPERATION\tTAGS\tACCESS\tLIMIT")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.method, r.path, r.id, r.tags, r.access)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.method, r.path, r.id, r.tags, r.access, r.limits)
 	}
 	return w.Flush()
 }

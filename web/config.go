@@ -47,7 +47,7 @@ type Config struct {
 	// rightmost entry of X-Forwarded-For outside them. Empty, any peer is
 	// trusted and the client is the rightmost entry.
 	TrustedProxies []netip.Prefix `doc:"with WEB__TRUST_PROXY, the networks of the proxies, comma-separated: forwarding headers from another peer are ignored, and the client is the rightmost address of X-Forwarded-For outside them; empty trusts any peer" example:"10.0.0.0/8,fd00::/8"`
-	Docs       bool `default:"false" doc:"serve /openapi.yaml, /openapi.json and the /docs page"`
+	Docs           bool           `default:"false" doc:"serve /openapi.yaml, /openapi.json and the /docs page"`
 }
 
 // Paths of the built-in endpoints.
