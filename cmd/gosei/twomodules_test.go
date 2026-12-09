@@ -228,8 +228,10 @@ func TestTwoModules(t *testing.T) {
 	if err := run(ctx, []string{"modules"}, project); err != nil {
 		t.Fatal(err)
 	}
-	want := "notifications  (contract in api.go, the rest closed in internal/)\n  depends on  orders\n  tables      notifications\n\n" +
-		"orders  (contract in api.go, the rest closed in internal/)\n  depends on  users\n  tables      orders\n\n" +
+	want := "notifications  (contract in api.go, the rest closed in internal/)\n  depends on  orders\n  tables      notifications\n" +
+		"  subscribes  orders.created (from orders)\n  jobs        notifications.notify\n\n" +
+		"orders  (contract in api.go, the rest closed in internal/)\n  depends on  users\n  tables      orders\n" +
+		"  publishes   orders.created → notifications\n\n" +
 		"users  (contract in api.go, the rest closed in internal/)\n  depends on  —\n  tables      users\n\nNo violations of the module boundaries.\n"
 	if listing.String() != want {
 		t.Errorf("gosei modules:\n%s", listing.String())

@@ -22,11 +22,15 @@ func newModulesCommand(e env) *cobra.Command {
 	var check, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "modules",
-		Short: "List the modules of the project, what each depends on and its tables",
+		Short: "List the modules of the project, what each depends on, its tables and events",
 		Long: `List the modules of the project: for each, its shape — a contract (api.go)
 and a closed part (internal/<name>/internal/), or flat — the modules it
-depends on (whose root package it imports) and the tables it owns (named
-after it).
+depends on (whose root package it imports), the tables it owns (named
+after it), and — when it has any — the events it publishes with who
+receives each (the subscribing modules, the broker, or no subscriber), the
+events it subscribes to, and the kinds of jobs it executes. Events and jobs
+are read from the sources: an event in the contract of a module is
+published by it; "events status" of the application shows what ran.
 
 With --check the command lists what breaks the boundaries between the
 modules — a table of no module, a foreign key between modules against the
