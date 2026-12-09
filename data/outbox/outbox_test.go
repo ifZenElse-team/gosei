@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"regexp"
@@ -229,6 +230,43 @@ func TestAnEventNobodySubscribesToIsCountedAndLoggedOnce(t *testing.T) {
 	status, err := command(t, box, "status")
 	if err != nil || !strings.Contains(status, "Published while no module subscribed to them") || !regexp.MustCompile(`\norders\.cancelled +2 +20`).MatchString(status) {
 		t.Errorf("events status: %v\n%s", err, status)
+	}
+}
+
+// An event whose transaction rolls back was never published: it is not
+// logged as published, nor as unheard; once one commits, it is.
+func TestARolledBackEventIsNotLogged(t *testing.T) {
+	var out syncBuffer
+	db := data.New(datatest.Config(t))
+	box := outbox.New(db, fast)
+	app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(logger.New(logger.Config{Output: &out, Format: logger.FormatText, Level: slog.LevelDebug})))
+	app.Use(db, &subscriber{"mail", newLog().handle}, box)
+	goseitest.Run(t, app)
+
+	ctx := context.Background()
+	err := db.Tx(ctx, func(ctx context.Context) error {
+		if err := box.Publish(ctx, Cancelled{ID: 1}, Created{ID: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if log := out.String(); strings.Contains(log, "events.published") || strings.Contains(log, "events.unheard") {
+			t.Errorf("logged before the commit:\n%s", log)
+		}
+		return errors.New("rolled back")
+	})
+	if err == nil {
+		t.Fatal("the transaction was not rolled back")
+	}
+	if log := out.String(); strings.Contains(log, "events.published") || strings.Contains(log, "events.unheard") {
+		t.Errorf("a rolled-back event is logged:\n%s", log)
+	}
+
+	if err := db.Tx(ctx, func(ctx context.Context) error { return box.Publish(ctx, Cancelled{ID: 2}, Created{ID: 2}) }); err != nil {
+		t.Fatal(err)
+	}
+	log := out.String()
+	if !strings.Contains(log, "msg=events.published event=orders.cancelled") || !strings.Contains(log, "msg=events.published event=orders.created") ||
+		strings.Count(log, "msg=events.unheard event=orders.cancelled") != 1 {
+		t.Errorf("a committed event is not logged:\n%s", log)
 	}
 }
 

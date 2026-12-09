@@ -235,7 +235,9 @@ SELECT $1::uuid, s FROM jsonb_array_elements_text($7::jsonb) AS s`
 // that it was published is recorded, in the same transaction, for "events
 // status", and the first one of each name is logged at WARN
 // (events.unheard), so that publishing into nothing does not go unnoticed.
-// The relays are woken when the transaction commits.
+// The relays are woken when the transaction commits, and the events are
+// logged (events.published, events.unheard) then: an event whose
+// transaction rolls back is neither.
 //
 // Publish must not be called inside the transaction of another module: a
 // module publishes its own facts, in its own transaction.
@@ -250,6 +252,9 @@ func (o *Outbox) Publish(ctx context.Context, evs ...events.Event) error {
 	var (
 		rows    []row
 		unheard []string
+		// What is logged of the events once their transaction commits: an
+		// event rolled back was never published, nor unheard.
+		published []func(context.Context)
 	)
 	for _, e := range evs {
 		msg, err := events.NewMessage(e)
@@ -263,12 +268,17 @@ func (o *Outbox) Publish(ctx context.Context, evs ...events.Event) error {
 		if slices.Contains(o.publicNames, msg.Name) {
 			names = append(names, BrokerSubscriber+":"+msg.Name)
 		}
-		o.log.DebugContext(ctx, "events.published", "event", msg.Name, "event_id", msg.ID, "subscribers", len(names))
 		if len(names) == 0 {
-			o.unheard.Warn(ctx, o.log, msg.Name)
 			unheard = append(unheard, msg.Name)
+			published = append(published, func(ctx context.Context) {
+				o.log.DebugContext(ctx, "events.published", "event", msg.Name, "event_id", msg.ID, "subscribers", 0)
+				o.unheard.Warn(ctx, o.log, msg.Name)
+			})
 			continue
 		}
+		published = append(published, func(ctx context.Context) {
+			o.log.DebugContext(ctx, "events.published", "event", msg.Name, "event_id", msg.ID, "subscribers", len(names))
+		})
 		subs, _ := json.Marshal(names)
 		rows = append(rows, row{msg, subs})
 	}
@@ -286,6 +296,9 @@ func (o *Outbox) Publish(ctx context.Context, evs ...events.Event) error {
 			if err := exec(ctx, insertUnheard, name); err != nil {
 				return wrap("count the event "+name+", which no module subscribes to", err)
 			}
+		}
+		for _, log := range published {
+			o.db.AfterCommit(ctx, log)
 		}
 		if len(rows) == 0 {
 			return nil

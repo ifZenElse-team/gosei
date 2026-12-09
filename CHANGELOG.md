@@ -257,6 +257,9 @@ command:
 
 ### Added
 
+- `data.DB.WithAfterCommit`: hands `data.DB.AfterCommit` to the owner of
+  a transaction that is not one of `Tx`; gormdb calls it, so that
+  `db.AfterCommit` inside `orm.Tx` waits for the GORM commit.
 - `webtest.Client.Header()`: a copy of the headers the client sends — those
   of `With` and the user of `As` —, so that a request the test sends
   itself (its own `http.Client`, a stream, a WebSocket dial) acts as the
@@ -799,6 +802,11 @@ command:
 
 ### Fixed
 
+- The outbox logged an event as published (`events.published`) and, with
+  no subscriber, as unheard (`events.unheard`) when it was stored, also
+  when its transaction then rolled back. Both are logged once the
+  transaction commits; a rolled-back event is neither (its count in
+  `events status` was already in the transaction).
 - `docs/testing.md` said a test's own request goes through
   `http.DefaultClient` "like the client's"; `webtest.Client` has an
   `http.Client` of its own on `http.DefaultTransport`, which such a request

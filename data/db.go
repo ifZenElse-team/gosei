@@ -281,11 +281,17 @@ type afterKey struct{ db *DB }
 //		return nil
 //	})
 //
-// It sees the transactions of Tx only; in a GORM transaction use
-// gormdb.DB.AfterCommit.
+// It sees the transactions of Tx and those handed to it with
+// WithAfterCommit — the transactions of gormdb —, so that what writes on
+// behalf of the caller, like the outbox of events, acts after the commit of
+// either.
 func (db *DB) AfterCommit(ctx context.Context, fn func(ctx context.Context)) {
 	if after, ok := ctx.Value(afterKey{db}).(*afterCommit); ok {
 		after.add(fn)
+		return
+	}
+	if add, ok := ctx.Value(afterHookKey{db}).(func(func(context.Context))); ok {
+		add(fn)
 		return
 	}
 	fn(ctx)
@@ -311,6 +317,19 @@ func (a *afterCommit) run(ctx context.Context) {
 	for _, fn := range fns {
 		fn(ctx)
 	}
+}
+
+// afterHookKey identifies how to run a function after the commit of a
+// transaction given with WithTxExecutor.
+type afterHookKey struct{ db *DB }
+
+// WithAfterCommit returns a context in which AfterCommit hands its
+// functions to add: for a transaction on this database that is not one of
+// Tx (see WithTxExecutor), whose owner runs them once it is committed and
+// never after a rollback. gormdb calls it in its Tx; an application does
+// not.
+func (db *DB) WithAfterCommit(ctx context.Context, add func(fn func(ctx context.Context))) context.Context {
+	return context.WithValue(ctx, afterHookKey{db}, add)
 }
 
 // InTx reports whether ctx carries a transaction of this database.
