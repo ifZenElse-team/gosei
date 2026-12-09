@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/netip"
 	"time"
 
 	"github.com/ifzenelse-team/gosei/logger"
@@ -34,7 +35,18 @@ type Config struct {
 	// the shutdown timeout of the application, and must be shorter.
 	DrainDelay time.Duration `default:"0s" example:"5s" doc:"on shutdown, time the server keeps serving with /readyz answering 503 before it stops accepting requests, so that a load balancer stops sending new ones; shorter than the shutdown timeout of the application"`
 
-	TrustProxy bool `default:"false" doc:"take the client address from X-Real-Ip / X-Forwarded-For; enable only behind a trusted proxy"`
+	// TrustProxy takes the address of the client from the forwarding
+	// headers of the proxy in front: X-Forwarded-For, read from the right
+	// (each proxy appends the address it received the request from), or
+	// X-Real-Ip without it. The client address is what the access log
+	// records, what ClientIP returns and what rate limits by IP count.
+	TrustProxy bool `default:"false" doc:"take the client address from X-Forwarded-For (read from the right) or X-Real-Ip; enable only behind a trusted proxy"`
+	// TrustedProxies are the networks of the proxies, when there are
+	// several or the application is reachable around them: forwarding
+	// headers from another peer are ignored, and the client is the
+	// rightmost entry of X-Forwarded-For outside them. Empty, any peer is
+	// trusted and the client is the rightmost entry.
+	TrustedProxies []netip.Prefix `doc:"with WEB__TRUST_PROXY, the networks of the proxies, comma-separated: forwarding headers from another peer are ignored, and the client is the rightmost address of X-Forwarded-For outside them; empty trusts any peer" example:"10.0.0.0/8,fd00::/8"`
 	Docs       bool `default:"false" doc:"serve /openapi.yaml, /openapi.json and the /docs page"`
 }
 

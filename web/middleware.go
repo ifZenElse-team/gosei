@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -137,24 +136,6 @@ func (s *Server) recovery() fiber.Handler {
 		}()
 		return c.Next()
 	}
-}
-
-// clientIP is the address of the client. Forwarding headers can be written
-// by anyone, so they are honoured only when the server is configured as
-// running behind a trusted proxy.
-func (s *Server) clientIP(c fiber.Ctx) string {
-	if !s.cfg.TrustProxy {
-		return c.IP()
-	}
-	if ip := strings.TrimSpace(c.Get("X-Real-Ip")); ip != "" {
-		return ip
-	}
-	for _, hop := range strings.Split(c.Get(fiber.HeaderXForwardedFor), ",") {
-		if ip := strings.TrimSpace(hop); ip != "" {
-			return ip
-		}
-	}
-	return c.IP()
 }
 
 // statusClientClosedRequest is the status of a request whose client went

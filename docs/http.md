@@ -27,7 +27,8 @@ are stopped.
 | `WEB__SLOW_THRESHOLD` | `2s` | slower requests are flagged `slow` in the access log |
 | `WEB__HEALTH_TIMEOUT` | `2s` | time allowed for all readiness checks |
 | `WEB__DRAIN_DELAY` | `0s` | on shutdown, time the server keeps serving with `/readyz` answering 503 before it stops accepting requests (see [Shutdown](#shutdown)) |
-| `WEB__TRUST_PROXY` | `false` | take the client address from `X-Real-Ip` / `X-Forwarded-For` |
+| `WEB__TRUST_PROXY` | `false` | take the client address from `X-Forwarded-For` (read from the right) or `X-Real-Ip` (see [Client address](#client-address)) |
+| `WEB__TRUSTED_PROXIES` | — | with `WEB__TRUST_PROXY`, the networks of the proxies (`10.0.0.0/8,fd00::/8`); forwarding headers from another peer are ignored |
 | `WEB__DOCS` | `false` | serve `/docs`, `/openapi.yaml`, `/openapi.json` |
 
 Options: `web.WithTitle`, `web.WithVersion`, `web.WithServers` (OpenAPI
@@ -767,6 +768,23 @@ has the whole recipe.
 
 ## Client address
 
-With `WEB__TRUST_PROXY=false` the client address is the address of the
-connection. Forwarding headers can be written by anyone; enable the option
-only when the application is reachable solely through a proxy you control.
+The client address is what the access log records, what `web.ClientIP(ctx)`
+returns, and what the limits of sign-in and the rate limits by IP count.
+
+- **`WEB__TRUST_PROXY=false`** (the default): the address of the
+  connection. Forwarding headers are ignored.
+- **`WEB__TRUST_PROXY=true`**: the address the proxy in front reports.
+  `X-Forwarded-For` is read **from the right**: every proxy appends the
+  address it received the request from, so the entries on the left are
+  whatever the client sent. With one proxy, the client is the rightmost
+  entry. `X-Real-Ip` is read only when there is no `X-Forwarded-For`.
+  Without `WEB__TRUSTED_PROXIES`, any peer is trusted: enable it only when
+  the application is reachable solely through a proxy you control.
+- **`WEB__TRUSTED_PROXIES=10.0.0.0/8,…`**, with `WEB__TRUST_PROXY=true`:
+  the headers are read only from a peer in those networks, and the client
+  is the rightmost address of `X-Forwarded-For` that is not in them — the
+  setting for several proxies in a row (a CDN, then a load balancer) or an
+  application that can also be reached around its proxy.
+
+An entry that is not an address is never taken (the walk stops there), so
+a client cannot put anything but its own address into the log or a limit.
