@@ -1,0 +1,54 @@
+<script setup lang="ts">
+// The start page: what this is, and whether the backend runs.
+<%- if .FirstModule %>
+import { RouterLink } from 'vue-router'
+<%- end %>
+<%- if .FSD %>
+import BackendStatus from './BackendStatus.vue'
+import goseiLogo from './gosei.svg'
+import vueLogo from './vue.svg'
+<%- else %>
+import goseiLogo from '../assets/gosei.svg'
+import vueLogo from '../assets/vue.svg'
+import BackendStatus from '../components/BackendStatus.vue'
+<%- end %>
+</script>
+
+<template>
+  <header>
+    <div class="logos">
+      <a href="https://github.com/ifzenelse-team/gosei" target="_blank" rel="noreferrer">
+        <img :src="goseiLogo" alt="gosei logo" />
+      </a>
+      <span class="plus">+</span>
+      <a href="https://vuejs.org" target="_blank" rel="noreferrer">
+        <img :src="vueLogo" alt="Vue logo" />
+      </a>
+    </div>
+    <h1><span>gosei</span> + Vue</h1>
+    <p class="lead">Edit <code>frontend/<%.FrontendEntry%></code> and save: the page updates in place.</p>
+  </header>
+
+  <BackendStatus />
+<%- if .FirstModule %>
+
+  <section class="card">
+    <h2>Try the API</h2>
+    <p class="hint">
+      The page <RouterLink to="/<%.FirstModule%>"><%.ModuleTitle%></RouterLink> lists, adds, renames and deletes through
+      <code>/v1/<%.FirstModule%></code>.
+<%- if .DemoInMemory %>
+      Items are kept in memory: restart the backend and they are gone.
+<%- else %>
+      Items are rows of the <code><%.FirstModule%></code> table in PostgreSQL.
+<%- end %>
+    </p>
+  </section>
+<%- end %>
+
+  <footer>
+    <a href="/docs">API documentation</a>
+    <a href="https://github.com/ifzenelse-team/gosei/tree/main/docs" target="_blank" rel="noreferrer">gosei guide</a>
+    <a href="https://vuejs.org" target="_blank" rel="noreferrer">Vue</a>
+  </footer>
+</template>

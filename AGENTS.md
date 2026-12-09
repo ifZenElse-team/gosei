@@ -31,26 +31,43 @@ The repository holds several Go modules, tied together by `go.work`.
 - `cmd/gosei/templates/` — templates of generated projects, modules and
   frontends (`text/template` with `<% %>` delimiters, because `{{ }}` and
   `[[ ]]` collide with Go code). `templates/frontend/common` is shared by
-  every JavaScript frontend (the API client, styles, logo, `go.mod` stub);
-  `templates/frontend/vite` is the Vite set-up shared by the single-page
-  applications; `react`, `vue`, `svelte` and `astro` hold what differs;
-  `templates/frontend/module` is the file of calls of one module
-  (`src/api/<name>.ts`), written for the first module and by
-  `gosei gen module`.
+  every JavaScript frontend (the API client, `errors.ts`, styles, logo,
+  `go.mod` stub); `templates/frontend/vite` is what the single-page
+  applications share: the Vite set-up and the framework-neutral part of
+  the skeleton (`src/api/query.ts`, `queryClient.ts`, `paging.ts`,
+  `access.ts` and their `*.test.ts`); `react`, `vue`, `svelte` and `astro`
+  hold what differs — for the first three the entry point, `routes.ts`,
+  the router, the shell, `Pager`, the start page, `NotFoundPage`,
+  `SignInPage`. `templates/frontend/module` is the module of the API of one
+  module (`src/api/<name>.ts`: its type, queries, mutations) and
+  `templates/frontend/module-<framework>` its page (list, form, delete
+  button, page), written for the first module and by `gosei gen module`;
+  `PageRoute` (`skeleton.go`) is its line of `routes.ts`, which
+  `gosei gen module` inserts above `// gosei:pages`. `MODULE` in a file name
+  is the module as a title (`OrdersPage`).
   A single-page frontend has two layouts. The flat one is the files above.
   The Feature-Sliced Design one (`--fsd`, `.FSD` in templates) takes the
-  same shared files to the places of its layers (`fsdPath` in
-  `scaffold.go`: `src/api/` → `src/shared/api/`, `src/style.css` →
-  `src/app/styles/`, the logos → `src/pages/home/ui/`), drops the flat
-  `src/App.*` and `src/main.*`, and adds `templates/frontend/fsd/common`
-  (`shared/api/index.ts`, `steiger.config.ts`), `fsd/<framework>` (`app`,
-  `pages/home`) and, with a first module, `fsd/<framework>-demo` (the
-  feature, the list of the entity, the card of the page).
-  `templates/frontend/entity` is the public API of an entity slice; with
-  `module/NAME.ts` it is what `gosei gen module` writes in such a
-  frontend. In file names, `SLICE` is the entity slice (`order-line`) and
-  `ENTITY` the entity (`OrderLine`). The layout of a project is never
-  stored: `frontendFSD` reads it from which `client.ts` exists.
+  same files to the places of its layers (`fsdPath` in `scaffold.go`,
+  `fsdModulePath` in `skeleton.go`: `src/api/` → `src/shared/api/`, the
+  entry point, the router and `routes.ts` → `src/app/`, `Shell` →
+  `widgets/shell/ui/`, `Pager` → `shared/ui/`, `src/pages/XPage.*` →
+  `pages/x/ui/`, the parts of a module's page → its entity and the
+  features `save-<entity>`, `delete-<entity>`), and adds the public APIs of
+  the slices from `templates/frontend/fsd/common` and `fsd/module`. The
+  layout of a project is never stored: `frontendFSD` reads it from which
+  `client.ts` exists. In file names, `SLICE` is the entity slice
+  (`order-line`) and `ENTITY` the entity (`OrderLine`).
+  A frontend generated before the skeleton has none of it; the CLI tells
+  it by the missing `query.ts` (`frontendSkeleton`) and never converts it:
+  `gosei gen module` writes there the plain calls of `templates/frontend/calls`
+  (which Astro uses too) with `templates/frontend/legacy/entity`, and
+  `gosei add auth session` the account block of `templates/frontend/legacy`.
+  Never edit `templates/frontend/legacy/` or `calls/` but for such a
+  project. Its shape is a state of the project, like `.ModuleContracts`:
+  `.NoSkeleton` (read by `inspectProject`; `.Skeleton` is a Vite frontend
+  without it), and the live project documents describe such a frontend as
+  it is — a refreshed `README.md`/`AGENTS.md` never describes a router the
+  project does not have.
   `isJSFrontend` (`.JSFrontend` in templates) gates everything a frontend
   in `frontend/` brings — embedding, `.gitignore`, `npm install`, the dev
   server, `gosei build`; `usesVite` (`.Vite`) what only Vite brings.
@@ -413,9 +430,9 @@ messages, issues — is in English.
   `gosei gen api --check` on fresh projects, which fails on any byte of
   difference. When one of those changes, regenerate a project, compare
   its `schema.d.ts` with the template's output and update the template.
-- **The flat layout is byte-for-byte what it was before the Feature-Sliced
-  Design one existed**, and must stay so unless a change is meant for it:
-  everything `.FSD` adds to a shared template is inside `<% if .FSD %>`.
+- **A change meant for the Feature-Sliced Design layout leaves the flat
+  layout byte for byte as it is**: everything `.FSD` adds to a shared
+  template is inside `<% if .FSD %>`.
   When you touch a shared frontend template, generate the flat projects
   before and after (every framework, with and without a first module, and
   `gosei gen module` in them) and compare the trees.
@@ -441,7 +458,31 @@ messages, issues — is in English.
 - A page of a frontend template is judged in a browser, not only by the
   type checker: run `gosei dev` in a generated project and look. The same
   goes for the server-rendered pages: check the form with JavaScript and
-  without it.
+  without it. A change to the skeleton (routes, guards, the query layer,
+  the page of a module) is driven end to end in a real browser, with
+  Playwright from a directory outside the repository, for React, Vue and
+  Svelte with Feature-Sliced Design and own accounts on PostgreSQL: sign in
+  through the form from a guarded deep link, a field error from the
+  backend, paging with the URL, edit, delete, a reload on a deep link, a
+  session ended on the server, sign-out; once against the binary of
+  `gosei build`. `docs/frontend.md` ("Testing") has the shape of such a
+  script. Playwright is not a dependency of the templates nor of the
+  repository's tests: it brings a browser of its own.
+- The libraries of the skeleton — the router of each framework
+  (`react-router`, `vue-router`, `sv-router`), TanStack Query
+  (`@tanstack/react-query`, `vue-query`, `svelte-query`) and `vitest` — are
+  in the `package.json` templates with a caret range, like the other
+  dependencies. To update one: take the version `npm view <package>
+  version` gives, change it in the template, run
+  `TestFrontendTemplatesTypeCheckAndBuild` and the browser check above; a
+  new major version is a change of the templates to read its migration
+  guide for. sv-router is before 1.0: a caret range stays within the minor
+  version, and it recognises a page loaded on demand by the form `() =>
+  import(…)` of the function, which `routes.ts` and `PageRoute` keep.
+- The logic of the skeleton (`errors.ts`, `paging.ts`, `query.ts`,
+  `access.ts`) has Vitest tests in the templates, which
+  `TestFrontendTemplatesTypeCheckAndBuild` runs with `npm test` in every
+  single-page case; a change of a rule there changes its test.
 - **The old layout of migrations renders byte for byte what v0.4.0
   wrote.** Everything the current layout changes in a shared template is
   behind `.ProjectMigrations` / `.OwnMigrations`.

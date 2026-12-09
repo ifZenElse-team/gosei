@@ -1,0 +1,49 @@
+<script setup lang="ts">
+// The <%.EntityWords%>s of the <%.Name%> module, newest first: add, rename, delete.
+import { keepPreviousData, useQuery } from '@tanstack/vue-query'
+import { computed, ref } from 'vue'
+import { useRoute } from 'vue-router'
+<%- if .FSD %>
+import { type <%.Entity%>, <%.Entity%>List, <%.EntityLower%>Queries } from '@/entities/<%.EntitySlice%>'
+import { Delete<%.Entity%>Button } from '@/features/delete-<%.EntitySlice%>'
+import { <%.Entity%>Form } from '@/features/save-<%.EntitySlice%>'
+import { pageOf, pageParam, userMessage } from '@/shared/api'
+import { Pager } from '@/shared/ui'
+<%- else %>
+import { type <%.Entity%>, <%.EntityLower%>Queries } from '../api/<%.Name%>'
+import { userMessage } from '../api/errors'
+import { pageOf, pageParam } from '../api/paging'
+import Delete<%.Entity%>Button from '../components/Delete<%.Entity%>Button.vue'
+import <%.Entity%>Form from '../components/<%.Entity%>Form.vue'
+import <%.Entity%>List from '../components/<%.Entity%>List.vue'
+import Pager from '../components/Pager.vue'
+<%- end %>
+
+const route = useRoute()
+const page = computed(() => pageOf(route.query[pageParam]?.toString()))
+// The page shown stays on screen while the next one loads.
+const { data: list, error } = useQuery(() => ({ ...<%.EntityLower%>Queries.page(page.value), placeholderData: keepPreviousData }))
+const editing = ref<<%.Entity%> | null>(null)
+</script>
+
+<template>
+  <section class="card">
+    <h1><%.ModuleTitle%></h1>
+    <p class="hint">
+      <code>/v1/<%.Name%></code>: the form adds one, or renames the one being edited; what the backend refuses is shown
+      under the field.
+    </p>
+    <<%.Entity%>Form v-if="editing" :key="editing.id" :item="editing" @done="editing = null" />
+    <<%.Entity%>Form v-else key="new" />
+    <p v-if="error" class="error" role="alert">{{ userMessage(error) }}</p>
+    <template v-if="list">
+      <<%.Entity%>List :items="list.items">
+        <template #actions="{ item }">
+          <button type="button" class="secondary" :aria-label="`Edit ${item.name}`" @click="editing = item">Edit</button>
+          <Delete<%.Entity%>Button :item="item" />
+        </template>
+      </<%.Entity%>List>
+      <Pager :page="list.page" :page-size="list.pageSize" :total="list.total" />
+    </template>
+  </section>
+</template>

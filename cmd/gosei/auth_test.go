@@ -76,8 +76,13 @@ func TestNewWithAuthentication(t *testing.T) {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		has(t, root, "frontend/src/api/session.ts", "client.POST('/v1/auth/sign-in'")
-		has(t, root, "frontend/src/Account.tsx", "signIn(email, password)")
-		has(t, root, "frontend/src/App.tsx", "<Account />")
+		has(t, root, "frontend/src/api/access.ts", "export const meQuery", "export function safeNext", "export function redirectFor")
+		has(t, root, "frontend/src/api/access.test.ts", "never leads to another site")
+		has(t, root, "frontend/src/pages/SignInPage.tsx", "signInMutation", "safeNext(params.get('next'))", "formErrors(")
+		has(t, root, "frontend/src/router.tsx", "signInRoute", "whenTheSessionEnds", "redirectFor(")
+		has(t, root, "frontend/src/routes.ts", "access: { signedIn: true }")
+		has(t, root, "frontend/src/components/Shell.tsx", "signOutMutation", "Sign in")
+		has(t, root, "frontend/src/api/queryClient.ts", "whenTheSessionEnds", "'unauthenticated'")
 		has(t, root, "frontend/src/api/schema.d.ts", `"/v1/auth/sign-in"`, `errorCode: "cross_site_request"`)
 
 		root, out, err = newProject(t, "--auth", "session", "--db", "pgx", "--frontend", "svelte", "--fsd")
@@ -86,10 +91,12 @@ func TestNewWithAuthentication(t *testing.T) {
 		}
 		has(t, root, "frontend/src/shared/api/session.ts", "export async function me()")
 		has(t, root, "frontend/src/shared/api/index.ts", "export { me, signIn, signOut } from './session'")
-		has(t, root, "frontend/src/features/sign-in/index.ts", "Account")
-		has(t, root, "frontend/src/pages/home/ui/HomePage.svelte", "import { Account } from '@/features/sign-in'", "<Account />")
-		if _, err := os.Stat(filepath.Join(root, "frontend/src/Account.svelte")); err == nil {
-			t.Error("the flat account block is in a Feature-Sliced Design frontend")
+		has(t, root, "frontend/src/pages/sign-in/index.ts", "SignInPage")
+		has(t, root, "frontend/src/shared/api/index.ts", "meQuery", "signInMutation", "whenTheSessionEnds")
+		for _, file := range []string{"frontend/src/Account.svelte", "frontend/src/features/sign-in"} {
+			if _, err := os.Stat(filepath.Join(root, file)); err == nil {
+				t.Errorf("%s in a frontend with the skeleton", file)
+			}
 		}
 	})
 
@@ -98,7 +105,7 @@ func TestNewWithAuthentication(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		for _, file := range []string{"frontend/src/api/session.ts", "frontend/src/Account.tsx"} {
+		for _, file := range []string{"frontend/src/api/session.ts", "frontend/src/api/access.ts", "frontend/src/pages/SignInPage.tsx", "frontend/src/Account.tsx"} {
 			if _, err := os.Stat(filepath.Join(root, file)); err == nil {
 				t.Errorf("%s in a project without accounts", file)
 			}
@@ -180,7 +187,45 @@ func TestAddAuthentication(t *testing.T) {
 		}
 		has(t, root, "frontend/src/shared/api/session.ts", "export async function signIn")
 		has(t, root, "frontend/src/shared/api/index.ts", "export { me, signIn, signOut } from './session'")
+		// The pieces of own accounts, and the files of the skeleton that change
+		// with them while they are what the generator wrote.
+		has(t, root, "frontend/src/shared/api/access.ts", "export const meQuery")
+		has(t, root, "frontend/src/pages/sign-in/index.ts", "SignInPage")
+		has(t, root, "frontend/src/pages/sign-in/ui/SignInPage.vue", "signInMutation")
+		has(t, root, "frontend/src/shared/api/index.ts", "export { me, signIn, signOut } from './session'", "meQuery")
+		has(t, root, "frontend/src/app/router.ts", "router.beforeEach", "whenTheSessionEnds")
+		has(t, root, "frontend/src/widgets/shell/ui/Shell.vue", "signOutMutation")
+		has(t, root, "frontend/src/shared/api/queryClient.ts", "whenTheSessionEnds")
+		// routes.ts lists the page of the module: changed since, so it is
+		// left to be changed by hand.
+		if routes := read(t, filepath.Join(root, "frontend/src/app/routes.ts")); strings.Contains(routes, "Access") {
+			t.Errorf("routes.ts was rewritten:\n%s", routes)
+		}
+		for _, want := range []string{"✔ Wrote the sign-in page and the guards of the frontend · ", "frontend/src/app/router.ts", "Changed since they were generated, so not rewritten: frontend/src/app/routes.ts", "access: { signedIn: true }"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("the output lacks %q:\n%s", want, out)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(root, "frontend/src/features/sign-in")); err == nil {
+			t.Error("the account block of frontends without the skeleton is written")
+		}
+	})
+
+	t.Run("session with a frontend without the skeleton", func(t *testing.T) {
+		root, r := plainProject(t, "--db", "pgx", "--frontend", "vue", "--fsd", "--no-install")
+		// What a frontend generated before the skeleton has in its place.
+		if err := os.Remove(filepath.Join(root, "frontend/src/shared/api/query.ts")); err != nil {
+			t.Fatal(err)
+		}
+		e, out := r.env(root)
+		if err := run(ctx, []string{"add", "auth", "session", "--no-tidy"}, e); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		has(t, root, "frontend/src/shared/api/session.ts", "export async function signIn")
 		has(t, root, "frontend/src/features/sign-in/ui/Account.vue", "from '@/shared/api'")
+		if _, err := os.Stat(filepath.Join(root, "frontend/src/shared/api/access.ts")); err == nil {
+			t.Error("the skeleton's pieces are written without the skeleton")
+		}
 		if !strings.Contains(out.String(), "Start page") {
 			t.Errorf("the output does not say the start page is not rewritten:\n%s", out)
 		}

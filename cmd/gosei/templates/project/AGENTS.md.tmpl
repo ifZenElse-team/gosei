@@ -108,6 +108,9 @@ gosei users list          # the users (also: disable, enable, set-password, set-
 <%- if .JSFrontend %>
 gosei build               # the frontend, then one binary that embeds it
 (cd frontend && npm run check)   # type-check the frontend
+<%- if .Skeleton %>
+(cd frontend && npm test)        # the tests of the frontend (Vitest)
+<%- end %>
 <%- if .FSD %>
 (cd frontend && npm run lint:fsd)  # check the layers of the frontend (Steiger)
 <%- end %>
@@ -189,7 +192,44 @@ internal/site    the shell of the site
   templates/       layout.html, home.html, error.html, partials/
   static/          app.css, htmx.min.js, images — served at /static
 <%- end %>
-<%- if .FSD %>
+<%- if and .FSD .Skeleton %>
+frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript,
+                 laid out by Feature-Sliced Design (see "Frontend layers" below)
+  src/app/         the entry point, the router; routes.ts lists the pages
+  src/widgets/     shell/: the bar with the navigation around every page
+  src/pages/       a slice per page: home/, not-found/<% if .AuthSession %>, sign-in/<% end %>, one per module
+  src/features/    a slice per user action: save-<entity>/ (the form), delete-<entity>/
+  src/entities/    a slice per business entity: its queries and mutations (api/),
+                   the UI that shows one (ui/)
+  src/shared/      what has no business meaning
+    api/             the client for the backend; every request goes through it
+      schema.d.ts      the types of the API, generated: never edit it
+      client.ts        the client, ApiError, readiness()
+      query.ts         queryOptions, mutationOptions: the query layer
+      errors.ts        formErrors, userMessage: the errors of the backend for people
+      paging.ts        pageOf, withPage: the page of a list in the URL
+      index.ts         the public API of the segment: import from '@/shared/api'
+    ui/              Pager
+  steiger.config.ts the linter of the layer rules (npm run lint:fsd)
+  vite.config.ts   the dev proxy to the backend, the @/ alias of src/, the build
+                   output directory
+internal/frontend  embeds the built frontend (dist/) into the Go binary
+<%- else if .Skeleton %>
+frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript
+  src/routes.ts    the pages: path, label in the navigation<% if .AuthSession %>, who may open it<% end %>
+  src/router.*     the router made of them<% if .AuthSession %>, with the guards<% end %>
+  src/pages/       a component per page
+  src/components/  the shell around every page, the pager, the parts of pages
+  src/api/         the client for the backend; every request goes through it
+    schema.d.ts      the types of the API, generated: never edit it
+    client.ts        the client, ApiError, readiness()
+    query.ts         queryOptions, mutationOptions: the query layer
+    errors.ts        formErrors, userMessage: the errors of the backend for people
+    paging.ts        pageOf, withPage: the page of a list in the URL
+    <module>.ts      the type, the queries and the mutations of a module
+  vite.config.ts   the dev proxy to the backend and the build output directory
+internal/frontend  embeds the built frontend (dist/) into the Go binary
+<%- else if .FSD %>
 frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript,
                  laid out by Feature-Sliced Design (see "Frontend layers" below)
   src/app/         the entry point, the root component, the global styles
@@ -577,8 +617,19 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 - A new API path prefix (say `/v2`) must be added to the proxy list in
   `frontend/<% if .Vite %>vite.config.ts<% else %>astro.config.mjs<% end %>`, or requests to it reach the dev server instead
   of the backend.
+<%- if .Skeleton %>
+- Errors of the backend arrive as `ApiError` carrying a `Problem`. A form
+  shows them with `formErrors(error, ['name', …])`: the message of each
+  field under that field (from `errors[].location`: `body.name` is `name`),
+  the rest once (`message`). Anywhere else show `userMessage(error)`. Branch
+  on the code (`errorCode(error)`; the codes an operation declares are
+  `ErrorCode<'patch', '/v1/orders/{id}'>`); never parse the text. Do not
+  repeat in the frontend the validation the backend does: send the form and
+  show what it answers.
+<%- else %>
 - Errors of the backend arrive as `ApiError` carrying a `Problem`. Branch on
   `problem.errorCode`, show `describeError(e)`; do not parse the text.
+<%- end %>
 - The types of requests and responses come from the backend:
   `frontend/<%.APIDir%>/schema.d.ts` is generated from the OpenAPI document,
   which is generated from the `dto.go` of the modules<% if .ModuleContracts %>
@@ -591,7 +642,35 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   the change. Then run `npm run check` in `frontend/`: what the change broke
   in the frontend shows up there, and a frontend that does not type-check
   is not finished.
-<%- if .FSD %>
+<%- if .Skeleton %>
+- Every call of the API goes through the query layer (TanStack Query) of
+  `<%.APIDir%>/query.ts`: `queryOptions('/v1/orders', { params })` for a
+  GET, `mutationOptions('post', '/v1/orders')` for the rest, typed by
+  `schema.d.ts`. The queries and mutations of a module are in
+  <% if .FSD %>its entity slice, `frontend/src/entities/<entity>/api/<module>.ts`,
+  exported by the `index.ts` of the slice<% else %>`frontend/src/api/<module>.ts`<% end %>; an operation added to the module
+  gets its line there. Never write a `fetch` call, a query key or a wrapper
+  of your own: the key is the path and the parameters, and after a mutation
+  every query of its module refetches by itself.
+- The pages are listed in `frontend/<% if .FSD %>src/app/<% else %>src/<% end %>routes.ts`: path, label in the
+  navigation<% if .AuthSession %>, access<% end %>, and the component, loaded when the page is first
+  opened. A new page is a component in `<% if .FSD %>src/pages/<page>/ui/` with its
+  `index.ts`<% else %>src/pages/`<% end %> and a line there. `gosei gen module` writes the page of a new
+  module — a list with pages, a form, a delete button — and its line
+  (`--no-page` for none); keep the line `// gosei:pages` where new pages go.
+<%- if .AuthSession %>
+- A page that needs a signed-in user says so in `routes.ts`:
+  `access: { signedIn: true }`, or `{ roles: ['admin'] }`. The router sends
+  a visitor to `/sign-in?next=<the page>` and back afterwards; a call
+  refused with 401 `unauthenticated` (the session ended) does the same.
+  Who is signed in is `meQuery`; never ask `/v1/auth/me` yourself.
+<%- end %>
+- A list shows one page of the API (`web.Page`): the page is in the URL
+  (`?page=2`, read with `pageOf`), so a reload and the back button keep it;
+  `Pager` shows the pages.
+- The logic of the frontend — what is not a component — has tests next to
+  it (`*.test.ts`, Vitest): `npm test` in `frontend/`.
+<%- else if .FSD %>
 - The calls of a module are in its entity slice,
   `frontend/src/entities/<entity>/api/<module>.ts`, made with `client` and
   `unwrap` from `@/shared/api`, and exported by the `index.ts` of the slice.
@@ -631,8 +710,14 @@ slice into segments by purpose: `ui`, `api`, `model`, `lib`, `config`.
   `'@/entities/order/api/orders'`. Inside a slice, import by relative paths.
   Each segment of `shared` has an `index.ts` of its own: `@/shared/api`.
 - Where new code goes:
+<%- if .Skeleton %>
+  - a page — `src/pages/<page>/` with `ui/` and `index.ts`, listed in
+    `src/app/routes.ts`;
+  - what surrounds every page (the bar, the navigation) — `src/widgets/shell/`;
+<%- else %>
   - a page — `src/pages/<page>/` with `ui/` and `index.ts`, rendered from
     `src/app/` (a router goes there once there is a second page);
+<%- end %>
   - a block of one page only — stays in `ui/` of that page;
   - a user action that changes something (create, edit, delete, log in) —
     `src/features/<verb>-<entity>/`;

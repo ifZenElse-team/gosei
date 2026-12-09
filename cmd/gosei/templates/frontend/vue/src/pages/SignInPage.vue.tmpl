@@ -1,0 +1,82 @@
+<script setup lang="ts">
+// Signs in with an e-mail address and a password, then goes on to the page
+// that sent the browser here (?next=), or to the start page.
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { computed, ref, useId, watchEffect } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+<%- if .FSD %>
+import { formErrors, meQuery, safeNext, signInMutation } from '@/shared/api'
+<%- else %>
+import { meQuery, safeNext, signInMutation } from '../api/access'
+import { formErrors } from '../api/errors'
+<%- end %>
+
+const route = useRoute()
+const router = useRouter()
+const queryClient = useQueryClient()
+const id = useId()
+// Read once: the page leaves when it has the answer.
+const next = safeNext(typeof route.query.next === 'string' ? route.query.next : null)
+const { data: user } = useQuery(meQuery)
+
+const email = ref('')
+const password = ref('')
+const {
+  mutate: signIn,
+  error,
+  isPending,
+} = useMutation({
+  ...signInMutation,
+  onSuccess: async () => {
+    // Everything asked so far was asked as nobody.
+    await queryClient.resetQueries()
+    void router.replace(next)
+  },
+})
+const errors = computed(() => formErrors(error.value, ['email', 'password']))
+
+// Signed in already: on to the next page.
+watchEffect(() => {
+  if (user.value) void router.replace(next)
+})
+
+function submit() {
+  signIn({ body: { email: email.value, password: password.value } })
+}
+</script>
+
+<template>
+  <section class="card narrow">
+    <h1>Sign in</h1>
+    <form class="stack" novalidate @submit.prevent="submit">
+      <div class="field">
+        <label :for="`${id}-email`">E-mail</label>
+        <input
+          :id="`${id}-email`"
+          v-model="email"
+          type="email"
+          autocomplete="username"
+          :aria-invalid="errors.fields.email ? true : undefined"
+          :aria-describedby="errors.fields.email ? `${id}-email-error` : undefined"
+          autofocus
+        />
+        <small v-if="errors.fields.email" :id="`${id}-email-error`" class="field-error">{{ errors.fields.email }}</small>
+      </div>
+      <div class="field">
+        <label :for="`${id}-password`">Password</label>
+        <input
+          :id="`${id}-password`"
+          v-model="password"
+          type="password"
+          autocomplete="current-password"
+          :aria-invalid="errors.fields.password ? true : undefined"
+          :aria-describedby="errors.fields.password ? `${id}-password-error` : undefined"
+        />
+        <small v-if="errors.fields.password" :id="`${id}-password-error`" class="field-error">{{ errors.fields.password }}</small>
+      </div>
+      <p v-if="errors.message" class="error" role="alert">{{ errors.message }}</p>
+      <button type="submit" :disabled="isPending">Sign in</button>
+    </form>
+    <p class="hint">Accounts are created with <code>gosei users create you@example.com</code>.</p>
+  </section>
+</template>

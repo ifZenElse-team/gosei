@@ -18,7 +18,7 @@ one configuration, and modules that keep their boundaries.
 | [Cache](cache.md) | one cache store per application, in memory or on Redis; a typed view per module, `GetOrLoad`, time to live, invalidation after the commit and through events, failures, metrics, testing |
 | [Data](data.md) | PostgreSQL: connection, migrations, transactions, pgx/sqlc and GORM |
 | [Testing](testing.md) | running an application in a test, HTTP tests, tests against a real database |
-| [Frontend](frontend.md) | React, Vue or Svelte next to the API: development, the build embedded into the binary |
+| [Frontend](frontend.md) | React, Vue or Svelte next to the API: routes, queries, forms and their errors, pages of a list, signing in; development, the build embedded into the binary |
 | [Server-rendered pages](pages.md) | pages rendered by the application with Go templates and htmx: the view engine, the site shell, forms |
 | [CLI](cli.md) | `gosei new`, `gosei gen module`, `gosei dev` and the rest |
 

@@ -1,0 +1,8 @@
+// The public API of the <%.EntityWords%> entity: what the rest of the
+// application may use of it. The <%.Name%> module of the API is in api/;
+// import it from '@/entities/<%.EntitySlice%>', not from there.
+export type { <%.Entity%> } from './api/<%.Name%>'
+export { <%.EntityLower%>Mutations, <%.EntityLower%>Queries } from './api/<%.Name%>'
+<%- if .ModulePage %>
+<% .ExportComponent (print .Entity "List") (print "./ui/" .Entity "List") %>
+<%- end %>

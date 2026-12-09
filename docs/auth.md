@@ -208,7 +208,7 @@ command, and owns the tables `gosei_auth_users`, `gosei_auth_sessions`,
 |-----------|--------|---|
 | `POST /v1/auth/sign-in` | public | `{email, password}` → the user, and the session cookie |
 | `POST /v1/auth/sign-out` | public | ends the session of this browser, removes the cookie |
-| `GET /v1/auth/me` | signed in | who is signed in: `{id, email, name, roles, method}` — whichever way |
+| `GET /v1/auth/me` | public | who is signed in, whichever way: `{"user": {id, email, name, roles, method}}`, or `{}` when nobody is — an answer, not a 401, so that a page asking it for a visitor logs no error |
 | `PUT /v1/auth/me/password` | signed in | `{currentPassword, newPassword}`; ends one's other sessions |
 | `GET /v1/auth/me/sessions` | signed in | one's sessions, the current one marked |
 | `DELETE /v1/auth/me/sessions/{id}` | signed in | ends one of them |
@@ -345,12 +345,57 @@ never a link:
 
 The typed client sends the cookie with every request (same origin), passes
 the CSRF check by itself, and a 401 is an `ApiError` whose
-`problem.errorCode` is `unauthenticated`. A project created with own
-accounts has `src/api/session.ts` (`me`, `signIn`, `signOut`;
-`src/shared/api` in Feature-Sliced Design) and an account block on its
-start page — `src/Account.*`, or the slice `features/sign-in` — which shows
-the sign-in form or who is signed in. `gosei add auth session` writes those
-files but leaves the start page as it is: put `<Account />` on it.
+`problem.errorCode` is `unauthenticated`. In development the dev server
+proxies `/v1` to the backend without changing the `Host` header, so the
+browser's requests are same-origin for the CSRF check and the cookie of
+`AUTH__LOCAL_HTTP` is set for `localhost`.
+
+A React, Vue or Svelte frontend created with own accounts has, besides
+`src/api/session.ts` (`me`, `signIn`, `signOut`; `src/shared/api` in
+Feature-Sliced Design), everything a page behind sign-in needs (see
+[Frontend](frontend.md#signing-in)):
+
+- `src/api/access.ts` — `meQuery`, who is signed in, a query shared by the
+  whole application (`null` for nobody); `signInMutation` and
+  `signOutMutation`; `redirectFor`, the rule of the guards; `safeNext`,
+  which keeps `?next=` to a path of the application (`/orders?page=2`
+  stays; `https://evil.example`, `//evil.example`, `/\evil.example` are
+  `/`).
+- the sign-in page, `/sign-in`, which goes back to `next` afterwards;
+- `access` on a page in `routes.ts` — `{ signedIn: true }`, or
+  `{ roles: ['admin'] }` (any of the roles). The router checks it before
+  the page opens: a visitor goes to `/sign-in?next=<the page>`, a user
+  without the role to the start page; the navigation leaves out what needs
+  a role the user lacks. The page of a module generated with own accounts
+  has `access: { signedIn: true }`, like its operations.
+- the shell shows who is signed in and signs out;
+- a call refused with 401 `unauthenticated` — the session expired, or was
+  ended elsewhere (`gosei users disable`, a password set) — sets `meQuery`
+  to nobody and sends the browser to the sign-in page, once, however many
+  calls were refused, and back afterwards. A failed sign-in is 401 too,
+  with the code `invalid_credentials`: it is shown on the form, it ends
+  nothing.
+
+The guards in the browser are for the person using it; what protects the
+data is the access each operation declares, checked by the backend.
+
+`gosei add auth session` writes those files into a frontend with the
+router, and rewrites the router, the shell and the query client while they
+are what the generator wrote; `routes.ts`, which lists the pages of the
+project, is changed by hand: give `Page` an `access?: Access` (from
+`access.ts`) and the pages that need it their `access`.
+
+An Astro site, and a frontend generated before the router and the query
+layer, have an account block instead — `src/Account.*`, or the slice
+`features/sign-in` — which shows the sign-in form or who is signed in.
+`gosei add auth session` writes it there but leaves the start page as it
+is: put `<Account />` on it.
+
+With **gateway headers** the frontend has no sign-in page: the gateway signs
+users in before a request reaches the application, and the API has no
+operation that says who the caller is — the shell shows nobody. An
+operation of your own that answers `auth.From(ctx)` gives the frontend
+that, through the query layer like any other.
 
 ### Referring to a user from a module
 

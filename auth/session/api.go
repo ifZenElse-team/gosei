@@ -30,7 +30,9 @@ func (m *Module) Routes(r *web.Router) {
 		web.ErrorCodes(http.StatusUnauthorized, "invalid_credentials"), web.ErrorCodes(http.StatusTooManyRequests, "too_many_attempts"))
 	huma.Post(api, "/sign-out", m.signOutOp, tags("auth-sign-out", "Sign out: end the session of this browser"), web.Public(),
 		func(op *huma.Operation) { op.DefaultStatus = http.StatusNoContent })
-	huma.Get(api, "/me", m.meOp, tags("auth-me", "Who is signed in"), web.SignedIn())
+	// Public: asking who is signed in is how a page learns that nobody is,
+	// which is an answer, not a refusal.
+	huma.Get(api, "/me", m.meOp, tags("auth-me", "Who is signed in, if anybody"), web.Public())
 	huma.Put(api, "/me/password", m.changePasswordOp, tags("auth-change-password", "Change one's password; ends one's other sessions"), web.SignedIn(),
 		func(op *huma.Operation) { op.DefaultStatus = http.StatusNoContent }, web.ErrorCodes(http.StatusForbidden, "no_account"))
 	huma.Get(api, "/me/sessions", m.sessionsOp, tags("auth-sessions-list", "List one's sessions"), web.SignedIn())
@@ -188,18 +190,25 @@ type Me struct {
 	Method string   `json:"method" doc:"How the user signed in: session, gateway, …"`
 }
 
-type meOutput struct{ Body Me }
+// MeResponse is the answer of GET /v1/auth/me: who is signed in, or no
+// user at all — {} — when nobody is: an anonymous visitor, or a session
+// that ended. It is never a 401: the operation is public.
+type MeResponse struct {
+	User *Me `json:"user,omitempty" doc:"Who is signed in; absent when nobody is"`
+}
+
+type meOutput struct{ Body MeResponse }
 
 func (m *Module) meOp(ctx context.Context, _ *struct{}) (*meOutput, error) {
-	id, err := auth.Require(ctx)
-	if err != nil {
-		return nil, err
+	id, ok := auth.From(ctx)
+	if !ok {
+		return &meOutput{}, nil
 	}
 	roles := id.Roles
 	if roles == nil {
 		roles = []string{}
 	}
-	return &meOutput{Body: Me{ID: id.UserID, Email: id.Email, Name: id.Name, Roles: roles, Method: id.Method}}, nil
+	return &meOutput{Body: MeResponse{User: &Me{ID: id.UserID, Email: id.Email, Name: id.Name, Roles: roles, Method: id.Method}}}, nil
 }
 
 // ChangePasswordRequest is the body of the change of one's password.

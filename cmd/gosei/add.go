@@ -194,6 +194,9 @@ func (p projectState) data() templateData {
 		ProjectMigrations: p.db != dbNone && p.migrations,
 		GRPC:              p.grpc, GRPCPort: p.grpcPort,
 		Kind: p.kind, Broker: p.broker,
+		// The shape of the frontend, read from the project like the shape
+		// of the modules: one generated before the skeleton keeps it.
+		NoSkeleton:      usesVite(frontend) && !frontendSkeleton(p.dir, p.fsd),
 		ModuleContracts: p.contracts,
 		// Events is the shape of documents before the marker; refreshDocs
 		// tells which ones a project without the marker has.
@@ -1008,6 +1011,8 @@ func writeSessionPieces(e env, u *ui, state projectState, data templateData) ([]
 		}
 		u.done("Wrote the sign-in page · internal/site/templates/sign-in.html")
 		facts = append(facts, [2]string{"Start page", "internal/site is not rewritten: to show who is signed in and a sign-out form, see \"Pages\" in the auth guide"})
+	case usesVite(state.frontend) && frontendSkeleton(e.dir, state.fsd):
+		return sessionInSkeleton(e.dir, u, state.data(), data)
 	case isJSFrontend(state.frontend):
 		var written []string
 		err := renderAccountFiles(e.dir, data, func(rel string) { written = append(written, rel) })
@@ -1027,9 +1032,14 @@ func writeSessionPieces(e env, u *ui, state projectState, data templateData) ([]
 // do not exist yet, reporting each.
 func renderAccountFiles(target string, data templateData, wrote func(rel string)) error {
 	dir := filepath.Join(target, frontendDir)
+	// An Astro site has its block in its own templates; a single-page
+	// frontend without the skeleton gets the block it was generated with.
 	sets := []string{"templates/frontend/common", "templates/frontend/" + data.Frontend}
+	if usesVite(data.Frontend) {
+		sets[1] = "templates/frontend/legacy/" + data.Frontend
+	}
 	if data.FSD {
-		sets = append(sets, "templates/frontend/fsd/"+data.Frontend)
+		sets = append(sets, "templates/frontend/legacy/fsd/"+data.Frontend)
 	}
 	for _, set := range sets {
 		err := renderEach(set, data, func(rel string, content []byte) error {

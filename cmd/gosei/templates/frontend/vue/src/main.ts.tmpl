@@ -1,0 +1,14 @@
+import { VueQueryPlugin } from '@tanstack/vue-query'
+import { createApp } from 'vue'
+import { RouterView } from 'vue-router'
+<%- if .FSD %>
+import { queryClient } from '@/shared/api'
+import './styles/style.css'
+<%- else %>
+import { queryClient } from './api/queryClient'
+import './style.css'
+<%- end %>
+import { router } from './router'
+
+// The root is the view of the router: the shell, with the page in it.
+createApp(RouterView).use(VueQueryPlugin, { queryClient }).use(router).mount('#app')

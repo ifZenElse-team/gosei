@@ -1,0 +1,13 @@
+import { mount } from 'svelte'
+<%- if .FSD %>
+import './styles/style.css'
+<%- else %>
+import './style.css'
+<%- end %>
+import App from './App.svelte'
+
+const app = mount(App, {
+  target: document.getElementById('app')!,
+})
+
+export default app

@@ -420,6 +420,7 @@ asks; without a terminal it requires `--yes`.
 gosei gen module orders
 gosei gen module people --entity Person
 gosei gen module cache --db none
+gosei gen module audits --no-page   # no page in the frontend
 gosei gen module orders --grpc
 gosei gen module notifications --bare
 ```
@@ -478,27 +479,47 @@ Created migrations/00004_create_payments.sql, the migration of its table.
   the other way round — is refused with what to fix: the layouts are never
   mixed. [Data](data.md#moving-to-one-migrations-directory) says how to move
   a project to one directory.
-- In a project with a JavaScript frontend the module also gets its calls
-  for the frontend, and `schema.d.ts` is regenerated so that they
-  type-check (see `gosei gen api`). Where the calls go depends on the layout
-  of the frontend, which the command reads from the project:
-  - flat: `frontend/src/api/<name>.ts`. A module named `client` or `schema`
-    gets no calls file: those names are taken in `src/api/`.
-  - Feature-Sliced Design: the entity slice of the module,
-    `frontend/src/entities/<entity>/` — `api/<name>.ts` and `index.ts`, its
-    public API. The slice is named after the entity in kebab case
-    (`--entity OrderLine` → `order-line`). It has no UI: give it a `ui/`
-    segment when a page shows the entity. An existing slice is not
-    overwritten, and a slice named like a segment of `shared` (`api`) is
-    refused.
+- In a project with a JavaScript frontend the module also gets its place
+  in the frontend, and `schema.d.ts` is regenerated so that it type-checks
+  (see `gosei gen api`). What it gets depends on the frontend, which the
+  command reads from the project:
+  - React, Vue or Svelte: the module of the API — its type, its queries
+    and its mutations over the query layer — and **its page**: a list with
+    pages, a form that adds one and renames one, a button that deletes one
+    (see [Frontend](frontend.md#what-gosei-gen-module-adds)). The page is
+    added to the routes and the navigation: a line above `// gosei:pages`
+    in `src/routes.ts` (`src/app/routes.ts`). Without that line, exactly
+    once, the file is not changed and the command prints the line to add.
+    `--no-page` writes the module of the API alone.
+    - flat: `frontend/src/api/<name>.ts`; the page
+      `frontend/src/pages/<Name>Page.*` and its parts in
+      `frontend/src/components/` (`<Entity>List`, `<Entity>Form`,
+      `Delete<Entity>Button`). A module named like a file of `src/api/`
+      (`client`, `schema`, `session`, `errors`, `query`, `paging`,
+      `access`) gets no file there.
+    - Feature-Sliced Design: the entity slice of the module,
+      `frontend/src/entities/<entity>/` — `api/<name>.ts`, `ui/<Entity>List`
+      and `index.ts`, its public API — the features `save-<entity>` and
+      `delete-<entity>`, and the page slice `pages/<name>`. The slices are
+      named after the entity in kebab case (`--entity OrderLine` →
+      `order-line`). An existing slice is not overwritten, and a slice
+      named like a segment of `shared` (`api`, `ui`) is refused.
+  - An Astro site, and a React, Vue or Svelte frontend generated before the
+    router and the query layer (it has no `query.ts` next to its client):
+    the calls of the module, as such a frontend has them —
+    `src/api/<name>.ts`, or the entity slice with `api/<name>.ts` and
+    `index.ts` — and no page. The command says so, and what the frontend
+    gains by [adopting the skeleton](frontend.md#adopting-the-skeleton).
 
-  Neither fails the command: when the types cannot be generated — the
+  None of it fails the command: when the types cannot be generated — the
   frontend's dependencies are not installed, the application does not
-  compile — or the calls cannot be written, it says why and what to do.
+  compile — or a file cannot be written, it says why and what to do.
 
 ```
 Created internal/payments and registered the module in main.go.
-  ✔ Wrote the calls of the module for the frontend · frontend/src/api/payments.ts
+  ✔ Wrote the module of the API for the frontend · frontend/src/api/payments.ts
+  ✔ Wrote the page of the module · frontend/src/components/DeletePaymentButton.tsx, frontend/src/components/PaymentForm.tsx, frontend/src/components/PaymentList.tsx, frontend/src/pages/PaymentsPage.tsx
+  ✔ Added the page to the routes and the navigation · frontend/src/routes.ts
   ✔ Generated the API types · frontend/src/api/schema.d.ts · 2.1s
 ```
 
@@ -506,7 +527,9 @@ In a frontend laid out by Feature-Sliced Design:
 
 ```
 Created internal/payments and registered the module in main.go.
-  ✔ Wrote the calls of the module for the frontend · frontend/src/entities/payment/
+  ✔ Wrote the module of the API for the frontend · frontend/src/entities/payment/
+  ✔ Wrote the page of the module · frontend/src/features/delete-payment/, frontend/src/features/save-payment/, frontend/src/pages/payments/
+  ✔ Added the page to the routes and the navigation · frontend/src/app/routes.ts
   ✔ Generated the API types · frontend/src/shared/api/schema.d.ts · 2.1s
 ```
 
@@ -617,8 +640,15 @@ gosei add broker nats        # events between services through NATS; needs a dat
 
 `gosei add auth` wires the way of signing in into `main.go` and
 `config.go` and its settings into `.env`; for own accounts it also writes
-the sign-in page of a site, or the session calls and the account block of
-a frontend (the start page itself is not rewritten). The modules the
+the sign-in page of a site; in a React, Vue or Svelte frontend the session
+calls, who may open a page (`access.ts`) and the sign-in page, and it
+rewrites the router, the shell and the query client for them — each only
+while it is what the generator wrote; a file changed since is named, to be
+changed by hand, and so is `routes.ts`, where the pages that need a
+signed-in user say so (see [Authentication](auth.md#frontend)). In an Astro
+site, or a frontend generated before the router and the query layer, it
+writes the session calls and the account block (the start page itself is
+not rewritten). The modules the
 project has are not rewritten either: they declare no access, so their
 operations now require a signed-in user — declare `web.Public()`,
 `web.SignedIn()` or `web.Role(…)` on each. A module generated afterwards
@@ -804,7 +834,7 @@ then the log of the application follows:
   ✔ Started the frontend dev server
   ✔ Built the application · 2s
 
-  Frontend       http://localhost:5173             open this one in the browser; the page is frontend/src/App.tsx
+  Frontend       http://localhost:5173             open this one in the browser; the page is frontend/src/pages/HomePage.tsx
   API            http://127.0.0.1:8080
   API docs       http://127.0.0.1:8080/docs        try the operations from the browser
   Database       PostgreSQL · 127.0.0.1:5432/shop  gosei db psql opens it

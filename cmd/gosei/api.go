@@ -309,16 +309,27 @@ func (d *devAPITypes) refresh(ctx context.Context, binary string) {
 // reservedAPIFiles are the names in src/api/ of the flat layout a module's
 // calls cannot take. In the Feature-Sliced Design layout the calls are a
 // slice of their own, away from the client.
-var reservedAPIFiles = map[string]bool{"client": true, "schema": true, "session": true}
+var reservedAPIFiles = map[string]bool{
+	"client": true, "schema": true, "session": true,
+	// The skeleton's.
+	"errors": true, "query": true, "paging": true, "access": true,
+}
 
-// writeModuleAPI writes the calls of a module, typed by schema.d.ts, into
-// the frontend of the project at dir, and returns where, relative to the
-// project. In the flat layout they are src/api/<name>.ts. In the
-// Feature-Sliced Design layout they are the entity slice of the module:
+// writeModuleAPI writes the module of the API for the frontend of the
+// project at dir, typed by schema.d.ts, and returns where, relative to the
+// project. With the skeleton it is the type, the queries and the mutations
+// of the module (templates/frontend/module); without — an Astro site, a
+// frontend generated before the skeleton — plain calls
+// (templates/frontend/calls). In the flat layout it is src/api/<name>.ts.
+// In the Feature-Sliced Design layout it is the entity slice of the module:
 // entities/<entity>/api/<name>.ts and the index.ts that is its public API.
-func writeModuleAPI(dir string, data templateData) (string, error) {
+func writeModuleAPI(dir string, data templateData, skeleton bool) (string, error) {
+	calls := "templates/frontend/calls"
+	if skeleton {
+		calls = "templates/frontend/module"
+	}
 	if data.FSD {
-		return writeEntityAPI(dir, data)
+		return writeEntityAPI(dir, data, calls, skeleton)
 	}
 	if reservedAPIFiles[data.Name] {
 		return "", fmt.Errorf("a module named %q would take the place of %s/%s/%s.ts", data.Name, frontendDir, apiDirFlat, data.Name)
@@ -327,13 +338,14 @@ func writeModuleAPI(dir string, data templateData) (string, error) {
 	if exists(filepath.Join(dir, filepath.FromSlash(file))) {
 		return "", fmt.Errorf("%s already exists", file)
 	}
-	return file, render("templates/frontend/module", filepath.Join(dir, frontendDir, filepath.FromSlash(apiDirFlat)), data)
+	return file, render(calls, filepath.Join(dir, frontendDir, filepath.FromSlash(apiDirFlat)), data)
 }
 
 // writeEntityAPI writes the entity slice of a module in a frontend laid out
-// by Feature-Sliced Design: its calls in the api segment and the public API
-// of the slice. The UI of the entity is written by whoever shows it.
-func writeEntityAPI(dir string, data templateData) (string, error) {
+// by Feature-Sliced Design: the module of the API in the api segment and the
+// public API of the slice. The UI of the entity comes with the page of the
+// module (writeModulePage), if it has one.
+func writeEntityAPI(dir string, data templateData, calls string, skeleton bool) (string, error) {
 	slice := "src/entities/" + data.EntitySlice()
 	if exists(filepath.Join(dir, frontendDir, filepath.FromSlash(slice))) {
 		return "", fmt.Errorf("%s/%s already exists", frontendDir, slice)
@@ -344,10 +356,14 @@ func writeEntityAPI(dir string, data templateData) (string, error) {
 		return "", fmt.Errorf("an entity slice %s would be named like the segment %s/%s", slice, frontendDir, shared)
 	}
 	target := filepath.Join(dir, frontendDir, filepath.FromSlash(slice))
-	if err := render("templates/frontend/module", filepath.Join(target, "api"), data); err != nil {
+	if err := render(calls, filepath.Join(target, "api"), data); err != nil {
 		return "", err
 	}
-	if err := render("templates/frontend/entity", target, data); err != nil {
+	index := "templates/frontend/legacy/entity"
+	if skeleton {
+		index = "templates/frontend/fsd/module/src/entities/SLICE"
+	}
+	if err := render(index, target, data); err != nil {
 		return "", err
 	}
 	return frontendDir + "/" + slice + "/", nil
@@ -419,7 +435,7 @@ func (d templateData) APISchemas() []apiSchema {
 	if d.AuthSession() {
 		// The schemas of the operations of own accounts (/v1/auth).
 		for _, name := range []string{"PageSessionUser", "Session", "SessionChangePasswordRequest", "SessionCreateUserRequest",
-			"SessionMe", "SessionSetPasswordRequest", "SessionSignInRequest", "SessionUpdateUserRequest", "SessionUser"} {
+			"SessionMe", "SessionMeResponse", "SessionSetPasswordRequest", "SessionSignInRequest", "SessionUpdateUserRequest", "SessionUser"} {
 			schemas = append(schemas, apiSchema{name, name})
 		}
 	}

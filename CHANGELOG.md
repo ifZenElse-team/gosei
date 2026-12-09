@@ -76,6 +76,16 @@ clients (`gosei gen api`):
 - **The errors of an upload are at `body.<part>`**: a missing or refused
   file was at the bare name of its part (`file`), a value at
   `form.<name>`.
+- **`GET /v1/auth/me` is public and answers `{"user": …}`** — or `{}`
+  when nobody is signed in, with 200 instead of 401 `unauthenticated`.
+  A page that asks who is signed in no longer logs a failed request for
+  every visitor. A client that read the user from the body reads
+  `body.user`, and one that took the 401 for "nobody" takes the missing
+  `user`: in a generated frontend, `me()` in `src/api/session.ts`
+  (`src/shared/api/`) becomes
+  `const { user } = await unwrap(client.GET('/v1/auth/me')); return user ?? null`
+  — `gosei gen api` makes the old one a type error. Every other operation
+  of a signed-in user still answers 401.
 
 **Authentication** changes nothing until it is added. An application
 without an authenticator behaves as before: undeclared operations are
@@ -182,6 +192,15 @@ command:
   working unchanged and are never converted; `gosei gen module` writes the
   new kind next to them. A frontend added later (`gosei add frontend`)
   calls a module of the new kind only.
+- **A React, Vue or Svelte frontend generated before is not converted.**
+  The CLI tells it by the missing `query.ts` next to its client:
+  `gosei gen module` keeps writing the plain calls of a module there
+  (`latestOrders`, `createOrder`) and no page, and says so;
+  `gosei add auth session` keeps writing the account block; its README.md
+  and AGENTS.md keep describing it. "Adopting the skeleton" in
+  `docs/frontend.md` lists what to copy from a new project to get the
+  router, the query layer and the pages of modules. The calls template
+  is the same as before; an Astro site keeps it too.
 - `gosei new --local` points only the modules the project uses at the
   checkout.
 
@@ -299,6 +318,40 @@ command:
   before `gosei new`.
 - The wizard asks the gRPC port when gRPC is chosen (`--grpc-port`).
 - `gosei list` shows which projects are microservices.
+
+- **The skeleton of an application in the React, Vue and Svelte
+  frontends**, in both layouts. A new frontend has a router whose pages are
+  listed in one file, `src/routes.ts` (`src/app/routes.ts`), loaded on
+  demand, inside a shell with the navigation, and a page for any other
+  path — React Router 8, Vue Router 5, sv-router 0.20 for Svelte. Every call
+  of the API goes through TanStack Query (`@tanstack/react-query` 5,
+  `vue-query` 5, `svelte-query` 6): `src/api/query.ts` turns an operation
+  into the options of a query (`queryOptions('/v1/orders', { params })`) or
+  a mutation (`mutationOptions('patch', '/v1/orders/{id}')`), typed by
+  `schema.d.ts`, with the path and the parameters as the key, and every
+  query of a module refetches after a mutation of it — the same
+  TypeScript in the three frameworks, nothing generated besides
+  `schema.d.ts`. `src/api/errors.ts` (in Astro sites too):
+  `formErrors(error, fields)` maps `errors[].location` to the fields of a
+  form (`body.email` → `email`, nested and indexed members to the closest
+  field of the form) and says the rest once; `userMessage`, `errorCode` and
+  the type `ErrorCode<method, path>` of the codes an operation declares.
+  `src/api/paging.ts` and a `Pager` keep the page of a list in the URL. With
+  own accounts: `meQuery`, the sign-in page with `?next=` (kept to paths of
+  the application, `safeNext`), `access` of a page in `routes.ts`
+  (`{ signedIn: true }`, `{ roles: [...] }`) checked by the router before
+  the page opens, and a 401 `unauthenticated` from any call ends the
+  session in the browser and goes to sign-in, once. The first module of a
+  new project is a page — a list with pages, a form that adds and renames,
+  a button that deletes, the backend's field errors under the field — and
+  the start page keeps the state of the backend. Vitest runs the tests of
+  the skeleton's logic: `npm test`. See `docs/frontend.md`.
+- `gosei gen module` writes the page of a new module in such a frontend —
+  the list, the form, the delete button, the page — and its route and
+  entry in the navigation above the line `// gosei:pages` of `routes.ts`;
+  `--no-page` leaves it out. In the Feature-Sliced Design layout the page
+  is the slices `entities/<entity>` (api and ui), `features/save-<entity>`,
+  `features/delete-<entity>` and `pages/<module>`.
 
 - Events between services. `events.Broker` (core) is the interface of a
   message broker — publish at least once with the event ID for
@@ -574,7 +627,18 @@ command:
   `gosei db reset --yes` to apply it again.
 - The accounts warn about `AUTH__LOCAL_HTTP` when they start serving, not
   in every command of the binary.
-
+- The start page of a new React, Vue or Svelte frontend no longer lists
+  and creates the items of the first module, nor has an account block: the
+  module has a page of its own, and signing in is a page. In the flat
+  layout the start page is `src/pages/HomePage.*` instead of `src/App.*`
+  (Svelte keeps `src/App.svelte` as the root: the shell with the router).
+  In the Feature-Sliced Design layout the shell is the widget
+  `widgets/shell`, and `features/create-<entity>` is
+  `features/save-<entity>`. `gosei dev` names the start page a project
+  has.
+- A module of the flat layout can no longer be named `errors`, `query`,
+  `paging` or `access` and keep a file in `src/api/` (as `client`, `schema`
+  and `session` could not).
 - `gosei add` recognises the `README.md` and `AGENTS.md` it wrote by a
   marker at their end — `<!-- gosei:generated format=1 kind=… sha256=… -->`,
   a hash of the text above it — instead of comparing them with every

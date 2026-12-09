@@ -429,7 +429,7 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string, l list
 
 	var where [][3]string
 	if frontendURL != "" {
-		entry := frontendEntry(state.frontend, state.fsd)
+		entry := startPage(dir, state.frontend, state.fsd)
 		hint := "open this one in the browser"
 		// Named while it is there: an application replaces the start page
 		// of the template sooner or later.

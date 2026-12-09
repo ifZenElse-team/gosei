@@ -1,0 +1,52 @@
+<script lang="ts">
+  // The <%.EntityWords%>s of the <%.Name%> module, newest first: add, rename, delete.
+  import { createQuery, keepPreviousData } from '@tanstack/svelte-query'
+  import { searchParams } from 'sv-router'
+<%- if .FSD %>
+  import { type <%.Entity%>, <%.Entity%>List, <%.EntityLower%>Queries } from '@/entities/<%.EntitySlice%>'
+  import { Delete<%.Entity%>Button } from '@/features/delete-<%.EntitySlice%>'
+  import { <%.Entity%>Form } from '@/features/save-<%.EntitySlice%>'
+  import { pageOf, pageParam, userMessage } from '@/shared/api'
+  import { Pager } from '@/shared/ui'
+<%- else %>
+  import { type <%.Entity%>, <%.EntityLower%>Queries } from '../api/<%.Name%>'
+  import { userMessage } from '../api/errors'
+  import { pageOf, pageParam } from '../api/paging'
+  import Delete<%.Entity%>Button from '../components/Delete<%.Entity%>Button.svelte'
+  import <%.Entity%>Form from '../components/<%.Entity%>Form.svelte'
+  import <%.Entity%>List from '../components/<%.Entity%>List.svelte'
+  import Pager from '../components/Pager.svelte'
+<%- end %>
+
+  const page = $derived(pageOf(searchParams.get(pageParam)))
+  // The page shown stays on screen while the next one loads.
+  const list = createQuery(() => ({ ...<%.EntityLower%>Queries.page(page), placeholderData: keepPreviousData }))
+  let editing = $state<<%.Entity%> | null>(null)
+</script>
+
+<section class="card">
+  <h1><%.ModuleTitle%></h1>
+  <p class="hint">
+    <code>/v1/<%.Name%></code>: the form adds one, or renames the one being edited; what the backend refuses is shown
+    under the field.
+  </p>
+  {#if editing}
+    {#key editing.id}
+      <<%.Entity%>Form item={editing} ondone={() => (editing = null)} />
+    {/key}
+  {:else}
+    <<%.Entity%>Form />
+  {/if}
+  {#if list.error}
+    <p class="error" role="alert">{userMessage(list.error)}</p>
+  {/if}
+  {#if list.data}
+    <<%.Entity%>List items={list.data.items}>
+      {#snippet actions(item: <%.Entity%>)}
+        <button type="button" class="secondary" aria-label="Edit {item.name}" onclick={() => (editing = item)}>Edit</button>
+        <Delete<%.Entity%>Button {item} />
+      {/snippet}
+    </<%.Entity%>List>
+    <Pager page={list.data.page} pageSize={list.data.pageSize} total={list.data.total} />
+  {/if}
+</section>
