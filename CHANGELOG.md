@@ -237,6 +237,13 @@ command:
 
 ### Added
 
+- `auth/gateway`: `GATEWAY__ROLE_MAP` (`gateway.Config.RoleMap`) maps the
+  roles a gateway sends to the application's
+  (`system_user:admin,passport.admin:admin`), so that modules declare
+  access in the application's words; with a map, a gateway role not in it
+  is dropped. `gateway.Config` has a `Validate`: the networks, the length
+  of the secret, distinct headers and the pairs of the map, each naming
+  its variable, when the configuration loads.
 - `config`: the tag `example:"value"` on a variable, and `doc.KEY` and
   `example.KEY` on a section field — the application's description and
   example of a variable of a framework section
@@ -641,6 +648,10 @@ command:
 
 ### Changed
 
+- `auth/gateway` checks that its trust is configured
+  (`GATEWAY__TRUSTED_NETWORKS` or `GATEWAY__SECRET`) in `Start` instead of
+  `Init`: `routes`, `openapi` and `gosei gen api` run without it; serving
+  still refuses.
 - One rule for where a section checks its settings
   ([Configuration](docs/configuration.md#where-a-setting-is-checked)): the
   shape of what is given when the configuration loads (`Validate`, each

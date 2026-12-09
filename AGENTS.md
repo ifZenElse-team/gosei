@@ -249,8 +249,10 @@ The repository holds several Go modules, tied together by `go.work`.
     authenticators; the frontend, `/static` and the docs are public;
   - an authenticator's refusal or failure is never anonymity; two users in
     one request are refused (`TestAuthenticatorsInOrder`);
-  - the gateway does not start without trusted networks or a secret, and
-    refuses identity headers from anywhere else;
+  - the gateway does not start without trusted networks or a secret (its
+    `Start` refuses; its commands run), and refuses identity headers from
+    anywhere else; with a role map, a user has only the roles the map
+    gives (`TestRoleMap`);
   - only the SHA-256 of a session ID or a token is stored; no password,
     hash, session ID or token reaches a response, a log record, an error or
     an event (`TestNoSecretLeaves`); sign-in answers alike, with the same
