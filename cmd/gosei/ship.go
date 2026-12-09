@@ -178,10 +178,10 @@ func requiresModule(dir, module string) bool {
 	return err == nil && regexp.MustCompile(`(?m)^\s*(require\s+)?`+regexp.QuoteMeta(module)+`\s+v`).Match(data)
 }
 
-// localReplaces lists the replace directives of go.mod in dir that point
+// directoryReplaces lists the replace directives of go.mod in dir that point
 // at a directory, as "module => directory": an image cannot build them,
 // the directory is not in the build context.
-func localReplaces(dir string) []string {
+func directoryReplaces(dir string) []string {
 	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
 	if err != nil {
 		return nil
@@ -448,7 +448,7 @@ func (d templateData) YAMLString(s string) string {
 // installs from, a package manager other than npm.
 func imageProblems(dir string) []string {
 	var problems []string
-	for _, r := range localReplaces(dir) {
+	for _, r := range directoryReplaces(dir) {
 		problems = append(problems, fmt.Sprintf("go.mod replaces %s, a directory outside the build context: the image builds against released versions only (remove the replace, require a version: see \"An unreleased framework\" in docs/cli.md)", r))
 	}
 	if hasFrontend(dir) {
