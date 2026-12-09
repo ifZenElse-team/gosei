@@ -241,6 +241,13 @@ a:hover {
 }
 <%- if .Vite %>
 
+/*
+ * The classes the components of the skeleton use, from here to the end and
+ * .card, .hint, .error, .empty, code and button above: the frontend guide of
+ * gosei lists them ("The classes of the skeleton"), for a stylesheet of
+ * your own.
+ */
+
 /* The shell: the bar above every page, with the navigation. */
 
 header.bar {
@@ -308,7 +315,31 @@ header.bar {
   font-size: 0.85rem;
 }
 
-input[aria-invalid='true'] {
+/* A long text and a choice look like a line of text. */
+textarea,
+select {
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+}
+
+textarea {
+  min-height: 8rem;
+  resize: vertical;
+}
+
+textarea:focus,
+select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input[aria-invalid='true'],
+textarea[aria-invalid='true'],
+select[aria-invalid='true'] {
   border-color: var(--bad);
 }
 
