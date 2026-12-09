@@ -1,0 +1,141 @@
+package core_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+<% if ne .DB "none" -%>
+	"github.com/ifzenelse-team/gosei/data/datatest"
+<% end -%>
+<% if eq .DB "gorm" -%>
+	"github.com/ifzenelse-team/gosei/data/gormdb"
+<% end -%>
+<% if ne .DB "none" -%>
+	"github.com/ifzenelse-team/gosei/data/jobqueue"
+<% end -%>
+	"github.com/ifzenelse-team/gosei/goseitest"
+	"github.com/ifzenelse-team/gosei/jobs"
+	"github.com/ifzenelse-team/gosei/jobs/jobstest"
+
+	"<%.Module%>/internal/<%.Name%>"
+<% if ne .DB "none" -%>
+	"<%.Module%>/migrations"
+<% end -%>
+)
+
+// start runs the module in a real application — assembled by its New, as
+// main.go does — with the queue of jobs main.go gives it<% if eq .DB "none" %>, the runner<% else %>, the durable
+// queue. Every test gets its own empty database with the migrations of the
+// project applied; without GOSEI_TEST_DATABASE_URL the test is skipped<% end %>.
+// With a recorder, the module enqueues to it instead, and nothing runs the
+// jobs but the test.
+<%- if eq .DB "none" %>
+func start(t *testing.T, rec *jobstest.Recorder) (*<%.Name%>.Module, *jobs.Runner) {
+	t.Helper()
+	queue := jobs.NewRunner(jobs.RunnerConfig{})
+<%- else %>
+func start(t *testing.T, rec *jobstest.Recorder) (*<%.Name%>.Module, *jobqueue.Queue) {
+	t.Helper()
+	db := datatest.DB(t, migrations.Files())
+<%- if eq .DB "gorm" %>
+	orm := gormdb.New(db)
+<%- end %>
+	queue := jobqueue.New(db, jobqueue.Config{})
+<%- end %>
+	var enqueuer jobs.Enqueuer = queue
+	if rec != nil {
+		enqueuer = rec
+	}
+<%- if eq .DB "pgx" %>
+	m := <%.Name%>.New(db, enqueuer)
+	goseitest.Run(t, goseitest.New().Use(db, m, queue))
+<%- else if eq .DB "gorm" %>
+	m := <%.Name%>.New(orm, enqueuer)
+	goseitest.Run(t, goseitest.New().Use(db, orm, m, queue))
+<%- else %>
+	m := <%.Name%>.New(enqueuer)
+	goseitest.Run(t, goseitest.New().Use(m, queue))
+<%- end %>
+	return m, queue
+}
+
+// A submitted item is processed by its job: Wait returns once the queue
+// has nothing left to run.
+func TestSubmittedItemsAreProcessed(t *testing.T) {
+	m, queue := start(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	id, err := m.Submit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	item, err := m.Item(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.ID != id || item.State != <%.Name%>.Done {
+		t.Fatalf("after its job: %+v", item)
+	}
+}
+
+// Submit enqueues one job for the item; a job runs at least once, so the
+// same job run twice — with one jobs.Info, as a retry has — processes the
+// item once: the second run changes nothing.
+func TestAnItemIsProcessedOnce(t *testing.T) {
+	rec := &jobstest.Recorder{}
+	m, _ := start(t, rec)
+	ctx := context.Background()
+
+	id, err := m.Submit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := m.Item(ctx, id)
+	if err != nil || item.State != <%.Name%>.Pending {
+		t.Fatalf("submitted: %+v, %v", item, err)
+	}
+	enqueued := jobstest.Enqueued[<%.Name%>.Process](rec)
+	if len(enqueued) != 1 || enqueued[0].Item != id {
+		t.Fatalf("enqueued: %+v", enqueued)
+	}
+
+	info := jobs.Info{ID: jobs.NewID()}
+	var first <%.Name%>.Item
+	for attempt := 1; attempt <= 2; attempt++ {
+		info.Attempt = attempt
+		if err := jobstest.RunWith(ctx, m, enqueued[0], info); err != nil {
+			t.Fatalf("attempt %d: %v", attempt, err)
+		}
+		item, err := m.Item(ctx, id)
+		if err != nil || item.State != <%.Name%>.Done {
+			t.Fatalf("after attempt %d: %+v, %v", attempt, item, err)
+		}
+		if attempt == 1 {
+			first = item
+		} else if !item.UpdatedAt.Equal(first.UpdatedAt) {
+			t.Errorf("the second run changed the item: %v, then %v", first.UpdatedAt, item.UpdatedAt)
+		}
+	}
+}
+
+// An item nobody submitted is not found, and a job for one has nothing to
+// do: it succeeds, so that the queue does not retry it.
+func TestAnUnknownItem(t *testing.T) {
+	m, _ := start(t, &jobstest.Recorder{})
+	ctx := context.Background()
+	unknown := uuid.New()
+	if _, err := m.Item(ctx, unknown); !errors.Is(err, <%.Name%>.ErrNotFound) {
+		t.Errorf("got %v, want ErrNotFound", err)
+	}
+	if err := jobstest.Run(ctx, m, <%.Name%>.Process{Item: unknown}); err != nil {
+		t.Errorf("got %v", err)
+	}
+}

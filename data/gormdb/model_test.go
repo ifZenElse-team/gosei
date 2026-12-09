@@ -102,3 +102,52 @@ func TestModel(t *testing.T) {
 		t.Fatalf("the deleted row is kept: %v, %+v", err, deleted)
 	}
 }
+
+// GORM sets UpdatedAt on the struct it updates — the one given to Model —
+// and writes that time into updated_at. A whole row passed to Updates
+// while Model is another, empty struct keeps its old UpdatedAt: what it
+// answers with is stale. Updating through the row itself, or reading it
+// back, gives the time the database holds (docs/data.md, "Queries with
+// GORM").
+func TestTheTimeOfAWholeRowUpdate(t *testing.T) {
+	db := data.New(datatest.Config(t))
+	orm := gormdb.New(db)
+	app := goseitest.New()
+	app.Use(db, orm, tagsSchema{})
+	goseitest.Run(t, app)
+	ctx := context.Background()
+
+	created := tagRow{Name: "go"}
+	if err := orm.Conn(ctx).Create(&created).Error; err != nil {
+		t.Fatal(err)
+	}
+	stored := func() tagRow {
+		t.Helper()
+		var got tagRow
+		if err := orm.Conn(ctx).Where("id = ?", created.ID).First(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	// The pitfall: Model(&tagRow{}) is what GORM sets the time on.
+	time.Sleep(2 * time.Millisecond)
+	rw := created
+	rw.Name = "golang"
+	if err := orm.Conn(ctx).Model(&tagRow{}).Where("id = ?", rw.ID).Select("name", "updated_at").Updates(&rw).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(); got.Name != "golang" || !got.UpdatedAt.After(created.UpdatedAt) || !rw.UpdatedAt.Equal(created.UpdatedAt) {
+		t.Fatalf("stored %v, the row says %v, created %v", got.UpdatedAt, rw.UpdatedAt, created.UpdatedAt)
+	}
+
+	// Through the row itself: the row says what is stored.
+	time.Sleep(2 * time.Millisecond)
+	rw.Name = "gopher"
+	if err := orm.Conn(ctx).Model(&rw).Select("name", "updated_at").Updates(&rw).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(); got.Name != "gopher" || !rw.UpdatedAt.Equal(got.UpdatedAt) {
+		t.Fatalf("stored %v, the row says %v", got.UpdatedAt, rw.UpdatedAt)
+	}
+}

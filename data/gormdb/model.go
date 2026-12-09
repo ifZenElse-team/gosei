@@ -32,7 +32,9 @@ import (
 //   - Create leaves the zero ID out of the INSERT, and the database fills
 //     it in (gen_random_uuid()); GORM reads it back into ID. CreatedAt and
 //     UpdatedAt are set by GORM.
-//   - Updates sets UpdatedAt.
+//   - Updates sets UpdatedAt, to the time of the application, on the struct
+//     given to Model (Model(&row{}).Updates(&rw) leaves rw.UpdatedAt as it
+//     was: read the row back to answer with what is stored).
 //   - Delete is a soft delete: an UPDATE of deleted_at. Every query —
 //     First, Find, Count, Updates, Delete — leaves out the rows with a
 //     deleted_at, so a deleted row is not found again; Unscoped sees them.

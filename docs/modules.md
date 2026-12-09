@@ -77,6 +77,32 @@ not in `internal/`, because the clients in other applications import its
 generated code; it is a contract with other *services*, like the HTTP API,
 not with other modules — those still use `api.go`. See [gRPC](grpc.md).
 
+### A pipeline
+
+A module that is work in the background — sending, importing, rendering:
+one job per item, and a table that records each item and how far it got —
+has no resource to serve. `gosei gen module delivery --pipeline` writes
+that shape instead:
+
+```
+internal/delivery/
+  module.go            package delivery: New, Name, Jobs — the handler of its job
+  api.go               the contract: the job Process ("delivery.process"), Item, Submit, Item
+  internal/core/
+    service.go         Submit (the item and its job, in one transaction) and Process, the handler
+    repository.go      the storage of the items: pgx, GORM or memory, as the project's
+    service_test.go    through the queue and its Wait, and through jobstest
+migrations/
+  00002_create_delivery.sql   the table delivery: id, state (pending, done), times
+```
+
+`New` takes the queue of jobs of the application (`jobs.Enqueuer`, the
+`queue` of `main.go`), so a pipeline goes into a project that has one —
+see [Jobs](jobs.md#wiring). The handler is idempotent the simple way: it
+locks the item and leaves a done one as it is. The work itself is one
+comment in `Process`; routes, events and more columns are added when the
+pipeline needs them.
+
 ### The name of a module
 
 A module name is lower-case letters and digits, starting with a letter:
@@ -389,6 +415,64 @@ When a change in one module must lead to a change in another, the first
 commits its change and publishes an event in the same transaction; the
 other reacts in a transaction of its own (next section). The check does not
 look at transactions; this rule is for you and your reviewers.
+
+### A state change across two modules
+
+Some changes must happen in two modules now, as one request, and an event
+cannot carry them: pausing a campaign pauses its delivery. `campaigns`
+depends on `delivery` (it hands the messages to it), so `delivery` cannot
+subscribe to an event of `campaigns` — it would import `campaigns`, a
+cycle. And one transaction is not the answer either: it stays inside one
+module (above).
+
+When the **other module owns the thing**, the change is two steps, in this
+order:
+
+1. **the call through the other module's contract**, which must be
+   idempotent — pausing what is paused already succeeds and changes
+   nothing;
+2. **the module's own change**, in its own transaction.
+
+```go
+// Pause stops the sending of a campaign.
+func (s *Service) Pause(ctx context.Context, id uuid.UUID) error {
+	if err := s.delivery.Pause(ctx, id); err != nil { // idempotent, delivery's own transaction
+		return fmt.Errorf("campaigns: pause the delivery of %s: %w", id, err)
+	}
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		return s.repo.SetStatus(ctx, id, StatusPaused) // campaigns' own change
+	})
+}
+```
+
+When the second step fails, the delivery is paused and the campaign still
+says it is sending. The request failed, so the client repeats it; the
+first step is idempotent, so repeating it is safe, and the second step
+then completes. The other order would be worse: a campaign marked paused
+whose messages are still sent, and a repeated request that finds the
+campaign paused already and has nothing left to do. Put first the step
+whose effect is harmless alone and safe to repeat, and last the one that
+records the result.
+
+When the **caller owns the thing the other module acts on**, it is one
+transaction. The jobs of a campaign's mailing are the campaign's: it
+enqueued them into a group of its own, `jobs.Group("campaigns.mailing",
+id.String())`, and the queue steers a group in the caller's transaction
+([Steering a group](jobs.md#steering-a-group)). Pausing the campaign and
+its jobs is then one change, committed or rolled back together:
+
+```go
+func (s *Service) Pause(ctx context.Context, id uuid.UUID) error {
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		if err := s.repo.SetStatus(ctx, id, StatusPaused); err != nil {
+			return err
+		}
+		return s.queue.PauseGroup(ctx, "campaigns.mailing", id.String())
+	})
+}
+```
+
+`ResumeGroup`, `CancelGroup` and `SealGroup` go the same way.
 
 ### Filtering by a relation another module owns
 

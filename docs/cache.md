@@ -199,17 +199,33 @@ loads when the cache is cold — twenty `COUNT` queries where one
 // Sizes returns the sizes of the segments, by ID.
 func (s *Service) Sizes(ctx context.Context, ids []string) (map[string]int, error) {
 	return s.sizes.GetOrLoadMany(ctx, ids, func(ctx context.Context, missing []string) (map[string]int, error) {
-		return s.repo.CountMembersOf(ctx, missing) // SELECT segment_id, count(*) … GROUP BY segment_id
+		sizes, err := s.repo.CountMembersOf(ctx, missing) // SELECT segment_id, count(*) … GROUP BY segment_id
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range missing {
+			if _, ok := sizes[id]; !ok {
+				sizes[id] = 0 // an empty segment has no row: zero is its size
+			}
+		}
+		return sizes, nil
 	})
 }
 ```
 
 - **`load` gets the missing keys**, each once, in the order of `keys`, and
-  returns their values by key. It may leave a key out: that key is absent
-  from the result and not stored — or, with `WithNotFound`, its absence is
-  stored, and until it expires the key is absent from the result without a
-  load. A `COUNT … GROUP BY` returns no row for an empty segment: give such
-  keys their zero value in `load` when zero is the answer.
+  returns their values by key. Every value it returns — a zero too — is
+  stored for the time to live of the view.
+- **A key `load` leaves out has nothing in the source**, like the error of
+  `WithNotFound` in `GetOrLoad`: it is absent from the result and not
+  stored, so the next call loads it again — or, with `WithNotFound`
+  ([below](#remembering-that-there-is-nothing)), its absence is stored for
+  the time given there, and until it expires the key is absent from the
+  result without a load. So decide what "no row" means. Where it is an
+  answer — a `COUNT … GROUP BY` returns no row for an empty segment, whose
+  size is 0 — put the zero into the map, as above, and it is cached like
+  any size. Where it means "no such thing" — an unknown ID — leave the key
+  out, and add `WithNotFound` when such keys are asked for often.
 - **The result** holds every key that has a value, each a copy of its own.
 - **Concurrent loads are shared per key**, across `GetOrLoad` and
   `GetOrLoadMany` of the view: a key that another call is loading is not

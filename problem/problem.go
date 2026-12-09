@@ -120,7 +120,8 @@ func Conflict(code, detail string, fields ...Field) error {
 
 // Invalid returns the error of invalid input: status 422, errorCode
 // "invalid_argument", detail "validation failed" and the field errors in
-// the order given. It takes at least one, as web.Invalid does.
+// the order given. It takes at least one, as web.Invalid does; for a slice,
+// use InvalidAll.
 func Invalid(first Field, more ...Field) error {
 	return &problemError{d: Details{
 		Status: http.StatusUnprocessableEntity,
@@ -128,6 +129,17 @@ func Invalid(first Field, more ...Field) error {
 		Detail: "validation failed",
 		Fields: append([]Field{first}, more...),
 	}}
+}
+
+// InvalidAll is Invalid for field errors collected in a slice, as
+// web.InvalidAll: the same error with fields in their order, and nil when
+// fields is empty — no field error, no invalid input. The slice is not
+// kept.
+func InvalidAll(fields []Field) error {
+	if len(fields) == 0 {
+		return nil
+	}
+	return Invalid(fields[0], fields[1:]...)
 }
 
 // FieldError is one field error, for Invalid and the refusals above; give

@@ -24,7 +24,14 @@
 // Whoever asks for the work enqueues it through an Enqueuer given to its
 // constructor:
 //
-//	err := queue.Enqueue(ctx, campaigns.Send{Campaign: 42, Batch: 7}, jobs.Group("campaign-42"))
+//	err := queue.Enqueue(ctx, campaigns.Send{Campaign: 42, Batch: 7}, jobs.Group("campaigns.mailing", "42"))
+//
+// Jobs enqueued into one group — the messages of a campaign — can be
+// steered together while they run (Groups: pause, resume, cancel), report
+// their progress (Tracker) and, once the producer has sealed the group and
+// every job of it is final, enqueue the handler the module registered with
+// OnGroupDone. Schedules declared in code (Every) have a counterpart for
+// schedules that are data (Scheduler).
 //
 // main.go chooses the implementation. Runner, in this package, keeps the
 // jobs in memory: what is queued when the process dies is lost. The queue
@@ -47,6 +54,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
@@ -101,36 +109,86 @@ type Item struct {
 }
 
 // Tracker reports the progress of a group of jobs: those enqueued with the
-// same Group key.
+// same Group kind and key.
 type Tracker interface {
-	// Progress counts the jobs of the group by state. A finished job
-	// stays counted after the retention deleted it: the progress of a
-	// group that is done keeps saying so. A group nobody enqueued into
-	// has no jobs: every count is zero.
-	Progress(ctx context.Context, group string) (Counts, error)
+	// Progress counts the jobs of the group by state, in the transaction
+	// ctx carries if there is one. A finished job stays counted after the
+	// retention deleted it: the progress of a group that is done keeps
+	// saying so. A group nobody enqueued into has no jobs: every count is
+	// zero.
+	Progress(ctx context.Context, kind, key string) (Counts, error)
 }
 
-// Counts are numbers of jobs by state.
+// Counts are numbers of jobs by state. Every job of a group is in exactly
+// one of them, so Total stays the number of jobs enqueued through a pause,
+// a resume, a cancellation and the retention.
 type Counts struct {
 	// Pending jobs wait for their first attempt (perhaps for a later
 	// time, given with At or After).
-	Pending int
+	Pending int `json:"pending"`
+	// Paused jobs wait in a paused group — for their first attempt or for
+	// a retry; ResumeGroup makes them Pending or Retrying again.
+	Paused int `json:"paused"`
 	// Running jobs are being handled.
-	Running int
+	Running int `json:"running"`
 	// Retrying jobs failed at least once and will be tried again.
-	Retrying int
+	Retrying int `json:"retrying"`
 	// Failed jobs failed on every attempt and are parked until they are
 	// retried by hand.
-	Failed int
+	Failed int `json:"failed"`
 	// Done jobs succeeded.
-	Done int
-	// Cancelled jobs were cancelled before they ran.
-	Cancelled int
+	Done int `json:"done"`
+	// Cancelled jobs were cancelled before they ran — one by one, or with
+	// their group — or failed in a cancelled group.
+	Cancelled int `json:"cancelled"`
 }
 
 // Total is the number of jobs counted.
 func (c Counts) Total() int {
-	return c.Pending + c.Running + c.Retrying + c.Failed + c.Done + c.Cancelled
+	return c.Pending + c.Paused + c.Running + c.Retrying + c.Failed + c.Done + c.Cancelled
+}
+
+// Final is the number of jobs in a final state: done, failed (parked) or
+// cancelled.
+func (c Counts) Final() int { return c.Failed + c.Done + c.Cancelled }
+
+// Groups steers groups of jobs while they run. Both implementations
+// satisfy it; the module that owns a kind of groups takes it in its
+// constructor.
+//
+// With the durable queue every method runs in the transaction ctx carries
+// — of db.Tx or of gormdb's Tx — so that the group changes together with
+// the module's own row (the campaign that is paused) or not at all;
+// without a transaction it is committed at once. Every method is
+// idempotent and costs the same whatever the number of jobs in the group,
+// and none touches a job that is running: its attempt finishes. A group
+// that does not exist yet is created by any of them, so that jobs
+// enqueued into it afterwards find it paused, cancelled or sealed.
+type Groups interface {
+	// PauseGroup keeps the waiting jobs of the group — pending, and those
+	// waiting for a retry — from starting, until ResumeGroup. Once it is
+	// committed, no job of the group is claimed. A running job that fails
+	// afterwards waits for its retry with the others; jobs enqueued into
+	// a paused group wait too. Progress counts them as Paused. A
+	// cancelled group stays cancelled.
+	PauseGroup(ctx context.Context, kind, key string) error
+	// ResumeGroup lets the jobs of a paused group start again. A
+	// cancelled group stays cancelled.
+	ResumeGroup(ctx context.Context, kind, key string) error
+	// CancelGroup cancels the waiting jobs of the group, for good: once
+	// it is committed none of them starts, and Progress counts them as
+	// Cancelled. A running job finishes its attempt; if it fails, it is
+	// cancelled instead of retried. Jobs enqueued into a cancelled group
+	// are cancelled. Failed (parked) jobs stay failed. The durable queue
+	// moves the rows of the waiting jobs to "cancelled" in the background,
+	// within JOBS__POLL_INTERVAL.
+	CancelGroup(ctx context.Context, kind, key string) error
+	// SealGroup declares that every job of the group has been enqueued.
+	// A group is done when it is sealed and every job of it is final —
+	// done, failed or cancelled; then the handler the application
+	// registered with OnGroupDone for its kind is enqueued, once per time
+	// the group becomes done. A group that is never sealed is never done.
+	SealGroup(ctx context.Context, kind, key string) error
 }
 
 // Option is an option of one Enqueue call.
@@ -146,8 +204,8 @@ type Options struct {
 	After time.Duration
 	// Unique is the uniqueness key; "" means none.
 	Unique string
-	// Group is the group key; "" means none.
-	Group string
+	// Group is the group; the zero GroupID means none.
+	Group GroupID
 }
 
 // NewOptions applies opts.
@@ -182,9 +240,62 @@ func After(d time.Duration) Option { return func(o *Options) { o.After = d } }
 // asked for it.
 func Unique(key string) Option { return func(o *Options) { o.Unique = key } }
 
-// Group puts the job into a group, whose progress Tracker.Progress reports:
-// all the jobs of campaign 42, say, "campaign-42".
-func Group(key string) Option { return func(o *Options) { o.Group = key } }
+// Group puts the job into the group key of the kind of groups kind: the
+// messages of campaign 42 are jobs.Group("campaigns.mailing", "42"). The
+// kind is named like a job — lower-case words separated by dots, the
+// module that owns the groups first — and is the namespace of the keys:
+// two modules cannot meet in one group by accident. The module that owns
+// the kind steers its groups (Groups), reads their progress (Tracker) and
+// is told when one is done (OnGroupDone). The key is any non-empty
+// string, usually the ID of what the jobs work for.
+func Group(kind, key string) Option {
+	return func(o *Options) { o.Group = GroupID{Kind: kind, Key: key} }
+}
+
+// GroupID identifies a group of jobs: its kind and its key.
+type GroupID struct {
+	Kind string `json:"kind"`
+	Key  string `json:"key"`
+}
+
+// String returns the group as it is stored and shown by "jobs status":
+// "campaigns.mailing:42"; "" for none.
+func (g GroupID) String() string {
+	if g == (GroupID{}) {
+		return ""
+	}
+	return g.Kind + ":" + g.Key
+}
+
+// ParseGroup reads a group in the form String returns.
+func ParseGroup(s string) (GroupID, error) {
+	kind, key, ok := strings.Cut(s, ":")
+	if !ok {
+		return GroupID{}, fmt.Errorf("jobs: %q is not a group; a group is written <kind>:<key>, e.g. \"campaigns.mailing:42\"", s)
+	}
+	g := GroupID{Kind: kind, Key: key}
+	return g, g.Check()
+}
+
+// Check reports whether the group is valid: a kind named like a job, and
+// a key.
+func (g GroupID) Check() error {
+	if !validName.MatchString(g.Kind) {
+		return fmt.Errorf("jobs: the kind of group %q is not a name; it is lower-case words separated by dots, the module first, e.g. \"campaigns.mailing\"", g.Kind)
+	}
+	if g.Key == "" {
+		return fmt.Errorf("jobs: a group of kind %q has an empty key", g.Kind)
+	}
+	return nil
+}
+
+// Validate checks the options: the group, when one is given.
+func (o Options) Validate() error {
+	if o.Group == (GroupID{}) {
+		return nil
+	}
+	return o.Group.Check()
+}
 
 // Worker is implemented by modules that execute jobs. Jobs is called once,
 // in the Init phase of the application, and registers the handlers with On
@@ -220,6 +331,15 @@ func Concurrency(n int) Setting { return func(k *Kind) { k.Concurrency = n } }
 // Rate allows at most n jobs of the kind to start in any period of length
 // per — across all instances, with the queue of the data module:
 // jobs.Rate(100, time.Second), jobs.Rate(5000, time.Hour).
+//
+// What is counted is the claim of a job, when the limit is applied; the
+// handler starts right after it — within milliseconds, more on a loaded
+// machine. So the start times of the handlers, and what reaches the
+// service the limit protects, may bunch slightly: in a window of length
+// per, a few more than n handlers may start when the claims at its two
+// ends were followed by different delays. Set the rate a little below a
+// limit the other side counts strictly. A test of the rate counts with a
+// jobstest.Clock, which no delay moves (see the package jobstest).
 func Rate(n int, per time.Duration) Setting {
 	return func(k *Kind) { k.Rate, k.Per = n, per }
 }
@@ -313,30 +433,193 @@ func Every(r *Registry, name, spec, zone string, job Job) {
 			return
 		}
 	}
-	cron, err := ParseCron(spec)
-	if err != nil {
-		r.err = fmt.Errorf("jobs: schedule %q: %w", full, err)
-		return
-	}
-	if zone == "" || zone == "Local" {
-		r.err = fmt.Errorf("jobs: schedule %q has no time zone (%q); name one, e.g. \"UTC\" or \"Europe/Moscow\": the zone of the server is not part of the code", full, zone)
-		return
-	}
-	loc, err := time.LoadLocation(zone)
-	if err != nil {
-		r.err = fmt.Errorf("jobs: schedule %q: unknown time zone %q (the zone database of the system, or import _ \"time/tzdata\" in main.go): %w", full, zone, err)
-		return
-	}
 	kind, payload, err := Encode(job)
 	if err != nil {
 		r.err = fmt.Errorf("jobs: schedule %q: %w", full, err)
 		return
 	}
-	r.schedules = append(r.schedules, &Schedule{
-		Name: full, Module: r.module, Spec: spec, Zone: zone, Kind: kind, Payload: payload,
-		cron: cron, loc: loc,
-	})
+	sched, err := compile(full, spec, zone, kind, payload)
+	if err != nil {
+		r.err = err
+		return
+	}
+	sched.Module = r.module
+	r.schedules = append(r.schedules, sched)
 }
+
+// compile parses the cron expression and loads the zone of a schedule.
+func compile(name, spec, zone, kind string, payload []byte) (*Schedule, error) {
+	cron, err := ParseCron(spec)
+	if err != nil {
+		return nil, fmt.Errorf("jobs: schedule %q: %w", name, err)
+	}
+	if zone == "" || zone == "Local" {
+		return nil, fmt.Errorf("jobs: schedule %q has no time zone (%q); name one, e.g. \"UTC\" or \"Europe/Moscow\": the zone of the server is not part of the code", name, zone)
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, fmt.Errorf("jobs: schedule %q: unknown time zone %q (the zone database of the system, or import _ \"time/tzdata\" in main.go): %w", name, zone, err)
+	}
+	return &Schedule{Name: name, Spec: spec, Zone: zone, Kind: kind, Payload: payload, cron: cron, loc: loc}, nil
+}
+
+// Scheduler keeps schedules that are data: a newsletter's own weekly time,
+// chosen by a user. Both implementations satisfy it; a module takes it in
+// its constructor.
+//
+// A schedule made with Schedule fires like one declared with Every — the
+// same cron syntax, a named time zone, the same rules for the changes of
+// the clocks, every tick enqueued once whatever the number of instances,
+// and of the ticks missed while no instance ran the latest once — and is
+// listed by "jobs status", marked dynamic. It is not part of the code: a
+// version of the application that does not declare it keeps it firing.
+// With the durable queue, Schedule and Unschedule run in the transaction
+// ctx carries — of db.Tx or of gormdb's Tx — so a newsletter and its
+// schedule are created, changed and deleted together.
+type Scheduler interface {
+	// Schedule creates the schedule name, or changes it: job is enqueued
+	// at every tick of the cron expression spec in the time zone zone.
+	// name is lower-case words separated by dots, of which the first is
+	// the first of the name of the job — the module that executes it:
+	// "newsletters.issue-3f2b8c1e-…" for a newsletters.issue job. That is
+	// its namespace: names of two modules cannot meet, and none can meet
+	// a schedule of Every ("<module>:<name>").
+	//
+	// A new schedule fires first at the first tick after the moment it is
+	// committed. A change of spec or zone starts again from the first tick
+	// of the new expression after that moment (the tick due under the old
+	// one is not enqueued); a change of the job only takes the next tick
+	// and those after it. The job must be of a kind the application
+	// handles; an invalid name, spec or zone is an error.
+	Schedule(ctx context.Context, name, spec, zone string, job Job) error
+	// Unschedule deletes the schedule name: it fires no more. A job it
+	// already enqueued stays enqueued. Deleting one that does not exist is
+	// not an error.
+	Unschedule(ctx context.Context, name string) error
+	// Scheduled returns the schedule name with its next and last tick, or
+	// ErrNoSchedule.
+	Scheduled(ctx context.Context, name string) (ScheduleInfo, error)
+}
+
+// ErrNoSchedule is returned by Scheduler.Scheduled for a schedule that
+// does not exist.
+var ErrNoSchedule = errors.New("jobs: no such schedule")
+
+// ScheduleInfo describes a schedule.
+type ScheduleInfo struct {
+	// Name, Spec and Zone are as given.
+	Name, Spec, Zone string
+	// Kind is the name of the job enqueued at every tick.
+	Kind string
+	// Next is the next tick not yet enqueued; Last the latest enqueued,
+	// zero when none was.
+	Next, Last time.Time
+	// Dynamic is true for a schedule made with Scheduler.Schedule.
+	Dynamic bool
+}
+
+// NewSchedule checks a schedule given to Scheduler.Schedule and returns
+// it. The implementations of this package and of the data module use it;
+// a module never does.
+func NewSchedule(name, spec, zone string, job Job) (*Schedule, error) {
+	kind, payload, err := Encode(job)
+	if err != nil {
+		return nil, fmt.Errorf("jobs: schedule %q: %w", name, err)
+	}
+	module, _, _ := strings.Cut(kind, ".")
+	first, _, dotted := strings.Cut(name, ".")
+	if !validName.MatchString(name) || !dotted || first != module {
+		return nil, fmt.Errorf("jobs: a schedule of %q named %q; its name is lower-case words separated by dots that starts with %q, the module of the job: e.g. \"%s.weekly-42\"", kind, name, module+".", module)
+	}
+	return RestoreSchedule(name, spec, zone, kind, payload)
+}
+
+// RestoreSchedule returns a dynamic schedule as stored. The
+// implementations of this package and of the data module use it; a module
+// never does.
+func RestoreSchedule(name, spec, zone, kind string, payload []byte) (*Schedule, error) {
+	sched, err := compile(name, spec, zone, kind, payload)
+	if err != nil {
+		return nil, err
+	}
+	sched.Dynamic = true
+	return sched, nil
+}
+
+// GroupDone is what the handler registered with OnGroupDone is given: the
+// group that is done and its final counts — Pending, Paused, Running and
+// Retrying are zero.
+type GroupDone struct {
+	Group  GroupID `json:"group"`
+	Counts Counts  `json:"counts"`
+}
+
+// OnGroupDone registers handle as what runs when a group of the kind of
+// groups kind is done: sealed (Groups.SealGroup) and every job of it final
+// — done, failed or cancelled. The implementation enqueues it as a job of
+// its own, in the transaction that made the group done, so it is stored
+// with the outcome of the last job (or with the seal, or the
+// cancellation) and runs at least once, with the settings given here, like
+// any job; jobs.InfoFrom(ctx).Kind is "<kind>:done".
+//
+// It runs once each time the group becomes done: when "jobs retry" puts a
+// failed job of a done group back, or a job is enqueued into it after it
+// was done, the group is open again and, once that job is final, done
+// again. It may run more than once for one time, like any job: make it
+// idempotent (the group is the key).
+//
+// A kind of groups has one such handler in the application, registered by
+// the module that owns the kind; a second registration fails the start.
+// A group of a kind without one is done all the same, silently.
+//
+//	jobs.OnGroupDone(r, "campaigns.mailing", m.service.MailingDone)
+func OnGroupDone(r *Registry, kind string, handle func(ctx context.Context, done GroupDone) error, settings ...Setting) {
+	if r.err != nil {
+		return
+	}
+	if !validName.MatchString(kind) {
+		r.err = fmt.Errorf("jobs: module %q handles the end of groups of kind %q; a kind of groups is lower-case words separated by dots, the module first, e.g. \"campaigns.mailing\"", r.module, kind)
+		return
+	}
+	if handle == nil {
+		r.err = fmt.Errorf("jobs: module %q handles the end of groups of kind %q with a nil handler", r.module, kind)
+		return
+	}
+	name := GroupDoneKind(kind)
+	for _, k := range r.kinds {
+		if k.Name == name {
+			r.err = fmt.Errorf("jobs: module %q handles the end of groups of kind %q twice; merge the two handlers", r.module, kind)
+			return
+		}
+	}
+	k := &Kind{
+		Name:      name,
+		Module:    r.module,
+		GroupDone: kind,
+		handle: func(ctx context.Context, payload []byte) error {
+			var d GroupDone
+			if err := json.Unmarshal(payload, &d); err != nil {
+				return fmt.Errorf("jobs: the payload of %q does not decode: %w", name, err)
+			}
+			return handle(ctx, d)
+		},
+	}
+	for _, s := range settings {
+		if s != nil {
+			s(k)
+		}
+	}
+	if err := k.check(); err != nil {
+		r.err = fmt.Errorf("jobs: module %q, %q: %w", r.module, name, err)
+		return
+	}
+	r.kinds = append(r.kinds, k)
+}
+
+// GroupDoneKind returns the name of the job OnGroupDone registers for a
+// kind of groups: "<kind>:done", which no job declared with JobName can
+// have.
+func GroupDoneKind(kind string) string { return kind + ":done" }
 
 // Kind is one kind of job with its handler and settings. The
 // implementations of this package and of the data module use it; a module
@@ -355,6 +638,9 @@ type Kind struct {
 	// means no limit.
 	Rate int
 	Per  time.Duration
+	// GroupDone is, for the handler registered with OnGroupDone, the kind
+	// of groups whose end it handles; "" for any other kind.
+	GroupDone string
 
 	handle func(ctx context.Context, payload []byte) error
 }
@@ -420,7 +706,8 @@ func (k *Kind) Run(ctx context.Context, info Info, payload []byte) (err error) {
 // package and of the data module use it; a module never does.
 type Schedule struct {
 	// Name identifies the schedule in storage, logs and commands:
-	// "<module>:<name>", e.g. "newsletter:weekly".
+	// "<module>:<name>" for a schedule of Every, e.g. "newsletter:weekly";
+	// the name given to Scheduler.Schedule for a dynamic one.
 	Name string
 	// Module is the name of the module that declared it.
 	Module string
@@ -429,6 +716,9 @@ type Schedule struct {
 	// Kind and Payload are the job enqueued at every tick.
 	Kind    string
 	Payload []byte
+	// Dynamic is true for a schedule of Scheduler.Schedule, whose Module
+	// is "".
+	Dynamic bool
 
 	cron *Cron
 	loc  *time.Location
@@ -510,8 +800,8 @@ type Info struct {
 	Kind string
 	// Attempt is 1 for the first attempt and grows with every retry.
 	Attempt int
-	// Group is the group key the job was enqueued with, or "".
-	Group string
+	// Group is the group the job was enqueued into; zero for none.
+	Group GroupID
 	// RunAt is when the job was due: when it was enqueued, the time given
 	// with At or After, or the tick of a schedule.
 	RunAt time.Time

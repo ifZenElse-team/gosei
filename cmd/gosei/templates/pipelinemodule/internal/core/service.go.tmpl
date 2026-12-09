@@ -1,0 +1,116 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// ErrNotFound is returned when no item has the requested ID.
+var ErrNotFound = errors.New("<%.Name%>: item not found")
+
+// The states of an item.
+const (
+	StatePending = "pending"
+	StateDone    = "done"
+)
+
+// Item is an item of work: what the pipeline processes, one job per item,
+// and how far it got. Add what the work needs — the IDs of what it reads,
+// what it produced, the error that ended it — here, in the table and in
+// the repository.
+type Item struct {
+	ID        uuid.UUID
+	State     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// Repository is the storage the service needs. It is declared here, by its
+// consumer; repository.go implements it.
+type Repository interface {
+	// Create stores a pending item and fills in its ID, State, CreatedAt
+	// and UpdatedAt.
+	Create(ctx context.Context, item *Item) error
+	// Get returns ErrNotFound when no item has the id.
+	Get(ctx context.Context, id uuid.UUID) (*Item, error)
+	// Lock is Get that also keeps every other transaction from locking the
+	// item until the transaction of ctx ends: a job processing it twice at
+	// once waits for the first.
+	Lock(ctx context.Context, id uuid.UUID) (*Item, error)
+	// MarkDone sets the item done, and its UpdatedAt.
+	MarkDone(ctx context.Context, id uuid.UUID) error
+}
+
+// Transactor runs fn in a transaction, which fn's context carries: what
+// the repository and the queue do with that context is committed together
+// or not at all.
+type Transactor interface {
+	Tx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// Service holds the logic of the module. It knows nothing about how the
+// items are stored, nor about the job type of the contract: enqueue
+// enqueues the job of an item.
+type Service struct {
+	repo    Repository
+	tx      Transactor
+	enqueue func(ctx context.Context, item uuid.UUID) error
+}
+
+// NewService creates the service.
+func NewService(repo Repository, tx Transactor, enqueue func(ctx context.Context, item uuid.UUID) error) *Service {
+	return &Service{repo: repo, tx: tx, enqueue: enqueue}
+}
+
+// Submit stores a new item and enqueues its job, in one transaction.
+func (s *Service) Submit(ctx context.Context) (*Item, error) {
+	item := &Item{}
+	err := s.tx.Tx(ctx, func(ctx context.Context) error {
+		if err := s.repo.Create(ctx, item); err != nil {
+			return err
+		}
+		return s.enqueue(ctx, item.ID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+// Get returns the item with the given id, or ErrNotFound.
+func (s *Service) Get(ctx context.Context, id uuid.UUID) (*Item, error) {
+	return s.repo.Get(ctx, id)
+}
+
+// Process is the handler of the job of an item. A job runs at least once —
+// after a crash or a lost connection a job that did its work runs again —
+// so processing an item twice has the effect of processing it once: the
+// item is locked, and an item that is done is left as it is.
+//
+// An error, or a panic, fails the attempt: the queue retries it after a
+// backoff, and parks the job after its last attempt (gosei jobs status).
+// jobs.InfoFrom(ctx) tells the attempt; its ID, the same on every attempt,
+// is the key to give a provider outside the database that accepts one.
+func (s *Service) Process(ctx context.Context, id uuid.UUID) error {
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		item, err := s.repo.Lock(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			// Nothing to do: the item was never stored.
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if item.State == StateDone {
+			return nil
+		}
+
+		// The work of the pipeline goes here: read what the item names,
+		// call what does the work, record the outcome on the item.
+
+		return s.repo.MarkDone(ctx, id)
+	})
+}

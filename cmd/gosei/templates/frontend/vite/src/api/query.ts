@@ -6,13 +6,17 @@
 //
 //   queryOptions('/v1/orders', { params: { query: { page: 2 } } })
 //     → { queryKey: ['/v1/orders', { query: { page: 2 } }], queryFn }
+//   postQueryOptions('/v1/templates/preview', { body: { html } })
+//     → { queryKey: ['/v1/templates/preview', { body: { html } }], queryFn }
 //   mutationOptions('patch', '/v1/orders/{id}')
-//     → { mutationKey: ['patch', '/v1/orders/{id}'], mutationFn, meta: { invalidates: '/v1/orders' } }
+//     → { mutationKey: ['patch', '/v1/orders/{id}'], mutationFn, meta: { invalidates: ['/v1/orders'] } }
 //
-// The key of a query is the path of its operation and its parameters, so
-// the same call is cached once, whoever makes it. After a mutation succeeds,
-// every query of its module — the paths under /v1/<module> — is refetched
-// (queryClient.ts does it for every mutation, by meta.invalidates).
+// The key of a query is the path of its operation and its parameters (and
+// the body of a POST that only reads), so the same call is cached once,
+// whoever makes it. After a mutation succeeds, every query of its module —
+// the paths under /v1/<module> — is refetched, and those of the other
+// modules it names (queryClient.ts does it for every mutation, by
+// meta.invalidates).
 import type { FetchResponse, MaybeOptionalInit } from 'openapi-fetch'
 import { client, unwrap } from './client'
 import type { paths } from './schema'
@@ -45,15 +49,44 @@ export function queryOptions<P extends PathsWith<'get'>>(path: P, ...[init]: Ini
 }
 
 /**
+ * The options of the query of a POST operation that changes nothing — a
+ * preview of what the body would make, a lookup by a token kept out of the
+ * URL — for useQuery / createQuery. Typed like queryOptions; the body is
+ * part of the key, so another body is another query, and an answer to an
+ * earlier body never shows for the current one.
+ */
+export function postQueryOptions<P extends PathsWith<'post'>>(path: P, ...[init]: InitArgs<'post', P>) {
+  const { params, body } = (init as { params?: object; body?: unknown } | undefined) ?? {}
+  return {
+    // A body of null, not undefined, which a key would drop: never the key of a GET of the path.
+    queryKey: [path, { ...params, body: body ?? null }] as QueryKey,
+    queryFn: ({ signal }: { signal: AbortSignal }) => unwrap(call('post', path, { ...(init as object | undefined), signal })) as Promise<NonNullable<Data<'post', P>>>,
+  }
+}
+
+/** What a mutation changes besides its own module. */
+export type MutationScope = {
+  /**
+   * The modules (/v1/lists) or paths (/v1/lists/{id}/members) whose
+   * queries refetch too once the mutation succeeds: those that show what
+   * it changes.
+   */
+  invalidates?: readonly `/${string}`[]
+}
+
+/**
  * The options of the mutation of an operation that changes something, for
  * useMutation / createMutation. Its variables are the request
- * ({ params, body }); once it succeeds, the queries of its module refetch.
+ * ({ params, body }); once it succeeds, the queries of its module refetch,
+ * and those of the modules scope names:
+ *
+ *   mutationOptions('post', '/v1/subscribers', { invalidates: ['/v1/lists'] })
  */
-export function mutationOptions<M extends Exclude<Method, 'get'>, P extends PathsWith<M>>(method: M, path: P) {
+export function mutationOptions<M extends Exclude<Method, 'get'>, P extends PathsWith<M>>(method: M, path: P, scope: MutationScope = {}) {
   return {
     mutationKey: [method, path] as const,
     mutationFn: (...[init]: InitArgs<M, P>) => unwrap(call(method, path, init)) as Promise<Data<M, P>>,
-    meta: { invalidates: moduleOf(path) },
+    meta: { invalidates: [moduleOf(path), ...(scope.invalidates ?? [])] as readonly string[] },
   }
 }
 
@@ -62,10 +95,12 @@ export function moduleOf(path: string): string {
   return path.split('/').slice(0, 3).join('/')
 }
 
-/** Whether a query key is of a query under the path of a module. */
-export function belongsTo(queryKey: readonly unknown[], module: string): boolean {
+/** Whether a query key is of a query under the path of a module, or of any of the modules. */
+export function belongsTo(queryKey: readonly unknown[], module: string | readonly string[]): boolean {
   const path = queryKey[0]
-  return typeof path === 'string' && (path === module || path.startsWith(module + '/'))
+  if (typeof path !== 'string') return false
+  const modules: readonly string[] = typeof module === 'string' ? [module] : module
+  return modules.some((m) => path === m || path.startsWith(m + '/'))
 }
 
 function call(method: Method, path: string, init: object | undefined) {

@@ -3,6 +3,7 @@ package jobstest_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -29,13 +30,13 @@ func TestRecorderRecordsWhatWasEnqueued(t *testing.T) {
 	var rec jobstest.Recorder
 	var q jobs.Enqueuer = &rec
 	ctx := context.Background()
-	if err := q.Enqueue(ctx, Send{Campaign: 1}, jobs.Group("c1"), jobs.Unique("k")); err != nil {
+	if err := q.Enqueue(ctx, Send{Campaign: 1}, jobs.Group("campaigns.mailing", "c1"), jobs.Unique("k")); err != nil {
 		t.Fatal(err)
 	}
 	if err := q.Enqueue(ctx, Build{}, jobs.After(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.Enqueue(ctx, Send{Campaign: 2}, jobs.Group("c1")); err != nil {
+	if err := q.Enqueue(ctx, Send{Campaign: 2}, jobs.Group("campaigns.mailing", "c1")); err != nil {
 		t.Fatal(err)
 	}
 	if err := q.Enqueue(ctx, broken{}); err == nil || !strings.Contains(err.Error(), "does not encode to JSON") {
@@ -45,10 +46,10 @@ func TestRecorderRecordsWhatWasEnqueued(t *testing.T) {
 		t.Errorf("Enqueued[Send] = %+v", got)
 	}
 	calls := rec.Calls()
-	if len(calls) != 3 || calls[0].Options.Unique != "k" || calls[0].Options.Group != "c1" || calls[1].Options.After != time.Hour {
+	if len(calls) != 3 || calls[0].Options.Unique != "k" || calls[0].Options.Group != (jobs.GroupID{Kind: "campaigns.mailing", Key: "c1"}) || calls[1].Options.After != time.Hour {
 		t.Errorf("Calls = %+v", calls)
 	}
-	if c, err := rec.Progress(ctx, "c1"); err != nil || c.Pending != 2 {
+	if c, err := rec.Progress(ctx, "campaigns.mailing", "c1"); err != nil || c.Pending != 2 {
 		t.Errorf("Progress = %+v %v", c, err)
 	}
 	rec.Reset()
@@ -102,6 +103,82 @@ func TestRunRunsTheHandlerSynchronously(t *testing.T) {
 		if !uuid.MatchString(id) {
 			t.Errorf("Run gave the ID %q; want a UUID", id)
 		}
+	}
+}
+
+func TestRecorderSteersGroupsAndKeepsSchedules(t *testing.T) {
+	var rec jobstest.Recorder
+	ctx := context.Background()
+	for i := range 2 {
+		if err := rec.Enqueue(ctx, Send{Campaign: int64(i)}, jobs.Group("campaigns.mailing", "1")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := rec.Enqueue(ctx, Send{}, jobs.Group("campaigns.mailing", "")); err == nil {
+		t.Error("a group without a key")
+	}
+	if err := rec.PauseGroup(ctx, "campaigns.mailing", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := rec.Progress(ctx, "campaigns.mailing", "1"); c != (jobs.Counts{Paused: 2}) {
+		t.Errorf("paused: %+v", c)
+	}
+	_ = rec.SealGroup(ctx, "campaigns.mailing", "1")
+	_ = rec.CancelGroup(ctx, "campaigns.mailing", "1")
+	_ = rec.PauseGroup(ctx, "campaigns.mailing", "1")
+	if s := rec.GroupState("campaigns.mailing", "1"); s != (jobstest.GroupState{Cancelled: true, Sealed: true}) {
+		t.Errorf("state: %+v", s)
+	}
+	if c, _ := rec.Progress(ctx, "campaigns.mailing", "1"); c != (jobs.Counts{Cancelled: 2}) {
+		t.Errorf("cancelled: %+v", c)
+	}
+	if err := rec.PauseGroup(ctx, "Bad", "1"); err == nil {
+		t.Error("a bad kind")
+	}
+
+	if err := rec.Schedule(ctx, "campaigns.weekly-1", "0 9 * * MON", "UTC", Send{Campaign: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Schedule(ctx, "weekly", "0 9 * * MON", "UTC", Send{}); err == nil {
+		t.Error("a name outside the module of the job")
+	}
+	if got := rec.Schedules(); len(got) != 1 || got[0].Job != (Send{Campaign: 1}) || got[0].Spec != "0 9 * * MON" {
+		t.Errorf("Schedules: %+v", got)
+	}
+	if info, err := rec.Scheduled(ctx, "campaigns.weekly-1"); err != nil || !info.Dynamic || info.Next.Weekday() != time.Monday {
+		t.Errorf("Scheduled: %+v %v", info, err)
+	}
+	_ = rec.Unschedule(ctx, "campaigns.weekly-1")
+	if _, err := rec.Scheduled(ctx, "campaigns.weekly-1"); !errors.Is(err, jobs.ErrNoSchedule) {
+		t.Errorf("after Unschedule: %v", err)
+	}
+}
+
+type mailings struct{ got []jobs.GroupDone }
+
+func (m *mailings) Name() string { return "campaigns" }
+func (m *mailings) Jobs(r *jobs.Registry) {
+	jobs.OnGroupDone(r, "campaigns.mailing", func(ctx context.Context, d jobs.GroupDone) error {
+		if info, ok := jobs.InfoFrom(ctx); !ok || info.Kind != "campaigns.mailing:done" || info.Attempt != 1 {
+			return fmt.Errorf("info %+v", info)
+		}
+		m.got = append(m.got, d)
+		return nil
+	})
+}
+
+func TestRunGroupDoneRunsTheEndOfAGroup(t *testing.T) {
+	m := &mailings{}
+	done := jobs.GroupDone{Group: jobs.GroupID{Kind: "campaigns.mailing", Key: "42"}, Counts: jobs.Counts{Done: 3, Failed: 1}}
+	if err := jobstest.RunGroupDone(context.Background(), m, done); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.got) != 1 || m.got[0] != done {
+		t.Errorf("got %+v", m.got)
+	}
+	other := jobs.GroupDone{Group: jobs.GroupID{Kind: "imports.chunk", Key: "1"}}
+	if err := jobstest.RunGroupDone(context.Background(), m, other); err == nil || !strings.Contains(err.Error(), `does not handle the end of groups of kind "imports.chunk"`) {
+		t.Errorf("another kind: %v", err)
 	}
 }
 

@@ -1,0 +1,230 @@
+package core
+<% if eq .DB "pgx" %>
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ifzenelse-team/gosei/data"
+)
+
+// repository stores the items in PostgreSQL, in the table <%.Name%>.
+//
+// Every query goes through db.Conn(ctx): it returns the transaction the
+// context carries, if the caller started one with db.Tx, and the pool
+// otherwise. The repository does I/O only; decisions belong to the service.
+type repository struct {
+	db *data.DB
+}
+
+// NewRepository returns the storage of the module in PostgreSQL.
+func NewRepository(db *data.DB) Repository {
+	return &repository{db: db}
+}
+
+// columns are the columns of Item, in the order of its fields.
+const columns = "id, state, created_at, updated_at"
+
+func (r *repository) Create(ctx context.Context, item *Item) error {
+	return r.db.Conn(ctx).
+		QueryRow(ctx, "INSERT INTO <%.Name%> (state) VALUES ($1) RETURNING "+columns, StatePending).
+		Scan(&item.ID, &item.State, &item.CreatedAt, &item.UpdatedAt)
+}
+
+func (r *repository) Get(ctx context.Context, id uuid.UUID) (*Item, error) {
+	rows, err := r.db.Conn(ctx).Query(ctx, "SELECT "+columns+" FROM <%.Name%> WHERE id = $1", id)
+	if err != nil {
+		return nil, err
+	}
+	return one(rows)
+}
+
+func (r *repository) Lock(ctx context.Context, id uuid.UUID) (*Item, error) {
+	rows, err := r.db.Conn(ctx).Query(ctx, "SELECT "+columns+" FROM <%.Name%> WHERE id = $1 FOR UPDATE", id)
+	if err != nil {
+		return nil, err
+	}
+	return one(rows)
+}
+
+func (r *repository) MarkDone(ctx context.Context, id uuid.UUID) error {
+	tag, err := r.db.Conn(ctx).Exec(ctx,
+		"UPDATE <%.Name%> SET state = $2, updated_at = now() WHERE id = $1", id, StateDone)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// one reads the one Item a query returns, or ErrNotFound when it returns
+// none.
+func one(rows pgx.Rows) (*Item, error) {
+	item, err := pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByPos[Item])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return item, err
+}
+<% else if eq .DB "gorm" %>
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/ifzenelse-team/gosei/data/gormdb"
+)
+
+// repository stores the items in PostgreSQL through GORM, in the table
+// <%.Name%>.
+//
+// Every query goes through orm.Conn(ctx): it returns the transaction the
+// context carries, if the caller started one with orm.Tx, and a regular
+// session otherwise. The repository does I/O only; decisions belong to the
+// service.
+type repository struct {
+	orm *gormdb.DB
+}
+
+// NewRepository returns the storage of the module in PostgreSQL.
+func NewRepository(orm *gormdb.DB) Repository {
+	return &repository{orm: orm}
+}
+
+// row is how an item is stored. It is separate from the domain model, so
+// that the table and the logic can change independently. The table itself
+// is created by the migrations, not by AutoMigrate. Items are not deleted,
+// so it has no deleted_at and does not embed gormdb.Model.
+type row struct {
+	ID        uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()"`
+	State     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func (row) TableName() string { return "<%.Name%>" }
+
+func (r row) toDomain() *Item {
+	return &Item{ID: r.ID, State: r.State, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+}
+
+func (r *repository) Create(ctx context.Context, item *Item) error {
+	rw := row{State: StatePending}
+	if err := r.orm.Conn(ctx).Create(&rw).Error; err != nil {
+		return err
+	}
+	*item = *rw.toDomain()
+	return nil
+}
+
+func (r *repository) Get(ctx context.Context, id uuid.UUID) (*Item, error) {
+	return r.first(r.orm.Conn(ctx), id)
+}
+
+func (r *repository) Lock(ctx context.Context, id uuid.UUID) (*Item, error) {
+	return r.first(r.orm.Conn(ctx).Clauses(clause.Locking{Strength: "UPDATE"}), id)
+}
+
+func (r *repository) first(conn *gorm.DB, id uuid.UUID) (*Item, error) {
+	var rw row
+	err := conn.Where("id = ?", id).First(&rw).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rw.toDomain(), nil
+}
+
+func (r *repository) MarkDone(ctx context.Context, id uuid.UUID) error {
+	// Updates sets updated_at too.
+	res := r.orm.Conn(ctx).Model(&row{}).Where("id = ?", id).Updates(map[string]any{"state": StateDone})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+<% else %>
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// repository keeps the items in memory: enough to run and test the module,
+// lost on restart. Replace it with a database-backed one when the
+// application gets a database; the service will not notice. It hands out
+// copies, so that what a caller does with an item does not change the
+// stored one.
+type repository struct {
+	mu    sync.Mutex
+	items map[uuid.UUID]Item
+}
+
+// NewRepository returns the storage of the module in memory.
+func NewRepository() Repository {
+	return &repository{items: map[uuid.UUID]Item{}}
+}
+
+func (r *repository) Create(_ context.Context, item *Item) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	now := time.Now().UTC()
+	*item = Item{ID: uuid.New(), State: StatePending, CreatedAt: now, UpdatedAt: now}
+	r.items[item.ID] = *item
+	return nil
+}
+
+func (r *repository) Get(_ context.Context, id uuid.UUID) (*Item, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	item, ok := r.items[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return &item, nil
+}
+
+// Lock is Get: the memory has no transactions to lock in.
+func (r *repository) Lock(ctx context.Context, id uuid.UUID) (*Item, error) {
+	return r.Get(ctx, id)
+}
+
+func (r *repository) MarkDone(_ context.Context, id uuid.UUID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	item, ok := r.items[id]
+	if !ok {
+		return ErrNotFound
+	}
+	item.State, item.UpdatedAt = StateDone, time.Now().UTC()
+	r.items[id] = item
+	return nil
+}
+
+// NoTransactions runs fn as it is: the memory has no transactions. Give the
+// module the database instead when it moves to one.
+type NoTransactions struct{}
+
+// Tx runs fn with ctx.
+func (NoTransactions) Tx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return fn(ctx)
+}
+<% end -%>

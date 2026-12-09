@@ -13,18 +13,32 @@ import (
 // twenty:
 //
 //	counts, err := s.counts.GetOrLoadMany(ctx, ids, func(ctx context.Context, missing []string) (map[string]int, error) {
-//		return s.repo.CountMembers(ctx, missing) // one GROUP BY
+//		counts, err := s.repo.CountMembers(ctx, missing) // one GROUP BY
+//		if err != nil {
+//			return nil, err
+//		}
+//		for _, id := range missing {
+//			if _, ok := counts[id]; !ok {
+//				counts[id] = 0 // no row: zero members is the answer, stored like any
+//			}
+//		}
+//		return counts, nil
 //	})
 //
 // The store is asked once for every key (one MGET with Redis). load gets
 // the keys that were not found, each once, in the order of keys, and
-// returns their values by key; it may leave a key out:
+// returns their values by key. A value — a zero too — is stored for the
+// time to live of the view. Leaving a key out says that the source has
+// nothing for it, as the error of WithNotFound does for GetOrLoad:
 //
 //   - a key that load leaves out is absent from the result and is not
 //     stored, or — with WithNotFound — its absence is stored for the time
 //     of WithNotFound, and until it expires the key is absent from the
 //     result without a load. (WithNotFound's error is never returned by
 //     GetOrLoadMany: an absent key is a key without an entry in the map.)
+//     So where "nothing" is an answer (a count, an empty list), load puts
+//     the zero into the map, as above; where it means "no such thing",
+//     load leaves the key out.
 //   - a value load returns for a key it was not given is ignored.
 //
 // The result holds every key that has a value, each a copy of its own,

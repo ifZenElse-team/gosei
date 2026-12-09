@@ -18,6 +18,12 @@ export type Page = {
   path: `/${string}`
   /** Its entry in the navigation; a page without one is reached by links. */
   label?: string
+  /**
+   * false: the page is drawn alone, without the shell — a public page
+   * opened from a link in an e-mail, a page to print. It is inside the
+   * shell when not given.
+   */
+  shell?: false
 <%- if .AuthSession %>
   /** Who may open it; anybody, when it is not given. */
   access?: Access
@@ -38,3 +44,11 @@ export const pages: Page[] = [
 <%- end %>
   // gosei:pages
 ]
+
+/** Whether pathname is a path of the page: '/orders/:id' is at '/orders/42'. */
+export function isAt(page: Page, pathname: string): boolean {
+  const parts = (path: string) => path.replace(/\/+$/, '').split('/').slice(1)
+  const want = parts(page.path)
+  const have = parts(pathname)
+  return want.length === have.length && want.every((part, i) => part.startsWith(':') || part.toLowerCase() === have[i].toLowerCase())
+}

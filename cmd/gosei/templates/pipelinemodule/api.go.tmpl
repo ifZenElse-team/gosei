@@ -1,0 +1,75 @@
+package <%.Name%>
+
+// This file is the contract of the <%.Name%> module: what other modules may
+// use. Another module hands the pipeline an item of work with Submit and
+// reads how far it got with Item; the job does the work. Everything in
+// internal/core stays closed to other modules; the Go compiler refuses
+// their imports of it.
+//
+// See "Modules and their boundaries" in the guide (docs/modules.md).
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+
+	"<%.Module%>/internal/<%.Name%>/internal/core"
+)
+
+// Process processes one item of the pipeline: the job the module executes.
+// It carries the ID of the item, not the item: the handler loads what it
+// needs. It only ever gains fields — a job enqueued before a deployment
+// runs after it.
+type Process struct {
+	Item uuid.UUID `json:"item"`
+}
+
+// JobName implements jobs.Job. The name is stored with every job: never
+// change it.
+func (Process) JobName() string { return "<%.Name%>.process" }
+
+// The states of an item.
+const (
+	// Pending: submitted, its job has not processed it yet.
+	Pending = core.StatePending
+	// Done: processed. Processing it again changes nothing.
+	Done = core.StateDone
+)
+
+// Item is an item of work of the pipeline, as other modules see it.
+type Item struct {
+	ID        uuid.UUID
+	State     string // Pending or Done
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// ErrNotFound is returned by Item for an ID no item has.
+var ErrNotFound = core.ErrNotFound
+
+<% if eq .DB "none" -%>
+// Submit records a new item and enqueues the job that processes it. It
+// returns the ID of the item. Both are kept in memory, and lost on restart;
+// with a database and its queue they are stored in one transaction.
+<% else -%>
+// Submit records a new item and enqueues the job that processes it, in one
+// transaction: the item is not stored without its job, nor the job without
+// the item. It returns the ID of the item.
+<% end -%>
+func (m *Module) Submit(ctx context.Context) (uuid.UUID, error) {
+	item, err := m.service.Submit(ctx)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return item.ID, nil
+}
+
+// Item returns the item with the given ID, or ErrNotFound.
+func (m *Module) Item(ctx context.Context, id uuid.UUID) (Item, error) {
+	item, err := m.service.Get(ctx, id)
+	if err != nil {
+		return Item{}, err
+	}
+	return Item(*item), nil
+}

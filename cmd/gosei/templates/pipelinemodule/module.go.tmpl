@@ -1,0 +1,77 @@
+// Package <%.Name%> is a pipeline: work that runs in the background, one
+// job per item, with the table that records each item and how far it got.
+// It has no routes; other modules hand it work through its contract
+// (api.go), and the jobs do the rest.
+//
+//	module.go          the module: its name and its job
+//	api.go             its contract: the job, the item, Submit and Item
+//	internal/core/     the closed part:
+//	  service.go       the logic: submitting an item, processing it
+//	  repository.go    the storage of the items
+package <%.Name%>
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+
+<% if eq .DB "pgx" -%>
+	"github.com/ifzenelse-team/gosei/data"
+<% else if eq .DB "gorm" -%>
+	"github.com/ifzenelse-team/gosei/data/gormdb"
+<% end -%>
+	"github.com/ifzenelse-team/gosei/jobs"
+
+	"<%.Module%>/internal/<%.Name%>/internal/core"
+)
+
+// Module is the <%.Name%> module. Give it its dependencies through New.
+type Module struct {
+	service *core.Service
+}
+
+// New creates the module: its items stored in <% if eq .DB "pgx" %>db<% else if eq .DB "gorm" %>orm<% else %>memory<% end %>, their jobs enqueued to
+// queue — the queue of jobs of the application<% if eq .DB "none" %> (jobs.NewRunner in main.go)<% else %> (jobqueue.New in main.go)<% end %>.
+<%- if eq .DB "pgx" %>
+func New(db *data.DB, queue jobs.Enqueuer) *Module {
+	repo, tx := core.NewRepository(db), db
+<%- else if eq .DB "gorm" %>
+func New(orm *gormdb.DB, queue jobs.Enqueuer) *Module {
+	repo, tx := core.NewRepository(orm), orm
+<%- else %>
+func New(queue jobs.Enqueuer) *Module {
+	repo, tx := core.NewRepository(), core.NoTransactions{}
+<%- end %>
+	enqueue := func(ctx context.Context, item uuid.UUID) error {
+		return queue.Enqueue(ctx, Process{Item: item})
+	}
+	return &Module{service: core.NewService(repo, tx, enqueue)}
+}
+
+// Name implements gosei.Module.
+func (m *Module) Name() string { return "<%.Name%>" }
+
+// Jobs implements jobs.Worker: the job of the pipeline. Settings of the
+// kind go after the handler — jobs.MaxAttempts(5), jobs.Timeout(time.Minute),
+// jobs.Concurrency(4), jobs.Rate(10, time.Second) for the limit of a
+// provider; see "Handling jobs" in the guide (docs/jobs.md).
+func (m *Module) Jobs(r *jobs.Registry) {
+	jobs.On(r, func(ctx context.Context, j Process) error {
+		return m.service.Process(ctx, j.Item)
+	})
+}
+
+// To start the work when another module publishes an event, subscribe a
+// handler that submits it. It imports the publisher's root package, which
+// declares the event. An event may be delivered more than once: to submit
+// one item per event, store events.DeliveryFrom(ctx).ID with the item under
+// a unique constraint.
+//
+//	func (m *Module) Subscribe(s *events.Subscriptions) {
+//		events.On(s, func(ctx context.Context, e orders.Created) error {
+//			_, err := m.service.Submit(ctx)
+//			return err
+//		})
+//	}
+//
+// See "Events" in the guide (docs/events.md).

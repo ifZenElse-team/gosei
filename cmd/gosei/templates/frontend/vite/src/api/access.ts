@@ -42,6 +42,21 @@ export function mayOpen(user: { roles: readonly string[] } | null, access: Acces
   return !access?.roles?.length || (user !== null && access.roles.some((role) => user.roles.includes(role)))
 }
 
+/**
+ * Whether the user may do what needs the access — for a button or a link
+ * of a page, which a user who may not use it should not see: a signed-in
+ * user for { signedIn: true }, one with any of the roles for { roles };
+ * anybody for no access. It only spares the user a refusal: the backend
+ * checks the access of every operation.
+ *
+ *   mayDo(user, { roles: ['operator', 'admin'] })
+ */
+export function mayDo(user: { roles: readonly string[] } | null, access: Access | undefined): boolean {
+  if (!access || (!access.signedIn && !access.roles?.length)) return true
+  if (user === null) return false
+  return !access.roles?.length || access.roles.some((role) => user.roles.includes(role))
+}
+
 /** The sign-in page, with the page to come back to: /sign-in?next=%2Forders%3Fpage%3D2. */
 export function signInPath(next: string): string {
   const back = safeNext(next)

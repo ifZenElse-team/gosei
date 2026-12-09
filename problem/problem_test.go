@@ -41,6 +41,23 @@ func TestInvalidHasItsFieldsInOrder(t *testing.T) {
 	}
 }
 
+func TestInvalidAllTakesASlice(t *testing.T) {
+	fields := []problem.Field{problem.FieldError("name", "too short", ""), problem.FieldError("email", "not an email", "x")}
+	err := problem.InvalidAll(fields)
+	fields[0].Location = "changed"
+	d, ok := problem.From(err)
+	if !ok || d.Status != http.StatusUnprocessableEntity || d.Code != problem.CodeInvalidArgument || len(d.Fields) != 2 ||
+		d.Fields[0].Location != "name" || d.Fields[1].Location != "email" {
+		t.Fatalf("%+v", d)
+	}
+	if err := problem.InvalidAll(nil); err != nil {
+		t.Fatalf("InvalidAll of no fields = %v; want nil", err)
+	}
+	if err := problem.InvalidAll([]problem.Field{}); err != nil {
+		t.Fatalf("InvalidAll of an empty slice = %v; want nil", err)
+	}
+}
+
 func TestFromAnErrorWithoutDetails(t *testing.T) {
 	if _, ok := problem.From(errors.New("boom")); ok {
 		t.Fatal("a plain error carries no details")

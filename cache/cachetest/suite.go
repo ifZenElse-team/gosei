@@ -64,6 +64,7 @@ func RunStoreTests(t *testing.T, open func(t *testing.T) Harness) {
 		{"DeleteInvalidates", deleteInvalidates},
 		{"LoadManyLoadsWhatIsMissing", loadManyMissing},
 		{"LoadManyNotFoundCached", loadManyNotFound},
+		{"LoadManyZeroIsAValue", loadManyZero},
 		{"LoadManyError", loadManyError},
 		{"LoadManyJoinsLoadsInFlight", loadManyJoins},
 		{"LoadManyJoinedByConcurrentCallers", loadManyJoined},

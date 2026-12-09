@@ -1,6 +1,6 @@
 <script lang="ts">
   // The root of the application: the query client, and the shell with the
-  // page of the router in it.
+  // page of the router in it — or the page alone, when routes.ts says so.
   import { QueryClientProvider } from '@tanstack/svelte-query'
   import { Router } from 'sv-router'
 <%- if .FSD %>
@@ -10,12 +10,16 @@
   import { queryClient } from './api/queryClient'
   import Shell from './components/Shell.svelte'
 <%- end %>
-  import { isCurrent<% if .AuthSession %>, router<% end %> } from './router'
+  import { isCurrent<% if .AuthSession %>, router<% end %>, withShell } from './router'
   import { pages } from './routes'
 </script>
 
 <QueryClientProvider client={queryClient}>
-  <Shell {pages} {isCurrent}<% if .AuthSession %> onsignedout={() => router.navigate('/')}<% end %>>
+  {#if withShell()}
+    <Shell {pages} {isCurrent}<% if .AuthSession %> onsignedout={() => router.navigate('/')}<% end %>>
+      <Router />
+    </Shell>
+  {:else}
     <Router />
-  </Shell>
+  {/if}
 </QueryClientProvider>

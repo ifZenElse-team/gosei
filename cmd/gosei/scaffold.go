@@ -227,7 +227,7 @@ func newGenCommand(e env) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	entity, db, withGRPC, noPage, bare := "", "", false, false, false
+	entity, db, withGRPC, noPage, bare, pipeline := "", "", false, false, false, false
 	module := &cobra.Command{
 		Use:   "module <name>",
 		Short: "Add a module in internal/<name> and register it in main.go",
@@ -254,14 +254,35 @@ With --bare the module has no storage and no routes: a module that reacts
 to the events of other modules, executes jobs or calls another service.
 It gets module.go (New, Name, and how to add Subscribe and Jobs), api.go,
 internal/core/service.go and a test that it starts, and is registered in
-main.go.`,
+main.go.
+
+With --pipeline the module is work in the background with a table and no
+routes: one job per item of work and the table that records each item. It
+gets module.go (New, Name, Jobs with the handler of its job), api.go (the
+job <name>.process, Submit, Item), the service with the handler, the
+repository over its table, the migration of the table, and tests through
+the queue of jobs and jobstest. Its New takes the queue of the application,
+"queue" in main.go; without one, the command prints how to add it.`,
 		Example: `  gosei gen module orders
   gosei gen module people --entity Person
   gosei gen module audits --no-page
   gosei gen module orders --grpc
-  gosei gen module notifications --bare`,
+  gosei gen module notifications --bare
+  gosei gen module delivery --pipeline`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if pipeline {
+				if bare || entity != "" || withGRPC || noPage {
+					return errors.New("--pipeline makes a module of jobs and a table, without routes: it takes no --bare, --entity, --grpc or --no-page")
+				}
+				if db == "" {
+					db = projectDB(e.dir)
+				}
+				if err := validateDB(db); err != nil {
+					return err
+				}
+				return generatePipelineModule(e, newUI(e), args[0], db)
+			}
 			if bare {
 				if db != "" || entity != "" || withGRPC || noPage {
 					return errors.New("--bare makes a module without storage and routes: it takes no --db, --entity, --grpc or --no-page")
@@ -304,6 +325,7 @@ main.go.`,
 	module.Flags().StringVar(&entity, "entity", "", "`name` of the main type of the module (default: the singular of the module name)")
 	module.Flags().StringVar(&db, "db", "", "storage of the module: none, pgx or gorm (default: what the project uses)")
 	module.Flags().BoolVar(&bare, "bare", false, "a module without storage and routes: one that reacts to events, executes jobs or calls another service")
+	module.Flags().BoolVar(&pipeline, "pipeline", false, "a module of jobs and a table, without routes: one job per item of work, and the table that records each item")
 	module.Flags().BoolVar(&withGRPC, "grpc", false, "serve the module over gRPC too: a .proto mirroring its operations and the handler over the same service (needs a project that serves gRPC, and buf)")
 	module.Flags().BoolVar(&noPage, "no-page", false, "write no page of the module in a React, Vue or Svelte frontend: only its queries and mutations")
 	gen.AddCommand(module, newGenMigrationCommand(e), newGenAPICommand(e), newGenProtoCommand(e))
@@ -584,7 +606,7 @@ func fsdPath(rel string) (to string, keep bool) {
 		// The account block of frontends generated before the skeleton:
 		// the slice features/sign-in replaces it.
 		return "", false
-	case dir == "src/" && (name == "main" || name == "router" || name == "routes" || name == "App"):
+	case dir == "src/" && (name == "main" || name == "router" || name == "routes" || name == "routes.test" || name == "App"):
 		// What wraps every page is the application.
 		return "src/app/" + file, true
 	case rel == "src/style.css":
@@ -781,7 +803,7 @@ func generateModule(e env, name, entity, db string, withGRPC bool) (string, erro
 	}
 	var migration string
 	if project && db != dbNone {
-		if migration, err = writeModuleMigration(e.dir, data); err != nil {
+		if migration, err = writeModuleMigration(e.dir, "templates/module", data); err != nil {
 			return "", err
 		}
 	}
@@ -829,9 +851,13 @@ func registerModule(file, modulePath, name, arg string) error {
 	if lastImport > marker {
 		return errors.New("the marker is above the imports")
 	}
-	// The constructor takes a variable main.go is expected to declare.
-	if arg != "" && !bytes.Contains(src[:marker], []byte(arg+" := ")) {
-		return fmt.Errorf("main.go declares no %q variable to pass to the module", arg)
+	// The constructor takes variables main.go is expected to declare.
+	if arg != "" {
+		for _, variable := range strings.Split(arg, ", ") {
+			if !bytes.Contains(src[:marker], []byte(variable+" := ")) {
+				return fmt.Errorf("main.go declares no %q variable to pass to the module", variable)
+			}
+		}
 	}
 
 	// A separate import group for the project's own packages.
@@ -927,7 +953,7 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 			return nil
 		}
 		// The migrations live in the project or in each module, never both.
-		if strings.HasPrefix(rel, "migrations/") && (dir == "templates/module") == data.ProjectMigrations {
+		if strings.HasPrefix(rel, "migrations/") && (dir == "templates/module" || dir == pipelineTemplates) == data.ProjectMigrations {
 			return nil
 		}
 		if rel == "architecture_test.go" && !data.ModuleContracts {

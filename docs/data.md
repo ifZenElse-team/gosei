@@ -589,6 +589,22 @@ func (r *repository) Get(ctx context.Context, id uuid.UUID) (*Order, error) {
   struct, and convert between them in the repository. A table of the
   generated shape is a struct that embeds `gormdb.Model` (see [Keys and
   soft delete](#keys-and-soft-delete)).
+- **The answer of an update is what the database holds.** GORM puts its own
+  time into `updated_at` (the clock of the application, not `now()`) and
+  sets it on the struct given to `Model`, nothing else. A whole row passed
+  to `Updates` while `Model` is another, empty struct keeps its old
+  `UpdatedAt`, and an API that answers with it shows a stale time:
+
+  ```go
+  // Wrong: rw.UpdatedAt is still the time before the update.
+  r.orm.Conn(ctx).Model(&row{}).Where("id = ?", rw.ID).Select("name", "updated_at").Updates(&rw)
+  ```
+
+  Read the row back after the update, as the generated repository's
+  `Update` does (`Updates` with a map, then `Get`) — or update through the
+  row itself, `Model(&rw).Select(...).Updates(&rw)`, and GORM sets the time
+  it writes on `rw`. With pgx, `UPDATE … SET updated_at = now() RETURNING …`
+  answers with the database's own time in the same statement.
 
 ## Transactions
 
