@@ -332,7 +332,7 @@ func describe(v config.Var) string {
 	case v.Doc == "":
 		return "e.g. " + v.Example
 	}
-	return v.Doc + ", e.g. " + v.Example
+	return v.Doc + "; e.g. " + v.Example
 }
 
 // quoteDotenv writes a value so that config reads it back unchanged.

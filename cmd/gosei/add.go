@@ -939,6 +939,23 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 		return err
 	}
 
+	// The roles of the application, unless the project names them already.
+	if access := filepath.Join(e.dir, "internal", "access", "access.go"); !exists(access) {
+		err := u.step("Writing the roles", "Wrote the roles of the application · internal/access/access.go", func() (string, error) {
+			content, err := renderFile("templates/project", "internal/access/access.go", after)
+			if err != nil {
+				return "", err
+			}
+			if err := os.MkdirAll(filepath.Dir(access), 0o755); err != nil {
+				return "", err
+			}
+			return "", os.WriteFile(access, content, 0o644)
+		})
+		if err != nil {
+			return err
+		}
+	}
+
 	var extra [][2]string
 	if o.Variant == authSession {
 		extra, err = writeSessionPieces(e, u, state, after)
@@ -979,7 +996,7 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 
 	facts := authFacts(o.Variant)
 	if names := modulesOf(e.dir); len(names) > 0 {
-		facts = append(facts, [2]string{"Existing modules", strings.Join(names, ", ") + " declare no access: their operations now require a signed-in user. Declare web.Public(), web.SignedIn() or web.Role(…) on each (docs/auth.md)"})
+		facts = append(facts, [2]string{"Existing modules", strings.Join(names, ", ") + " declare no access: their operations now require a signed-in user. Declare web.Public(), web.SignedIn() or web.Role(access.Admin) on each (docs/auth.md)"})
 	}
 	facts = append(facts, extra...)
 	commands := []string{"gosei dev"}

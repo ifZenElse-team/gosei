@@ -206,6 +206,15 @@ command:
 
 **The CLI and the generated files**:
 
+- A project with authentication names its roles in `internal/access`
+  (`docs/auth.md`, "The model"). A project made before has none: write
+  `internal/access/access.go` with a constant per role (`const Admin =
+  "admin"`) and replace the role literals of the modules
+  (`web.Role("admin")` → `web.Role(access.Admin)`); a service behind a
+  gateway that wrote the gateway's names (`web.Role("system_user",
+  "passport.admin")`) declares its own role and maps the gateway's in the
+  deployment: `GATEWAY__ROLE_MAP=system_user:admin,passport.admin:admin`.
+  Run `gosei env --write` to get the new variable into `.env.example`.
 - `gosei routes`, the `routes` command and `gosei grpc-methods` print an
   `ACCESS` column (the last one: a script that reads the earlier columns
   by position still reads them).
@@ -241,6 +250,13 @@ command:
 
 ### Added
 
+- A generated project with authentication names the roles of the
+  application in one place, `internal/access` (`const Admin = "admin"`): a
+  package of constants that modules import — `web.Role(access.Admin)` —,
+  not a module. `gosei new --auth …` writes it, and `gosei add auth`
+  when the project has none; the module template, `AGENTS.md` and
+  `docs/auth.md` refer to it, and `docs/modules.md` says why it is the one
+  package of `internal/` that is not a module.
 - `gosei env --check .env` (the `env` command of the application): checks
   a local configuration against the `Config` struct — a variable of a
   section that no field reads (a misspelt name), a required one not set, a

@@ -187,14 +187,14 @@ func TestEnvRefusesWhatTheConfigurationRefuses(t *testing.T) {
 	}
 
 	// The application's words for a variable of a framework section.
-	if out, err := run(); err != nil || !strings.Contains(out, "the analytics service; empty: tracking is off, e.g. http://analytics:8080") {
+	if out, err := run(); err != nil || !strings.Contains(out, "the analytics service; empty: tracking is off; e.g. http://analytics:8080") {
 		t.Errorf("the list: %v\n%s", err, out)
 	}
 	if _, err := run("--write"); err != nil {
 		t.Fatal(err)
 	}
 	written, _ := os.ReadFile(".env.example")
-	if !strings.Contains(string(written), "# the analytics service; empty: tracking is off, e.g. http://analytics:8080\n# TRACKING__BASE_URL=\n") {
+	if !strings.Contains(string(written), "# the analytics service; empty: tracking is off; e.g. http://analytics:8080\n# TRACKING__BASE_URL=\n") {
 		t.Errorf("the description of the application is not in the file:\n%s", written)
 	}
 

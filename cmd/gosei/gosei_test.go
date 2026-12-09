@@ -265,6 +265,9 @@ func TestNewProjectBuildsAndPassesItsTests(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	if _, err := os.Stat(filepath.Join(dir, "shop", "internal", "access")); err == nil {
+		t.Error("a project where nobody signs in has internal/access")
+	}
 	if env := read(t, filepath.Join(dir, "shop", ".env")); !strings.Contains(env, "APP__NAME=shop") || !strings.Contains(env, "WEB__PORT=9191") {
 		t.Errorf(".env:\n%s", env)
 	}

@@ -10,7 +10,7 @@ huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
 	op.OperationID, op.Summary = "orders-get", "Get one by ID"
 }, web.SignedIn(), web.ErrorCodes(http.StatusNotFound, "order_not_found"))
 
-huma.Delete(api, "/{id}", m.handler.Delete, func(op *huma.Operation) { … }, web.Role("admin"))
+huma.Delete(api, "/{id}", m.handler.Delete, func(op *huma.Operation) { … }, web.Role(access.Admin))
 ```
 
 Two ways of signing in are provided:
@@ -118,6 +118,30 @@ What is never checked, or always public:
 case letters, digits, `_ . : -`. There is no hierarchy and no permission
 system: `web.Role("admin")` lets in a user with the role `admin`, and
 nobody else.
+
+**The roles of an application are named in one place**,
+`internal/access` — a package of constants that a generated project with
+authentication has, and that modules import:
+
+```go
+// internal/access/access.go
+package access
+
+// Admin administers the application: its users, its settings.
+const Admin = "admin"
+```
+
+```go
+huma.Delete(api, "/{id}", m.handler.Delete, func(op *huma.Operation) { … }, web.Role(access.Admin))
+```
+
+It is not a module (it has no `Name`, the architecture test does not
+count it, any module may import it) and holds role names only — no
+types, no functions, nothing of a module's: shared behaviour goes through
+the contract of the module that owns it. The roles are the application's
+own words; a gateway that names them otherwise is mapped to them
+(`GATEWAY__ROLE_MAP`, below), and the accounts of `auth/session` give
+`AUTH__ADMIN_ROLE` (`admin`) its users administration.
 
 **Background work.** An event handler or a job runs as the system: its
 context carries **no identity**, even when the event was published or the

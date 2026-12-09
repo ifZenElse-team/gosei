@@ -90,8 +90,9 @@ func (m *Module) Routes(r *web.Router) {
 	//
 	// Access: every operation and page here is for signed-in users
 	// (web.SignedIn). Make one public with web.Public(), or limit it to a
-	// role with web.Role("admin"). One that declares nothing is for
-	// signed-in users too, but declare it: the reader sees it here.
+	// role of internal/access with web.Role(access.Admin). One that
+	// declares nothing is for signed-in users too, but declare it: the
+	// reader sees it here.
 	huma.Get(api, "", m.handler.List, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-list", "List"
 	}, web.SignedIn())
