@@ -83,6 +83,36 @@ likely to hit:
   gRPC address in its banner. The `AGENTS.md` of a project lists
   `grpc.md`, and has the rules for gRPC in a project that serves it.
 
+- Background jobs (`jobs`, core): a job is a value type with a stable
+  `JobName()`, declared by the module that executes it; the module
+  implements `jobs.Worker` and registers a typed handler with `jobs.On`
+  and the settings of the kind — `jobs.MaxAttempts`, `jobs.Timeout`,
+  `jobs.Concurrency`, `jobs.Rate(n, per)` — and its schedules with
+  `jobs.Every(r, name, cron, zone, job)`. Modules enqueue through
+  `jobs.Enqueuer` with `jobs.After`, `jobs.At`, `jobs.Unique` and
+  `jobs.Group`, and read the progress of a group through `jobs.Tracker`;
+  a handler finds its job ID and attempt in `jobs.InfoFrom(ctx)`.
+  `jobs.ParseCron` reads five-field cron expressions and the named
+  shortcuts, matched on the wall clock of a time zone, with defined
+  behaviour when the clocks change. `jobs.NewRunner` runs jobs in memory
+  with delays, retries, limits and schedules in the process.
+- `jobs/jobstest`: a `Recorder` of enqueued jobs, `Run`/`RunWith` to run a
+  handler synchronously, and a `Clock` that moves only when told, for
+  tests of delays and schedules without sleeping.
+- The durable queue of jobs (`data/jobqueue`): `jobqueue.New(db, cfg.Jobs)`
+  stores a job in the transaction the context carries (pgx or GORM) and
+  runs it at least once — batch claiming with `FOR UPDATE SKIP LOCKED` and
+  a lease, `LISTEN/NOTIFY` wake-ups, retries with backoff and jitter,
+  parking after the last attempt, concurrency and rate limits that hold
+  across instances, every tick of a schedule enqueued once across
+  instances and the latest missed tick run once, retention of finished
+  jobs, `Wait` for tests. Its tables (`gosei_jobs`, `gosei_jobs_limits`,
+  `gosei_jobs_schedules`) come with its own migrations.
+- The `jobs` command of the application binary (`jobs status`,
+  `jobs retry [kind|id]`, `jobs cancel <id>`) and `gosei jobs`, which runs
+  it in the project.
+- `docs/jobs.md`; the `AGENTS.md` of a project says when to use a job and
+  when an event, and that job handlers are idempotent.
 - `gosei gen module` and the first module of `gosei new` generate UUID
   keys and soft delete, with every storage and with pages: the table has
   `id uuid PRIMARY KEY DEFAULT gen_random_uuid()`, `created_at`,

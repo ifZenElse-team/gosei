@@ -63,10 +63,10 @@ request or response type in Go shows up in the frontend's type check;
 
 | Module | Import path | Depends on |
 |--------|-------------|------------|
-| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/cache`, `/problem`, `/goseitest`, `/archtest`) | standard library only |
+| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/cache`, `/jobs`, `/problem`, `/goseitest`, `/archtest`) | standard library only |
 | web    | `github.com/ifzenelse-team/gosei/web` (+ `/web/webtest`) | Fiber v3, Huma v2, Prometheus client |
 | rpc    | `github.com/ifzenelse-team/gosei/rpc` (+ `/rpc/rpctest`) | grpc-go, protobuf, Prometheus client |
-| data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`, `/data/outbox`) | pgx v5, goose v3 |
+| data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`, `/data/outbox`, `/data/jobqueue`) | pgx v5, goose v3 |
 | gormdb | `github.com/ifzenelse-team/gosei/data/gormdb` | GORM |
 | redis  | `github.com/ifzenelse-team/gosei/cache/redis` | go-redis v9 |
 | CLI    | `github.com/ifzenelse-team/gosei/cmd/gosei` | Cobra, huh, fsnotify |
@@ -242,6 +242,29 @@ changed with `db.AfterCommit`. Hits, misses and loads per namespace are
 in `/metrics`; `cachetest` has a clock for the time to live. See
 [docs/cache.md](docs/cache.md).
 
+## Jobs
+
+Work that must be done outside a request and must not be lost — send a
+campaign, build a report — is a **job**: a value type with a stable name,
+declared by the module that executes it, which registers a typed handler
+with its limits and its schedules:
+
+```go
+func (m *Module) Jobs(r *jobs.Registry) {
+	jobs.On(r, m.service.Send, jobs.Rate(100, time.Second), jobs.Concurrency(8))
+	jobs.Every(r, "weekly", "0 9 * * MON", "Europe/Moscow", Weekly{})
+}
+```
+
+Whoever asks for the work calls `queue.Enqueue(ctx, campaigns.Send{…},
+jobs.Group("campaign-42"))`, with a delay, a time or a uniqueness key if
+needed. `main.go` chooses the queue: `jobs.NewRunner` runs jobs in memory;
+`jobqueue.New(db, cfg.Jobs)` stores each job in the transaction of whoever
+enqueues it and runs it at least once — with retries, limits across
+instances, every tick of a schedule once — so handlers are idempotent.
+`go run . jobs status | retry | cancel` shows and manages the queue. See
+[docs/jobs.md](docs/jobs.md).
+
 ## Configuration
 
 `config.Load` fills a typed struct from the environment. Variable names follow
@@ -365,6 +388,9 @@ See [docs/data.md](docs/data.md).
 - [x] gRPC next to the HTTP API: a server for the services of modules, a client, buf generation
 - [x] Cache: in memory or on Redis, a typed view per module, load-through
 - [ ] `auth`, a message broker adapter, background jobs
+
+- [x] Background jobs: delays, limits, schedules, an in-memory runner and a durable queue
+- [ ] `auth`, a message broker adapter
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
 - [x] Server-rendered pages: Go templates and htmx

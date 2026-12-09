@@ -256,6 +256,24 @@ clock.Advance(11 * time.Minute) // past the time to live
 
 [Cache](cache.md#testing) has the whole test.
 
+## Jobs
+
+- **A module that enqueues**: pass a `jobstest.Recorder` as its
+  `jobs.Enqueuer` and assert with `jobstest.Enqueued[campaigns.Send](rec)`,
+  or `rec.Calls()` for the options (`Unique`, `Group`, `At`, `After`).
+- **A handler**: `jobstest.Run(ctx, module, job)` runs the handler the
+  module registered, synchronously, through JSON, with a `jobs.Info` in
+  the context; `jobstest.RunWith` runs one job again with the same
+  `Info`, to show the handler is idempotent.
+- **Delays and schedules**: give `jobs.NewRunner` (`jobs.WithClock`) or
+  `jobqueue.New` (`jobqueue.WithClock`) a `jobstest.Clock`, move it with
+  `Set` or `Advance`, then `Wait` — no sleeping.
+- **Through the queue**: register `jobqueue.New(db, jobqueue.Config{})`
+  with the modules, act, then `queue.Wait(ctx)` returns once every job
+  that is due is done or parked.
+
+[Jobs](jobs.md#testing) has the examples.
+
 ## The architecture test
 
 A generated project has `architecture_test.go` at its root:

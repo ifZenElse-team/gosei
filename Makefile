@@ -34,8 +34,13 @@ redis:
 db-down:
 	docker compose down --volumes
 
+# The end-to-end tests of cmd/gosei generate, build and test whole projects:
+# about five minutes alone, and several times that on a busy machine. Go's
+# default of ten minutes killed them there.
+TEST_TIMEOUT ?= 40m
+
 test:
-	@for m in $(MODULES); do (cd $$m && go test -race ./...) || exit 1; done
+	@for m in $(MODULES); do (cd $$m && go test -race -timeout $(TEST_TIMEOUT) ./...) || exit 1; done
 
 test-short:
 	@for m in $(MODULES); do (cd $$m && go test -short ./...) || exit 1; done

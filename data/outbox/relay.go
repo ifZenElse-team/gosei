@@ -3,11 +3,11 @@ package outbox
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ifzenelse-team/gosei/data/internal/relay"
 	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/logger"
 )
@@ -54,14 +54,14 @@ type claimed struct {
 // derived from handlers.
 func (o *Outbox) work(loops, handlers context.Context) {
 	for loops.Err() == nil {
-		wake := o.wake.wait() // before the claim, so no wake-up is missed
+		wake := o.wake.Wait() // before the claim, so no wake-up is missed
 		d, err := o.claim(loops)
 		if err != nil {
 			if loops.Err() != nil {
 				return
 			}
 			o.log.WarnContext(loops, "events.relay.failed", "err", err)
-			sleep(loops, min(o.cfg.PollInterval, time.Second))
+			relay.Sleep(loops, min(o.cfg.PollInterval, time.Second))
 			continue
 		}
 		if d == nil {
@@ -142,7 +142,7 @@ func (o *Outbox) deliver(handlers context.Context, d *claimed) {
 		o.log.InfoContext(ctx, "events.delivered", append(attrs, "duration", time.Since(started))...)
 		return
 	}
-	msg := firstLine(err.Error())
+	msg := relay.FirstLine(err.Error())
 	if d.attempt >= o.cfg.MaxAttempts {
 		o.record(rctx, attrs, `UPDATE gosei_outbox_deliveries SET state = 'failed', attempts = $2, last_error = $3
 			WHERE id = $1 AND attempts >= $2 AND state = 'pending'`, d.id, d.attempt, msg)
@@ -163,43 +163,12 @@ func (o *Outbox) record(ctx context.Context, attrs []any, sql string, args ...an
 	}
 }
 
-// firstLine keeps the error short for the table: a panic carries its stack
-// in the following lines, which go to the log only.
-func firstLine(s string) string {
-	s, _, _ = strings.Cut(s, "\n")
-	if len(s) > 1000 {
-		s = s[:1000]
-	}
-	return s
-}
-
 // listen wakes the workers when a transaction that published events
 // commits. While it cannot listen, the workers still poll.
 func (o *Outbox) listen(ctx context.Context) {
-	for ctx.Err() == nil {
-		conn, err := pgx.ConnectConfig(ctx, o.db.Pool().Config().ConnConfig.Copy())
-		if err == nil {
-			_, err = conn.Exec(ctx, "LISTEN "+notifyChannel)
-		}
-		if err != nil {
-			if conn != nil {
-				_ = conn.Close(context.Background())
-			}
-			if ctx.Err() == nil {
-				o.log.WarnContext(ctx, "events.relay.failed", "err", wrap("listen for notifications", err))
-			}
-			sleep(ctx, o.cfg.PollInterval)
-			continue
-		}
-		o.wake.broadcast() // what was published while nobody listened
-		for {
-			if _, err := conn.WaitForNotification(ctx); err != nil {
-				break
-			}
-			o.wake.broadcast()
-		}
-		_ = conn.Close(context.Background())
-	}
+	relay.Listen(ctx, o.db.Pool(), notifyChannel, o.wake.Broadcast, func(err error) {
+		o.log.WarnContext(ctx, "events.relay.failed", "err", wrap("listen for notifications", err))
+	}, o.cfg.PollInterval)
 }
 
 // clean deletes delivered deliveries older than the retention, then the
@@ -208,7 +177,7 @@ func (o *Outbox) clean(ctx context.Context) {
 	every := min(max(o.cfg.Retention, time.Second), time.Hour)
 	for {
 		o.prune(ctx)
-		if !sleep(ctx, every) {
+		if !relay.Sleep(ctx, every) {
 			return
 		}
 	}
@@ -237,17 +206,5 @@ func (o *Outbox) prune(ctx context.Context) {
 				break
 			}
 		}
-	}
-}
-
-// sleep waits for d or until ctx ends; it reports whether ctx is still on.
-func sleep(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return true
-	case <-ctx.Done():
-		return false
 	}
 }
