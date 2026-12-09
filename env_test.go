@@ -154,3 +154,106 @@ func TestEnvWorksWithAConfigurationThatDoesNotLoad(t *testing.T) {
 		t.Fatalf("env --write: %v", err)
 	}
 }
+
+// checkedConfig has a section whose Validate refuses a value, described by
+// the application with doc.KEY and example.KEY.
+type checkedConfig struct {
+	App      gosei.Config
+	Tracking checkedSection `doc.BASE_URL:"the analytics service; empty: tracking is off" example.BASE_URL:"http://analytics:8080"`
+	Gateway  struct {
+		RolesHeader string `default:"X-User-Roles" doc:"header with the roles"`
+	}
+}
+
+type checkedSection struct {
+	BaseURL string `doc:"base URL of the remote service"`
+}
+
+func (c *checkedSection) Validate() error {
+	if c.BaseURL != "" && !strings.HasPrefix(c.BaseURL, "http") {
+		return config.Invalid("BaseURL", "is not an absolute http or https URL")
+	}
+	return nil
+}
+
+func TestEnvRefusesWhatTheConfigurationRefuses(t *testing.T) {
+	t.Chdir(t.TempDir())
+	run := func(args ...string) (string, error) {
+		var out strings.Builder
+		var cfg checkedConfig
+		app := gosei.New(gosei.Config{Name: "shop"}, gosei.WithConfig(&cfg, nil), gosei.WithStdout(&out), gosei.WithStderr(io.Discard))
+		err := app.Execute(context.Background(), append([]string{gosei.EnvCommand}, args...))
+		return out.String(), err
+	}
+
+	// The application's words for a variable of a framework section.
+	if out, err := run(); err != nil || !strings.Contains(out, "the analytics service; empty: tracking is off; e.g. http://analytics:8080") {
+		t.Errorf("the list: %v\n%s", err, out)
+	}
+	if _, err := run("--write"); err != nil {
+		t.Fatal(err)
+	}
+	written, _ := os.ReadFile(".env.example")
+	if !strings.Contains(string(written), "# the analytics service; empty: tracking is off; e.g. http://analytics:8080\n# TRACKING__BASE_URL=\n") {
+		t.Errorf("the description of the application is not in the file:\n%s", written)
+	}
+
+	// A value the configuration refuses is never kept silently.
+	invalid := strings.Replace(string(written), "# TRACKING__BASE_URL=\n", "TRACKING__BASE_URL=off\n", 1)
+	if err := os.WriteFile(".env.example", []byte(invalid), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--write"}, {"--check"}} {
+		_, err := run(args...)
+		if err == nil || !strings.Contains(err.Error(), "TRACKING__BASE_URL is not an absolute http or https URL; e.g. http://analytics:8080") {
+			t.Errorf("%v with an invalid value: %v", args, err)
+		}
+	}
+	if now, _ := os.ReadFile(".env.example"); string(now) != invalid {
+		t.Errorf("--write changed a file it refused:\n%s", now)
+	}
+}
+
+func TestEnvChecksALocalConfiguration(t *testing.T) {
+	t.Chdir(t.TempDir())
+	run := func(args ...string) (string, error) {
+		var out strings.Builder
+		var cfg checkedConfig
+		app := gosei.New(gosei.Config{Name: "shop"}, gosei.WithConfig(&cfg, nil), gosei.WithStdout(&out), gosei.WithStderr(io.Discard))
+		err := app.Execute(context.Background(), append([]string{gosei.EnvCommand}, args...))
+		return out.String(), err
+	}
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".env.example", "APP__NAME=shop\nGATEWAY__ROLES_HEADER=X-User-Role\n")
+	write(".env", "APP__LOG_LEVEL=loud\nTRACKING__BASE_URL=off\nGATEWAY__ROLE_HEADER=X-User-Role\nPOSTGRES_PASSWORD=x\nPATH_OF_SOMETHING=y\n")
+	_, err := run("--check", ".env")
+	for _, want := range []string{
+		"APP__NAME is required",
+		`APP__LOG_LEVEL: invalid value "loud"`,
+		"TRACKING__BASE_URL is not an absolute http or https URL",
+		"GATEWAY__ROLE_HEADER is read by no field of the configuration",
+		"GATEWAY__ROLES_HEADER is set in .env.example (X-User-Role) and not here",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v\ndoes not say %q", err, want)
+		}
+	}
+	// Variables of other tools, outside the sections of the configuration,
+	// are not its business.
+	if err != nil && (strings.Contains(err.Error(), "POSTGRES_PASSWORD") || strings.Contains(err.Error(), "PATH_OF_SOMETHING")) {
+		t.Errorf("a variable of another tool is reported: %v", err)
+	}
+
+	write(".env", "APP__NAME=shop\nGATEWAY__ROLES_HEADER=X-User-Role\nPOSTGRES_PASSWORD=x\n")
+	if out, err := run("--check", ".env"); err != nil || !strings.Contains(out, ".env is a configuration of the application") {
+		t.Errorf("a good .env: %v %s", err, out)
+	}
+	if _, err := run("--check", "missing.env"); err == nil {
+		t.Error("a file that does not exist passed")
+	}
+}

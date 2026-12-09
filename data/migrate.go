@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -266,7 +267,7 @@ func (db *DB) migrateCommand(ctx context.Context, out io.Writer, args []string) 
 	}
 
 	// A command runs without the Start phase, so it connects on its own.
-	if err := db.connect(ctx); err != nil {
+	if err := db.connect(ctx, slog.LevelDebug); err != nil {
 		return err
 	}
 	defer func() {

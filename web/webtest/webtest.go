@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
@@ -132,6 +133,20 @@ func (c *Client) With(header, value string) *Client {
 
 // URL returns the absolute URL of a path of the application.
 func (c *Client) URL(path string) string { return c.baseURL + path }
+
+// Header returns a copy of the headers the client sends with every
+// request — those of With and the user of As —, for a request the test
+// sends itself: its own http.Client, concurrent requests, a streaming
+// read, a WebSocket dial. It is how such a request acts as the same user:
+//
+//	req, _ := http.NewRequest(http.MethodGet, c.URL("/v1/orders/stream"), nil)
+//	req.Header = c.As(userID, access.Admin).Header()
+//	res, err := http.DefaultClient.Do(req)
+//
+// A Host given to With is in it as "Host", which net/http does not send
+// from the header map: set Request.Host from it. The cookies of the client
+// are not in it (see Cookies).
+func (c *Client) Header() http.Header { return c.header.Clone() }
 
 // Get sends a GET request.
 func (c *Client) Get(path string) *Response { return c.Do(http.MethodGet, path, nil) }
@@ -304,16 +319,23 @@ func (r *Response) Problem() web.Problem {
 }
 
 // RequireProblem fails the test unless the response is a problem with the
-// status and the errorCode. It returns the problem.
+// status and the errorCode, sent as application/problem+json (RFC 9457).
+// It returns the problem.
 func (r *Response) RequireProblem(status int, code string) web.Problem {
 	r.t.Helper()
 	r.RequireStatus(status)
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != problemMediaType {
+		r.fatalf("%s: Content-Type %q, want %s; body: %s", r.request, r.Header.Get("Content-Type"), problemMediaType, r.Body)
+	}
 	p := r.Problem()
 	if p.Code != code {
 		r.fatalf("%s: errorCode %q, want %q; body: %s", r.request, p.Code, code, r.Body)
 	}
 	return p
 }
+
+// problemMediaType is the media type of an error response.
+const problemMediaType = "application/problem+json"
 
 // RequireUnauthenticated fails the test unless the request was refused for
 // want of an identity: 401 "unauthenticated".

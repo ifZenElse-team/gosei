@@ -962,6 +962,10 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 		if !data.JSFrontend() && strings.HasPrefix(rel, "internal/frontend/") {
 			return nil
 		}
+		// The roles of the application, where somebody signs in.
+		if !data.HasAuth() && strings.HasPrefix(rel, "internal/access/") {
+			return nil
+		}
 		// The pages of a module exist only where pages are rendered on the
 		// server.
 		if base := path.Base(rel); !data.Pages() && (base == "pages.go" || base == "pages_test.go" || strings.HasPrefix(rel, "templates/")) {

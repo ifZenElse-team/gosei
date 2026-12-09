@@ -62,14 +62,18 @@ The client:
   body: the values, then each `webtest.File{Field, Name, ContentType,
   Content}` as a part ([Uploads](http.md#uploads)).
 - `c.With(header, value)` — a client that adds a header to every request.
-- `c.URL(path)`, `c.Server`, `c.App` — for what the helpers do not cover.
-  A request of your own to `c.URL(path)` — concurrent ones, say — goes
-  through `http.DefaultClient`, like the client's: its idle connections are
-  closed before the application stops, so the shutdown at the end of the
-  test does not wait for them. A client with a `Transport` of its own
-  calls `CloseIdleConnections` on it at the end of the test (`t.Cleanup`),
-  or the shutdown may wait seconds for a connection it opened and never
-  used.
+- `c.URL(path)`, `c.Header()`, `c.Server`, `c.App` — for what the helpers
+  do not cover. `c.Header()` is a copy of the headers the client sends
+  with every request — those of `With`, and the user of `As` —: a request
+  the test sends itself acts as the same user with it (below). The client
+  has an `http.Client` of its own (for its cookies) on
+  `http.DefaultTransport`; a request of your own through
+  `http.DefaultClient` — concurrent ones, say — shares that transport,
+  whose idle connections are closed before the application stops, so the
+  shutdown at the end of the test does not wait for them. A client with a
+  `Transport` of its own calls `CloseIdleConnections` on it at the end of
+  the test (`t.Cleanup`), or the shutdown may wait seconds for a
+  connection it opened and never used.
 
 The response: `Status`, `Header`, `Body`, and
 
@@ -78,7 +82,15 @@ The response: `Status`, `Header`, `Body`, and
   unexpected 5xx, the message also holds what the application logged for
   that request — the error behind the 500, which the body hides;
 - `JSON(&v)` — decodes the body;
-- `Problem()` — decodes an error response into `web.Problem`.
+- `Problem()` — decodes an error response into `web.Problem`;
+- `RequireProblem(status, code)` — fails the test unless the response has
+  the status, the media type `application/problem+json` and the
+  `errorCode`; returns the problem, for its `errors[]`:
+
+```go
+c.Get("/v1/orders/" + uuid.NewString()).RequireProblem(http.StatusNotFound, core.CodeNotFound)
+p := c.Post("/v1/orders", map[string]any{"name": " "}).RequireProblem(http.StatusUnprocessableEntity, web.CodeInvalidArgument)
+```
 
 Assert on `errorCode`, not on `detail`: the code is the contract, the text
 is for people.
@@ -143,7 +155,15 @@ c.As(userID, "admin").Delete("/v1/orders/" + id).RequireStatus(http.StatusNoCont
 ```
 
 `As` returns a copy of the client whose requests come from the user;
-`Anonymous` drops it. The client keeps cookies like a browser —
+`Anonymous` drops it. A request the test sends itself — with its own
+`http.Client`, a streaming read, a WebSocket dial — acts as the user with
+the headers of such a client:
+
+```go
+req, _ := http.NewRequest(http.MethodGet, c.URL("/v1/orders/stream"), nil)
+req.Header = c.As(userID, access.Admin).Header()
+res, err := http.DefaultClient.Do(req)
+``` The client keeps cookies like a browser —
 `NewBrowser` is another browser, `WithoutRedirects` shows a redirect as it
 is — for the tests that sign in for real. `webtest.Run` runs an application
 the test assembled itself (with a logger of its own, say). See

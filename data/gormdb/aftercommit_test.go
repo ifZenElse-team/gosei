@@ -45,3 +45,31 @@ func TestAfterCommitRunsAfterTheOutermostCommitOnly(t *testing.T) {
 		t.Fatalf("after a rollback and outside a transaction: %q", seen)
 	}
 }
+
+// What writes through the data module on behalf of the caller — the outbox
+// of events — acts after the commit of a GORM transaction too:
+// data.DB.AfterCommit sees it.
+func TestTheAfterCommitOfTheDataModuleSeesAGORMTransaction(t *testing.T) {
+	db, orm, _ := start(t)
+	ctx := context.Background()
+	var seen []string
+	err := orm.Tx(ctx, func(ctx context.Context) error {
+		db.AfterCommit(ctx, func(context.Context) { seen = append(seen, "data") })
+		orm.AfterCommit(ctx, func(context.Context) { seen = append(seen, "gorm") })
+		if len(seen) != 0 {
+			t.Errorf("ran inside the transaction: %q", seen)
+		}
+		return nil
+	})
+	if err != nil || strings.Join(seen, ",") != "data,gorm" {
+		t.Fatalf("after the commit: %q, %v", seen, err)
+	}
+	seen = nil
+	_ = orm.Tx(ctx, func(ctx context.Context) error {
+		db.AfterCommit(ctx, func(context.Context) { seen = append(seen, "rolled back") })
+		return errors.New("no")
+	})
+	if len(seen) != 0 {
+		t.Fatalf("after a rollback: %q", seen)
+	}
+}

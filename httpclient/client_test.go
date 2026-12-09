@@ -328,6 +328,19 @@ func TestConfigNamesTheVariableAndCanBeRequired(t *testing.T) {
 	if err := config.Load(&cfg, config.WithFiles(), lookup(map[string]string{"NOTIFIER__BASE_URL": "http://notifier:8080"})); err != nil {
 		t.Errorf("a valid one: %v", err)
 	}
+
+	// The example of a problem is the application's, of its own section:
+	// never the notifier of another one.
+	var two struct {
+		Notifier httpclient.Config `required:"BASE_URL"`
+		Tracking httpclient.Config `example.BASE_URL:"http://analytics:8080"`
+	}
+	err = config.Load(&two, config.WithFiles(), lookup(map[string]string{"TRACKING__BASE_URL": "off"}))
+	if err == nil || !strings.Contains(err.Error(), "NOTIFIER__BASE_URL is required") ||
+		!strings.Contains(err.Error(), "TRACKING__BASE_URL (off) is not an absolute http or https URL; give the scheme, the host and at most a path; e.g. http://analytics:8080") ||
+		strings.Contains(err.Error(), "notifier:8080") {
+		t.Errorf("a sentinel of the application: %v", err)
+	}
 }
 
 func TestNewPanicsWithoutAName(t *testing.T) {

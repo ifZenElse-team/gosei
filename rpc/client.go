@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/config"
 	"github.com/ifzenelse-team/gosei/logger"
 )
 
@@ -35,11 +36,24 @@ import (
 // The connection is TLS, verified against the system's certificate
 // authorities (or CAFile), unless Insecure is set: plaintext is a
 // deliberate setting, never a default.
+//
+// An empty Target is "not configured": the client starts and every call
+// fails. An application that cannot do without the service marks it
+// required (`required:"TARGET"` on the section).
 type ClientConfig struct {
 	Target   string        `doc:"address of the remote gRPC server: host:port, or a gRPC target such as dns:///orders:9090"`
 	Timeout  time.Duration `default:"10s" doc:"deadline of a unary call whose context has none"`
 	Insecure bool          `default:"false" doc:"connect in plaintext, without TLS: for a server on the same machine, in the same pod, or behind a mesh that encrypts the traffic itself"`
 	CAFile   string        `doc:"PEM file of the certificate authorities that sign the certificate of the server; empty means the system's"`
+}
+
+// Validate implements config.Validator: the shape of what is given. That
+// the CA file can be read is checked by Start.
+func (c *ClientConfig) Validate() error {
+	if c.Insecure && c.CAFile != "" {
+		return config.Invalid("CAFile", "is TLS, and INSECURE of the section is plaintext; set one of them")
+	}
+	return nil
 }
 
 // DefaultClientTimeout is used when ClientConfig.Timeout is not set.
@@ -76,6 +90,7 @@ type Client struct {
 	timeout time.Duration
 	conn    *grpc.ClientConn
 	err     error
+	unset   bool // no target: not configured, which does not fail the start
 	log     atomic.Pointer[slog.Logger]
 
 	closeOnce sync.Once
@@ -85,8 +100,8 @@ type Client struct {
 // NewClient returns a client of the remote service name ("orders"): the
 // name is in the name of the module and in every log record (client). It
 // panics when name is empty. No connection is opened until the first call;
-// an invalid configuration fails Init — the start of the application — and
-// every call.
+// an invalid configuration fails Start — the start of the application —
+// and every call, and a configuration without a target every call.
 func NewClient(name string, cfg ClientConfig) *Client {
 	if name == "" {
 		panic(`rpc: NewClient needs the name of the remote service, e.g. rpc.NewClient("orders", cfg.Orders)`)
@@ -99,7 +114,7 @@ func NewClient(name string, cfg ClientConfig) *Client {
 
 	creds, err := transportCredentials(name, cfg)
 	if err != nil {
-		c.err = err
+		c.err, c.unset = err, cfg.Target == ""
 		return c
 	}
 	c.conn, err = grpc.NewClient(cfg.Target,
@@ -143,13 +158,19 @@ func transportCredentials(name string, cfg ClientConfig) (credentials.TransportC
 // Name implements gosei.Module: "grpcclient.<name>".
 func (c *Client) Name() string { return "grpcclient." + c.name }
 
-// Init takes the logger of the application and fails when the
-// configuration is invalid.
+// Init takes the logger of the application.
 func (c *Client) Init(app *gosei.App) error {
-	if c.err != nil {
+	c.log.Store(app.Logger())
+	return nil
+}
+
+// Start fails when the configuration is invalid: plaintext and TLS at
+// once, a CA file that cannot be read or holds no certificate, a target
+// that is not one. A client without a target starts; its calls fail.
+func (c *Client) Start(context.Context) error {
+	if c.err != nil && !c.unset {
 		return c.err
 	}
-	c.log.Store(app.Logger())
 	return nil
 }
 

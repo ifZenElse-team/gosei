@@ -75,9 +75,6 @@ func (o *Outbox) checkBroker(app *gosei.App, subs []*events.Subscription) error 
 		}
 		return nil
 	}
-	if o.app == "" {
-		return errors.New("outbox: the application has no name (APP__NAME); it is the source of the events on the broker and the name of its consumer group")
-	}
 	for _, m := range app.Modules() {
 		if m.Name() == BrokerSubscriber {
 			if _, ok := m.(events.Subscriber); ok {

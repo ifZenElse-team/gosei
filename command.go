@@ -40,10 +40,10 @@ func isServe(args []string) bool {
 
 // Execute runs the application the way the command line asks:
 //
-//	(no arguments), serve   run the application, like Run
-//	help, -h, --help        list the commands
-//	env [--write|--check]   describe the configuration (with WithConfig)
-//	<name> [args]           run a command provided by a module
+//	(no arguments), serve         run the application, like Run
+//	help, -h, --help              list the commands
+//	env [--write|--check [FILE]]  describe the configuration (with WithConfig)
+//	<name> [args]                 run a command provided by a module
 //
 // Commands run after the Init phase and without the Start phase; with a
 // configuration given by WithConfig, also when it only misses required
@@ -67,7 +67,7 @@ func (a *App) Execute(ctx context.Context, args []string) error {
 	if err := a.checkConfig(false); err != nil {
 		return err
 	}
-	if _, err := a.initialize(); err != nil {
+	if _, err := a.initialize(false); err != nil {
 		return err
 	}
 
@@ -109,7 +109,7 @@ func (a *App) usage(commands map[string]Command) {
 	w := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(w, "  %s\trun the application (default)\n", ServeCommand)
 	if a.config != nil {
-		fmt.Fprintf(w, "  %s\tlist the configuration variables; --write or --check %s\n", EnvCommand, envExampleFile)
+		fmt.Fprintf(w, "  %s\tlist the configuration variables; --write or --check %s, --check .env\n", EnvCommand, envExampleFile)
 	}
 	for _, name := range names {
 		fmt.Fprintf(w, "  %s\t%s\n", name, commands[name].Summary)

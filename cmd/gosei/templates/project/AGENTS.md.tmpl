@@ -82,6 +82,8 @@ go vet ./... && test -z "$(gofmt -l .)" # must pass before a commit
 gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
 gosei env --check         # .env.example matches the Config struct (--write rewrites it)
+gosei env --check .env    # .env: no misspelt, missing or refused variable
+gosei docs                # refresh README.md and AGENTS.md after moving to a new gosei
 gosei gen module <name>   # add a module<% if .Pages %>, with its pages<% end %>
 gosei pin <version>       # require gosei at another release or commit (every module)
 <%- if .ModuleContracts %>
@@ -153,6 +155,9 @@ migrations/      the SQL migrations of the whole project, one numbered sequence
 <%- end %>
 <%- if .ModuleContracts %>
 architecture_test.go  the boundaries between the modules (package archtest)
+<%- if .HasAuth %>
+internal/access  the roles of the application (access.Admin): names only, not a module
+<%- end %>
 internal/<name>  a module
   module.go        the assembly: New, its name, its routes
   api.go           its contract: what other modules may use
@@ -275,6 +280,10 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 <% if .ModuleContracts %>
 - One module per directory in `internal/`. A module owns its routes, its
   logic and its data.
+<%- if .HasAuth %>
+  `internal/access`, the names of the roles, is the one package there that
+  is not a module.
+<%- end %>
 - The root package of a module holds only `module.go` (`New`, `Name`,
   `Routes`) and `api.go`, its contract. All other code — handlers, DTOs,
   the service, the repository — goes into `internal/<name>/internal/core/`.
@@ -479,12 +488,20 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 <%- if .HasAuth %>
 - **Access** (`auth.md`). Every operation and every page declares who may
   call it, where it is registered, next to its error codes: `web.Public()`,
-  `web.SignedIn()` or `web.Role("admin")` (any of the roles). One that
+  `web.SignedIn()` or `web.Role(access.Admin)` (any of the roles). One that
   declares nothing is for signed-in users — never rely on that: declare it.
   The framework checks it before the handler and answers 401
   `unauthenticated` / 403 `forbidden` itself.
+- The roles are constants of `internal/access` (`access.Admin`), the one
+  place the application names them; never a role as a string literal in a
+  module. A new role is a constant there. The package is not a module and
+  holds role names only — no code.
+<%- if .AuthGateway %>
+  The gateway's own role names are mapped to these by the deployment
+  (`GATEWAY__ROLE_MAP=system_user:admin`), never written in a module.
+<%- end %>
 - Who is calling comes from the context: `auth.From(ctx)` or
-  `auth.Require(ctx)` / `auth.RequireRole(ctx, "admin")` in the service.
+  `auth.Require(ctx)` / `auth.RequireRole(ctx, access.Admin)` in the service.
 <%- if .AuthGateway %>
   Never read `X-User-ID`, `X-User-Roles` or any identity header yourself:
   the gateway authenticator checks that they come from the gateway.
@@ -835,10 +852,17 @@ with htmx. There is no JavaScript build and no `node_modules`.
   Nothing reads `os.Getenv` outside `main.go`.
 - A setting of a framework section that this application needs (the base
   URL of a client) is required on the field:
-  ``Notifier httpclient.Config `required:"BASE_URL"` ``.
-- A `Validate` reports a problem of one field with
-  `config.Invalid("Field", "message")`, so that the error names the
-  variable.
+  ``Notifier httpclient.Config `required:"BASE_URL"` ``. What the
+  application says about it goes on the same field:
+  `doc.BASE_URL:"…"`, `example.BASE_URL:"http://notifier:8080"` — never a
+  comment written into `.env.example`, which `gosei env --write` rewrites.
+- An optional service is off when its base URL is empty — never a sentinel
+  such as `off`: `main.go` then registers no client and the module's form
+  that does nothing (`httpclient.md`, "An optional service").
+- A `Validate` checks the shape of what is given and reports a problem of
+  one field with `config.Invalid("Field", "message")`, so that the error
+  names the variable. What a module needs only to serve is checked in its
+  `Start`, never in `Init` or `Validate`: the commands run without it.
 - `App.Name` is `APP__NAME`; sections are joined with a double underscore.
 - Never commit `.env`; never put a real secret into `.env.example`.
 

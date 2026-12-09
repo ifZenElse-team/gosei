@@ -10,7 +10,7 @@ huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
 	op.OperationID, op.Summary = "orders-get", "Get one by ID"
 }, web.SignedIn(), web.ErrorCodes(http.StatusNotFound, "order_not_found"))
 
-huma.Delete(api, "/{id}", m.handler.Delete, func(op *huma.Operation) { … }, web.Role("admin"))
+huma.Delete(api, "/{id}", m.handler.Delete, func(op *huma.Operation) { … }, web.Role(access.Admin))
 ```
 
 Two ways of signing in are provided:
@@ -119,6 +119,30 @@ case letters, digits, `_ . : -`. There is no hierarchy and no permission
 system: `web.Role("admin")` lets in a user with the role `admin`, and
 nobody else.
 
+**The roles of an application are named in one place**,
+`internal/access` — a package of constants that a generated project with
+authentication has, and that modules import:
+
+```go
+// internal/access/access.go
+package access
+
+// Admin administers the application: its users, its settings.
+const Admin = "admin"
+```
+
+```go
+huma.Delete(api, "/{id}", m.handler.Delete, func(op *huma.Operation) { … }, web.Role(access.Admin))
+```
+
+It is not a module (it has no `Name`, the architecture test does not
+count it, any module may import it) and holds role names only — no
+types, no functions, nothing of a module's: shared behaviour goes through
+the contract of the module that owns it. The roles are the application's
+own words; a gateway that names them otherwise is mapped to them
+(`GATEWAY__ROLE_MAP`, below), and the accounts of `auth/session` give
+`AUTH__ADMIN_ROLE` (`admin`) its users administration.
+
 **Background work.** An event handler or a job runs as the system: its
 context carries **no identity**, even when the event was published or the
 job enqueued by a request of a signed-in user. The ID of that user still
@@ -145,11 +169,35 @@ normalised to lower case with dashes) and `X-User-Roles` (comma-separated);
 | `GATEWAY__ROLES_HEADER` | `X-User-Roles` | |
 | `GATEWAY__EMAIL_HEADER`, `GATEWAY__NAME_HEADER` | `X-User-Email`, `X-User-Name` | |
 | `GATEWAY__SECRET_HEADER` | `X-Gateway-Secret` | |
+| `GATEWAY__ROLE_MAP` | — | the gateway's roles as the application's: comma-separated `gateway:application` pairs |
+
+**The gateway's roles in the application's words.** A gateway names roles
+in its own vocabulary — `system_user` for an administrator, a policy
+`passport.admin` —, the modules in the application's (`access.Admin`).
+The deployment maps one to the other:
+
+```sh
+GATEWAY__ROLE_MAP=system_user:admin,passport.admin:admin
+```
+
+A user the gateway sends with `system_user` or `passport.admin` then has
+the role `admin`, and `web.Role(access.Admin)` lets them in. A gateway
+role may map to several (`editor:editor,editor:reviewer`). With a map, a
+user has only the roles it gives: a gateway role that is not in the map is
+dropped, so that one which happens to share a name with a role of the
+application grants nothing; list `x:x` to keep one as it is. Without a
+map, the roles are the gateway's as sent. A pair that is not two roles
+separated by one colon is refused when the configuration loads (a role
+with a colon cannot be mapped).
 
 **It cannot be turned on by accident.** It is a line in `main.go`, and the
 application does not start unless at least one of
 `GATEWAY__TRUSTED_NETWORKS` and `GATEWAY__SECRET` is set; with both, both
-must pass. A request that carries identity headers from an address outside
+must pass. That is checked when the application starts (`error: start
+auth-gateway: …`), so that `gosei routes`, `openapi` and `gen api` run in a
+fresh checkout without it; a secret shorter than 16 characters, two headers
+with one name or a malformed role map are refused when the configuration
+loads. A request that carries identity headers from an address outside
 the networks, or without the secret, is refused with 401 and logged
 (`auth.gateway.untrusted`) — never treated as anonymous. The address is
 that of the direct connection, never `X-Forwarded-For`. At startup the

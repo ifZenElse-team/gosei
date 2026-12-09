@@ -37,8 +37,11 @@ func TestNewWithAuthentication(t *testing.T) {
 		has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/auth/gateway"`, "app.Use(gateway.New(cfg.Gateway))")
 		has(t, root, "config.go", "Gateway gateway.Config")
 		has(t, root, ".env", "GATEWAY__TRUSTED_NETWORKS=127.0.0.1/32,::1/128")
-		has(t, root, "internal/hello/module.go", "}, web.SignedIn())", "web.SignedIn(), web.ErrorCodes(http.StatusNotFound", "Access: every operation")
+		has(t, root, "internal/hello/module.go", "}, web.SignedIn())", "web.SignedIn(), web.ErrorCodes(http.StatusNotFound", "Access: every operation", "web.Role(access.Admin)")
 		has(t, root, "internal/hello/internal/core/handler_test.go", "webtest.Auth(), hello.New()})", ".As(testUser)", "func TestSignedInOnly")
+		has(t, root, "internal/access/access.go", "package access", `const Admin = "admin"`, "GATEWAY__ROLE_MAP")
+		has(t, root, ".env.example", "# GATEWAY__ROLE_MAP=")
+		has(t, root, "AGENTS.md", "internal/access", "`GATEWAY__ROLE_MAP=system_user:admin`")
 		has(t, root, "README.md", "## Sign in", "X-User-ID")
 		has(t, root, "AGENTS.md", "`auth.md`", "**Access**", "Never read `X-User-ID`")
 		if strings.Contains(read(t, filepath.Join(root, "AGENTS.md")), "gosei users") {
@@ -130,9 +133,10 @@ func TestAddAuthentication(t *testing.T) {
 		has(t, root, "config.go", `"github.com/ifzenelse-team/gosei/auth/gateway"`, "Gateway gateway.Config")
 		has(t, root, ".env.example", "GATEWAY__TRUSTED_NETWORKS=")
 		has(t, root, ".env", "GATEWAY__TRUSTED_NETWORKS=")
-		has(t, root, "AGENTS.md", "**Access**")
+		has(t, root, "AGENTS.md", "**Access**", "internal/access")
 		has(t, root, "README.md", "## Sign in")
-		for _, want := range []string{"✔ Wired it into main.go and config.go", "Existing modules", "hello declare no access"} {
+		has(t, root, "internal/access/access.go", `const Admin = "admin"`)
+		for _, want := range []string{"✔ Wired it into main.go and config.go", "Wrote the roles of the application", "Existing modules", "hello declare no access"} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("the output lacks %q:\n%s", want, out)
 			}

@@ -13,6 +13,7 @@ import (
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/auth"
 	"github.com/ifzenelse-team/gosei/auth/gateway"
+	"github.com/ifzenelse-team/gosei/config"
 	"github.com/ifzenelse-team/gosei/goseitest"
 	"github.com/ifzenelse-team/gosei/logger"
 )
@@ -118,23 +119,91 @@ func TestCustomHeaders(t *testing.T) {
 }
 
 func TestTrustMustBeConfigured(t *testing.T) {
+	// Without trust, the application does not start — but its commands
+	// (routes, openapi), which run Init and not Start, do.
+	g := gateway.New(gateway.Config{})
+	if err := g.Init(goseitest.New()); err != nil {
+		t.Fatalf("Init without trust: %v", err)
+	}
+	err := g.Start(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "GATEWAY__TRUSTED_NETWORKS") || !strings.Contains(err.Error(), "GATEWAY__SECRET") {
+		t.Errorf("Start without trust: %v", err)
+	}
+
 	for name, cfg := range map[string]gateway.Config{
-		"nothing":      {},
 		"short secret": {Secret: "short"},
 		"same headers": {Secret: "0123456789abcdef", UserHeader: "X-A", RolesHeader: "x-a"},
+		"bad role map": {Secret: "0123456789abcdef", RoleMap: []string{"admin"}},
 	} {
 		err := gateway.New(cfg).Init(goseitest.New())
 		if err == nil {
-			t.Errorf("%s: started", name)
+			t.Errorf("%s: initialized", name)
 			continue
 		}
 		if strings.Contains(err.Error(), "0123456789abcdef") {
 			t.Errorf("%s: the error leaks the secret: %v", name, err)
 		}
 	}
-	err := gateway.New(gateway.Config{}).Init(goseitest.New())
-	if !strings.Contains(err.Error(), "GATEWAY__TRUSTED_NETWORKS") || !strings.Contains(err.Error(), "GATEWAY__SECRET") {
-		t.Errorf("the error does not say what to set: %v", err)
+}
+
+func TestTheShapeIsCheckedWhenTheConfigurationLoads(t *testing.T) {
+	var cfg struct{ Gateway gateway.Config }
+	err := config.Load(&cfg, config.WithFiles(), config.WithLookup(func(name string) (string, bool) {
+		v, ok := map[string]string{
+			"GATEWAY__SECRET":        "short-secret",
+			"GATEWAY__ROLES_HEADER":  "X-User-ID",
+			"GATEWAY__ROLE_MAP":      "system_user:admin,nonsense,a:b:c",
+			"GATEWAY__EMAIL_HEADER":  "X-Mail",
+			"GATEWAY__SECRET_HEADER": "X-Edge",
+		}[name]
+		return v, ok
+	}))
+	for _, want := range []string{
+		"GATEWAY__SECRET is shorter than 16 characters",
+		"GATEWAY__ROLES_HEADER (X-User-ID) is the header of UserHeader too",
+		`GATEWAY__ROLE_MAP holds "nonsense"`,
+		`GATEWAY__ROLE_MAP holds "a:b:c"`,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v does not say %q", err, want)
+		}
+	}
+	if err != nil && strings.Contains(err.Error(), "short-secret") {
+		t.Errorf("the error leaks the secret: %v", err)
+	}
+	// Nothing at all is not a problem of the shape: commands run without it.
+	var empty struct{ Gateway gateway.Config }
+	if err := config.Load(&empty, config.WithFiles(), config.WithLookup(func(string) (string, bool) { return "", false })); err != nil {
+		t.Errorf("an empty gateway section: %v", err)
+	}
+}
+
+func TestRoleMap(t *testing.T) {
+	g := initialized(t, gateway.Config{
+		TrustedNetworks: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")},
+		RoleMap:         []string{"system_user:admin", " passport.admin : admin", "editor:editor", "editor:reviewer"},
+	})
+	ctx := context.Background()
+	for roles, want := range map[string]string{
+		"system_user":                "admin",
+		"passport.admin,system_user": "admin",
+		"editor":                     "editor,reviewer",
+		// A role of the gateway the map does not name grants nothing, even
+		// when it shares its name with one of the application.
+		"admin,guest": "",
+		"":            "",
+	} {
+		id, err := g.Authenticate(ctx, request{map[string]string{"X-User-ID": user, "X-User-Roles": roles}, "10.0.0.1"})
+		if err != nil {
+			t.Fatalf("%q: %v", roles, err)
+		}
+		if got := strings.Join(id.Roles, ","); got != want {
+			t.Errorf("roles %q became %q, want %q", roles, got, want)
+		}
+	}
+	// A malformed role is refused before it is mapped.
+	if _, err := g.Authenticate(ctx, request{map[string]string{"X-User-ID": user, "X-User-Roles": "System_User"}, "10.0.0.1"}); !errors.Is(err, auth.ErrUnauthenticated) {
+		t.Errorf("a malformed role: %v", err)
 	}
 }
 

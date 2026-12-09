@@ -488,12 +488,15 @@ subscriber and the attempt, never the payload:
 
 | Record | Level | |
 |---|---|---|
-| `events.published` | debug | an event was stored, with the number of subscribers |
-| `events.unheard` | warn | an event was published that no module subscribes to; once per event name and instance |
+| `events.published` | debug | an event was stored, with the number of subscribers — when its transaction commits |
+| `events.unheard` | warn | an event was published that no module subscribes to; once per event name and instance, when its transaction commits |
 | `events.delivered` | info | a handler succeeded, with its duration |
 | `events.retry` | warn | a handler failed and will be retried, with the error and the wait |
 | `events.parked` | error | a handler failed for the last time; the delivery waits for `events retry` |
 | `events.relay.failed` | warn | the relay could not reach the database; it tries again |
+
+An event whose transaction rolls back was never published: it is neither
+logged nor counted.
 
 The bus logs `events.published`, `events.unheard`, `events.delivered` and
 `events.failed`.

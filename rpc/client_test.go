@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/config"
 	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/goseitest"
 	"github.com/ifzenelse-team/gosei/logger"
@@ -244,11 +245,18 @@ func TestClientRefusesWhatItMust(t *testing.T) {
 	if err := os.WriteFile(ca, []byte("not a certificate"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Without a target, the client is not configured: the application
+	// starts, every call fails and says what to set.
+	unset := rpc.NewClient("orders", rpc.ClientConfig{Insecure: true})
+	runApp(t, unset)
+	if _, err := testpb.NewTestServiceClient(unset).UnaryCall(context.Background(), &testpb.SimpleRequest{}); err == nil || !strings.Contains(err.Error(), "has no target") {
+		t.Fatalf("a call without a target: %v", err)
+	}
+
 	for name, tc := range map[string]struct {
 		cfg  rpc.ClientConfig
 		want string
 	}{
-		"no target":            {rpc.ClientConfig{Insecure: true}, "has no target"},
 		"plaintext and TLS":    {rpc.ClientConfig{Target: "orders:9090", Insecure: true, CAFile: ca}, "both for plaintext"},
 		"CA file without PEMs": {rpc.ClientConfig{Target: "orders:9090", CAFile: ca}, "holds no PEM"},
 		"missing CA file":      {rpc.ClientConfig{Target: "orders:9090", CAFile: ca + ".missing"}, "cannot read its CA_FILE"},
@@ -278,6 +286,20 @@ func TestClientRefusesWhatItMust(t *testing.T) {
 	}
 	if n := len(remote.Calls()); n != 0 {
 		t.Fatalf("the server got %d calls", n)
+	}
+}
+
+func TestClientConfigNamesItsVariable(t *testing.T) {
+	var cfg struct{ Orders rpc.ClientConfig }
+	env := map[string]string{"ORDERS__INSECURE": "true", "ORDERS__CA_FILE": "ca.pem"}
+	err := config.Load(&cfg, config.WithFiles(), config.WithLookup(func(k string) (string, bool) { v, ok := env[k]; return v, ok }))
+	if err == nil || !strings.HasPrefix(err.Error(), "ORDERS__CA_FILE is TLS, and INSECURE of the section is plaintext") {
+		t.Errorf("got %v", err)
+	}
+	// Nothing is not a problem of the shape: commands run without it.
+	var empty struct{ Orders rpc.ClientConfig }
+	if err := config.Load(&empty, config.WithFiles(), config.WithLookup(func(string) (string, bool) { return "", false })); err != nil {
+		t.Errorf("an empty section: %v", err)
 	}
 }
 

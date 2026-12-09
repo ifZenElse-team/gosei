@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ifzenelse-team/gosei/config"
 	"github.com/ifzenelse-team/gosei/logger"
 )
 
@@ -108,7 +109,7 @@ var ErrBrokerRejected = errors.New("the broker rejected the message")
 // the variable names survive a move to another broker (BROKER__PREFIX). The
 // zero value is usable.
 type BrokerConfig struct {
-	Prefix string `default:"events" doc:"first part of every subject: <prefix>.<event name>; set one per environment when environments share a broker (prod.events)"`
+	Prefix string `default:"events" doc:"first part of every subject: <prefix>.<event name>; set one per environment when environments share a broker" example:"prod.events"`
 }
 
 // DefaultPrefix is the prefix of the subjects when BrokerConfig.Prefix is
@@ -117,10 +118,10 @@ const DefaultPrefix = "events"
 
 var validPrefix = regexp.MustCompile(`^[a-z0-9_-]+(\.[a-z0-9_-]+)*$`)
 
-// Validate implements config.Validator.
+// Validate implements config.Validator: the shape of the prefix.
 func (c *BrokerConfig) Validate() error {
 	if c.Prefix != "" && !validPrefix.MatchString(c.Prefix) {
-		return fmt.Errorf("events: BROKER__PREFIX %q must be lower-case words separated by dots, e.g. \"events\" or \"prod.events\"", c.Prefix)
+		return config.Invalid("Prefix", fmt.Sprintf("%q must be lower-case words separated by dots", c.Prefix))
 	}
 	return nil
 }

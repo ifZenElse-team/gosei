@@ -9,7 +9,9 @@
 // them is refused (401) unless it comes from one of TrustedNetworks
 // (GATEWAY__TRUSTED_NETWORKS) and, when Secret is set (GATEWAY__SECRET),
 // carries the secret in SecretHeader. At least one of the two must be
-// configured, or the application does not start. The gateway must also
+// configured, or the application does not start (Start refuses; commands
+// such as routes and openapi, which serve nothing, run without). The
+// gateway must also
 // remove the identity headers from every request a client sends — the
 // checks stop a forged header from reaching the service directly, not one
 // the gateway passes on.
@@ -29,10 +31,12 @@ import (
 	"log/slog"
 	"net/netip"
 	"net/textproto"
+	"slices"
 	"strings"
 
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/auth"
+	"github.com/ifzenelse-team/gosei/config"
 )
 
 // Config is the configuration of the authenticator. Embed it as a section
@@ -43,16 +47,29 @@ import (
 //	}
 //
 // The header names have defaults. Trust has none: set TrustedNetworks or
-// Secret, or both.
+// Secret, or both — the application does not start without (Start checks
+// it, so that commands run without it); config.Load checks the shape of
+// what is given (Validate).
 type Config struct {
-	TrustedNetworks []netip.Prefix `doc:"networks the gateway connects from, comma-separated (10.0.0.0/8,fd00::/8); identity headers from other addresses are refused"`
-	Secret          string         `secret:"true" doc:"a secret the gateway sends in the secret header; identity headers without it are refused"`
+	TrustedNetworks []netip.Prefix `doc:"networks the gateway connects from, comma-separated; identity headers from other addresses are refused" example:"10.0.0.0/8,fd00::/8"`
+	Secret          string         `secret:"true" doc:"a secret the gateway sends in the secret header, at least 16 characters; identity headers without it are refused"`
 
 	UserHeader   string `default:"X-User-ID" doc:"header with the ID (a UUID) of the user"`
 	RolesHeader  string `default:"X-User-Roles" doc:"header with the roles of the user, comma-separated"`
 	EmailHeader  string `default:"X-User-Email" doc:"header with the e-mail address of the user, for display"`
 	NameHeader   string `default:"X-User-Name" doc:"header with the name of the user, for display"`
 	SecretHeader string `default:"X-Gateway-Secret" doc:"header with the secret of the gateway"`
+
+	// RoleMap maps the roles the gateway sends to the application's,
+	// "gateway:application" pairs: with
+	// GATEWAY__ROLE_MAP=system_user:admin,passport.admin:admin a user the
+	// gateway calls system_user or passport.admin has the role admin. A
+	// gateway role may map to several roles (x:a,x:b). With a map, a user
+	// has only the roles it gives: a role of the gateway that is not in it
+	// is dropped, so that a gateway role that happens to share a name with
+	// one of the application grants nothing. Without a map, the roles are
+	// the gateway's as they are.
+	RoleMap []string `doc:"the gateway's roles as the application's, comma-separated gateway:application pairs; with a map, a role not in it is dropped" example:"system_user:admin,passport.admin:admin"`
 }
 
 func (c Config) withDefaults() Config {
@@ -69,13 +86,66 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
+// Validate implements config.Validator: the shape of what is given — the
+// networks, the length of the secret, distinct header names, the pairs of
+// the role map. That trust is configured at all is checked by Start.
+func (c *Config) Validate() error {
+	_, err := c.check()
+	return err
+}
+
+// check returns the role map of the configuration and its problems, each
+// one an Invalid of its field.
+func (c Config) check() (map[string][]string, error) {
+	c = c.withDefaults()
+	var errs []error
+	for _, p := range c.TrustedNetworks {
+		if !p.IsValid() {
+			errs = append(errs, config.Invalid("TrustedNetworks", fmt.Sprintf("holds an invalid network %q", p)))
+		}
+	}
+	if c.Secret != "" && len(c.Secret) < 16 {
+		errs = append(errs, config.Invalid("Secret", "is shorter than 16 characters; use a long random value"))
+	}
+	headers := map[string]string{}
+	for _, h := range []struct{ field, name string }{
+		{"UserHeader", c.UserHeader}, {"RolesHeader", c.RolesHeader}, {"EmailHeader", c.EmailHeader},
+		{"NameHeader", c.NameHeader}, {"SecretHeader", c.SecretHeader},
+	} {
+		key := textproto.CanonicalMIMEHeaderKey(h.name)
+		if other, dup := headers[key]; dup {
+			errs = append(errs, config.Invalid(h.field, fmt.Sprintf("(%s) is the header of %s too; every header of the gateway has its own name", h.name, other)))
+			continue
+		}
+		headers[key] = h.field
+	}
+	roles := map[string][]string{}
+	for _, pair := range c.RoleMap {
+		from, to, ok := strings.Cut(strings.TrimSpace(pair), ":")
+		from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+		if !ok || strings.Contains(to, ":") || !auth.ValidRole(from) || !auth.ValidRole(to) {
+			errs = append(errs, config.Invalid("RoleMap", fmt.Sprintf("holds %q, which is not gateway:application with two roles of lower-case letters, digits and _ . - (a role with a colon cannot be mapped)", pair)))
+			continue
+		}
+		if !slices.Contains(roles[from], to) {
+			roles[from] = append(roles[from], to)
+		}
+	}
+	if len(roles) == 0 {
+		roles = nil
+	}
+	return roles, errors.Join(errs...)
+}
+
 // SchemeName is the name of the scheme: the Method of its identities.
 const SchemeName = "gateway"
 
 // Gateway is the authenticator module.
 type Gateway struct {
-	cfg Config
-	log *slog.Logger
+	cfg    Config
+	roles  map[string][]string // the role map, nil without one
+	cfgErr error
+	log    *slog.Logger
 }
 
 var (
@@ -87,42 +157,33 @@ var (
 // New creates the authenticator. Register it with app.Use, before the HTTP
 // server.
 func New(cfg Config) *Gateway {
-	return &Gateway{cfg: cfg.withDefaults(), log: slog.New(slog.DiscardHandler)}
+	g := &Gateway{cfg: cfg.withDefaults(), log: slog.New(slog.DiscardHandler)}
+	g.roles, g.cfgErr = g.cfg.check()
+	return g
 }
 
 // Name implements gosei.Module.
 func (g *Gateway) Name() string { return "auth-gateway" }
 
-// Init checks the configuration: without a way to tell the gateway from
-// anybody else, the application does not start.
+// Init checks the shape of the configuration (see Config.Validate), which
+// config.Load has already done for a loaded one.
 func (g *Gateway) Init(app *gosei.App) error {
 	g.log = app.Logger()
-	if len(g.cfg.TrustedNetworks) == 0 && g.cfg.Secret == "" {
-		return errors.New("gateway: nothing tells the gateway from a client sending the same headers; " +
-			"set GATEWAY__TRUSTED_NETWORKS to the networks the gateway connects from (e.g. 10.0.0.0/8), " +
-			"or GATEWAY__SECRET to a secret the gateway sends in the X-Gateway-Secret header, or both")
-	}
-	for _, p := range g.cfg.TrustedNetworks {
-		if !p.IsValid() {
-			return fmt.Errorf("gateway: GATEWAY__TRUSTED_NETWORKS holds an invalid network %q", p)
-		}
-	}
-	if g.cfg.Secret != "" && len(g.cfg.Secret) < 16 {
-		return errors.New("gateway: GATEWAY__SECRET is shorter than 16 characters; use a long random value")
-	}
-	headers := map[string]string{}
-	for name, h := range map[string]string{"user": g.cfg.UserHeader, "roles": g.cfg.RolesHeader, "email": g.cfg.EmailHeader, "name": g.cfg.NameHeader, "secret": g.cfg.SecretHeader} {
-		key := textproto.CanonicalMIMEHeaderKey(h)
-		if other, dup := headers[key]; dup {
-			return fmt.Errorf("gateway: the %s header and the %s header are both %q", other, name, h)
-		}
-		headers[key] = name
+	if g.cfgErr != nil {
+		return fmt.Errorf("gateway: %w", g.cfgErr)
 	}
 	return nil
 }
 
-// Start announces, loudly, that the application trusts identity headers.
+// Start refuses to serve without a way to tell the gateway from anybody
+// else, and announces, loudly, that the application trusts identity
+// headers.
 func (g *Gateway) Start(ctx context.Context) error {
+	if len(g.cfg.TrustedNetworks) == 0 && g.cfg.Secret == "" {
+		return errors.New("gateway: nothing tells the gateway from a client sending the same headers; " +
+			"set GATEWAY__TRUSTED_NETWORKS to the networks the gateway connects from (e.g. 10.0.0.0/8), " +
+			"or GATEWAY__SECRET to a secret the gateway sends in the " + g.cfg.SecretHeader + " header, or both")
+	}
 	networks := make([]string, len(g.cfg.TrustedNetworks))
 	for i, p := range g.cfg.TrustedNetworks {
 		networks[i] = p.String()
@@ -130,7 +191,8 @@ func (g *Gateway) Start(ctx context.Context) error {
 	g.log.WarnContext(ctx, "auth.gateway.trusted",
 		"message", "the identity of a request is taken from the headers of the gateway; the gateway must remove them from every request of a client",
 		"user_header", g.cfg.UserHeader, "roles_header", g.cfg.RolesHeader,
-		"trusted_networks", strings.Join(networks, ","), "secret_required", g.cfg.Secret != "")
+		"trusted_networks", strings.Join(networks, ","), "secret_required", g.cfg.Secret != "",
+		"role_map", strings.Join(g.cfg.RoleMap, ","))
 	return nil
 }
 
@@ -177,7 +239,23 @@ func (g *Gateway) Authenticate(ctx context.Context, r auth.Request) (*auth.Ident
 		}
 		list = append(list, role)
 	}
-	return &auth.Identity{UserID: id, Roles: list, Email: email, Name: name}, nil
+	return &auth.Identity{UserID: id, Roles: g.mapRoles(list), Email: email, Name: name}, nil
+}
+
+// mapRoles turns the gateway's roles into the application's (Config.RoleMap).
+func (g *Gateway) mapRoles(roles []string) []string {
+	if g.roles == nil {
+		return roles
+	}
+	var out []string
+	for _, role := range roles {
+		for _, to := range g.roles[role] {
+			if !slices.Contains(out, to) {
+				out = append(out, to)
+			}
+		}
+	}
+	return out
 }
 
 // trusted refuses identity headers that do not come from the gateway.
