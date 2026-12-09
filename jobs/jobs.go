@@ -103,8 +103,10 @@ type Item struct {
 // Tracker reports the progress of a group of jobs: those enqueued with the
 // same Group key.
 type Tracker interface {
-	// Progress counts the jobs of the group by state. Finished jobs are
-	// counted until the retention deletes them.
+	// Progress counts the jobs of the group by state. A finished job
+	// stays counted after the retention deleted it: the progress of a
+	// group that is done keeps saying so. A group nobody enqueued into
+	// has no jobs: every count is zero.
 	Progress(ctx context.Context, group string) (Counts, error)
 }
 

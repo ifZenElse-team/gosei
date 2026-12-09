@@ -92,7 +92,8 @@ type Runner struct {
 	jobs      map[int64]*entry
 	unique    map[string]int64 // kind + "\x00" + key → job ID
 	groups    map[string]map[int64]bool
-	finished  []*entry // in the order they finished
+	forgotten map[string]Counts // per group, the finished jobs the retention forgot
+	finished  []*entry          // in the order they finished
 	nextID    int64
 	running   int
 	started   bool
@@ -153,9 +154,11 @@ func NewRunner(cfg RunnerConfig, opts ...RunnerOption) *Runner {
 		jobs:   map[int64]*entry{},
 		unique: map[string]int64{},
 		groups: map[string]map[int64]bool{},
-		wake:   make(chan struct{}, 1),
-		base:   base,
-		cancel: cancel,
+
+		forgotten: map[string]Counts{},
+		wake:      make(chan struct{}, 1),
+		base:      base,
+		cancel:    cancel,
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -443,6 +446,13 @@ func (r *Runner) prune(now time.Time) {
 			if len(r.groups[e.group]) == 0 {
 				delete(r.groups, e.group)
 			}
+			c := r.forgotten[e.group]
+			if e.state == stateCancelled {
+				c.Cancelled++
+			} else {
+				c.Done++
+			}
+			r.forgotten[e.group] = c
 		}
 	}
 	r.finished = r.finished[i:]
@@ -486,13 +496,13 @@ func (r *Runner) execute(k *runnerKind, e *entry) {
 	}
 }
 
-// Progress counts the jobs of a group by state. Finished jobs are counted
-// until the retention forgets them.
+// Progress counts the jobs of a group by state, the finished ones the
+// retention forgot included, for as long as the process runs.
 func (r *Runner) Progress(_ context.Context, group string) (Counts, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.prune(r.clock.Now())
-	var c Counts
+	c := r.forgotten[group]
 	for id := range r.groups[group] {
 		e := r.jobs[id]
 		switch {

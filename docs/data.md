@@ -691,9 +691,10 @@ the database starts (`data.Migrator`, recorded in
 
 | Table | Rows |
 |-------|------|
-| `gosei_jobs` | one per job: kind, JSON payload, state (`pending`, `running`, `done`, `failed`, `cancelled`), attempts, when it is due or its lease runs out, when it was first due, the uniqueness and group keys, the request, trace and user IDs of whoever enqueued it, the last error |
+| `gosei_jobs` | one per job: its ID (a UUID), kind, JSON payload, state (`pending`, `running`, `done`, `failed`, `cancelled`), attempts, when it is due or its lease runs out, when it was first due, the uniqueness and group keys, the request, trace and user IDs of whoever enqueued it, the last error |
 | `gosei_jobs_limits` | one per kind with a concurrency or rate limit: the lock the instances take to apply it, and the claim times a rate limit still counts |
 | `gosei_jobs_schedules` | one per schedule: its cron expression and zone, its next tick not yet enqueued, its last tick |
+| `gosei_jobs_groups` | one per group of jobs of which the retention deleted finished jobs: how many were done and cancelled, for the progress of the group; kept until deleted |
 
 They belong to the framework: the architecture test of a project does not
 see them, and no module queries them. Read the progress of a group with

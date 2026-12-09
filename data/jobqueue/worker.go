@@ -321,18 +321,32 @@ func (q *Queue) clean(ctx context.Context) {
 	}
 }
 
+// pruneJobs deletes up to 1 000 finished jobs older than $1 and adds those
+// of a group to its counts in gosei_jobs_groups, so that its progress
+// stays whole. It returns how many it deleted.
+const pruneJobs = `WITH gone AS (
+	DELETE FROM gosei_jobs WHERE id IN (
+		SELECT id FROM gosei_jobs WHERE state IN ('done', 'cancelled') AND finished_at < $1 LIMIT 1000)
+	RETURNING group_key, state
+), counted AS (
+	INSERT INTO gosei_jobs_groups AS g (group_key, done, cancelled)
+	SELECT group_key, count(*) FILTER (WHERE state = 'done'), count(*) FILTER (WHERE state = 'cancelled')
+	FROM gone WHERE group_key IS NOT NULL GROUP BY group_key
+	ON CONFLICT (group_key) DO UPDATE SET done = g.done + excluded.done, cancelled = g.cancelled + excluded.cancelled
+)
+SELECT count(*) FROM gone`
+
 func (q *Queue) prune(ctx context.Context) {
 	for {
-		tag, err := q.db.Pool().Exec(ctx, `DELETE FROM gosei_jobs WHERE id IN (
-			SELECT id FROM gosei_jobs WHERE state IN ('done', 'cancelled') AND finished_at < $1 LIMIT 1000)`,
-			q.clock.Now().Add(-q.cfg.Retention))
+		var n int
+		err := q.db.Pool().QueryRow(ctx, pruneJobs, q.clock.Now().Add(-q.cfg.Retention)).Scan(&n)
 		if err != nil {
 			if ctx.Err() == nil {
 				q.log.WarnContext(ctx, "jobs.queue.failed", "err", wrap("delete old jobs", err))
 			}
 			return
 		}
-		if tag.RowsAffected() < 1000 {
+		if n < 1000 {
 			return
 		}
 	}

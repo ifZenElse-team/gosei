@@ -243,8 +243,16 @@ c, err := tracker.Progress(ctx, "campaign-42")
 
 `jobs.Counts` has `Pending` (waiting for its first attempt, perhaps for a
 later time), `Running`, `Retrying`, `Failed` (parked), `Done` and
-`Cancelled`. Finished jobs are counted until the retention deletes them;
-keep `JOBS__RETENTION` longer than anyone looks at the progress.
+`Cancelled`. A finished job stays counted after the retention deleted it:
+a group that was "5 000 of 5 000" a week ago still is. The durable queue
+keeps the counts of deleted jobs per group in `gosei_jobs_groups`, one
+small row per group, kept until deleted by hand; the in-memory runner
+keeps them for as long as the process runs. A group nobody enqueued into
+counts zero everywhere — tell "unknown" from "empty" in your own data.
+
+The progress is the queue's view of the work, not a report of it: what
+each job did — 4 980 imported, 20 rejected, and why — is business data,
+stored by the handlers in the module's own tables.
 
 ## Schedules
 
@@ -468,6 +476,8 @@ even so.
 
 **Retention.** Jobs that are done or cancelled are deleted after
 `JOBS__RETENTION`; failed jobs stay until they are retried or cancelled.
+The statement that deletes them adds those of a group to its counts in
+`gosei_jobs_groups`, so that the progress of the group stays whole.
 
 The tables belong to the framework; see [Data](data.md#the-queue-of-jobs).
 

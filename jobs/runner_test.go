@@ -205,8 +205,8 @@ func TestRunnerUniqueKey(t *testing.T) {
 	// Once the finished job is forgotten, the key is free again.
 	clock.Advance(time.Hour)
 	waitRunner(t, r)
-	if c, _ := r.Progress(ctx, "g"); c.Total() != 0 {
-		t.Errorf("after the retention: %+v", c)
+	if c, _ := r.Progress(ctx, "g"); c != (jobs.Counts{Done: 1}) {
+		t.Errorf("after the retention: %+v; the progress of a group outlives its jobs", c)
 	}
 	if err := r.Enqueue(ctx, Send{Campaign: 42}, jobs.Unique("campaign-42")); err != nil {
 		t.Fatal(err)

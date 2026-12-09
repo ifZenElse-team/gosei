@@ -33,9 +33,9 @@
 // jobs.InfoFrom); an order (jobs are claimed oldest due first, but run
 // concurrently, and a retry comes after the jobs due since).
 //
-// The tables (gosei_jobs, gosei_jobs_limits, gosei_jobs_schedules) belong
-// to the framework: the module ships their migrations (data.Migrator),
-// applied when the database starts.
+// The tables (gosei_jobs, gosei_jobs_limits, gosei_jobs_schedules,
+// gosei_jobs_groups) belong to the framework: the module ships their
+// migrations (data.Migrator), applied when the database starts.
 package jobqueue
 
 import (
@@ -326,8 +326,8 @@ func (q *Queue) EnqueueMany(ctx context.Context, items []jobs.Item) error {
 }
 
 // Progress counts the jobs of a group by state, in the transaction ctx
-// carries if there is one. Finished jobs are counted until the retention
-// deletes them.
+// carries if there is one. The finished jobs the retention deleted are
+// counted from gosei_jobs_groups.
 func (q *Queue) Progress(ctx context.Context, group string) (jobs.Counts, error) {
 	var c jobs.Counts
 	err := q.db.Conn(ctx).QueryRow(ctx, `SELECT
@@ -335,8 +335,8 @@ func (q *Queue) Progress(ctx context.Context, group string) (jobs.Counts, error)
 		count(*) FILTER (WHERE state = 'running'),
 		count(*) FILTER (WHERE state = 'pending' AND attempts > 0),
 		count(*) FILTER (WHERE state = 'failed'),
-		count(*) FILTER (WHERE state = 'done'),
-		count(*) FILTER (WHERE state = 'cancelled')
+		count(*) FILTER (WHERE state = 'done') + coalesce((SELECT done FROM gosei_jobs_groups WHERE group_key = $1), 0),
+		count(*) FILTER (WHERE state = 'cancelled') + coalesce((SELECT cancelled FROM gosei_jobs_groups WHERE group_key = $1), 0)
 		FROM gosei_jobs WHERE group_key = $1`, group).
 		Scan(&c.Pending, &c.Running, &c.Retrying, &c.Failed, &c.Done, &c.Cancelled)
 	if err != nil {

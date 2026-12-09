@@ -573,6 +573,17 @@ func TestFinishedJobsAreDeletedAfterTheRetention(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// And one cancelled before it ran.
+	if err := q.Enqueue(context.Background(), Send{Batch: 9}, jobs.Group("g"), jobs.After(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var later string
+	if err := db.Pool().QueryRow(context.Background(), "SELECT uid::text FROM gosei_jobs WHERE payload->>'Batch' = '9'").Scan(&later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := command(t, q, "cancel", later); err != nil {
+		t.Fatal(err)
+	}
 	wait(t, q)
 	// The queue prunes every second at this retention.
 	deadline := time.Now().Add(15 * time.Second)
@@ -582,8 +593,8 @@ func TestFinishedJobsAreDeletedAfterTheRetention(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if c, _ := q.Progress(context.Background(), "g"); c != (jobs.Counts{Failed: 1}) {
-		t.Errorf("progress after the retention: %+v", c)
+	if c, _ := q.Progress(context.Background(), "g"); c != (jobs.Counts{Failed: 1, Done: 2, Cancelled: 1}) {
+		t.Errorf("progress after the retention: %+v; the progress of a group outlives its jobs", c)
 	}
 	// The key of a deleted job is free again.
 	if err := q.Enqueue(context.Background(), Send{Batch: 0}, jobs.Unique("0")); err != nil {
