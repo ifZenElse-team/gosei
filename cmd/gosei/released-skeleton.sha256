@@ -1,0 +1,54 @@
+# The framework's files of a frontend as the releases before their marker
+# wrote them (frontendfiles.go): per line, the SHA-256 of the text
+# (stampHash: LF line endings, no whitespace at the end), the path in
+# frontend/ and the releases. A file without its marker whose text has one
+# of these hashes is what gosei wrote. Written by TestReleasedSkeletonTable
+# with -released-cli; never edit it by hand.
+4a735bc28dbf3c3b5bfe67961a0e88906ea2895338bf979affd03cd8833b086e src/api/access.test.ts v0.6.0
+4830a91ea87a20c4220acfa596e03a561ff1c90b4b2fd65627f95ebd32956a53 src/api/access.ts v0.6.0
+3559099a493bb152b09c72676cec420e35d16f70749b9e94b12e1a48aa0a88ba src/api/client.ts v0.6.0
+a7ed5b7127fb408f88fa58818d6518620ab8d50dcfe2a99a886a6a44d5287ef3 src/api/client.ts v0.6.0
+4393ba6118239ddf217f0f5dfb1fcc031996964bf2da43539774e34908181e75 src/api/errors.test.ts v0.6.0
+996ddbbab4d61d1d3bdb9d5c6941599f556c86a560fc2e60179fdc542075de0d src/api/errors.ts v0.6.0
+0eab2722acf9e4173fc2d589751aac0714970f83f0112be8e421e2529aed1730 src/api/paging.test.ts v0.6.0
+7db1f6ea20c18951579dc646ac2450ed689981bc23c29bfcb63aa8944b283f77 src/api/paging.ts v0.6.0
+fe74276e26071a9f7c716b26dfb77b9d803232b639aaf0305dbfcfc9e1609583 src/api/query.test.ts v0.6.0
+dcd0447f50c52cec67b1add5b45c69b2989b7b8073978d46e007a5ca3017b6a4 src/api/query.ts v0.6.0
+7894b41619ce4b9db64350819970573f5dfa5e23ac25a3cb0b514f136b5be072 src/api/queryClient.ts v0.6.0
+7b9b4ee8a0e7048587230144c1603e532c6d7c182195f386e5ca11df8168278c src/api/queryClient.ts v0.6.0
+a3923e71d6ced70556b5d790ac073fd13ed87ae340f6b9d7f2122eb436302ffa src/api/queryClient.ts v0.6.0
+abc1b4e4ac421e2e1f2ed03c27f31772d38c344887dc436052ccda2c4e25e979 src/api/queryClient.ts v0.6.0
+b5861e259456319a6f2c0a342d1d7ca350a52cee3db27c52b03b4bc6da45cb42 src/api/queryClient.ts v0.6.0
+ee29239d59b6a4adb245a7af5a6157ae6033e66dbb3241fdef34ffccc2f18779 src/api/queryClient.ts v0.6.0
+43ec3829aefc3c2942e43ca7b70c06ad12318bae72e7822a694b113e9c5792b2 src/api/session.ts v0.6.0
+10d9568363ced018bc86071e1216d1028c5e20bcd490aa93f3ed68709b43f8de src/app/router.ts v0.6.0
+5331f500d78391906db2d5a4a7ca9b49b22022fa3e924fb5613794d7d1eaf5ac src/app/router.ts v0.6.0
+dfe47d61f0055bc51ed1b2af92d8f8d6683b8c39f38827714b126b6ca2204e6c src/app/router.ts v0.6.0
+ed544aef00a0f0368a538e2d7f2e5d865ae8a4c7bc316dad1244c339fc96ec9f src/app/router.ts v0.6.0
+2d637f23954db2c94a41e6bd1a5160738271851adb2a25f1ceede18b1c4f02ca src/app/router.tsx v0.6.0
+5c0d67377e84c989774928e11488ab00ee3618981d87b5f1fa019ae98a11ca7f src/app/router.tsx v0.6.0
+3d336f261eebdfb3665485f435ddef9a0312c93f03fd9108f18f223306556eb2 src/router.ts v0.6.0
+5ddf99ea47c89a779f0b82f001054ab3217cf8f2fae335a899f707b89d426253 src/router.ts v0.6.0
+c18364e7de615113ffff6005305c27ed21764cc639c6dfbdb9a1573250c25b68 src/router.ts v0.6.0
+f7c17ab74646693cd23784b8355c736bc5a72b1c65a9b4c397adce51d2ca2935 src/router.ts v0.6.0
+0fe1f8d71fed2544815d83553036e9e151e45743eb55ba46ef6e58a066aeb2e4 src/router.tsx v0.6.0
+628f4aa3882ff7a88af11b62eba5f8525d07de2581e320240d28fd873dd1fe29 src/router.tsx v0.6.0
+4a735bc28dbf3c3b5bfe67961a0e88906ea2895338bf979affd03cd8833b086e src/shared/api/access.test.ts v0.6.0
+4830a91ea87a20c4220acfa596e03a561ff1c90b4b2fd65627f95ebd32956a53 src/shared/api/access.ts v0.6.0
+3559099a493bb152b09c72676cec420e35d16f70749b9e94b12e1a48aa0a88ba src/shared/api/client.ts v0.6.0
+a7ed5b7127fb408f88fa58818d6518620ab8d50dcfe2a99a886a6a44d5287ef3 src/shared/api/client.ts v0.6.0
+4393ba6118239ddf217f0f5dfb1fcc031996964bf2da43539774e34908181e75 src/shared/api/errors.test.ts v0.6.0
+996ddbbab4d61d1d3bdb9d5c6941599f556c86a560fc2e60179fdc542075de0d src/shared/api/errors.ts v0.6.0
+259e45a0367db5b8157aa8b18814de878b67d52716f979f4a6f2f986baa51722 src/shared/api/index.ts v0.6.0
+c085b2a63399c6a473becef9e1dff8fb21f2ef7a971f47ee32ee9ba9f234ce65 src/shared/api/index.ts v0.6.0
+0eab2722acf9e4173fc2d589751aac0714970f83f0112be8e421e2529aed1730 src/shared/api/paging.test.ts v0.6.0
+7db1f6ea20c18951579dc646ac2450ed689981bc23c29bfcb63aa8944b283f77 src/shared/api/paging.ts v0.6.0
+fe74276e26071a9f7c716b26dfb77b9d803232b639aaf0305dbfcfc9e1609583 src/shared/api/query.test.ts v0.6.0
+dcd0447f50c52cec67b1add5b45c69b2989b7b8073978d46e007a5ca3017b6a4 src/shared/api/query.ts v0.6.0
+7894b41619ce4b9db64350819970573f5dfa5e23ac25a3cb0b514f136b5be072 src/shared/api/queryClient.ts v0.6.0
+7b9b4ee8a0e7048587230144c1603e532c6d7c182195f386e5ca11df8168278c src/shared/api/queryClient.ts v0.6.0
+a3923e71d6ced70556b5d790ac073fd13ed87ae340f6b9d7f2122eb436302ffa src/shared/api/queryClient.ts v0.6.0
+abc1b4e4ac421e2e1f2ed03c27f31772d38c344887dc436052ccda2c4e25e979 src/shared/api/queryClient.ts v0.6.0
+b5861e259456319a6f2c0a342d1d7ca350a52cee3db27c52b03b4bc6da45cb42 src/shared/api/queryClient.ts v0.6.0
+ee29239d59b6a4adb245a7af5a6157ae6033e66dbb3241fdef34ffccc2f18779 src/shared/api/queryClient.ts v0.6.0
+43ec3829aefc3c2942e43ca7b70c06ad12318bae72e7822a694b113e9c5792b2 src/shared/api/session.ts v0.6.0

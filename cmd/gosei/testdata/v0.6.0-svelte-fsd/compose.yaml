@@ -1,0 +1,28 @@
+# Dependencies for local development and tests. The application itself runs
+# on the host: `gosei dev`.
+
+# The name Docker gives to the containers and the volume of this project.
+# It is unique to the project, so that another project — even one with the
+# same name in a directory with the same name — never gets this database.
+name: shop-60a18e
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${DATABASE__USER:-shop}
+      POSTGRES_PASSWORD: ${DATABASE__PASSWORD:-shop}
+      POSTGRES_DB: ${DATABASE__NAME:-shop}
+    ports:
+      - "127.0.0.1:${DATABASE__PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

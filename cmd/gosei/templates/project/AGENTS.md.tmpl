@@ -85,7 +85,7 @@ gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
 gosei env --check         # .env.example matches the Config struct (--write rewrites it)
 gosei env --check .env    # .env: no misspelt, missing or refused variable
-gosei docs                # refresh README.md, AGENTS.md and the files of shipping after moving to a new gosei
+gosei docs                # refresh README.md, AGENTS.md, the files of shipping<% if .Skeleton %>, the framework's files of the frontend<% end %> after moving to a new gosei
 gosei gen module <name>   # add a module<% if .Pages %>, with its pages<% end %>
 gosei pin <version>       # require gosei at another release or commit (every module)
 <%- if .ModuleContracts %>
@@ -768,6 +768,20 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   `Pager` shows the pages.
 - The logic of the frontend — what is not a component — has tests next to
   it (`*.test.ts`, Vitest): `npm test` in `frontend/`.
+- `frontend/<%.APIDir%>/` but `schema.d.ts`<% if not .FSD %> and the modules' files<% end %>, and
+  `<% if .FSD %>src/app/<% else %>src/<% end %>router.<% if eq .Frontend "react" %>tsx<% else %>ts<% end %>`, are the framework's files: they end with a
+  `// gosei:generated` marker, and `gosei docs` (and `gosei add`) bring
+  them to a new gosei while they are unchanged. Never edit them: an edited
+  one is the project's and stops getting the framework's fixes (`gosei docs`
+  then writes the new text next to it, `<name>.gosei`). Other behaviour goes
+  into a file of the project — a wrapper of `client` or of the options of
+  `queryOptions`, the defaults of the query client set in the entry point,
+  a helper in <% if .FSD %>`src/shared/lib/`<% else %>`src/lib/`<% end %>, `access` or `shell: false` in
+  `routes.ts` —, and what every project should have is an issue of gosei
+  ("The framework's files" in `frontend.md`). Keep them out of a formatter
+  with other settings: a reformatted file is an edited one. When
+  `gosei docs` reports a library of `package.json` older than they are
+  written for, run the `npm install` it prints.
 - What the generated page does not show — the classes the components
   expect, a form in steps, a live preview with debounce, large texts — is
   in the "Recipes" of `frontend.md`: follow them before inventing a way.

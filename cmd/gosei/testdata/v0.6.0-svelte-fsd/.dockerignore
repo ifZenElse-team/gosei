@@ -1,0 +1,23 @@
+# What the image is not built from: a change here does not rebuild it, and
+# no local secret enters the build context.
+.env
+.env.*
+!.env.example
+.git
+.github
+.gitlab-ci.yml
+.idea
+.vscode
+.DS_Store
+bin/
+tmp/
+deploy/
+/*.md
+Dockerfile
+.dockerignore
+# The frontend is installed and built in the image.
+frontend/node_modules
+internal/frontend/dist/*
+!internal/frontend/dist/.gitkeep
+
+# gosei:generated format=1 kind=app sha256=0849f64785f43d59c888cd8d5f8570bd548648ad176877fb752e3e3cc4e80145 — gosei docs and gosei add regenerate this file while it is unchanged; once edited, it is left alone

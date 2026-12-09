@@ -230,6 +230,11 @@ func renderFrontendFiles(data templateData) (map[string][]byte, error) {
 					return nil
 				}
 			}
+			// The framework's files end with the marker that lets
+			// "gosei docs" refresh them (frontendfiles.go).
+			if data.Skeleton() && isFrameworkFile(rel, data.FSD) {
+				content = stampSource(content, data.Kind)
+			}
 			files[rel] = content
 			return nil
 		})
@@ -270,9 +275,12 @@ func sessionInSkeleton(dir string, u *ui, before, after templateData) ([][2]stri
 		current, err := os.ReadFile(file)
 		switch {
 		case errors.Is(err, os.ErrNotExist) && old[rel] == nil:
-		case err == nil && bytes.Equal(current, old[rel]):
 		case err == nil && bytes.Equal(current, fresh[rel]):
 			continue
+		case err == nil && bytes.Equal(current, old[rel]):
+		case err == nil && isFrameworkFile(rel, after.FSD) && generatedFrameworkFile(rel, current):
+			// A framework's file is the generator's by its marker, or by
+			// the text a release wrote before the marker.
 		default:
 			kept = append(kept, frontendDir+"/"+rel)
 			continue
