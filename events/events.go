@@ -25,6 +25,13 @@
 // github.com/ifzenelse-team/gosei/data/outbox) stores the event in the
 // transaction of the publisher and delivers it at least once. A module
 // cannot tell which one it has; its handlers must be idempotent either way.
+//
+// Events also cross the boundary of the application through a Broker: the
+// outbox relays the events main.go makes public, in an Envelope, and
+// stores the events of other services that modules subscribe to with
+// OnExternal before delivering them like its own. MemoryBroker is a broker
+// in memory; the module github.com/ifzenelse-team/gosei/events/nats is the
+// one on NATS JetStream.
 package events
 
 import (

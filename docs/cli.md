@@ -502,6 +502,11 @@ What the command guarantees:
 Replacing one variant with another — pgx with GORM, React with Vue — is not
 something the command does.
 
+A broker of events (NATS JetStream) is not something `gosei add` wires:
+which events a service makes public is a decision of its own. The lines
+for `main.go` and `config.go` are in [Events between
+services](broker.md#making-an-event-public).
+
 ## gosei modules
 
 ```sh
@@ -679,7 +684,9 @@ the project directory — `gosei routes` is `go run . routes`. See
 [Jobs](jobs.md#the-jobs-command). `gosei events` works in an application
 that registers the outbox of events (`outbox.New`), `gosei jobs` in one
 that registers the queue of jobs (`jobqueue.New`); without them the binary
-has no such command.
+has no such command. With a broker, `gosei events status` also shows what
+the application publishes to it and receives from it (see [Events between
+services](broker.md#operations)).
 `gosei grpc-methods` lists the gRPC methods, with the module of each, in an
 application with the gRPC server (see [gRPC](grpc.md)).
 
@@ -689,9 +696,11 @@ gosei openapi -json
 gosei migrate status
 gosei migrate down            # the last migration of the project
 gosei migrate down billing    # the last migration of a module that ships its own
-gosei events status           # the deliveries of events, per subscriber, and the failed ones
+gosei events status           # the deliveries of events, per subscriber, and the failed ones;
+                              # with a broker, the events published and received
 gosei events retry            # deliver the failed deliveries again
 gosei events retry notifications   # … those of one module
+gosei events retry broker     # … the events the broker rejected
 gosei jobs status             # the jobs of every kind, the schedules, the failed jobs
 gosei jobs retry              # run the failed jobs again
 gosei jobs retry campaigns.send    # … those of one kind; or give the ID of one job

@@ -48,6 +48,43 @@ likely to hit:
 
 ### Added
 
+- Events between services. `events.Broker` (core) is the interface of a
+  message broker — publish at least once with the event ID for
+  de-duplication, durable consumer groups declared and consumed with an
+  explicit outcome — and `events.Envelope` the wire format, a CloudEvents
+  1.0 event in the structured JSON format (`id`, `source`, `type`, `time`,
+  `traceparent`, `requestid`, `data`) on the subject
+  `<BROKER__PREFIX>.<event name>`. `logger.AttributeRequestID` and
+  `logger.AttributeTraceparent` name the IDs in it.
+- `outbox.WithBroker(broker, public...)`: the outbox relays the events
+  `main.go` lists to the broker — stored in the transaction of the
+  publisher, published by one relay at a time in order, waiting in the
+  table while the broker is down, parked when it rejects one — and stores
+  the events of other services that modules subscribe to with
+  `events.OnExternal` before acknowledging them (an inbox, de-duplicated by
+  event ID, delivered with the usual retries and parking). Messages it
+  cannot take are kept in `gosei_outbox_rejected`. `events status` shows
+  the broker; `events retry broker` re-queues rejected events. A new
+  migration of the outbox adds `gosei_outbox_events.source` and
+  `gosei_outbox_rejected`. `outbox.New` takes options.
+- `events.OnExternal` subscribes a module to an event of another service,
+  declared by the module itself; `Delivery.Source` names the publisher.
+  The bus, or an outbox without a broker, refuses it at the start, and so
+  does one event subscribed to both with `On` and `OnExternal`.
+- The NATS JetStream broker, in the new module
+  `github.com/ifzenelse-team/gosei/events/nats` (package `nats`,
+  `nats.New(cfg.Broker)`): `BROKER__NATS__URLS` and credentials (user and
+  password, token, creds file, TLS), one stream per prefix created when
+  missing (limits, 7 days, duplicate window of 1 hour), a durable pull
+  consumer per application and event created or updated, or checked with
+  `BROKER__NATS__PROVISIONED`; it starts without a server, reconnects, and
+  logs the changes of the connection once.
+- `events.MemoryBroker` for tests and several applications in one process
+  (`Published`, `SetDown`); `eventstest.RunBrokerTests`, the behaviour every
+  broker must have.
+- `docs/broker.md`; the `AGENTS.md` of a project lists it and has the rules
+  for public events and events of other services.
+
 - gRPC next to the HTTP API, in the new module
   `github.com/ifzenelse-team/gosei/rpc` (package `rpc`): `rpc.New(cfg)`
   serves the services of modules implementing `rpc.ServiceProvider` on a

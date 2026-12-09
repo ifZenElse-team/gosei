@@ -69,6 +69,7 @@ request or response type in Go shows up in the frontend's type check;
 | data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`, `/data/outbox`, `/data/jobqueue`) | pgx v5, goose v3 |
 | gormdb | `github.com/ifzenelse-team/gosei/data/gormdb` | GORM |
 | redis  | `github.com/ifzenelse-team/gosei/cache/redis` | go-redis v9 |
+| nats   | `github.com/ifzenelse-team/gosei/events/nats` | nats.go (JetStream) |
 | CLI    | `github.com/ifzenelse-team/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
 Every module requires Go 1.27 or newer. The CLI only generates and runs
@@ -178,6 +179,22 @@ transaction of the publisher and delivers it at least once — per
 subscriber, with retries and backoff, safe with several instances — so
 handlers are idempotent. `go run . events status | retry` shows and
 re-queues failed deliveries. See [docs/events.md](docs/events.md).
+
+Events also cross to other services through a broker — NATS JetStream
+first, behind an interface. `main.go` lists the events that leave; a module
+reacting to another service's event declares it and subscribes with
+`events.OnExternal`:
+
+```go
+broker := nats.New(cfg.Broker) // BROKER__PREFIX, BROKER__NATS__URLS, …
+app.Use(db, broker)
+box := outbox.New(db, cfg.Events, outbox.WithBroker(broker, orders.Created{}))
+```
+
+The outbox relays public events at least once, in a CloudEvents JSON
+envelope, and stores received ones before its modules handle them, with
+the same retries and de-duplication by event ID. See
+[docs/broker.md](docs/broker.md).
 
 ## Calling other services
 
@@ -387,10 +404,10 @@ See [docs/data.md](docs/data.md).
 - [x] Calls to other services: an HTTP client that forwards the request and trace IDs
 - [x] gRPC next to the HTTP API: a server for the services of modules, a client, buf generation
 - [x] Cache: in memory or on Redis, a typed view per module, load-through
-- [ ] `auth`, a message broker adapter, background jobs
 
 - [x] Background jobs: delays, limits, schedules, an in-memory runner and a durable queue
-- [ ] `auth`, a message broker adapter
+- [x] Events between services: a broker interface, NATS JetStream, an inbox
+- [ ] `auth`
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
 - [x] Server-rendered pages: Go templates and htmx
@@ -404,6 +421,7 @@ The repository holds several Go modules, tied together by `go.work`.
 ```sh
 make db     # PostgreSQL for the data tests (Docker)
 make redis  # Redis for the tests of the cache store (Docker)
+make nats   # NATS with JetStream for the tests of the broker (Docker)
 make test   # go test -race in every module
 make lint   # golangci-lint in every module
 make gate   # formatting, tests and lint: run before every commit

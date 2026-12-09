@@ -23,6 +23,7 @@ The repository holds several Go modules, tied together by `go.work`.
 | `data/` (+ `data/datatest`, `data/outbox`, `data/jobqueue`) | `…/gosei/data` | pgx v5, goose v3 |
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
 | `cache/redis/` | `…/gosei/cache/redis` | go-redis v9 |
+| `events/nats/` | `…/gosei/events/nats` | nats.go (its `jetstream` package) |
 | `integration/` | `…/gosei/integration`, tests only, never released | all of the above |
 | `cmd/gosei/` | `…/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
@@ -124,6 +125,18 @@ The repository holds several Go modules, tied together by `go.work`.
   project's `migrations/`. A change to its tables is a new migration
   there, compatible with the relays of the previous version still running.
   gormdb hands its transaction to the outbox with `data.DB.WithTxExecutor`.
+  Events cross the process through `events.Broker` (core: the interface,
+  `events.Envelope` — the CloudEvents wire format, a contract with services
+  in other languages: add attributes, never rename or remove one —,
+  `events.MemoryBroker` and `eventstest.RunBrokerTests`, the behaviour
+  every broker must have, run by the tests of each; a change of behaviour
+  goes there, once). The outbox is the only user of a broker
+  (`data/outbox/broker.go`): the relay of public events is a delivery
+  `broker:<event>` published by one relay at a time in order, the inbox
+  stores received events in the outbox's own tables. `events/nats` is the
+  adapter of NATS JetStream; another broker is another module next to it
+  (`docs/broker.md`, "Another broker"). The names of the ID attributes of
+  the envelope are in `logger`, next to the headers.
   The project `README.md` and `AGENTS.md` describe events behind
   `.Events` (set with `.ModuleContracts`); `refreshDocs` recognises the
   documents of a project generated before and keeps them without it.
@@ -184,7 +197,8 @@ The repository holds several Go modules, tied together by `go.work`.
   metrics (`web/cache.go`), the way it finds readiness checks; the core
   has no Prometheus dependency.
 - `integration/` is a Go module of tests that run several modules of the
-  repository together (web, data and the cache stores). It is in
+  repository together (web, data, the cache stores, two services through
+  NATS). It is in
   `go.work` and `MODULES`, not in `DIRS` of the release script: it is
   never released.
 - `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
@@ -198,6 +212,7 @@ The repository holds several Go modules, tied together by `go.work`.
 make gate       # the gate: fmt-check, test, lint (below)
 make db         # start PostgreSQL for the data tests (Docker)
 make redis      # start Redis for the tests of the cache store (Docker)
+make nats       # start NATS with JetStream for the tests of the broker (Docker)
 make test       # go test -race in every module
 make lint       # golangci-lint in every module
 make fmt        # gofmt -w
@@ -218,7 +233,11 @@ actually ran (`go test -v` shows `SKIP`). Likewise `make test` sets
 `GOSEI_TEST_REDIS_ADDRESS` to the server `make redis` starts
 (`gosei-test-redis`, `127.0.0.1:56379`); without a server answering there
 the Redis tests of `cache/redis` and `integration/` skip — when you touch
-`cache/`, make sure they ran.
+`cache/`, make sure they ran. And `GOSEI_TEST_NATS_URL` to the server
+`make nats` starts (`gosei-test-nats`, `nats://127.0.0.1:54222`, with
+`-js`); without it the NATS tests of `events/nats` and `integration/`
+skip — when you touch `events/`, `data/outbox` or `events/nats`, make sure
+they ran.
 
 To work in one module: `cd web && go test ./...`.
 
@@ -401,7 +420,7 @@ Go module proxy keeps a published version forever.
 2. After it is merged, on an up-to-date `main`:
    `scripts/release.sh tag vX.Y.Z` creates and pushes one tag per module —
    `vX.Y.Z`, `web/vX.Y.Z`, `rpc/vX.Y.Z`, `data/vX.Y.Z`, `data/gormdb/vX.Y.Z`,
-   `cache/redis/vX.Y.Z`, `cmd/gosei/vX.Y.Z`. It refuses to run off
+   `cache/redis/vX.Y.Z`, `events/nats/vX.Y.Z`, `cmd/gosei/vX.Y.Z`. It refuses to run off
    `main`, on a dirty tree, or when a module still requires another at a
    different version. After pushing, it asks the module proxy for every module at the new version
    and waits until each is served: a version the proxy has never been asked

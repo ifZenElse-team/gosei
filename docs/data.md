@@ -658,13 +658,16 @@ database starts (it implements `data.Migrator`, recorded in
 
 | Table | Rows |
 |-------|------|
-| `gosei_outbox_events` | one per published event that has subscribers: ID, name, JSON payload, the request, trace and user IDs of the publisher, when it was published |
-| `gosei_outbox_deliveries` | one per event and subscriber: state (`pending`, `delivered`, `failed`), attempts, next attempt, last error |
+| `gosei_outbox_events` | one per published event that has subscribers (or is public), and one per event of another service received from the broker: ID, name, JSON payload, the request, trace and user IDs of the publisher, when it was published, `source` — the publishing service for a received event, empty otherwise |
+| `gosei_outbox_deliveries` | one per event and subscriber — a module, or `broker:<event>` for the relay of a public event to the broker: state (`pending`, `delivered`, `failed`), attempts, next attempt, last error |
+| `gosei_outbox_rejected` | one per message of the broker the application could not take (not an envelope, an event nobody subscribes to): subject, what could be read of it, its data, the reason; kept until deleted |
 
 They belong to the framework: the architecture test of a project does not
 see them (they are in no migration of the project), and no module queries
 them. Look at them with `gosei events status`, not with SQL, except to
-delete the deliveries of a subscriber that was removed.
+delete the deliveries of a subscriber that was removed and the rejected
+messages of the broker once looked at. [Events between
+services](broker.md#the-inbox) describes what the broker adds.
 
 Delivered rows are deleted after `EVENTS__RETENTION` (default `168h`), with
 the events left without deliveries; failed deliveries stay until they are

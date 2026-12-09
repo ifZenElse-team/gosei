@@ -798,6 +798,41 @@ deliveries of the running application and `gosei jobs status` its jobs; see
 [Events](events.md#failures-and-the-events-command) and
 [Jobs](jobs.md#the-jobs-command).
 
+### Reacting to another service
+
+When the event comes from **another service** — the orders service
+publishes `orders.created`, a billing module of this application reacts —
+the module cannot import the package that declares it. It declares the
+event in its closed part, with the stable name and the fields it reads,
+and subscribes with `events.OnExternal` instead of `events.On`:
+
+```go
+// internal/billing/internal/core/foreign.go
+
+// OrderCreated is published by the orders service.
+type OrderCreated struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+func (OrderCreated) EventName() string { return "orders.created" }
+```
+
+```go
+// internal/billing/module.go
+func (m *Module) Subscribe(s *events.Subscriptions) {
+	events.OnExternal(s, m.service.OrderCreated)
+}
+```
+
+There is no import between the two, so the dependency is not in the code:
+the name of the event and the meaning of its fields are the contract, and
+the publishing service only ever adds fields to it. `main.go` connects the
+outbox to a broker; without one, the start fails and names the module.
+The handler, its idempotency and its tests are those of any handler;
+[Events between services](broker.md) describes the wiring, the envelope
+and the guarantees.
+
 ## The architecture check
 
 A generated project has `architecture_test.go` at its root:

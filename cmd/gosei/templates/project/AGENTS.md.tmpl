@@ -26,6 +26,7 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 <%- if .Events %>
 | `events.md` | let modules react to what happens in another: events, the outbox, idempotent handlers |
 <%- if not .PreErrorCodes %>
+| `broker.md` | announce events to other services, or react to theirs: the broker, the envelope, the inbox |
 | `jobs.md` | do work outside a request: background jobs, limits, delays, schedules, the durable queue |
 <%- end %>
 <%- end %>
@@ -270,6 +271,17 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
     asked for twice, `jobs.Group` to report progress (`jobs.Tracker`);
   - **job handlers must be idempotent** too: a job may run more than
     once. Store `jobs.InfoFrom(ctx).ID` with the effect, under a unique key.
+- **Events between services** (`broker.md`), with a broker in `main.go`:
+  - an event leaves the application only when `main.go` lists it in
+    `outbox.WithBroker`. Its name, its JSON and the envelope are a
+    contract with services you do not deploy: it only gains fields; any
+    other change is a new event name;
+  - to react to another service's event, declare the event in the
+    module's `internal/core` (its name and the fields you read) and
+    subscribe with `events.OnExternal`, never `events.On`; never import
+    the other service's packages;
+  - these handlers are idempotent like any other, by
+    `events.DeliveryFrom(ctx).ID`.
 <%- end %>
 <%- end %>
 - Registration order in `main.go` is dependency order: the database first,
