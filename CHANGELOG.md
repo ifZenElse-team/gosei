@@ -74,8 +74,51 @@ likely to hit:
 - **`webtest.Client` keeps cookies** like a browser and uses its own HTTP
   client instead of `http.DefaultClient`; responses with `Set-Cookie` are
   sent back on the next request of the same client.
+- **A React, Vue or Svelte frontend generated before is not converted.**
+  The CLI tells it by the missing `query.ts` next to its client:
+  `gosei gen module` keeps writing the plain calls of a module there
+  (`latestOrders`, `createOrder`) and no page, and says so;
+  `gosei add auth session` keeps writing the account block; its README.md
+  and AGENTS.md keep describing it. "Adopting the skeleton" in
+  `docs/frontend.md` lists what to copy from a new project to get the
+  router, the query layer and the pages of modules. The calls template
+  is the same as before; an Astro site keeps it too.
 
 ### Added
+
+- **The skeleton of an application in the React, Vue and Svelte
+  frontends**, in both layouts. A new frontend has a router whose pages are
+  listed in one file, `src/routes.ts` (`src/app/routes.ts`), loaded on
+  demand, inside a shell with the navigation, and a page for any other
+  path — React Router 8, Vue Router 5, sv-router 0.20 for Svelte. Every call
+  of the API goes through TanStack Query (`@tanstack/react-query` 5,
+  `vue-query` 5, `svelte-query` 6): `src/api/query.ts` turns an operation
+  into the options of a query (`queryOptions('/v1/orders', { params })`) or
+  a mutation (`mutationOptions('patch', '/v1/orders/{id}')`), typed by
+  `schema.d.ts`, with the path and the parameters as the key, and every
+  query of a module refetches after a mutation of it — the same
+  TypeScript in the three frameworks, nothing generated besides
+  `schema.d.ts`. `src/api/errors.ts` (in Astro sites too):
+  `formErrors(error, fields)` maps `errors[].location` to the fields of a
+  form (`body.email` → `email`, nested and indexed members to the closest
+  field of the form) and says the rest once; `userMessage`, `errorCode` and
+  the type `ErrorCode<method, path>` of the codes an operation declares.
+  `src/api/paging.ts` and a `Pager` keep the page of a list in the URL. With
+  own accounts: `meQuery`, the sign-in page with `?next=` (kept to paths of
+  the application, `safeNext`), `access` of a page in `routes.ts`
+  (`{ signedIn: true }`, `{ roles: [...] }`) checked by the router before
+  the page opens, and a 401 `unauthenticated` from any call ends the
+  session in the browser and goes to sign-in, once. The first module of a
+  new project is a page — a list with pages, a form that adds and renames,
+  a button that deletes, the backend's field errors under the field — and
+  the start page keeps the state of the backend. Vitest runs the tests of
+  the skeleton's logic: `npm test`. See `docs/frontend.md`.
+- `gosei gen module` writes the page of a new module in such a frontend —
+  the list, the form, the delete button, the page — and its route and
+  entry in the navigation above the line `// gosei:pages` of `routes.ts`;
+  `--no-page` leaves it out. In the Feature-Sliced Design layout the page
+  is the slices `entities/<entity>` (api and ui), `features/save-<entity>`,
+  `features/delete-<entity>` and `pages/<module>`.
 
 - Events between services. `events.Broker` (core) is the interface of a
   message broker — publish at least once with the event ID for
@@ -324,6 +367,18 @@ likely to hit:
 
 ### Changed
 
+- The start page of a new React, Vue or Svelte frontend no longer lists
+  and creates the items of the first module, nor has an account block: the
+  module has a page of its own, and signing in is a page. In the flat
+  layout the start page is `src/pages/HomePage.*` instead of `src/App.*`
+  (Svelte keeps `src/App.svelte` as the root: the shell with the router).
+  In the Feature-Sliced Design layout the shell is the widget
+  `widgets/shell`, and `features/create-<entity>` is
+  `features/save-<entity>`. `gosei dev` names the start page a project
+  has.
+- A module of the flat layout can no longer be named `errors`, `query`,
+  `paging` or `access` and keep a file in `src/api/` (as `client`, `schema`
+  and `session` could not).
 - A module that uses another declares the dependency with an assertion in
   its `module.go`, `var _ core.Users = (*users.Module)(nil)`: the last
   step of "Using another module" in `docs/modules.md` and of "Let module A

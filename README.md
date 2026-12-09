@@ -439,6 +439,7 @@ See [docs/data.md](docs/data.md).
 - [x] Server-rendered pages: Go templates and htmx
 - [x] JavaScript frontends: API types and a typed client generated from OpenAPI
 - [x] JavaScript frontends: Feature-Sliced Design as an option
+- [x] JavaScript frontends: the skeleton of an application — routes, a query layer over the typed client, field errors, pages of a list, guards of signed-in pages, a page per module
 
 ## Development
 
