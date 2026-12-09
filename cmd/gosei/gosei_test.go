@@ -1247,3 +1247,43 @@ func TestNewMakesTheFirstCommitWithGit(t *testing.T) {
 		t.Errorf("got:\n%s", out)
 	}
 }
+
+// --local points exactly the framework modules the project uses at the
+// checkout: an unused replace is noise in go.mod.
+func TestLocalPointsTheModulesInUseAtTheCheckout(t *testing.T) {
+	const core = "github.com/ifzenelse-team/gosei"
+	for _, tc := range []struct {
+		args           []string
+		want, unwanted []string
+	}{
+		{[]string{"--db", "none"}, []string{core + "=/checkout", core + "/web=/checkout/web"},
+			[]string{"/data", "/rpc", "/events/nats", "/auth/session"}},
+		{[]string{"--db", "gorm", "--auth", "session"},
+			[]string{core + "=/checkout", core + "/web=/checkout/web", core + "/data=/checkout/data", core + "/data/gormdb=/checkout/data/gormdb", core + "/auth/session=/checkout/auth/session"},
+			[]string{"/rpc", "/events/nats"}},
+	} {
+		dir := t.TempDir()
+		r := &recorder{}
+		e, out := r.env(dir)
+		args := append([]string{"new", "shop", "--module", "example.com/acme/shop", "--git=false", "--frontend", "none", "--local", "/checkout"}, tc.args...)
+		if err := run(context.Background(), args, e); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		edit := ""
+		for _, call := range r.calls {
+			if strings.Contains(call, "go mod edit") && strings.Contains(call, "-replace=") {
+				edit = call
+			}
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(edit, "-replace="+w) {
+				t.Errorf("%v: no replace %s in %q", tc.args, w, edit)
+			}
+		}
+		for _, u := range tc.unwanted {
+			if strings.Contains(edit, core+u+"=") {
+				t.Errorf("%v: a replace of %s, which the project does not use: %q", tc.args, u, edit)
+			}
+		}
+	}
+}

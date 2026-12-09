@@ -160,7 +160,7 @@ shows in the output:
 | `--git` | `true` | run `git init` and commit the generated project as `Initial commit` (skipped inside a repository, or without git; see below) |
 | `--no-install` | | do not install the dependencies of the frontend |
 | `--no-tidy` | | do not run `go mod tidy` |
-| `--local dir` | `$GOSEI_LOCAL` | use a gosei checkout instead of the published modules |
+| `--local dir` | `$GOSEI_LOCAL` | point the gosei modules the project uses at a checkout (`replace`), for work on gosei itself; see below |
 | `--yes`, `-y` | | ask nothing |
 | `--explicit` | | refuse to default a stack choice: fail, naming them, when one that applies is not given as a flag |
 | `--choices` | | print every choice and create nothing; with `--json`, as JSON |
@@ -331,6 +331,30 @@ directory holds no migration yet. See [Data](data.md#migrations).
 A released CLI creates the project on the framework version it was built
 for: `gosei` v0.3.0 requires every gosei module at v0.3.0. To move a project
 to a newer framework, `go get` the modules it uses at the new version.
+
+**An unreleased framework.** To build a project on a commit of gosei's
+`main` that is not released yet, `go get` each gosei module the project
+requires at that commit; Go resolves a pseudo-version per module, with no
+`replace`:
+
+```sh
+c=3ab08bc   # the commit
+for m in $(go list -m all | grep '^github.com/ifzenelse-team/gosei' | cut -d' ' -f1); do
+	go get "$m@$c"
+done
+go mod tidy
+```
+
+The project then builds anywhere, like on a release; move it to the
+release later with the same loop and the version. `--local dir` is for
+working on gosei itself: it points the modules the project uses at the
+checkout with `replace` directives — a project that cannot be built
+without that directory. Go requires a module replaced by a directory at
+some version: a module without a release is written as
+`v0.0.0-00010101000000-000000000000`, which only the `replace` resolves.
+`gosei add` points what it adds at the checkout too. Before publishing such
+a project, drop the replaces (`go mod edit -dropreplace=…`) and pin a
+commit as above.
 
 `.env` is a working copy of `.env.example`, so the project runs right away;
 it is in `.gitignore`. `.env.example` is what `gosei env --write` writes
