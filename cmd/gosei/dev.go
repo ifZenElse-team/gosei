@@ -72,7 +72,7 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 	// Once per run: the documents for agents follow the framework only when
 	// asked to.
 	if behind := docsBehind(e.dir); len(behind) > 0 {
-		u.note(strings.Join(behind, " and ") + ` behind what this gosei writes for the project: run "gosei docs"`)
+		u.note(joinAnd(frontendNames(behind)) + ` behind what this gosei writes for the project: run "gosei docs"`)
 	}
 
 	if !noServices {

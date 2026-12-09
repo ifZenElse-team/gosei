@@ -69,6 +69,32 @@ The repository holds several Go modules, tied together by `go.work`.
   without it), and the live project documents describe such a frontend as
   it is — a refreshed `README.md`/`AGENTS.md` never describes a router the
   project does not have.
+  **The framework's files of a frontend** — `frameworkFiles` in
+  `cmd/gosei/frontendfiles.go`, the one list: the API client, the query
+  layer, errors, paging, access, session, the router with the guards,
+  their tests, and `shared/api/index.ts` of the FSD layout — end with the
+  marker of the files of shipping in a `//` comment (`stampSource`, put on
+  in `renderFrontendFiles`), only in a frontend with the skeleton.
+  `refreshDocs` and `gosei docs` keep them like the documents
+  (`keptFiles`, `examineFrameworkFile`), rendered from the state
+  `inspectProject` reads; a missing one is written. A file the project
+  changes by design (`routes.ts`, the shell, the pages, the entry point,
+  the styles) never joins the list. To change a framework's file, change
+  its template — every project whose file is unchanged gets it with its
+  next `gosei docs` — and, when it needs a newer library, the range in the
+  `package.json` templates (`librariesBehind` tells the projects; it never
+  edits their `package.json`). The files written before the marker, by
+  v0.6.0, are recognised by `released-skeleton.sha256`: the hashes of
+  every rendering of that release, written by `go test -run
+  TestReleasedSkeletonTable -args -released-cli v0.6.0=<binary of that
+  release>`. It is frozen like `templates/legacy`: a later release's files
+  carry their marker, so it never grows for one; only a file that joins
+  `frameworkFiles` adds the renderings of the releases that wrote it
+  (run the test with each). `testdata/v0.6.0-svelte-fsd` is a project
+  v0.6.0 generated (`gosei new shop --frontend svelte --fsd --db pgx --auth
+  session --first-module orders --no-install --no-tidy --git=false --yes`,
+  `.env`, `.gitignore` files and the symlinks left out): never regenerate
+  it.
   `isJSFrontend` (`.JSFrontend` in templates) gates everything a frontend
   in `frontend/` brings — embedding, `.gitignore`, `npm install`, the dev
   server, `gosei build`; `usesVite` (`.Vite`) what only Vite brings.

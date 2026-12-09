@@ -33,7 +33,7 @@ import (
 // format number:
 //
 //   - format=1: the hash covers the text above the marker. The files of
-//     shipping are written in it, and the documents were until the
+//     shipping and the framework's files of a frontend are written in it, and the documents were until the
 //     project's region came; a reader still recognises both.
 //   - format=2, the documents: the same, with the lines of the project's
 //     region left out — everything between the line that opens it
@@ -111,9 +111,10 @@ var docsWithStamp = map[string]bool{"README.md": true, "AGENTS.md": true}
 var stampPattern = regexp.MustCompile(`^<!-- gosei:generated format=(\d+) kind=([a-z]+) sha256=([0-9a-f]{64})\b.*-->$`)
 
 // commentStampPattern is the same marker in a file whose comments start
-// with "#": the Dockerfile, .dockerignore, the YAML of the CI and of the
-// manifests (ship.go). The hash is taken the same way.
-var commentStampPattern = regexp.MustCompile(`^# gosei:generated format=(\d+) kind=([a-z]+) sha256=([0-9a-f]{64})\b.*$`)
+// with "#" — the Dockerfile, .dockerignore, the YAML of the CI and of the
+// manifests (ship.go) — or with "//": the framework's files of a frontend
+// (frontendfiles.go). The hash is taken the same way.
+var commentStampPattern = regexp.MustCompile(`^(?:#|//) gosei:generated format=(\d+) kind=([a-z]+) sha256=([0-9a-f]{64})\b.*$`)
 
 // stampHash is the hash of the text a marker of format 1 covers.
 func stampHash(body []byte) string {
@@ -150,14 +151,25 @@ func stamp(content []byte, kind string) []byte {
 // stampComment ends a generated file of shipping with its marker, a
 // comment line.
 func stampComment(content []byte, kind string) []byte {
+	return stampLine(content, kind, "#", "gosei docs and gosei add regenerate this file while it is unchanged; once edited, it is left alone")
+}
+
+// stampSource ends a framework's file of a frontend (TypeScript) with its
+// marker, a // comment line.
+func stampSource(content []byte, kind string) []byte {
+	return stampLine(content, kind, "//", "the framework's file: gosei docs and gosei add refresh it while it is unchanged; once edited, it is left alone (\"The framework's files\" in docs/frontend.md)")
+}
+
+// stampLine ends content with the marker of format 1 in a comment line
+// opened by comment, followed by note.
+func stampLine(content []byte, kind, comment, note string) []byte {
 	if kind == "" {
 		kind = kindApp
 	}
 	body := normalizeDoc(content)
 	var out bytes.Buffer
 	out.Write(body)
-	fmt.Fprintf(&out, "\n\n# gosei:generated format=%d kind=%s sha256=%s — gosei docs and gosei add regenerate this file while it is unchanged; once edited, it is left alone\n",
-		stampFormat, kind, stampHash(body))
+	fmt.Fprintf(&out, "\n\n%s gosei:generated format=%d kind=%s sha256=%s — %s\n", comment, stampFormat, kind, stampHash(body), note)
 	return out.Bytes()
 }
 
