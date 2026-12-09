@@ -196,6 +196,7 @@ database user of the instances that may not change the schema.
 | the in-memory runner of jobs | **each instance runs its own** jobs and schedules: a schedule fires in every instance |
 | events through the in-process bus | within the instance that published |
 | the in-memory cache | per instance: a deletion reaches only the instance that made it; the Redis store is shared ([Cache](cache.md#the-two-stores)) |
+| rate limits (`web.RateLimit`) | counted in the cache store: with the Redis store for the whole application; with the in-memory store or none, **per instance** — two instances serve twice the limit ([Rate limits](http.md#rate-limits)) |
 | the broker | every service gets every event; the instances of one service share its consumer |
 | a project without a database | the modules keep their data in memory: run **one** instance |
 
@@ -373,6 +374,7 @@ kubectl apply -k deploy/k8s
 - [ ] The orchestrator waits longer than `APP__SHUTDOWN_TIMEOUT` before it
       kills; behind a load balancer, `WEB__DRAIN_DELAY` is a few seconds.
 - [ ] Several instances: schedules of jobs run on the durable queue, and
-      what the in-memory cache holds may differ for a moment between them.
+      what the in-memory cache holds may differ for a moment between them;
+      rate limits hold for the whole application only with the Redis store.
 - [ ] Logs are collected from the standard output; `/metrics` is scraped;
       readiness is on `/readyz`, liveness on `/healthz`.

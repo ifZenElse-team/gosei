@@ -93,7 +93,7 @@ func setupOn(t *testing.T, db *data.DB, clk *clock, cfg session.Config, opts ...
 	f := &fixture{t: t, db: db, clock: clk, logs: &syncBuffer{}, rec: &eventstest.Recorder{}}
 	opts = append([]session.Option{session.WithClock(f.clock.now), session.WithPublisher(f.rec)}, opts...)
 	f.m = session.New(db, cfg, opts...)
-	server := web.New(web.Config{Host: "127.0.0.1"})
+	server := web.New(web.Config{Host: "127.0.0.1"}, web.WithClock(f.clock.now))
 	app := gosei.New(gosei.Config{Name: "test", ShutdownTimeout: 5 * time.Second},
 		gosei.WithLogger(logger.New(logger.Config{Output: f.logs, Level: logLevelDebug})))
 	app.Use(db, f.m, protected{}, server)
@@ -515,6 +515,44 @@ func TestFailedSignInsPerAddress(t *testing.T) {
 		signIn(f.c, fmt.Sprintf("guess%d@example.com", i), "x")
 	}
 	signIn(f.c, "ann@example.com", password).RequireProblem(http.StatusTooManyRequests, "too_many_attempts")
+}
+
+// TestSignInIsRateLimited: a sign-in is limited by its client address
+// before the password is checked and before a failure is counted, and the
+// limit is listed by the routes command.
+func TestSignInIsRateLimited(t *testing.T) {
+	f := setup(t, session.Config{LocalHTTP: true, MaxFailures: 1000, MaxIPFailures: 1000})
+	f.user("ann@example.com")
+	for i := range 20 {
+		signIn(f.c, fmt.Sprintf("guess%d@example.com", i), "x").RequireProblem(http.StatusUnauthorized, "invalid_credentials")
+	}
+	res := signIn(f.c, "ann@example.com", password)
+	res.RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
+	if res.Header.Get("Retry-After") == "" || res.Header.Get("Set-Cookie") != "" {
+		t.Errorf("a limited sign-in: Retry-After %q, Set-Cookie %q", res.Header.Get("Retry-After"), res.Header.Get("Set-Cookie"))
+	}
+	if n := strings.Count(f.logs.String(), "auth.sign_in.failed"); n != 20 || strings.Contains(f.logs.String(), "auth.sign_in.succeeded") {
+		t.Errorf("the limited sign-in reached the password check: %d failures logged", n)
+	}
+	f.clock.advance(time.Minute)
+	signIn(f.c, "ann@example.com", password).RequireStatus(http.StatusOK)
+
+	var out bytes.Buffer
+	app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(logger.Discard()), gosei.WithStdout(&out))
+	db := data.New(datatest.Config(t))
+	app.Use(db, session.New(db, dev()), web.New(web.Config{}))
+	if err := app.Execute(context.Background(), []string{"routes"}); err != nil {
+		t.Fatal(err)
+	}
+	listed := false
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "auth-sign-in") {
+			listed = strings.HasSuffix(strings.TrimSpace(line), "20/1m(ip)")
+		}
+	}
+	if !listed {
+		t.Errorf("routes list the sign-in without its limit:\n%s", out.String())
+	}
 }
 
 func TestCrossSiteRequestsWithASession(t *testing.T) {

@@ -32,6 +32,10 @@
 // payload, under a key derived from the secret for this package alone,
 // and is compared in constant time. A token of 16 bytes of payload (a
 // UUID) without expiry is 44 characters.
+//
+// The typed view carries a value instead of bytes: Of encodes it to JSON,
+// Compact lays out a value of fixed size (IDs, integers) in bytes — two
+// UUIDs are a token of 66 characters.
 package sign
 
 import (
@@ -45,6 +49,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
@@ -116,6 +121,10 @@ const (
 	// The versions of the format: the first byte of a token.
 	versionPlain   = 1 // payload | MAC
 	versionExpires = 2 // expiry (uvarint, Unix seconds) | payload | MAC
+	// The same two for the payload of Compact, so that a token of one
+	// encoding never verifies as the other: the version is under the MAC.
+	versionCompact        = 3
+	versionCompactExpires = 4
 	// keyContext derives the key of this package from the secret, so that
 	// a secret also used for something else never yields the same MACs.
 	keyContext = "gosei/sign v1"
@@ -205,6 +214,11 @@ func ExpiresAt(t time.Time) IssueOption {
 // valid secret: mistakes of the code or of the configuration, which a
 // registered signer reports at start.
 func (s *Signer) Issue(purpose string, payload []byte, opts ...IssueOption) string {
+	return s.issue(purpose, payload, false, opts)
+}
+
+// issue is Issue, of a payload of Compact when compact is set.
+func (s *Signer) issue(purpose string, payload []byte, compact bool, opts []IssueOption) string {
 	if err := cmp.Or(s.cfgErr, s.noSecret); err != nil {
 		panic(err.Error())
 	}
@@ -221,14 +235,18 @@ func (s *Signer) Issue(purpose string, payload []byte, opts ...IssueOption) stri
 	if o.in > 0 {
 		at = s.now().Add(o.in)
 	}
+	version := byte(versionPlain)
+	if compact {
+		version = versionCompact
+	}
 	if at.IsZero() {
-		b = append(b, versionPlain)
+		b = append(b, version)
 	} else {
 		unix := at.Unix()
 		if at.Nanosecond() > 0 {
 			unix++
 		}
-		b = append(b, versionExpires)
+		b = append(b, version+1) // versionExpires, versionCompactExpires
 		b = binary.AppendUvarint(b, uint64(max(unix, 0)))
 	}
 	b = append(b, payload...)
@@ -240,7 +258,15 @@ func (s *Signer) Issue(purpose string, payload []byte, opts ...IssueOption) stri
 // application with one of its secrets: ErrExpired for one whose expiry
 // has passed, ErrInvalid for anything else that does not verify. A token
 // longer than any token can be is refused before it is decoded.
+//
+// Verify refuses the tokens of Compact: their payload is read only by the
+// Token that issued them.
 func (s *Signer) Verify(purpose, token string) ([]byte, error) {
+	return s.verify(purpose, token, false)
+}
+
+// verify is Verify, of the tokens of Compact when compact is set.
+func (s *Signer) verify(purpose, token string, compact bool) ([]byte, error) {
 	if len(s.keys) == 0 {
 		return nil, ErrInvalid
 	}
@@ -257,10 +283,14 @@ func (s *Signer) Verify(purpose, token string) ([]byte, error) {
 		payload []byte
 		expires int64 = -1
 	)
+	plain, expiring := byte(versionPlain), byte(versionExpires)
+	if compact {
+		plain, expiring = versionCompact, versionCompactExpires
+	}
 	switch signed[0] {
-	case versionPlain:
+	case plain:
 		payload = signed[1:]
-	case versionExpires:
+	case expiring:
 		v, n := binary.Uvarint(signed[1:])
 		if n <= 0 || v > 1<<62 {
 			return nil, ErrInvalid
@@ -303,33 +333,93 @@ func checkPurpose(purpose string) {
 }
 
 // Token is the typed view of the tokens of one purpose: the payload is a
-// value of T, encoded to JSON. Build it with Of.
+// value of T, encoded to JSON (Of) or laid out in bytes (Compact).
 type Token[T any] struct {
 	signer  *Signer
 	purpose string
+	compact bool
 }
 
-// Of returns the tokens of the purpose carrying values of T:
+// Of returns the tokens of the purpose carrying values of T, encoded to
+// JSON:
 //
-//	type unsubscribe struct {
-//		Subscriber uuid.UUID `json:"s"`
-//		Mailing    uuid.UUID `json:"m"`
+//	type confirmation struct {
+//		Email string `json:"e"`
+//		Plan  string `json:"p"`
 //	}
-//	links := sign.Of[unsubscribe](signer, "newsletter.unsubscribe")
-//	token, err := links.Issue(unsubscribe{Subscriber: id, Mailing: mailing})
-//	ref, err := links.Verify(token)
+//	links := sign.Of[confirmation](signer, "accounts.confirm")
+//	token, err := links.Issue(confirmation{Email: email, Plan: "pro"})
+//	c, err := links.Verify(token)
 //
-// JSON is longer than bytes laid out by hand — short field names help —
-// and the value must encode to at most MaxPayload bytes. Of panics on an
-// invalid purpose.
+// JSON takes any value — strings, slices, optional fields — and is long:
+// short field names help, and the value must encode to at most MaxPayload
+// bytes. A payload of IDs and numbers is shorter with Compact. Of panics on
+// an invalid purpose.
 func Of[T any](s *Signer, purpose string) Token[T] {
 	checkPurpose(purpose)
 	return Token[T]{signer: s, purpose: purpose}
 }
 
+// Compact returns the tokens of the purpose carrying values of T laid out
+// in bytes, the payload of a link that names rows: T is a value of fixed
+// size — a struct or an array of IDs (uuid.UUID, any [16]byte), integers of
+// a fixed size (uint16, int64; not int), bools and floats:
+//
+//	type unsubscribe struct {
+//		Subscriber uuid.UUID
+//		Mailing    uuid.UUID
+//	}
+//	links := sign.Compact[unsubscribe](signer, "newsletter.unsubscribe")
+//	token, err := links.Issue(unsubscribe{Subscriber: id, Mailing: mailing})
+//	ref, err := links.Verify(token)
+//
+// The layout is encoding/binary's, big-endian: the fields in their order,
+// without names (a MarshalBinary of T is not used). Two UUIDs are a token
+// of 66 characters, where their JSON is about 140. The type is the
+// format: a payload of another size never decodes (a field added or
+// resized makes the tokens issued before invalid), and one of the same
+// size decodes into the fields as they are now — give a changed T a new
+// purpose while the tokens of the old one are in use.
+//
+// A token of Compact never verifies as one of Of or of Signer.Verify, nor
+// the other way round, even for the same purpose: the encoding is part of
+// what the MAC covers. Compact panics on an invalid purpose and on a T
+// that is not of fixed size, has unexported fields or is larger than
+// MaxPayload: mistakes of the code, found when the module is built.
+func Compact[T any](s *Signer, purpose string) Token[T] {
+	checkPurpose(purpose)
+	var zero T
+	typ := reflect.TypeFor[T]()
+	size := binary.Size(zero)
+	if k := typ.Kind(); size < 0 || k == reflect.Pointer || k == reflect.Slice || k == reflect.Interface {
+		panic(fmt.Sprintf("sign.Compact[%s](%q): not a value of fixed size; use fields of [16]byte, uint8–uint64, int8–int64, bool or float, or sign.Of for JSON", typ, purpose))
+	}
+	if size > MaxPayload {
+		panic(fmt.Sprintf("sign.Compact[%s](%q): a value of %d bytes; a token carries at most %d", typ, purpose, size, MaxPayload))
+	}
+	func() {
+		defer func() {
+			if recover() != nil {
+				panic(fmt.Sprintf("sign.Compact[%s](%q): a value with unexported fields does not decode; export them", typ, purpose))
+			}
+		}()
+		var v T
+		_, _ = binary.Decode(make([]byte, size), binary.BigEndian, &v)
+	}()
+	return Token[T]{signer: s, purpose: purpose, compact: true}
+}
+
 // Issue returns a token of v. It fails when v does not encode to JSON or
 // is longer than MaxPayload; it panics like Signer.Issue without a secret.
+// A value of Compact always encodes.
 func (t Token[T]) Issue(v T, opts ...IssueOption) (string, error) {
+	if t.compact {
+		data, err := binary.Append(nil, binary.BigEndian, v)
+		if err != nil { // a fixed-size value, checked by Compact
+			return "", fmt.Errorf("sign: a value of %q does not encode: %w", t.purpose, err)
+		}
+		return t.signer.issue(t.purpose, data, true, opts), nil
+	}
 	data, err := json.Marshal(v)
 	if err != nil {
 		return "", fmt.Errorf("sign: a value of %q does not encode to JSON: %w", t.purpose, err)
@@ -337,16 +427,24 @@ func (t Token[T]) Issue(v T, opts ...IssueOption) (string, error) {
 	if len(data) > MaxPayload {
 		return "", fmt.Errorf("sign: a value of %q encodes to %d bytes; a token carries at most %d", t.purpose, len(data), MaxPayload)
 	}
-	return t.signer.Issue(t.purpose, data, opts...), nil
+	return t.signer.issue(t.purpose, data, false, opts), nil
 }
 
 // Verify returns the value of a token, with the errors of Signer.Verify;
-// a token whose payload does not decode into T is ErrInvalid.
+// a token whose payload does not decode into T — of Compact, a payload of
+// another size — is ErrInvalid.
 func (t Token[T]) Verify(token string) (T, error) {
 	var v T
-	data, err := t.signer.Verify(t.purpose, token)
+	data, err := t.signer.verify(t.purpose, token, t.compact)
 	if err != nil {
 		return v, err
+	}
+	if t.compact {
+		if n, err := binary.Decode(data, binary.BigEndian, &v); err != nil || n != len(data) {
+			var zero T
+			return zero, ErrInvalid
+		}
+		return v, nil
 	}
 	if err := json.Unmarshal(data, &v); err != nil {
 		var zero T

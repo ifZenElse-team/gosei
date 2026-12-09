@@ -1219,12 +1219,14 @@ export type operations = Record<string, never>;
             /** @description Too Many Requests */
             429: {
                 headers: {
+                    /** @description Seconds until the window of the rate limit ends. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        errorCode: "too_many_attempts";
+                        errorCode: "rate_limited" | "too_many_attempts";
                     };
                 };
             };
