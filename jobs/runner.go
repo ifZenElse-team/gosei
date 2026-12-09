@@ -3,6 +3,7 @@ package jobs
 import (
 	"container/heap"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -62,16 +63,18 @@ func WithClock(c Clock) RunnerOption { return func(r *Runner) { r.clock = c } }
 //
 // It honours everything a module declares — delays, retries with backoff,
 // parking after the last attempt, the concurrency and rate limits of a
-// kind, uniqueness keys, schedules, groups — within the process. What it
-// does not do is keep anything: a job is queued at once, not in the
-// transaction of whoever enqueues it, and what is queued, running or
-// failed when the process stops is lost. Ticks of a schedule while the
-// process is not running are not remembered. Several instances each run
-// their own jobs, and each its own schedules.
+// kind, uniqueness keys, schedules (of the code and dynamic ones), groups
+// with their pause, resume, cancellation and end — within the process.
+// What it does not do is keep anything: a job is queued at once, not in
+// the transaction of whoever enqueues it, and what is queued, running or
+// failed when the process stops is lost, with its dynamic schedules.
+// Ticks of a schedule while the process is not running are not
+// remembered. Several instances each run their own jobs, and each its own
+// schedules.
 //
 // It suits an application without a database, and tests. When a job must
 // not be lost, use the queue of the data module, which has the same
-// Enqueuer interface.
+// interfaces.
 //
 // Register it after the modules whose jobs it runs, so that it stops
 // before them, and before the HTTP server, so that it stops after it: Stop
@@ -91,9 +94,8 @@ type Runner struct {
 	schedules []*runnerSchedule
 	jobs      map[int64]*entry
 	unique    map[string]int64 // kind + "\x00" + key → job ID
-	groups    map[string]map[int64]bool
-	forgotten map[string]Counts // per group, the finished jobs the retention forgot
-	finished  []*entry          // in the order they finished
+	groups    map[GroupID]*runnerGroup
+	finished  []*entry // in the order they finished
 	nextID    int64
 	running   int
 	started   bool
@@ -107,6 +109,13 @@ type Runner struct {
 	workers sync.WaitGroup
 }
 
+var (
+	_ Enqueuer  = (*Runner)(nil)
+	_ Tracker   = (*Runner)(nil)
+	_ Groups    = (*Runner)(nil)
+	_ Scheduler = (*Runner)(nil)
+)
+
 type runnerKind struct {
 	*Kind
 	queue   entryHeap // pending jobs by due time
@@ -116,7 +125,17 @@ type runnerKind struct {
 
 type runnerSchedule struct {
 	*Schedule
-	next time.Time
+	next, last time.Time
+}
+
+// runnerGroup is a group of jobs.
+type runnerGroup struct {
+	id        GroupID
+	jobs      map[int64]bool // the jobs kept
+	forgotten Counts         // the finished jobs the retention forgot
+	state     string         // groupActive, groupPaused, groupCancelled
+	sealed    bool
+	held      []*entry // the waiting jobs of a paused group, out of the queues
 }
 
 const (
@@ -125,6 +144,10 @@ const (
 	stateDone      = "done"
 	stateFailed    = "failed"
 	stateCancelled = "cancelled"
+
+	groupActive    = "active"
+	groupPaused    = "paused"
+	groupCancelled = "cancelled"
 )
 
 type entry struct {
@@ -139,9 +162,9 @@ type entry struct {
 	enqueuedAt  time.Time
 	finishedAt  time.Time
 	unique      string
-	group       string
+	group       GroupID
 	ctx         context.Context // the correlation IDs of whoever enqueued it
-	index       int             // in the heap
+	index       int             // in the heap; -1 when in none
 }
 
 // NewRunner creates the in-memory runner.
@@ -153,12 +176,10 @@ func NewRunner(cfg RunnerConfig, opts ...RunnerOption) *Runner {
 		log:    slog.New(slog.DiscardHandler),
 		jobs:   map[int64]*entry{},
 		unique: map[string]int64{},
-		groups: map[string]map[int64]bool{},
-
-		forgotten: map[string]Counts{},
-		wake:      make(chan struct{}, 1),
-		base:      base,
-		cancel:    cancel,
+		groups: map[GroupID]*runnerGroup{},
+		wake:   make(chan struct{}, 1),
+		base:   base,
+		cancel: cancel,
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -196,7 +217,9 @@ func (r *Runner) Start(context.Context) error {
 	defer r.mu.Unlock()
 	now := r.clock.Now()
 	for _, s := range r.schedules {
-		s.next = s.Next(now)
+		if s.next.IsZero() {
+			s.next = s.Next(now)
+		}
 	}
 	loop, stop := context.WithCancel(context.Background())
 	r.stop = stop
@@ -208,6 +231,17 @@ func (r *Runner) Start(context.Context) error {
 // ErrStopped is returned by Enqueue once the runner is stopping.
 var ErrStopped = errors.New("jobs: the runner is stopped; the job was not enqueued")
 
+// ready says why the runner cannot take a job, or nil; r.mu is held.
+func (r *Runner) ready() error {
+	if r.kinds == nil {
+		return errors.New("jobs: the runner is not part of the application; register it with app.Use")
+	}
+	if r.stopped {
+		return ErrStopped
+	}
+	return nil
+}
+
 // Enqueue queues the job. It runs when it is due and the limits of its
 // kind allow. With a Unique key that a job of the kind still kept has, it
 // does nothing.
@@ -217,13 +251,13 @@ func (r *Runner) Enqueue(ctx context.Context, job Job, opts ...Option) error {
 		return err
 	}
 	o := NewOptions(opts...)
+	if err := o.Validate(); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.kinds == nil {
-		return errors.New("jobs: the runner is not part of the application; register it with app.Use")
-	}
-	if r.stopped {
-		return ErrStopped
+	if err := r.ready(); err != nil {
+		return err
 	}
 	if r.kinds[kind] == nil {
 		return fmt.Errorf("jobs: no module handles %q; register a handler with jobs.On in the module that executes it", kind)
@@ -247,15 +281,16 @@ func (r *Runner) EnqueueMany(ctx context.Context, items []Item) error {
 		if err != nil {
 			return fmt.Errorf("jobs: item %d: %w", i, err)
 		}
-		all[i] = encoded{kind, payload, NewOptions(it.Options...)}
+		o := NewOptions(it.Options...)
+		if err := o.Validate(); err != nil {
+			return fmt.Errorf("jobs: item %d: %w", i, err)
+		}
+		all[i] = encoded{kind, payload, o}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.kinds == nil {
-		return errors.New("jobs: the runner is not part of the application; register it with app.Use")
-	}
-	if r.stopped {
-		return ErrStopped
+	if err := r.ready(); err != nil {
+		return err
 	}
 	for i, e := range all {
 		if r.kinds[e.kind] == nil {
@@ -267,6 +302,16 @@ func (r *Runner) EnqueueMany(ctx context.Context, items []Item) error {
 		r.enqueue(ctx, e.kind, e.payload, e.o)
 	}
 	return nil
+}
+
+// group returns the group id, created when there is none; r.mu is held.
+func (r *Runner) group(id GroupID) *runnerGroup {
+	g := r.groups[id]
+	if g == nil {
+		g = &runnerGroup{id: id, jobs: map[int64]bool{}, state: groupActive}
+		r.groups[id] = g
+	}
+	return g
 }
 
 // enqueue adds a job; r.mu is held.
@@ -282,22 +327,43 @@ func (r *Runner) enqueue(ctx context.Context, kind string, payload []byte, o Opt
 	e := &entry{
 		id: r.nextID, uid: NewID(), kind: kind, payload: payload, state: statePending,
 		runAt: o.RunAt(now), enqueuedAt: now, unique: o.Unique, group: o.Group,
-		ctx: handlerContext(context.Background(), ctx),
+		ctx: handlerContext(context.Background(), ctx), index: -1,
 	}
 	e.scheduledAt = e.runAt
 	r.jobs[e.id] = e
 	if e.unique != "" {
 		r.unique[kind+"\x00"+e.unique] = e.id
 	}
-	if e.group != "" {
-		if r.groups[e.group] == nil {
-			r.groups[e.group] = map[int64]bool{}
-		}
-		r.groups[e.group][e.id] = true
+	r.log.DebugContext(ctx, "jobs.enqueued", "kind", kind, "job_id", e.uid, "run_at", e.runAt, "group", e.group.String())
+	if e.group == (GroupID{}) {
+		heap.Push(&r.kinds[kind].queue, e)
+		r.signal()
+		return
 	}
-	heap.Push(&r.kinds[kind].queue, e)
-	r.log.DebugContext(ctx, "jobs.enqueued", "kind", kind, "job_id", e.uid, "run_at", e.runAt)
-	r.signal()
+	g := r.group(e.group)
+	g.jobs[e.id] = true
+	r.wait(g, e)
+}
+
+// wait puts a pending job where its group says; r.mu is held.
+func (r *Runner) wait(g *runnerGroup, e *entry) {
+	switch g.state {
+	case groupCancelled:
+		r.finish(e, stateCancelled, r.clock.Now())
+	case groupPaused:
+		g.held = append(g.held, e)
+	default:
+		heap.Push(&r.kinds[e.kind].queue, e)
+		r.signal()
+	}
+}
+
+// finish moves a job to a final state; r.mu is held.
+func (r *Runner) finish(e *entry, state string, now time.Time) {
+	e.state, e.finishedAt = state, now
+	if state != stateFailed {
+		r.finished = append(r.finished, e)
+	}
 }
 
 func (r *Runner) signal() {
@@ -321,6 +387,7 @@ func (r *Runner) run(loop context.Context) {
 				break
 			}
 			e := heap.Pop(&k.queue).(*entry)
+			e.index = -1
 			e.state = stateRunning
 			e.attempts++
 			k.running++
@@ -426,7 +493,7 @@ func (r *Runner) tick(now time.Time) {
 		}
 		r.log.InfoContext(ctx, "jobs.scheduled", "schedule", s.Name, "kind", s.Kind, "tick", tick)
 		r.enqueue(ctx, s.Kind, s.Payload, Options{At: tick, Unique: s.UniqueKey(tick)})
-		s.next = s.Next(tick)
+		s.next, s.last = s.Next(tick), tick
 	}
 }
 
@@ -441,18 +508,13 @@ func (r *Runner) prune(now time.Time) {
 		if e.unique != "" {
 			delete(r.unique, e.kind+"\x00"+e.unique)
 		}
-		if e.group != "" {
-			delete(r.groups[e.group], e.id)
-			if len(r.groups[e.group]) == 0 {
-				delete(r.groups, e.group)
-			}
-			c := r.forgotten[e.group]
+		if g := r.groups[e.group]; g != nil {
+			delete(g.jobs, e.id)
 			if e.state == stateCancelled {
-				c.Cancelled++
+				g.forgotten.Cancelled++
 			} else {
-				c.Done++
+				g.forgotten.Done++
 			}
-			r.forgotten[e.group] = c
 		}
 	}
 	r.finished = r.finished[i:]
@@ -470,6 +532,9 @@ func (r *Runner) execute(k *runnerKind, e *entry) {
 	ctx, cancel := context.WithTimeout(handlerContext(r.base, e.ctx), timeout)
 	info := Info{ID: e.uid, Kind: e.kind, Attempt: e.attempts, Group: e.group, RunAt: e.scheduledAt, EnqueuedAt: e.enqueuedAt}
 	attrs := []any{"kind", e.kind, "job_id", e.uid, "attempt", e.attempts}
+	if e.group != (GroupID{}) {
+		attrs = append(attrs, "group", e.group.String())
+	}
 	started := time.Now()
 	err := k.Run(ctx, info, e.payload)
 	cancel()
@@ -480,32 +545,63 @@ func (r *Runner) execute(k *runnerKind, e *entry) {
 	r.running--
 	k.running--
 	now := r.clock.Now()
+	g := r.groups[e.group]
 	switch {
 	case err == nil:
-		e.state, e.finishedAt = stateDone, now
-		r.finished = append(r.finished, e)
+		r.finish(e, stateDone, now)
 		r.log.InfoContext(ctx, "jobs.done", append(attrs, "duration", time.Since(started))...)
 	case e.attempts >= maxAttempts:
-		e.state, e.finishedAt = stateFailed, now
+		r.finish(e, stateFailed, now)
 		r.log.ErrorContext(ctx, "jobs.parked", append(attrs, "err", err)...)
+	case g != nil && g.state == groupCancelled:
+		r.finish(e, stateCancelled, now)
+		r.log.WarnContext(ctx, "jobs.cancelled", append(attrs, "err", err)...)
 	default:
 		wait := Backoff(r.cfg.MinBackoff, r.cfg.MaxBackoff, e.attempts, rand.Float64)
 		e.state, e.runAt = statePending, now.Add(wait)
-		heap.Push(&k.queue, e)
 		r.log.WarnContext(ctx, "jobs.retry", append(attrs, "retry_in", wait, "err", err)...)
+		if g != nil {
+			r.wait(g, e)
+		} else {
+			heap.Push(&k.queue, e)
+		}
+		return
+	}
+	if g != nil {
+		r.ended(g)
 	}
 }
 
-// Progress counts the jobs of a group by state, the finished ones the
-// retention forgot included, for as long as the process runs.
-func (r *Runner) Progress(_ context.Context, group string) (Counts, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.prune(r.clock.Now())
-	c := r.forgotten[group]
-	for id := range r.groups[group] {
+// ended is called when a job of g reached a final state: when the group
+// is sealed and no job of it is waiting or running, its end is handled;
+// r.mu is held.
+func (r *Runner) ended(g *runnerGroup) {
+	if !g.sealed {
+		return
+	}
+	c := r.counts(g)
+	if c.Final() != c.Total() {
+		return
+	}
+	name := GroupDoneKind(g.id.Kind)
+	if r.kinds[name] == nil {
+		return
+	}
+	payload, err := json.Marshal(GroupDone{Group: g.id, Counts: c})
+	if err != nil {
+		panic(err) // a struct of strings and integers
+	}
+	r.enqueue(context.Background(), name, payload, Options{})
+}
+
+// counts counts the jobs of a group; r.mu is held.
+func (r *Runner) counts(g *runnerGroup) Counts {
+	c := g.forgotten
+	for id := range g.jobs {
 		e := r.jobs[id]
 		switch {
+		case e.state == statePending && g.state == groupPaused:
+			c.Paused++
 		case e.state == statePending && e.attempts == 0:
 			c.Pending++
 		case e.state == statePending:
@@ -520,14 +616,182 @@ func (r *Runner) Progress(_ context.Context, group string) (Counts, error) {
 			c.Cancelled++
 		}
 	}
-	return c, nil
+	return c
+}
+
+// Progress counts the jobs of a group by state, the finished ones the
+// retention forgot included, for as long as the process runs.
+func (r *Runner) Progress(_ context.Context, kind, key string) (Counts, error) {
+	id := GroupID{Kind: kind, Key: key}
+	if err := id.Check(); err != nil {
+		return Counts{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.prune(r.clock.Now())
+	g := r.groups[id]
+	if g == nil {
+		return Counts{}, nil
+	}
+	return r.counts(g), nil
+}
+
+// steer applies change to the group kind/key, created if need be; r.mu is
+// held while change runs.
+func (r *Runner) steer(kind, key string, change func(g *runnerGroup)) error {
+	id := GroupID{Kind: kind, Key: key}
+	if err := id.Check(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.kinds == nil {
+		return errors.New("jobs: the runner is not part of the application; register it with app.Use")
+	}
+	change(r.group(id))
+	return nil
+}
+
+// PauseGroup keeps the waiting jobs of the group from starting until
+// ResumeGroup. See Groups.
+func (r *Runner) PauseGroup(_ context.Context, kind, key string) error {
+	return r.steer(kind, key, func(g *runnerGroup) {
+		if g.state != groupActive {
+			return
+		}
+		g.state = groupPaused
+		for id := range g.jobs {
+			if e := r.jobs[id]; e.state == statePending && e.index >= 0 {
+				heap.Remove(&r.kinds[e.kind].queue, e.index)
+				e.index = -1
+				g.held = append(g.held, e)
+			}
+		}
+	})
+}
+
+// ResumeGroup lets the jobs of a paused group start again. See Groups.
+func (r *Runner) ResumeGroup(_ context.Context, kind, key string) error {
+	return r.steer(kind, key, func(g *runnerGroup) {
+		if g.state != groupPaused {
+			return
+		}
+		g.state = groupActive
+		held := g.held
+		g.held = nil
+		for _, e := range held {
+			heap.Push(&r.kinds[e.kind].queue, e)
+		}
+		r.signal()
+	})
+}
+
+// CancelGroup cancels the waiting jobs of the group for good. See Groups.
+func (r *Runner) CancelGroup(_ context.Context, kind, key string) error {
+	return r.steer(kind, key, func(g *runnerGroup) {
+		if g.state == groupCancelled {
+			return
+		}
+		g.state = groupCancelled
+		g.held = nil
+		now := r.clock.Now()
+		cancelled := false
+		for id := range g.jobs {
+			e := r.jobs[id]
+			if e.state != statePending {
+				continue
+			}
+			if e.index >= 0 {
+				heap.Remove(&r.kinds[e.kind].queue, e.index)
+				e.index = -1
+			}
+			r.finish(e, stateCancelled, now)
+			cancelled = true
+		}
+		if cancelled {
+			r.ended(g)
+		}
+	})
+}
+
+// SealGroup declares that every job of the group has been enqueued. See
+// Groups.
+func (r *Runner) SealGroup(_ context.Context, kind, key string) error {
+	return r.steer(kind, key, func(g *runnerGroup) {
+		if g.sealed {
+			return
+		}
+		g.sealed = true
+		r.ended(g)
+	})
+}
+
+// Schedule creates or changes a dynamic schedule of the process. See
+// Scheduler.
+func (r *Runner) Schedule(_ context.Context, name, spec, zone string, job Job) error {
+	s, err := NewSchedule(name, spec, zone, job)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.ready(); err != nil {
+		return err
+	}
+	if r.kinds[s.Kind] == nil {
+		return fmt.Errorf("jobs: schedule %q: no module handles %q; register a handler with jobs.On in the module that executes it", name, s.Kind)
+	}
+	now := r.clock.Now()
+	for _, old := range r.schedules {
+		if old.Name != name {
+			continue
+		}
+		if old.Spec != s.Spec || old.Zone != s.Zone {
+			old.next = s.Next(now)
+		}
+		old.Schedule = s
+		r.signal()
+		return nil
+	}
+	r.schedules = append(r.schedules, &runnerSchedule{Schedule: s, next: s.Next(now)})
+	r.signal()
+	return nil
+}
+
+// Unschedule deletes a dynamic schedule. See Scheduler.
+func (r *Runner) Unschedule(_ context.Context, name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, s := range r.schedules {
+		if s.Name == name && s.Dynamic {
+			r.schedules = append(r.schedules[:i:i], r.schedules[i+1:]...)
+			return nil
+		}
+	}
+	return nil
+}
+
+// Scheduled returns a schedule, of the code or dynamic. See Scheduler.
+func (r *Runner) Scheduled(_ context.Context, name string) (ScheduleInfo, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.schedules {
+		if s.Name == name {
+			next := s.next
+			if next.IsZero() {
+				next = s.Next(r.clock.Now()) // not started yet
+			}
+			return ScheduleInfo{Name: s.Name, Spec: s.Spec, Zone: s.Zone, Kind: s.Kind, Next: next, Last: s.last, Dynamic: s.Dynamic}, nil
+		}
+	}
+	return ScheduleInfo{}, ErrNoSchedule
 }
 
 // Wait returns when no job is running, due or waiting for a retry, and no
 // schedule is due — or with an error when ctx ends first. A job enqueued
-// for later (At, After) that is not yet due is not waited for. It is meant
-// for tests: enqueue (or move the clock), Wait, then assert what the
-// handlers did.
+// for later (At, After) that is not yet due is not waited for, nor is a
+// job of a paused group. It is meant for tests: enqueue (or move the
+// clock), Wait, then assert what the handlers did.
 func (r *Runner) Wait(ctx context.Context) error {
 	for {
 		busy := r.busy()
@@ -611,6 +875,9 @@ func (r *Runner) queued() int {
 	for _, k := range r.kinds {
 		n += len(k.queue)
 	}
+	for _, g := range r.groups {
+		n += len(g.held)
+	}
 	return n
 }
 
@@ -658,6 +925,7 @@ func (h *entryHeap) Pop() any {
 	old := *h
 	e := old[len(old)-1]
 	old[len(old)-1] = nil
+	e.index = -1
 	*h = old[:len(old)-1]
 	return e
 }

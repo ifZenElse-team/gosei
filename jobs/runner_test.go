@@ -88,19 +88,19 @@ func TestRunnerRunsTypedJobs(t *testing.T) {
 	got := newRuns()
 	r := startRunner(t, jobs.RunnerConfig{}, nil, &worker{"campaigns", func(reg *jobs.Registry) { jobs.On(reg, got.handle) }})
 	ctx, cancel := context.WithCancel(logger.WithRequestID(context.Background(), "req-9"))
-	if err := r.Enqueue(ctx, Send{Campaign: 42, Batch: 1}, jobs.Group("campaign-42")); err != nil {
+	if err := r.Enqueue(ctx, Send{Campaign: 42, Batch: 1}, jobs.Group("campaigns.mailing", "campaign-42")); err != nil {
 		t.Fatal(err)
 	}
 	cancel() // the request ends before the job runs
 	info := got.next(t)
-	if !isUUID(info.ID) || info.Kind != "campaigns.send" || info.Attempt != 1 || info.Group != "campaign-42" || info.EnqueuedAt.IsZero() || info.RunAt.IsZero() {
+	if !isUUID(info.ID) || info.Kind != "campaigns.send" || info.Attempt != 1 || info.Group != (jobs.GroupID{Kind: "campaigns.mailing", Key: "campaign-42"}) || info.EnqueuedAt.IsZero() || info.RunAt.IsZero() {
 		t.Errorf("info %+v", info)
 	}
 	waitRunner(t, r)
 	if got.jobs[0] != (Send{Campaign: 42, Batch: 1}) {
 		t.Errorf("job %+v", got.jobs[0])
 	}
-	c, err := r.Progress(context.Background(), "campaign-42")
+	c, err := r.Progress(context.Background(), "campaigns.mailing", "campaign-42")
 	if err != nil || c != (jobs.Counts{Done: 1}) {
 		t.Errorf("progress %+v %v", c, err)
 	}
@@ -182,12 +182,12 @@ func TestRunnerUniqueKey(t *testing.T) {
 	r := startRunner(t, jobs.RunnerConfig{Retention: time.Hour}, clock, &worker{"campaigns", func(reg *jobs.Registry) { jobs.On(reg, got.handle) }})
 	ctx := context.Background()
 	for range 3 {
-		if err := r.Enqueue(ctx, Send{Campaign: 42}, jobs.Unique("campaign-42"), jobs.Group("g")); err != nil {
+		if err := r.Enqueue(ctx, Send{Campaign: 42}, jobs.Unique("campaign-42"), jobs.Group("campaigns.mailing", "g")); err != nil {
 			t.Fatal(err)
 		}
 	}
 	waitRunner(t, r)
-	if err := r.Enqueue(ctx, Send{Campaign: 42}, jobs.Unique("campaign-42"), jobs.Group("g")); err != nil {
+	if err := r.Enqueue(ctx, Send{Campaign: 42}, jobs.Unique("campaign-42"), jobs.Group("campaigns.mailing", "g")); err != nil {
 		t.Fatal(err)
 	}
 	waitRunner(t, r)
@@ -205,7 +205,7 @@ func TestRunnerUniqueKey(t *testing.T) {
 	// Once the finished job is forgotten, the key is free again.
 	clock.Advance(time.Hour)
 	waitRunner(t, r)
-	if c, _ := r.Progress(ctx, "g"); c != (jobs.Counts{Done: 1}) {
+	if c, _ := r.Progress(ctx, "campaigns.mailing", "g"); c != (jobs.Counts{Done: 1}) {
 		t.Errorf("after the retention: %+v; the progress of a group outlives its jobs", c)
 	}
 	if err := r.Enqueue(ctx, Send{Campaign: 42}, jobs.Unique("campaign-42")); err != nil {
@@ -232,7 +232,7 @@ func TestRunnerRetriesAndParks(t *testing.T) {
 			return errors.New("the mail server is down")
 		}, jobs.MaxAttempts(3))
 	}})
-	if err := r.Enqueue(context.Background(), Send{}, jobs.Group("g")); err != nil {
+	if err := r.Enqueue(context.Background(), Send{}, jobs.Group("campaigns.mailing", "g")); err != nil {
 		t.Fatal(err)
 	}
 	for want := 1; want <= 3; want++ {
@@ -245,7 +245,10 @@ func TestRunnerRetriesAndParks(t *testing.T) {
 			t.Fatalf("attempt %d did not happen", want)
 		}
 		if want < 3 {
-			waitFor(t, func() bool { c, _ := r.Progress(context.Background(), "g"); return c.Retrying == 1 })
+			waitFor(t, func() bool {
+				c, _ := r.Progress(context.Background(), "campaigns.mailing", "g")
+				return c.Retrying == 1
+			})
 			clock.Advance(time.Minute) // past any backoff
 		}
 	}
@@ -255,15 +258,18 @@ func TestRunnerRetriesAndParks(t *testing.T) {
 	if n := attempts.Load(); n != 3 {
 		t.Errorf("%d attempts, want 3", n)
 	}
-	if c, _ := r.Progress(context.Background(), "g"); c != (jobs.Counts{Failed: 1}) {
+	if c, _ := r.Progress(context.Background(), "campaigns.mailing", "g"); c != (jobs.Counts{Failed: 1}) {
 		t.Errorf("parked: %+v", c)
 	}
 	// A panic is a failure like another.
-	if err := r.Enqueue(context.Background(), Send{Batch: 1}, jobs.Group("p")); err != nil {
+	if err := r.Enqueue(context.Background(), Send{Batch: 1}, jobs.Group("campaigns.mailing", "p")); err != nil {
 		t.Fatal(err)
 	}
 	<-tried
-	waitFor(t, func() bool { c, _ := r.Progress(context.Background(), "p"); return c.Retrying == 1 })
+	waitFor(t, func() bool {
+		c, _ := r.Progress(context.Background(), "campaigns.mailing", "p")
+		return c.Retrying == 1
+	})
 }
 
 func waitFor(t *testing.T, cond func() bool) {
@@ -295,12 +301,12 @@ func TestRunnerConcurrencyLimit(t *testing.T) {
 		}, jobs.Concurrency(2))
 	}})
 	for i := range 6 {
-		if err := r.Enqueue(context.Background(), Send{Batch: i}, jobs.Group("g")); err != nil {
+		if err := r.Enqueue(context.Background(), Send{Batch: i}, jobs.Group("campaigns.mailing", "g")); err != nil {
 			t.Fatal(err)
 		}
 	}
 	waitFor(t, func() bool { return running.Load() == 2 })
-	if c, _ := r.Progress(context.Background(), "g"); c.Running != 2 || c.Pending != 4 {
+	if c, _ := r.Progress(context.Background(), "campaigns.mailing", "g"); c.Running != 2 || c.Pending != 4 {
 		t.Errorf("progress: %+v", c)
 	}
 	close(release)
@@ -317,13 +323,16 @@ func TestRunnerRateLimit(t *testing.T) {
 		jobs.On(reg, got.handle, jobs.Rate(3, time.Minute))
 	}})
 	for i := range 8 {
-		if err := r.Enqueue(context.Background(), Send{Batch: i}, jobs.Group("g")); err != nil {
+		if err := r.Enqueue(context.Background(), Send{Batch: i}, jobs.Group("campaigns.mailing", "g")); err != nil {
 			t.Fatal(err)
 		}
 	}
 	settled := func(want int) {
 		t.Helper()
-		waitFor(t, func() bool { c, _ := r.Progress(context.Background(), "g"); return c.Done == want && c.Running == 0 })
+		waitFor(t, func() bool {
+			c, _ := r.Progress(context.Background(), "campaigns.mailing", "g")
+			return c.Done == want && c.Running == 0
+		})
 		time.Sleep(20 * time.Millisecond) // nothing else starts: the clock has not moved
 		if n := got.count(); n != want {
 			t.Fatalf("%d jobs ran, want %d", n, want)
@@ -442,3 +451,11 @@ func TestRunnerTimeout(t *testing.T) {
 	}
 	waitRunner(t, r)
 }
+
+func startSuiteRunner(t *testing.T, clock jobs.Clock, modules ...gosei.Module) jobstest.Implementation {
+	return startRunner(t, jobs.RunnerConfig{}, clock, modules...)
+}
+
+func TestRunnerGroups(t *testing.T) { jobstest.RunGroupTests(t, startSuiteRunner) }
+
+func TestRunnerDynamicSchedules(t *testing.T) { jobstest.RunScheduleTests(t, startSuiteRunner) }
