@@ -41,8 +41,19 @@ func TestConfig(t *testing.T) {
 		t.Errorf("the URL must win: %q, %v", cfg.ConnString(), err)
 	}
 
-	if _, err = load(t); err == nil || !strings.Contains(err.Error(), "DATABASE__URL, or DATABASE__HOST, DATABASE__USER and DATABASE__NAME") {
-		t.Errorf("an unconfigured database must be reported clearly, got %v", err)
+	// A database that is not configured is not a problem of the shape: the
+	// commands that need none run (routes, openapi); the start refuses it.
+	cfg, err = load(t)
+	if err != nil {
+		t.Fatalf("an unconfigured database refused at load: %v", err)
+	}
+	app := goseitest.New()
+	app.Use(data.New(cfg))
+	if err := app.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "DATABASE__URL, or DATABASE__HOST, DATABASE__USER and DATABASE__NAME") {
+		t.Errorf("an unconfigured database must be reported clearly at the start, got %v", err)
+	}
+	if _, err := load(t, "DATABASE__URL", "postgres://u:secret@db:x/%zz"); err == nil || !strings.HasPrefix(err.Error(), "DATABASE__URL is not a valid URL") || strings.Contains(err.Error(), "secret") {
+		t.Errorf("an invalid URL: %v", err)
 	}
 }
 

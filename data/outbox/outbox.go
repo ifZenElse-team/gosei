@@ -315,8 +315,12 @@ func wrap(doing string, err error) error {
 }
 
 // Start starts the relay: the workers that deliver, a listener that wakes
-// them when events are published, and the removal of old deliveries.
+// them when events are published, and the removal of old deliveries. With
+// a broker, an application without a name does not start.
 func (o *Outbox) Start(context.Context) error {
+	if o.broker != nil && o.app == "" {
+		return errors.New("outbox: the application has no name (APP__NAME); it is the source of the events on the broker and the name of its consumer group")
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	loops, stop := context.WithCancel(context.Background())

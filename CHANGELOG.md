@@ -136,6 +136,30 @@ command:
 - a section wrapped only to require a key of a framework section
   (`NotifierConfig` embedding `httpclient.Config` with a `Validate`)
   becomes ``Notifier httpclient.Config `required:"BASE_URL"` ``.
+- **`httpclient.Config` refuses, when the configuration loads, a base URL
+  that is not an absolute `http` or `https` URL** — also a sentinel of the
+  application such as `TRACKING__BASE_URL=off`, which nothing refused
+  before. The one way to switch an optional service off is an empty base
+  URL: drop the sentinel (and a section wrapped only to carry it, with a
+  `Validate` that required the URL unless off), and in `main.go` register
+  the client and the module that uses it only when the base URL is set
+  ([HTTP client](docs/httpclient.md#an-optional-service), "An optional
+  service"). An empty `TARGET` of `rpc.ClientConfig` is likewise "not
+  configured": the client starts and its calls fail, where `Init` refused
+  it — mark it ``required:"TARGET"`` where the service is needed.
+- What a module needs only to serve is checked when it starts, not in
+  `Init` and not when the configuration loads: the gateway's trust
+  (`GATEWAY__TRUSTED_NETWORKS` or `GATEWAY__SECRET`), the settings of the
+  database (`DATABASE__URL`, or `HOST`, `USER` and `NAME`; also checked by
+  `migrate`), the name of an application with a broker (`APP__NAME`) — so
+  `routes`, `openapi` and `gosei gen api` run without them. Serving
+  without them still fails, at the start.
+- The problems of the framework's sections name the variable of the
+  application's section (`ORDERS__CA_FILE`, `CACHE__ADDRESS` of whatever
+  the section is called) and give the example of the variable; they
+  hard-coded `DATABASE__`, `CACHE__`, `BROKER__`, `AUTH__` and the example
+  `http://notifier:8080`. A test that compared the text of such an error
+  compares the new one.
 
 **At run time**:
 
@@ -617,6 +641,16 @@ command:
 
 ### Changed
 
+- One rule for where a section checks its settings
+  ([Configuration](docs/configuration.md#where-a-setting-is-checked)): the
+  shape of what is given when the configuration loads (`Validate`, each
+  problem with `config.Invalid`), whether it is enough to serve in
+  `Start`. Applied to every section of the framework: `data.Config`,
+  `redis.Config`, `events.BrokerConfig`, `nats.Settings`, `session.Config`
+  (new `Validate`), `rpc.ClientConfig` (new `Validate`; the client checks
+  its CA file in a new `Start`), `httpclient.Config` (its messages carry no
+  example of another service), and the outbox (the application's name with
+  a broker, in `Start`).
 - `jobs.Info.ID` is a string, a UUID (`jobs.NewID`), like the ID of an
   event; the durable queue stores it in a new column `uid` (a migration of
   the queue). `jobs status`, `jobs retry <id>` and `jobs cancel <id>` show

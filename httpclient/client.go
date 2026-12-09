@@ -55,8 +55,19 @@ import (
 //
 // The zero value is usable: every field left at zero takes its default, and
 // without a base URL every request carries an absolute URL.
+//
+// An empty base URL is "not configured": the client starts, and a request
+// without a host fails. An application that cannot do without the service
+// marks the variable required (`required:"BASE_URL"` on the section); one
+// whose integration is optional treats an empty base URL as "off" — main.go
+// then registers no client and the module that would use it in its form
+// that does nothing (docs/httpclient.md, "An optional service"). The
+// application's own words and example for the variable go on the section
+// field:
+//
+//	Tracking httpclient.Config `doc.BASE_URL:"the analytics service; empty: tracking is off" example.BASE_URL:"http://analytics:8080"`
 type Config struct {
-	BaseURL     string        `doc:"base URL of the remote service, e.g. http://notifier:8080; the path of a request without a host is appended to it"`
+	BaseURL     string        `doc:"base URL of the remote service: the scheme, the host and at most a path; the path of a request without a host is appended to it"`
 	Timeout     time.Duration `default:"10s" doc:"total time of one call: every attempt, the waits between them and reading the answer"`
 	MaxAttempts int           `default:"3" doc:"attempts of a call that is safe to retry; 1 turns retries off"`
 }
@@ -165,7 +176,7 @@ func New(name string, cfg Config) *Client {
 
 // Validate implements config.Validator: config.Load reports an invalid
 // base URL with the name of its variable (NOTIFIER__BASE_URL), before the
-// application starts.
+// application starts. An empty one is not a problem here (see Config).
 func (c *Config) Validate() error {
 	if _, problem := checkBase(c.BaseURL); problem != "" {
 		return config.Invalid("BaseURL", problem)
@@ -190,9 +201,9 @@ func checkBase(raw string) (*url.URL, string) {
 	u, err := url.Parse(raw)
 	switch {
 	case err != nil:
-		return nil, "is not a URL; give an absolute http or https URL, e.g. http://notifier:8080"
+		return nil, "is not a URL; give an absolute http or https URL: the scheme, the host and at most a path"
 	case u.Scheme != "http" && u.Scheme != "https" || u.Host == "":
-		return nil, fmt.Sprintf("(%s) is not an absolute http or https URL; give one, e.g. http://notifier:8080", u.Redacted())
+		return nil, fmt.Sprintf("(%s) is not an absolute http or https URL; give the scheme, the host and at most a path", u.Redacted())
 	case u.RawQuery != "" || u.Fragment != "":
 		return nil, fmt.Sprintf("(%s) has a query or a fragment; give the scheme, the host and at most a path", u.Redacted())
 	}

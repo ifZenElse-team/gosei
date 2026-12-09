@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/config"
 	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/events/eventstest"
 	"github.com/ifzenelse-team/gosei/goseitest"
@@ -70,7 +71,12 @@ func TestBrokerConfig(t *testing.T) {
 	}
 	for _, bad := range []string{"Events", "events.", "events.>", "ev ents", "*"} {
 		c := events.BrokerConfig{Prefix: bad}
-		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "BROKER__PREFIX") {
+		if err := c.Validate(); err == nil {
+			t.Errorf("prefix %q accepted", bad)
+		}
+		var cfg struct{ Broker events.BrokerConfig }
+		err := config.Load(&cfg, config.WithFiles(), config.WithLookup(func(k string) (string, bool) { return bad, k == "BROKER__PREFIX" }))
+		if err == nil || !strings.HasPrefix(err.Error(), "BROKER__PREFIX") || !strings.Contains(err.Error(), "e.g. prod.events") {
 			t.Errorf("prefix %q: %v", bad, err)
 		}
 	}

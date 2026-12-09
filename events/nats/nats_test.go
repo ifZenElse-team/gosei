@@ -281,9 +281,9 @@ func TestTheConfigurationIsChecked(t *testing.T) {
 	}{
 		{"password in the URL", nats.Config{NATS: nats.Settings{URLs: []string{"nats://app:s3cr3t-pass@nats:4222"}}}, "must not contain a user or password"},
 		{"not a URL", nats.Config{NATS: nats.Settings{URLs: []string{"nats"}}}, "must be URLs"},
-		{"prefix", nats.Config{BrokerConfig: events.BrokerConfig{Prefix: "Events.>"}}, "BROKER__PREFIX"},
-		{"stream", nats.Config{NATS: nats.Settings{Stream: "my.stream"}}, "BROKER__NATS__STREAM"},
-		{"two ways", nats.Config{NATS: nats.Settings{User: "app", Token: "t0ken"}}, "one way of authenticating"},
+		{"prefix", nats.Config{BrokerConfig: events.BrokerConfig{Prefix: "Events.>"}}, "Prefix"},
+		{"stream", nats.Config{NATS: nats.Settings{Stream: "my.stream"}}, "Stream"},
+		{"two ways", nats.Config{NATS: nats.Settings{User: "app", Token: "t0ken"}}, "second way of authenticating"},
 		{"key", nats.Config{NATS: nats.Settings{CertFile: "c.pem"}}, "go together"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -386,6 +386,35 @@ func (p *proxy) restore() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.down = false
+}
+
+func TestAProblemNamesItsVariable(t *testing.T) {
+	env := map[string]string{
+		"BROKER__PREFIX":                 "Events.>",
+		"BROKER__NATS__URLS":             "nats",
+		"BROKER__NATS__STREAM":           "my.stream",
+		"BROKER__NATS__TOKEN":            "t0ken",
+		"BROKER__NATS__USER":             "app",
+		"BROKER__NATS__CERT_FILE":        "c.pem",
+		"BROKER__NATS__REPLICAS":         "7",
+		"BROKER__NATS__MAX_AGE":          "1m",
+		"BROKER__NATS__DUPLICATE_WINDOW": "1h",
+	}
+	var cfg struct{ Broker nats.Config }
+	err := config.Load(&cfg, config.WithFiles(), config.WithLookup(func(k string) (string, bool) { v, ok := env[k]; return v, ok }))
+	for _, want := range []string{
+		`BROKER__PREFIX "Events.>" must be lower-case words separated by dots; e.g. prod.events`,
+		"BROKER__NATS__URLS must be URLs, comma separated; e.g. nats://nats:4222",
+		`BROKER__NATS__STREAM "my.stream" must be letters`,
+		"BROKER__NATS__REPLICAS must be 1 to 5",
+		"BROKER__NATS__KEY_FILE and CERT_FILE of the section go together",
+		"BROKER__NATS__TOKEN is a second way of authenticating",
+		"BROKER__NATS__DUPLICATE_WINDOW must not exceed MAX_AGE",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v\ndoes not say %q", err, want)
+		}
+	}
 }
 
 func TestTheVariables(t *testing.T) {

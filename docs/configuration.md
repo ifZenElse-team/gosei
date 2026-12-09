@@ -159,6 +159,52 @@ among the problems; `config.Missing(err)` lists those variables when they
 are all the problems there are, and returns nil otherwise. The application
 uses it to run the commands that need none of them (below).
 
+### Where a setting is checked
+
+One rule for every section, the framework's and the application's:
+
+- **The shape, when the configuration loads.** `Validate` checks that
+  each value that is given is well-formed — a URL is a URL, an address is
+  `host:port`, a role is a role, a number is in range — and reports it
+  with `config.Invalid`. It never decides whether what is given is enough:
+  an empty value is not a problem of the shape.
+- **That it is enough to serve, where it is used** — in the module's
+  `Start`, or in the command that uses it (`migrate` opens the database).
+  Never in `Init`: every command runs `Init`, and `routes`, `openapi` or
+  `gosei gen api` need no database, no gateway trust and no other service.
+- **What the application cannot do without** is `required` — on its own
+  field, or on a framework section with `required:"KEY"` — and is reported
+  with the other problems at load; the commands still run without it.
+
+So the sections of the framework check:
+
+| Section | At load (`Validate`) | At `Start` |
+|---------|----------------------|------------|
+| `gosei.Config` (`APP__`) | — | — |
+| `web.Config`, `rpc.Config` | — (the server binds its port in `Start`) | the port is free |
+| `data.Config` (`DATABASE__`) | `URL` is a URL | `URL`, or `HOST`, `USER` and `NAME`, are set (also `migrate`) |
+| `httpclient.Config` | `BASE_URL`, when set, is an absolute http(s) URL | — (empty is "not configured"; a request without a host fails) |
+| `rpc.ClientConfig` | not both `INSECURE` and `CA_FILE` | the CA file reads (empty `TARGET` is "not configured"; a call fails) |
+| `gateway.Config` (`GATEWAY__`) | networks, a secret of 16 characters or more, distinct headers, the role map | `TRUSTED_NETWORKS` or `SECRET` is set |
+| `session.Config` (`AUTH__`) | `ADMIN_ROLE` is a role | — |
+| `redis.Config` (`CACHE__`) | `ADDRESS` is `host:port`, `PREFIX` has no `:`, `DB` ≥ 0 | — (a server that does not answer is logged, not fatal) |
+| `events.BrokerConfig`, `nats.Settings` (`BROKER__`) | the prefix, the URLs, the stream name, one way of authenticating, … | the stream exists or can be created; with a broker, `APP__NAME` is set (outbox) |
+
+A new section follows the same rule: its `Validate` returns
+`config.Invalid` for each field (never a hard-coded prefix such as
+`NOTIFIER__`, which is the application's choice), its examples are
+`example` tags, and what it needs to serve is checked in `Start`.
+
+### An optional integration
+
+A client of another service whose base URL is empty is "not configured".
+An application that cannot do without the service marks it required
+(``Notifier httpclient.Config `required:"BASE_URL"` ``). One whose
+integration is optional — analytics, say — treats the empty base URL as
+"off", with no sentinel value: `main.go` registers no client then, and the
+module that would use it in a form that does nothing and says so when it
+starts ([HTTP client](httpclient.md#an-optional-service)).
+
 ## Describing the configuration
 
 `config.Describe(&cfg)` returns every variable the struct is loaded from —

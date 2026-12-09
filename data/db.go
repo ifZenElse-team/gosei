@@ -167,6 +167,9 @@ func (db *DB) CheckHealth(ctx context.Context) error {
 
 func (db *DB) connect(ctx context.Context) error {
 	if err := db.cfg.Validate(); err != nil {
+		return fmt.Errorf("data: %w", err)
+	}
+	if err := db.cfg.configured(); err != nil {
 		return err
 	}
 	poolCfg, err := pgxpool.ParseConfig(db.cfg.ConnString())

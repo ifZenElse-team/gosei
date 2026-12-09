@@ -60,7 +60,8 @@ NOTIFIER__BASE_URL=http://notifier:8080
 
 Registered with `app.Use`, the client logs through the application logger,
 takes the name of the application for `User-Agent`, refuses to start with
-an invalid base URL (`init httpclient.notifier: …`), and closes its idle
+an invalid base URL (the configuration does not load: `NOTIFIER__BASE_URL
+(…) is not an absolute http or https URL; …`), and closes its idle
 connections when the application stops. It starts no goroutine of its own.
 Not registered — in a unit test — it works the same and logs nothing. Its
 name, `"notifier"`, is in the name of the module (`httpclient.notifier`)
@@ -82,6 +83,64 @@ input of a request.
 
 The zero value takes these defaults, so a test can pass
 `httpclient.Config{BaseURL: …}`.
+
+An empty base URL is "not configured": the client starts, and a request
+without a host fails. A service the application cannot do without is
+required — ``Notifier httpclient.Config `required:"BASE_URL"` `` — and its
+missing base URL is reported with the other problems of the configuration
+(the commands, `routes` or `openapi`, still run). The application's words
+and example for the variable go on the field of the section
+([Configuration](configuration.md#describing-a-setting-of-the-framework)):
+
+```go
+Notifier httpclient.Config `required:"BASE_URL" doc.BASE_URL:"the notifier, which e-mails the submissions" example.BASE_URL:"http://notifier:8080"`
+```
+
+### An optional service
+
+A service the application can do without — analytics, say — is switched
+off by leaving its base URL empty; there is no sentinel value such as
+`off` (a value is a URL or nothing). `main.go` then registers no client,
+and the module that would call it in the form that does nothing:
+
+```go
+// config.go
+Tracking httpclient.Config `doc.BASE_URL:"the analytics service; empty: tracking is off" example.BASE_URL:"http://analytics:8080"`
+```
+
+```go
+// main.go — TRACKING__BASE_URL empty: tracking is off.
+trackingModule := tracking.Off(app.Logger())
+if cfg.Tracking.BaseURL != "" {
+	analytics := httpclient.New("analytics", cfg.Tracking)
+	app.Use(analytics)
+	trackingModule = tracking.New(analytics, app.Logger())
+}
+app.Use(orders.New(db, bus), trackingModule)
+```
+
+The module's form that does nothing subscribes to no event — so the outbox
+keeps nothing for it — and says it is off when the application starts, so
+that a deployment that forgot the URL is seen in the log:
+
+```go
+// Off returns the module with tracking off: it subscribes to nothing.
+func Off(log *slog.Logger) *Module { return &Module{log: log} }
+
+func (m *Module) Start(ctx context.Context) error {
+	if m.service == nil {
+		m.log.InfoContext(ctx, "tracking.off", "reason", "TRACKING__BASE_URL is empty")
+	}
+	return nil
+}
+
+func (m *Module) Subscribe(s *events.Subscriptions) {
+	if m.service == nil {
+		return // off: nothing is kept for it
+	}
+	events.On(s, m.service.OnOrderCreated)
+}
+```
 
 ## A module that calls a service
 

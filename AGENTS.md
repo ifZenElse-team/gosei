@@ -378,6 +378,18 @@ messages, issues — is in English.
   An error must never contain a secret (see the tests named
   `…DoNotLeakThePassword`).
 - The zero value of a `Config` should be usable in tests.
+- **Where a section checks its settings** (`docs/configuration.md`, "Where
+  a setting is checked"): its `Validate` checks the shape of what is given
+  — a value that is set is well-formed — and reports each problem with
+  `config.Invalid(field, message)`: never a hard-coded prefix
+  (`NOTIFIER__`, `CACHE__`), which is the application's choice, and never
+  an example in the message — an example is an `example` tag, which the
+  application can replace (`example.KEY`). An empty value is not a problem
+  of the shape. Whether the settings are enough to serve (a database
+  configured, a gateway trusted) is checked in `Start`, or in the command
+  that uses them — never in `Init`, which every command runs. A module that
+  also takes a `Config` built in code (a test) runs the same `Validate` in
+  its constructor or `Init` and prefixes the module (`cache/redis: …`).
 - gosei dictates its conventions: errors are RFC 9457 problems, operations
   are declared through Huma under a version prefix, configuration names
   are the framework's. It does not grow options, documentation or

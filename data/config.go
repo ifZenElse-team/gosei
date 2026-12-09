@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/ifzenelse-team/gosei/config"
 )
 
 // Config is the configuration of the database connection. Embed it as a
@@ -37,16 +39,25 @@ type Config struct {
 	Migrate bool `default:"true" doc:"apply the migrations at startup"`
 }
 
-// Validate implements config.Validator.
+// Validate implements config.Validator: the shape of what is given. It
+// never quotes the URL, which holds the password. Whether the database is
+// configured at all is checked when the connection opens — in Start, or by
+// the migrate command —, so that the commands that need no database (routes,
+// openapi) run without one.
 func (c *Config) Validate() error {
 	if c.URL != "" {
 		if _, err := url.Parse(c.URL); err != nil {
-			return errors.New("DATABASE__URL is not a valid URL")
+			return config.Invalid("URL", "is not a valid URL")
 		}
-		return nil
 	}
-	if c.Host == "" || c.User == "" || c.Name == "" {
-		return errors.New("the database is not configured: set DATABASE__URL, or DATABASE__HOST, DATABASE__USER and DATABASE__NAME")
+	return nil
+}
+
+// configured says what is missing to connect: a URL, or a host, a user and
+// a name.
+func (c Config) configured() error {
+	if c.URL == "" && (c.Host == "" || c.User == "" || c.Name == "") {
+		return errors.New("data: the database is not configured: set DATABASE__URL, or DATABASE__HOST, DATABASE__USER and DATABASE__NAME")
 	}
 	return nil
 }
