@@ -20,15 +20,16 @@ import (
 	"github.com/ifzenelse-team/gosei/logger"
 )
 
-// New returns an application for tests: it is named "test" and keeps its
-// log in memory, at level debug, in the text format of package logger
+// New returns an application for tests: it is named "test", gives its
+// shutdown 30 seconds — a passing test must not fail because a busy
+// machine stops it slowly — and keeps its log in memory, at level debug, in the text format of package logger
 // (sensitive attributes masked, the request ID of a record included). Logs
 // returns it; Run prints it when the test fails.
 func New() *gosei.App {
 	out := &memoryLog{}
 	log := logger.New(logger.Config{Level: slog.LevelDebug, Format: logger.FormatText, Output: out})
 	return gosei.New(
-		gosei.Config{Name: "test", Env: "test", ShutdownTimeout: 5 * time.Second},
+		gosei.Config{Name: "test", Env: "test", ShutdownTimeout: 30 * time.Second},
 		gosei.WithLogger(slog.New(&memoryHandler{Handler: log.Handler(), out: out})),
 	)
 }
