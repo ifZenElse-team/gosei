@@ -1,0 +1,64 @@
+---
+// Who is signed in, with a form to sign in or a button to sign out. The
+// page is static: the script below asks the backend in the browser. After
+// signing in or out the page reloads, so that everything on it asks the
+// backend again as the new user.
+---
+
+<section class="card" id="account">
+  <h2>Account</h2>
+  <p id="account-user" hidden>
+    Signed in as <strong id="account-name"></strong>
+    <button type="button" id="account-out">Sign out</button>
+  </p>
+  <form id="account-form" hidden>
+    <input name="email" type="email" placeholder="E-mail" aria-label="E-mail" autocomplete="username" />
+    <input name="password" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" />
+    <button type="submit">Sign in</button>
+  </form>
+  <p class="error" id="account-error" hidden></p>
+</section>
+
+<script>
+  import { describeError } from '../api/client.ts';
+  import { me, signIn, signOut } from '../api/session.ts';
+
+  const user = document.getElementById('account-user')!;
+  const name = document.getElementById('account-name')!;
+  const form = document.getElementById('account-form') as HTMLFormElement;
+  const error = document.getElementById('account-error')!;
+
+  function fail(e: unknown) {
+    error.textContent = describeError(e);
+    error.hidden = false;
+  }
+
+  me().then((who) => {
+    if (who) {
+      name.textContent = who.email || who.id;
+      user.hidden = false;
+    } else {
+      form.hidden = false;
+    }
+  }, fail);
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const data = new FormData(form);
+    try {
+      await signIn(String(data.get('email')), String(data.get('password')));
+      location.reload();
+    } catch (e) {
+      fail(e);
+    }
+  });
+
+  document.getElementById('account-out')!.addEventListener('click', async () => {
+    try {
+      await signOut();
+      location.reload();
+    } catch (e) {
+      fail(e);
+    }
+  });
+</script>

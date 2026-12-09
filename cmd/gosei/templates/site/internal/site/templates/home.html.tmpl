@@ -12,6 +12,30 @@
 </header>
 
 {{template "status" .}}
+<%- if .AuthSession %>
+
+{{/* Who is signed in. Signing out is a form: a request that changes
+     something is never a link. */}}
+<section class="card">
+  <h2>Account</h2>
+  {{with .User}}
+  <p>Signed in as <strong>{{or .Email .UserID}}</strong>{{if .Roles}} · roles: {{range $i, $r := .Roles}}{{if $i}}, {{end}}{{$r}}{{end}}{{end}}</p>
+  <form method="post" action="/sign-out"><button type="submit">Sign out</button></form>
+  {{else}}
+  <p class="hint">The pages of the modules are for signed-in users. <a href="/sign-in">Sign in</a></p>
+  {{end}}
+</section>
+
+{{/* The panels of the modules are for signed-in users. */}}
+{{if .User}}
+{{range nav}}
+<section class="card" hx-get="{{.Path}}" hx-trigger="load" hx-swap="outerHTML">
+  <h2>{{.Title}}</h2>
+  <p class="hint"><a href="{{.Path}}">Open {{.Title}}</a></p>
+</section>
+{{end}}
+{{end}}
+<%- else %>
 
 {{/* Every module with pages puts itself into the navigation. Its panel is
      loaded here by htmx; without JavaScript the link still works. */}}
@@ -21,6 +45,7 @@
   <p class="hint"><a href="{{.Path}}">Open {{.Title}}</a></p>
 </section>
 {{end}}
+<%- end %>
 
 <footer>
   <a href="/docs">API documentation</a>

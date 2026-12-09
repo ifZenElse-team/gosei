@@ -9,6 +9,9 @@ import { type <%.Entity%>, create<%.Entity%>, latest<%.Entity%>s } from './api/<
 <%- else %>
 import { type Readiness, readiness } from './api/client.ts'
 <%- end %>
+<%- if .AuthSession %>
+import { Account } from './Account.tsx'
+<%- end %>
 import goseiLogo from './assets/gosei.svg'
 import reactLogo from './assets/react.svg'
 
@@ -32,6 +35,10 @@ function App() {
           Edit <code>frontend/src/App.tsx</code> and save: the page updates in place.
         </p>
       </header>
+<%- if .AuthSession %>
+
+      <Account />
+<%- end %>
 
       <Status />
 <%- if .FirstModule %>

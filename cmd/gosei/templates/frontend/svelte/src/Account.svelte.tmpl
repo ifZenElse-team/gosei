@@ -1,0 +1,63 @@
+<script lang="ts">
+  // Who is signed in, with a form to sign in or a button to sign out. After
+  // either the page reloads, so that everything on it asks the backend again
+  // as the new user.
+  import { onMount } from 'svelte'
+<%- if .FSD %>
+  import { type Me, describeError, me, signIn, signOut } from '@/shared/api'
+<%- else %>
+  import { describeError } from './api/client'
+  import { type Me, me, signIn, signOut } from './api/session'
+<%- end %>
+
+  let user = $state<Me | null | undefined>(undefined)
+  let email = $state('')
+  let password = $state('')
+  let error = $state('')
+
+  onMount(async () => {
+    try {
+      user = await me()
+    } catch (e) {
+      error = describeError(e)
+    }
+  })
+
+  async function submit(event: SubmitEvent) {
+    event.preventDefault()
+    try {
+      await signIn(email, password)
+      location.reload()
+    } catch (e) {
+      error = describeError(e)
+    }
+  }
+
+  async function leave() {
+    try {
+      await signOut()
+      location.reload()
+    } catch (e) {
+      error = describeError(e)
+    }
+  }
+</script>
+
+<section class="card">
+  <h2>Account</h2>
+  {#if user}
+    <p>
+      Signed in as <strong>{user.email || user.id}</strong>
+      <button type="button" onclick={leave}>Sign out</button>
+    </p>
+  {:else if user === null}
+    <form onsubmit={submit}>
+      <input bind:value={email} type="email" placeholder="E-mail" aria-label="E-mail" autocomplete="username" />
+      <input bind:value={password} type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" />
+      <button type="submit">Sign in</button>
+    </form>
+  {/if}
+  {#if error}
+    <p class="error">{error}</p>
+  {/if}
+</section>

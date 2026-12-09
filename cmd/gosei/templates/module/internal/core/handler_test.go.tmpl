@@ -43,7 +43,7 @@ func client(t *testing.T) *webtest.Client {
 <%- else %>
 	db := data.New(datatest.Config(t))
 <%- end %>
-	return webtest.New(t, []gosei.Module{db, <%.Name%>.New(db)})
+	return webtest.New(t, []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>db, <%.Name%>.New(db)})<% if .HasAuth %>.As(testUser)<% end %>
 <%- else if eq .DB "gorm" %>
 <%- if .ProjectMigrations %>
 	db := datatest.DB(t, migrations.Files())
@@ -51,11 +51,23 @@ func client(t *testing.T) *webtest.Client {
 	db := data.New(datatest.Config(t))
 <%- end %>
 	orm := gormdb.New(db)
-	return webtest.New(t, []gosei.Module{db, orm, <%.Name%>.New(orm)})
+	return webtest.New(t, []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>db, orm, <%.Name%>.New(orm)})<% if .HasAuth %>.As(testUser)<% end %>
 <%- else %>
-	return webtest.New(t, []gosei.Module{<%.Name%>.New()})
+	return webtest.New(t, []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %><%.Name%>.New()})<% if .HasAuth %>.As(testUser)<% end %>
 <%- end %>
 }
+<%- if .HasAuth %>
+
+// testUser is who the requests of the tests come from: webtest.Auth lets a
+// test act as a user without signing in.
+const testUser = "0b0e5d2e-0000-4000-8000-000000000001"
+
+func TestSignedInOnly(t *testing.T) {
+	c := client(t).Anonymous()
+	c.Get("/v1/<%.Name%>").RequireUnauthenticated()
+	c.Post("/v1/<%.Name%>", core.Create<%.Entity%>Request{Name: "x"}).RequireUnauthenticated()
+}
+<%- end %>
 
 // same reports whether two responses describe the same <%.EntityWords%> in the same
 // state.

@@ -27,6 +27,7 @@ type newOptions struct {
 	Port        int    // HTTP port for local development
 	DB          string // storage: none, pgx or gorm
 	DBPort      int    // PostgreSQL port for local development
+	Auth        string // how users sign in: none, gateway or session
 	Frontend    string // frontend: none, react, vue, svelte, astro or templates
 	FSD         bool   // lay a single-page frontend out by Feature-Sliced Design
 	Git         bool   // run "git init"
@@ -54,6 +55,7 @@ nothing is asked: the flags and their defaults are used as they are.`,
   gosei new shop --db pgx --yes  # with PostgreSQL through pgx
   gosei new shop --db pgx --frontend react --yes
   gosei new shop --frontend vue --fsd --yes   # Feature-Sliced Design layout
+  gosei new shop --db pgx --auth session --frontend react --yes   # own accounts
   gosei init . --module example.com/acme/shop --first-module orders --yes`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -77,6 +79,7 @@ nothing is asked: the flags and their defaults are used as they are.`,
 	f.IntVar(&o.Port, "port", 8080, "HTTP port for local development")
 	f.StringVar(&o.DB, "db", dbNone, "database: none, pgx (PostgreSQL with plain SQL, sqlc-ready) or gorm (PostgreSQL with GORM)")
 	f.IntVar(&o.DBPort, "db-port", 5432, "PostgreSQL port for local development")
+	f.StringVar(&o.Auth, "auth", authNone, "authentication: none; gateway (the identity from the headers of a trusted gateway); or session (own accounts: e-mail, password, a session cookie; needs --db)")
 	f.StringVar(&o.Frontend, "frontend", feNone, "frontend: none; react, vue or svelte (a Vite application in frontend/); astro (a static site in frontend/); or templates (pages rendered by the application with Go templates and htmx)")
 	f.BoolVar(&o.FSD, "fsd", false, "lay the frontend (react, vue or svelte) out by Feature-Sliced Design — layers app, pages, features, entities, shared — instead of one App component")
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
@@ -141,7 +144,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	step := 0
 	title := func(text, suggestion string) string {
 		step++
-		total := 7
+		total := 8
 		if o.DB != dbNone {
 			total++
 		}
@@ -234,7 +237,37 @@ func askOptions(o *newOptions, e env, u *ui) error {
 		u.answered("Database port", strconv.Itoa(o.DBPort))
 	}
 
-	// 5. The frontend.
+	// 5. Authentication. Own accounts live in the database, so they are
+	// offered only with one.
+	if o.DB == dbNone && o.Auth == authSession {
+		o.Auth = authNone
+	}
+	if o.Auth == "" {
+		o.Auth = authNone
+	}
+	authOptions := []huh.Option[string]{
+		huh.NewOption("None — every operation is public", authNone),
+		huh.NewOption("Gateway headers — a gateway in front signs users in (X-User-ID, X-User-Roles)", authGateway),
+	}
+	description := "Who may call what: operations declare web.Public, web.SignedIn or web.Role.\nGateway headers: for a service behind a gateway that authenticates users."
+	if o.DB != dbNone {
+		authOptions = append(authOptions, huh.NewOption("Own accounts — e-mail and password, a session cookie", authSession))
+		description += "\nOwn accounts: users of the application itself, kept in PostgreSQL."
+	} else {
+		description += "\nOwn accounts need a database: choose PostgreSQL above to have them."
+	}
+	err = ask(e, huh.NewSelect[string]().
+		Title(title("Authentication", "")).
+		Description(description).
+		Filtering(false).
+		Options(authOptions...).
+		Value(&o.Auth))
+	if err != nil {
+		return err
+	}
+	u.answered("Authentication", authLabel(o.Auth))
+
+	// 6. The frontend.
 	err = ask(e, huh.NewSelect[string]().
 		Title(title("Frontend", "")).
 		Description("React, Vue, Svelte: a single-page application in frontend/, built with Vite\nand served by the Go binary. Astro: a static site with a page per route, in\nfrontend/, served the same way. Go templates: pages rendered by the\napplication itself, made interactive with htmx; no Node.js at all.").
@@ -253,7 +286,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	}
 	u.answered("Frontend", frontendLabel(o.Frontend))
 
-	// 6. Its layout — only for a single-page application.
+	// 7. Its layout — only for a single-page application.
 	if usesVite(o.Frontend) {
 		err = ask(e, huh.NewSelect[bool]().
 			Title(title("Frontend layout", "")).
@@ -273,7 +306,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 		o.FSD = false
 	}
 
-	// 7. An example to start from.
+	// 8. An example to start from.
 	err = ask(e, huh.NewInput().
 		Title(title("First module", o.FirstModule)).
 		Description("A working example of a module — routes, handlers, a service, tests —\nin internal/<name>. Leave empty to start without one.").
@@ -290,7 +323,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	o.FirstModule = strings.TrimSpace(o.FirstModule)
 	u.answered("First module", o.FirstModule)
 
-	// 8. The HTTP port.
+	// 9. The HTTP port.
 	port := strconv.Itoa(o.Port)
 	err = ask(e, huh.NewInput().
 		Title(title("HTTP port", port)).
@@ -303,7 +336,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	o.Port, _ = strconv.Atoi(strings.TrimSpace(port))
 	u.answered("HTTP port", strconv.Itoa(o.Port))
 
-	// 9. Git.
+	// 10. Git.
 	err = ask(e, huh.NewConfirm().
 		Title(title("Initialize a git repository?", "")).
 		Description("With a first commit of the generated project, when git knows your user.name and user.email.").
@@ -383,6 +416,12 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		return err
 	}
 	if err := validateDB(o.DB); err != nil {
+		return err
+	}
+	if o.Auth == "" {
+		o.Auth = authNone
+	}
+	if err := validateAuth(o.Auth, o.DB); err != nil {
 		return err
 	}
 	if err := validateFrontend(o.Frontend); err != nil {
@@ -494,6 +533,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	if o.Frontend == feTemplates {
 		facts = append(facts, [2]string{"Site", fmt.Sprintf("http://127.0.0.1:%d  (Go templates + htmx, in internal/*/templates)", o.Port)})
 	}
+	facts = append(facts, authFacts(o.Auth)...)
 	u.outro(app+" is ready", commands, append(facts, [][2]string{
 		{"API", fmt.Sprintf("http://127.0.0.1:%d", o.Port)},
 		{"API docs", fmt.Sprintf("http://127.0.0.1:%d/docs", o.Port)},
@@ -510,6 +550,7 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		App: app, Module: o.Module, Port: o.Port,
 		DB: o.DB, DBPort: o.DBPort, DBName: databaseName(app), ComposeName: newComposeProject(app),
 		Frontend: o.Frontend, FrontendName: frontendLabel(o.Frontend), FSD: o.FSD, FirstModule: o.FirstModule,
+		Auth:              o.Auth,
 		ProjectMigrations: o.DB != dbNone,
 		ModuleContracts:   true,
 		Events:            true,
@@ -592,10 +633,11 @@ func resolveDependencies(ctx context.Context, project env, o newOptions) error {
 			"-replace="+webPath+"="+filepath.Join(local, "web"),
 			"-replace="+dataPath+"="+filepath.Join(local, "data"),
 			"-replace="+gormPath+"="+filepath.Join(local, "data", "gormdb"),
+			"-replace="+sessionPath+"="+filepath.Join(local, "auth", "session"),
 		); err != nil {
 			return err
 		}
-	} else if pins := frameworkPins(version(), o.DB); len(pins) > 0 {
+	} else if pins := frameworkPins(version(), o.DB, o.Auth); len(pins) > 0 {
 		// A released CLI creates projects on the framework version it was
 		// built for, instead of whatever the module proxy calls latest.
 		//
@@ -631,6 +673,20 @@ func devSummary(o newOptions) string {
 	return strings.Join(parts, ", ") + "; restart on changes"
 }
 
+// authFacts are the lines of the summary that say how users sign in.
+func authFacts(auth string) [][2]string {
+	switch auth {
+	case authGateway:
+		return [][2]string{{"Sign-in", "the gateway's headers X-User-ID and X-User-Roles, trusted from GATEWAY__TRUSTED_NETWORKS (.env)"}}
+	case authSession:
+		return [][2]string{
+			{"Sign-in", "own accounts: POST /v1/auth/sign-in sets the session cookie"},
+			{"First admin", "gosei users create you@example.com --role admin"},
+		}
+	}
+	return nil
+}
+
 // databaseName makes a PostgreSQL-friendly name for the local database, its
 // user and its password out of the application name: my-shop → my_shop.
 func databaseName(app string) string {
@@ -656,7 +712,7 @@ var releaseVersion = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 // storage uses, each at the version of the CLI: all gosei modules are
 // released together under one version. A development build of the CLI has
 // no release version and pins nothing.
-func frameworkPins(cliVersion, db string) []string {
+func frameworkPins(cliVersion, db, auth string) []string {
 	if !releaseVersion.MatchString(cliVersion) {
 		return nil
 	}
@@ -666,6 +722,9 @@ func frameworkPins(cliVersion, db string) []string {
 		modules = append(modules, dataPath)
 	case dbGorm:
 		modules = append(modules, dataPath, gormPath)
+	}
+	if auth == authSession {
+		modules = append(modules, sessionPath)
 	}
 	pins := make([]string, len(modules))
 	for i, m := range modules {

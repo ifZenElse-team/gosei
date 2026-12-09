@@ -18,6 +18,9 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/ifzenelse-team/gosei"
+<%- if .HasAuth %>
+	"github.com/ifzenelse-team/gosei/auth"
+<%- end %>
 	"github.com/ifzenelse-team/gosei/web"
 )
 
@@ -58,15 +61,28 @@ func (m *Module) Init(app *gosei.App) error {
 
 // Routes implements web.RouteProvider.
 func (m *Module) Routes(r *web.Router) {
+<%- if .HasAuth %>
+	// The start page is public: it says who is signed in.
+	r.Fiber().Get("/", web.Public(), m.home)
+	// The status block refreshes itself: htmx asks for it every few seconds.
+	r.Fiber().Get("/status", web.Public(), func(c fiber.Ctx) error {
+		return c.Render("home#status", m.homeData(c.Context()))
+	})
+<%- else %>
 	r.Fiber().Get("/", m.home)
 	// The status block refreshes itself: htmx asks for it every few seconds.
 	r.Fiber().Get("/status", func(c fiber.Ctx) error {
 		return c.Render("home#status", m.homeData(c.Context()))
 	})
+<%- end %>
 }
 
 type homeData struct {
 	Checks []checkResult
+<%- if .HasAuth %>
+	// User is who is signed in, nil for an anonymous visitor.
+	User *auth.Identity
+<%- end %>
 }
 
 type checkResult struct {
@@ -85,6 +101,11 @@ func (m *Module) homeData(ctx context.Context) homeData {
 	defer cancel()
 
 	data := homeData{}
+<%- if .HasAuth %>
+	if id, ok := auth.From(ctx); ok {
+		data.User = &id
+	}
+<%- end %>
 	for _, ch := range m.checks {
 		start := time.Now()
 		err := ch.check(ctx)

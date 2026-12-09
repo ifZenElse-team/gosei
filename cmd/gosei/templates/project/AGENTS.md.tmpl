@@ -30,6 +30,7 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 | `http.md` | add a route, an error, pagination, middleware |
 <%- if not .PreErrorCodes %>
 | `httpclient.md` | call another service over HTTP |
+| `auth.md` | sign users in, declare who may call an operation or open a page, refer to a user |
 <%- end %>
 | `data.md` | write a query, a migration or a transaction |
 | `testing.md` | write a test |
@@ -81,6 +82,10 @@ gosei migrate status      # migrations of every module and their state
 gosei db up               # start the development database (gosei dev does it too)
 gosei db psql             # open psql in it
 gosei db reset --yes      # delete it with its data and start an empty one
+<%- end %>
+<%- if and (not .PreErrorCodes) .AuthSession %>
+gosei users create <email> --role admin  # a user; the password is printed once
+gosei users list          # the users (also: disable, enable, set-password, set-roles)
 <%- end %>
 <%- if .JSFrontend %>
 gosei build               # the frontend, then one binary that embeds it
@@ -343,6 +348,35 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   uses. Never `http.DefaultClient`, `http.Get` or an `http.Client` of your
   own: they forward no request ID and have no timeout. Test the calls
   against `httpclienttest.New(t)`.
+<%- if .HasAuth %>
+- **Access** (`auth.md`). Every operation and every page declares who may
+  call it, where it is registered, next to its error codes: `web.Public()`,
+  `web.SignedIn()` or `web.Role("admin")` (any of the roles). One that
+  declares nothing is for signed-in users — never rely on that: declare it.
+  The framework checks it before the handler and answers 401
+  `unauthenticated` / 403 `forbidden` itself.
+- Who is calling comes from the context: `auth.From(ctx)` or
+  `auth.Require(ctx)` / `auth.RequireRole(ctx, "admin")` in the service.
+<%- if .AuthGateway %>
+  Never read `X-User-ID`, `X-User-Roles` or any identity header yourself:
+  the gateway authenticator checks that they come from the gateway.
+<%- else %>
+  Never read the session cookie or any header to find the user yourself.
+<%- end %>
+- Refer to a user by `auth.Identity.UserID`, a UUID, in a `uuid` column.
+<%- if .AuthSession %>
+  A table may have a foreign key to `gosei_auth_users (id)` (RESTRICT or
+  NO ACTION only); never query a `gosei_*` table: get users through the
+  accounts module (`userAccounts.User(ctx, id)`), passed to your module.
+<%- end %>
+- Never store, log or return a password, a session ID or a token, and
+  never put one into an error or an event.
+- Event handlers and jobs run as the system: `auth.From` is empty there.
+  Take the user from the event (`logger.UserID(ctx)` is for logs only).
+- Tests act as a user without signing in: `webtest.Auth()` among the
+  modules, then `c.As(userID, "role")`; check refusals with
+  `RequireUnauthenticated()` and `RequireForbidden()`.
+<%- end %>
 <%- end %>
 <% if ne .DB "none" %>
 **Data**

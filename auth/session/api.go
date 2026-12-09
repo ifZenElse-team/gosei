@@ -86,12 +86,15 @@ func (r humaRequest) Cookie(name string) string {
 	return ""
 }
 
+// SignInRequest is the body of the sign-in.
+type SignInRequest struct {
+	Email    string `json:"email" minLength:"1" maxLength:"254" doc:"The e-mail address of the account"`
+	Password string `json:"password" minLength:"1" maxLength:"256" doc:"The password"`
+}
+
 type signInInput struct {
-	Body struct {
-		Email    string `json:"email" minLength:"1" maxLength:"254" doc:"The e-mail address of the account"`
-		Password string `json:"password" minLength:"1" maxLength:"256" doc:"The password"`
-	}
-	f facts
+	Body SignInRequest
+	f    facts
 }
 
 type userOutput struct {
@@ -199,12 +202,15 @@ func (m *Module) meOp(ctx context.Context, _ *struct{}) (*meOutput, error) {
 	return &meOutput{Body: Me{ID: id.UserID, Email: id.Email, Name: id.Name, Roles: roles, Method: id.Method}}, nil
 }
 
+// ChangePasswordRequest is the body of the change of one's password.
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"currentPassword" minLength:"1" maxLength:"256"`
+	NewPassword     string `json:"newPassword" minLength:"1" maxLength:"256"`
+}
+
 type changePasswordInput struct {
-	Body struct {
-		CurrentPassword string `json:"currentPassword" minLength:"1" maxLength:"256"`
-		NewPassword     string `json:"newPassword" minLength:"1" maxLength:"256"`
-	}
-	f facts
+	Body ChangePasswordRequest
+	f    facts
 }
 
 // Resolve implements huma.Resolver.
@@ -288,12 +294,15 @@ func (m *Module) usersOp(ctx context.Context, in *usersInput) (*usersOutput, err
 	return &usersOutput{Body: page}, nil
 }
 
+// CreateUserRequest is the body of the creation of a user.
+type CreateUserRequest struct {
+	Email    string   `json:"email" minLength:"3" maxLength:"254"`
+	Password string   `json:"password" minLength:"1" maxLength:"256"`
+	Roles    []string `json:"roles,omitempty" doc:"The roles of the user; none by default"`
+}
+
 type createUserInput struct {
-	Body struct {
-		Email    string   `json:"email" minLength:"3" maxLength:"254"`
-		Password string   `json:"password" minLength:"1" maxLength:"256"`
-		Roles    []string `json:"roles,omitempty" doc:"The roles of the user; none by default"`
-	}
+	Body CreateUserRequest
 }
 
 type createdOutput struct{ Body User }
@@ -314,12 +323,15 @@ func (m *Module) userOp(ctx context.Context, in *idInput) (*createdOutput, error
 	return &createdOutput{Body: u}, nil
 }
 
+// UpdateUserRequest is the body of the change of a user.
+type UpdateUserRequest struct {
+	Roles    []string `json:"roles,omitempty" doc:"The new roles; absent: unchanged"`
+	Disabled *bool    `json:"disabled,omitempty" doc:"Disable (ends their sessions) or enable the user; absent: unchanged"`
+}
+
 type updateUserInput struct {
 	ID   string `path:"id" format:"uuid"`
-	Body struct {
-		Roles    []string `json:"roles,omitempty" doc:"The new roles; absent: unchanged"`
-		Disabled *bool    `json:"disabled,omitempty" doc:"Disable (ends their sessions) or enable the user; absent: unchanged"`
-	}
+	Body UpdateUserRequest
 }
 
 func (m *Module) updateUserOp(ctx context.Context, in *updateUserInput) (*createdOutput, error) {
@@ -352,11 +364,15 @@ func (m *Module) updateUserOp(ctx context.Context, in *updateUserInput) (*create
 	return &createdOutput{Body: u}, nil
 }
 
+// SetPasswordRequest is the body of the setting of a user's password by
+// an administrator.
+type SetPasswordRequest struct {
+	Password string `json:"password" minLength:"1" maxLength:"256"`
+}
+
 type setPasswordInput struct {
 	ID   string `path:"id" format:"uuid"`
-	Body struct {
-		Password string `json:"password" minLength:"1" maxLength:"256"`
-	}
+	Body SetPasswordRequest
 }
 
 func (m *Module) setPasswordOp(ctx context.Context, in *setPasswordInput) (*struct{}, error) {

@@ -28,6 +28,38 @@ when the code changes:
 
 Configuration is read from the environment and from `.env`; see
 `.env.example`.
+<%- if and (not .PreErrorCodes) .AuthSession %>
+
+## Sign in
+
+Users have accounts of the application: an e-mail address and a password,
+and a session cookie after signing in. Create the first administrator:
+
+```sh
+gosei users create you@example.com --role admin   # prints the password once
+```
+
+Operations declare who may call them (`web.Public()`, `web.SignedIn()`,
+`web.Role("admin")`); the operations of the accounts are under `/v1/auth`.
+See the `auth.md` page of the gosei guide.
+<%- end %>
+<%- if and (not .PreErrorCodes) .AuthGateway %>
+
+## Sign in
+
+A gateway in front of the service signs users in and passes who they are in
+the headers `X-User-ID` (a UUID) and `X-User-Roles` (comma-separated). They
+are trusted only from `GATEWAY__TRUSTED_NETWORKS` (and with
+`GATEWAY__SECRET` when it is set); the gateway must remove them from the
+requests of clients. Locally, send them yourself:
+
+```sh
+curl -H 'X-User-ID: 0b0e5d2e-0000-4000-8000-000000000001' -H 'X-User-Roles: admin' http://127.0.0.1:<%.Port%>/v1/…
+```
+
+Operations declare who may call them (`web.Public()`, `web.SignedIn()`,
+`web.Role("admin")`). See the `auth.md` page of the gosei guide.
+<%- end %>
 <% if .JSFrontend %>
 ## Build
 

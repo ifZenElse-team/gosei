@@ -4,8 +4,8 @@
 //
 //	db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 //	app.Use(db)
-//	accounts := session.New(db, cfg.Auth)  // AUTH__IDLE_TIMEOUT, …
-//	app.Use(accounts)
+//	userAccounts := session.New(db, cfg.Auth)  // AUTH__IDLE_TIMEOUT, …
+//	app.Use(userAccounts)
 //	app.Use(orders.New(db))
 //	app.Use(web.New(cfg.Web))
 //

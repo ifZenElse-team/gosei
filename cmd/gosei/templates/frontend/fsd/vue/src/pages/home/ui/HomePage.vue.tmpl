@@ -1,5 +1,8 @@
 <script setup lang="ts">
 // The start page: composed of its own blocks and of the slices below.
+<%- if .AuthSession %>
+import { Account } from '@/features/sign-in'
+<%- end %>
 import BackendStatus from './BackendStatus.vue'
 <%- if .FirstModule %>
 import Demo from './Demo.vue'
@@ -23,6 +26,10 @@ import vueLogo from './vue.svg'
       <h1><span>gosei</span> + Vue</h1>
       <p class="lead">Edit <code>frontend/src/pages/home/ui/HomePage.vue</code> and save: the page updates in place.</p>
     </header>
+<%- if .AuthSession %>
+
+    <Account />
+<%- end %>
 
     <BackendStatus />
 <%- if .FirstModule %>

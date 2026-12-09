@@ -2,6 +2,9 @@
 // The start page. The page itself is static, built once; what it shows of
 // the backend is fetched in the browser by the scripts below.
 import Layout from '../layouts/Layout.astro';
+<%- if .AuthSession %>
+import Account from '../components/Account.astro';
+<%- end %>
 import goseiLogo from '../assets/gosei.svg';
 import astroLogo from '../assets/astro.svg';
 ---
@@ -22,6 +25,10 @@ import astroLogo from '../assets/astro.svg';
       Edit <code>frontend/src/pages/index.astro</code> and save: the page updates in place.
     </p>
   </header>
+<%- if .AuthSession %>
+
+  <Account />
+<%- end %>
 
   <section class="card">
     <h2>Backend</h2>
