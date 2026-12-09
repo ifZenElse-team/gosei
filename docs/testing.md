@@ -203,6 +203,14 @@ on a machine without a database. In CI, set the variable and check that
 nothing was skipped — a green run with every database test skipped proves
 nothing.
 
+The database of a test is dropped when the test ends. A drop that fails —
+on a busy server `DROP DATABASE` waits for a checkpoint, which can take
+tens of seconds — does not fail the test, which passed: it is logged, and
+the database is left. So are the databases of a run that was killed. A
+later test drops them: only databases `datatest` created
+(`gosei_test_<time>_<random>`), more than an hour old, and with nobody
+connected to them; nothing else on the server is touched.
+
 ## Pages
 
 Server-rendered pages are tested the same way, with the view engine and the
