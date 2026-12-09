@@ -241,7 +241,11 @@ the context of a request that has ended. It carries:
 
 - the request, trace and user IDs of the publisher, so that the log
   records of the handler (`log.InfoContext(ctx, …)`) can be traced to the
-  request that published the event;
+  request that published the event. The handler runs as the system: its
+  context has **no identity** (`auth.From` is empty) even when a signed-in
+  user published the event; the user ID is for the logs. A handler that
+  must know who caused the event takes it from the event (see
+  [Authentication](auth.md#the-model));
 - the delivery: `events.DeliveryFrom(ctx)` returns the event ID, the event
   name, the subscription name, the attempt (1, 2, …) and when the event was
   published;

@@ -76,6 +76,25 @@ The response: `Status`, `Header`, `Body`, and
 Assert on `errorCode`, not on `detail`: the code is the contract, the text
 is for people.
 
+## As a user
+
+In an application that signs users in, a test acts as a user without
+signing in: `webtest.Auth()` among the modules, then `As`:
+
+```go
+c := webtest.New(t, []gosei.Module{webtest.Auth(), orders.New()})
+c.Get("/v1/orders").RequireUnauthenticated()                  // 401 unauthenticated
+c.As(userID).Delete("/v1/orders/" + id).RequireForbidden()     // 403 forbidden
+c.As(userID, "admin").Delete("/v1/orders/" + id).RequireStatus(http.StatusNoContent)
+```
+
+`As` returns a copy of the client whose requests come from the user;
+`Anonymous` drops it. The client keeps cookies like a browser —
+`NewBrowser` is another browser, `WithoutRedirects` shows a redirect as it
+is — for the tests that sign in for real. `webtest.Run` runs an application
+the test assembled itself (with a logger of its own, say). See
+[Authentication](auth.md#testing).
+
 ## With a database
 
 ```go

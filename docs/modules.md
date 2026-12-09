@@ -295,6 +295,14 @@ through the contract is a function call, typed and checked by the compiler.
 Every module owns its tables, and the rules below keep the ownership
 real in the database too.
 
+**The tables of the framework** (`gosei_*`, created by its own migrations)
+belong to no module. A module refers to a user of the framework's own
+accounts by ID — a `uuid` column, and a foreign key to
+`gosei_auth_users (id)` with RESTRICT or NO ACTION is allowed — and reads
+users through the accounts module, never with a query of a `gosei_*` table.
+The architecture check reports anything else. See
+[Authentication](auth.md#referring-to-a-user-from-a-module).
+
 **A table belongs to the module it is named after**: `orders`, or
 `orders_<anything>` (`orders_lines`, `orders_audit`): the part of its name
 before the first underscore names the module, so a table has one owner at

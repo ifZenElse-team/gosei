@@ -12,7 +12,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei gen module <name>` | add a module to the project |
 | `gosei gen migration <name>` | add the next SQL migration to `migrations/` |
 | `gosei gen api [--check]` | generate the TypeScript types of the API for the frontend |
-| `gosei add [frontend\|db]` | add a frontend or a database to a project created without one |
+| `gosei add [frontend\|db\|auth]` | add a frontend, a database or authentication to a project created without one |
 | `gosei modules [--check]` | the modules, what each depends on, their tables; the check of their boundaries |
 | `gosei list` | the projects created on this machine |
 | `gosei remove <name>` | delete a project and its development database |
@@ -22,6 +22,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei routes` | list the API operations |
 | `gosei openapi` | print the OpenAPI document |
 | `gosei migrate …` | apply or inspect database migrations |
+| `gosei users …` | administer the users of own accounts |
 | `gosei completion <shell>` | print a shell completion script |
 
 `gosei <command> --help` shows the flags of a command.
@@ -50,14 +51,17 @@ The questions:
 2. the Go module path — suggested from the directory;
 3. the database — none, PostgreSQL with pgx, or PostgreSQL with GORM;
 4. the PostgreSQL port for local development — only with a database;
-5. the frontend — none; React, Vue or Svelte; Astro; or Go templates with htmx;
-6. the layout of the frontend — only for React, Vue and Svelte: **Flat**
+5. authentication — none; gateway headers (a gateway in front signs users
+   in); or own accounts with sessions, offered only with a database (see
+   [Authentication](auth.md));
+6. the frontend — none; React, Vue or Svelte; Astro; or Go templates with htmx;
+7. the layout of the frontend — only for React, Vue and Svelte: **Flat**
    (one App component, the default) or **Feature-Sliced Design** (layers
    app, pages, features, entities, shared; see
    [Frontend](frontend.md#two-layouts));
-7. the first module — a working example; empty means none;
-8. the HTTP port for local development;
-9. whether to initialize a git repository — with a first commit of the
+8. the first module — a working example; empty means none;
+9. the HTTP port for local development;
+10. whether to initialize a git repository — with a first commit of the
    generated project, `Initial commit`, when git knows your `user.name` and
    `user.email`.
 
@@ -370,7 +374,17 @@ gosei add frontend           # ask which framework
 gosei add frontend svelte    # react, vue, svelte, astro or templates
 gosei add frontend react --fsd   # laid out by Feature-Sliced Design
 gosei add db pgx             # pgx or gorm
+gosei add auth gateway       # gateway headers, or session (own accounts; needs a database)
 ```
+
+`gosei add auth` wires the way of signing in into `main.go` and
+`config.go` and its settings into `.env`; for own accounts it also writes
+the sign-in page of a site, or the session calls and the account block of
+a frontend (the start page itself is not rewritten). The modules the
+project has are not rewritten either: they declare no access, so their
+operations now require a signed-in user — declare `web.Public()`,
+`web.SignedIn()` or `web.Role(…)` on each. A module generated afterwards
+declares its access, and its tests act as a user (`webtest.Auth`).
 
 Without arguments the command says what the project has and offers the
 rest: with both a database and a frontend missing it asks which to add,
@@ -621,7 +635,8 @@ application starts.
 
 ## Commands of the application
 
-`gosei routes`, `gosei openapi`, `gosei migrate` and `gosei events` run
+`gosei routes`, `gosei openapi`, `gosei migrate`, `gosei events` and
+`gosei users` run
 the corresponding command of the application binary in the project
 directory — `gosei routes` is `go run . routes`. See [HTTP](http.md#openapi),
 [Data](data.md#migrations) and [Events](events.md#failures-and-the-events-command).
@@ -637,4 +652,10 @@ gosei migrate down billing    # the last migration of a module that ships its ow
 gosei events status           # the deliveries of events, per subscriber, and the failed ones
 gosei events retry            # deliver the failed deliveries again
 gosei events retry notifications   # … those of one module
+gosei users create you@example.com --role admin   # own accounts: the password is printed once
+echo "$PASSWORD" | gosei users set-password ann@example.com --password-stdin
 ```
+
+`gosei users` works in an application with own accounts
+(`session.New`); its standard input is passed through for
+`--password-stdin`. `gosei routes` shows the access of every operation.

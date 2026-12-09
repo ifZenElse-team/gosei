@@ -316,7 +316,10 @@ A client generated from the document gets a union of the codes per status
 (`"order_already_paid" | "order_cancelled"`), so it can branch on every one
 of them. What the framework itself answers is in the document of every
 operation without being declared: 422 `invalid_argument` when the
-operation has parameters or a body, and 500 `internal_error`. The
+operation has parameters or a body, 500 `internal_error`, and the
+refusals of its access — 401 `unauthenticated`, 403 `forbidden` for a
+role, 403 `cross_site_request` for an unsafe operation where a cookie
+signs in (see below). The
 response `default` stays — a `Problem` with any code — for what no
 operation declares: a refusal of a middleware, a body over the limit.
 
@@ -328,6 +331,29 @@ module keeps its codes as constants in `internal/core/handler.go`
 status (`forbidden`). `web.ErrorCodes` panics, when the operation is
 registered, on a status that is not 4xx or 5xx, on a code that is not
 lower snake_case, and on 422 with a code other than `invalid_argument`.
+
+### Declaring who may call an operation
+
+Next to its error codes, an operation declares its access:
+`web.Public()`, `web.SignedIn()` or `web.Role("admin", …)` (any of the
+roles). A plain route takes the same value before its handlers:
+
+```go
+huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "orders-create", "Create"
+}, web.SignedIn(), web.ErrorCodes(http.StatusConflict, "order_exists"))
+
+r.Fiber().Get("/orders", web.SignedIn(), m.handler.Page)
+```
+
+The access is checked before the handler and before the input is
+validated; a refusal is 401 `unauthenticated` or 403 `forbidden`, and the
+operation's `security` in the OpenAPI document says which ways of signing
+in it accepts. An operation that declares nothing requires a signed-in
+user in an application with an authenticator, and is public in one
+without. `web.Unauthorized` and `web.Forbidden` stay for refusals of the
+application's own (`auth.RequireRole` in a service is answered the same
+way as a declaration). See [Authentication and access](auth.md).
 
 ## Pagination
 

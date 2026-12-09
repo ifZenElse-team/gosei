@@ -63,10 +63,11 @@ request or response type in Go shows up in the frontend's type check;
 
 | Module | Import path | Depends on |
 |--------|-------------|------------|
-| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/goseitest`, `/archtest`) | standard library only |
+| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/auth`, `/auth/gateway`, `/goseitest`, `/archtest`) | standard library only |
 | web    | `github.com/ifzenelse-team/gosei/web` (+ `/web/webtest`) | Fiber v3, Huma v2, Prometheus client |
 | data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`, `/data/outbox`) | pgx v5, goose v3 |
 | gormdb | `github.com/ifzenelse-team/gosei/data/gormdb` | GORM |
+| session | `github.com/ifzenelse-team/gosei/auth/session` | core, web, data; `golang.org/x/crypto` (argon2id) |
 | CLI    | `github.com/ifzenelse-team/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
 Every module requires Go 1.27 or newer. The CLI only generates and runs
@@ -194,6 +195,29 @@ logs every call, has a total timeout, retries only what is safe and
 follows no redirect. `httpclienttest` is a fake of the service for tests.
 See [docs/httpclient.md](docs/httpclient.md).
 
+## Authentication and access
+
+Every operation and page declares who may call it, where it is
+registered; the framework establishes who the caller is and checks it
+before the handler:
+
+```go
+huma.Delete(api, "/{id}", m.handler.Delete, func(op *huma.Operation) { … }, web.Role("admin"))
+r.Fiber().Get("/orders", web.SignedIn(), m.handler.Page)
+
+id, err := auth.Require(ctx) // in a service: who is calling
+```
+
+Refusals are problems (401 `unauthenticated`, 403 `forbidden`) declared in
+the OpenAPI document with the security of each operation. An operation
+that declares nothing requires a signed-in user as soon as the application
+signs anybody in. Users sign in through the headers of a trusted gateway
+(`gateway.New`) or with own accounts — e-mail and password, server-side
+sessions in a cookie, CSRF protection, a limit on failed sign-ins
+(`session.New`, `gosei users create … --role admin`). Tests act as a user
+with `webtest.Auth()` and `c.As(id, roles…)`. See
+[docs/auth.md](docs/auth.md).
+
 ## Configuration
 
 `config.Load` fills a typed struct from the environment. Variable names follow
@@ -314,7 +338,8 @@ See [docs/data.md](docs/data.md).
 - [x] Module boundaries: a contract and a closed part per module, an architecture check
 - [x] Events between modules: an in-process bus and a transactional outbox
 - [x] Calls to other services: an HTTP client that forwards the request and trace IDs
-- [ ] `auth`, a message broker adapter, background jobs
+- [x] `auth`: identity, access declared at the operation, gateway headers, own accounts with sessions
+- [ ] OpenID Connect sign-in, a message broker adapter, background jobs
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
 - [x] Server-rendered pages: Go templates and htmx

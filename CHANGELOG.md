@@ -45,8 +45,70 @@ likely to hit:
   kind only.
 - `gosei add` refreshes `AGENTS.md` of a v0.5.0 project to the current
   text when it is still what v0.5.0 wrote.
+- **Authentication changes nothing until it is added.** An application
+  without an authenticator behaves as before: undeclared operations are
+  public. Once a way of signing in is registered (`gateway.New`,
+  `session.New`, or `gosei add auth`), every operation and plain route that
+  declares no access **requires a signed-in user** — declare
+  `web.Public()` on those that must stay open. Tests built with `webtest`
+  without an authenticator are unaffected; tests of declared operations
+  add `webtest.Auth()` and act with `c.As(…)`.
+- **`gosei routes` and the `routes` command print a fifth column,
+  `ACCESS`.** A script that reads the four columns by position still reads
+  them.
+- **`web.Router.Fiber()` returns a router that guards its routes**: it is
+  the same Fiber router with the check of access put in front of every
+  route. An `Access` value is refused by `Use` (declare it on a route or a
+  `Group`). Middleware registered through it is not checked, as before.
+- **`webtest.Client` keeps cookies** like a browser and uses its own HTTP
+  client instead of `http.DefaultClient`; responses with `Set-Cookie` are
+  sent back on the next request of the same client.
 
 ### Added
+
+- Authentication and access (`docs/auth.md`, #4). The core package
+  `auth` carries the identity of a request (`auth.From`, `Require`,
+  `RequireRole`; the user ID of the logs comes from it) and the interface
+  of a way of signing in, `auth.Authenticator`, transport-neutral and
+  resolved in registration order (`auth.Resolve`), refusing two users in
+  one request. `web.Public()`, `web.SignedIn()`, `web.Role(…)` declare the
+  access of an operation (next to `web.ErrorCodes`) or of a plain route or
+  group; it is checked before the input is validated; refusals are 401
+  `unauthenticated` and 403 `forbidden`, declared in the OpenAPI document
+  with the `security` of the operation and the schemes of the
+  authenticators. Unsafe cross-site requests are refused (403
+  `cross_site_request`) where a cookie signs in. `web.WithSignInPage`
+  sends a browser refused a page to the sign-in page; `web.LocalPath`
+  keeps redirects on the site; `web.ClientIP` is the address of the client.
+- `auth/gateway`: the identity from the headers of a trusted gateway
+  (`X-User-ID`, `X-User-Roles`), accepted only from
+  `GATEWAY__TRUSTED_NETWORKS` and/or with `GATEWAY__SECRET` — without
+  either the application does not start; a malformed header is a 401.
+- `auth/session`, a Go module of its own: own accounts with argon2id
+  passwords and server-side sessions in a `__Host-` cookie (idle and
+  absolute lifetimes, rotation at sign-in, revocation at once), a limit on
+  failed sign-ins shared by instances, the operations under `/v1/auth`
+  (sign-in, sign-out, me, password, sessions, users for the admin role),
+  the `users` command (`gosei users`), server-rendered sign-in pages
+  (`session.WithPages`), single-use tokens and events for flows the
+  application builds.
+- `data.BaseMigrator`: a module whose migrations run before the
+  project's, so that a project table may refer to its tables.
+- `archtest` allows a foreign key from a project table to
+  `gosei_auth_users (id)` and reports any other reference to a `gosei_*`
+  table, and any query naming one (rule `framework-table`).
+- `webtest`: `Auth()` and `Client.As(userID, roles…)` act as a user
+  without signing in; `Anonymous`, `NewBrowser`, `WithoutRedirects`,
+  `Cookies`; `RequireProblem`, `RequireUnauthenticated`,
+  `RequireForbidden`; `Run` for an application the test assembled;
+  `With("Host", …)` sets the host.
+- `gosei new --auth none|gateway|session` and a wizard step
+  "Authentication" (own accounts only with a database); `gosei add auth
+  gateway|session`. A project with authentication declares access on the
+  operations and pages of its generated modules, tests them as a user, has
+  the account block on the start page of its frontend (or the sign-in page
+  of its site) and describes its authentication in `README.md` and
+  `AGENTS.md`.
 
 - `gosei gen module` and the first module of `gosei new` generate UUID
   keys and soft delete, with every storage and with pages: the table has
