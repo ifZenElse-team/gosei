@@ -20,7 +20,7 @@ func TestRunnerEnqueueManyEnqueuesAllOrNone(t *testing.T) {
 	ctx := context.Background()
 
 	item := func(batch int, unique string) jobs.Item {
-		return jobs.Item{Job: Send{Campaign: 1, Batch: batch}, Options: []jobs.Option{jobs.Group("g"), jobs.Unique(unique)}}
+		return jobs.Item{Job: Send{Campaign: 1, Batch: batch}, Options: []jobs.Option{jobs.Group("campaigns.mailing", "g"), jobs.Unique(unique)}}
 	}
 	if err := r.EnqueueMany(ctx, []jobs.Item{item(1, "a"), {Job: Charge{}}}); err == nil || !strings.Contains(err.Error(), `item 1: no module handles "billing.charge"`) {
 		t.Fatalf("an item nobody handles: %v", err)
@@ -47,7 +47,7 @@ func TestRunnerEnqueueManyEnqueuesAllOrNone(t *testing.T) {
 	if !slices.Equal(batches, []int{1, 2}) {
 		t.Fatalf("ran %v, want [1 2]: the first of a Unique key", batches)
 	}
-	if c, _ := r.Progress(ctx, "g"); c != (jobs.Counts{Done: 2}) {
+	if c, _ := r.Progress(ctx, "campaigns.mailing", "g"); c != (jobs.Counts{Done: 2}) {
 		t.Fatalf("progress %+v", c)
 	}
 }
@@ -62,13 +62,13 @@ func TestRecorderEnqueueMany(t *testing.T) {
 		t.Fatalf("a refused batch was recorded: %+v", rec.Calls())
 	}
 	if err := rec.EnqueueMany(ctx, []jobs.Item{
-		{Job: Send{Batch: 1}, Options: []jobs.Option{jobs.Group("g")}},
-		{Job: Send{Batch: 2}, Options: []jobs.Option{jobs.Group("g"), jobs.Unique("two")}},
+		{Job: Send{Batch: 1}, Options: []jobs.Option{jobs.Group("campaigns.mailing", "g")}},
+		{Job: Send{Batch: 2}, Options: []jobs.Option{jobs.Group("campaigns.mailing", "g"), jobs.Unique("two")}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	calls := rec.Calls()
-	if len(calls) != 2 || calls[1].Job != (Send{Batch: 2}) || calls[1].Options.Unique != "two" || calls[0].Options.Group != "g" {
+	if len(calls) != 2 || calls[1].Job != (Send{Batch: 2}) || calls[1].Options.Unique != "two" || calls[0].Options.Group != (jobs.GroupID{Kind: "campaigns.mailing", Key: "g"}) {
 		t.Fatalf("calls %+v", calls)
 	}
 	if sends := jobstest.Enqueued[Send](&rec); len(sends) != 2 {

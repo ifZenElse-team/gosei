@@ -58,8 +58,8 @@ func TestNewWithAFrontend(t *testing.T) {
 			// The skeleton: the query layer over the client, the errors for
 			// forms, the pages of a list, their tests.
 			contains("frontend/package.json", append(libraries[frontend], `"vitest": "^`, `"test": "vitest run"`)...)
-			contains("frontend/src/api/query.ts", "export function queryOptions", "export function mutationOptions", "invalidates: moduleOf(path)")
-			contains("frontend/src/api/queryClient.ts", "new QueryClient(", "defaultError: ApiError", "belongsTo(query.queryKey, module)")
+			contains("frontend/src/api/query.ts", "export function queryOptions", "export function mutationOptions", "invalidates: [moduleOf(path)", "export function postQueryOptions")
+			contains("frontend/src/api/queryClient.ts", "new QueryClient(", "defaultError: ApiError", "belongsTo(query.queryKey, modules)")
 			contains("frontend/src/api/errors.ts", "export function formErrors", "export function fieldOf", "export function userMessage", "export type ErrorCode")
 			contains("frontend/src/api/paging.ts", "export function pageOf", "export function withPage")
 			for _, test := range []string{"errors", "paging", "query"} {

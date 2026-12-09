@@ -167,11 +167,42 @@ const CodeInvalidArgument = problem.CodeInvalidArgument
 //
 // It takes at least one field error, because invalid input without errors[]
 // would be a second shape of the same answer. To report the errors of a
-// list collected beforehand: web.Invalid(errs[0], errs[1:]...).
+// list collected beforehand, use InvalidAll.
 func Invalid(first *ErrorDetail, more ...*ErrorDetail) error {
 	p := newProblem(http.StatusUnprocessableEntity, CodeInvalidArgument, validationFailed)
 	p.Errors = append([]*ErrorDetail{first}, more...)
 	return p
+}
+
+// InvalidAll is Invalid for field errors collected in a slice: the same
+// answer, with the non-nil entries of errs in their order. Without any, it
+// returns nil — no field error, no invalid input — so a check that
+// collects its errors ends with it, like errors.Join:
+//
+//	var errs []*web.ErrorDetail
+//	for i, f := range in.Body.Fields {
+//		if seen[f.Key] {
+//			errs = append(errs, web.FieldError(fmt.Sprintf("body.fields[%d].key", i), "is used twice", f.Key))
+//		}
+//		seen[f.Key] = true
+//	}
+//	if err := web.InvalidAll(errs); err != nil {
+//		return nil, err
+//	}
+//
+// The slice is not kept: changing it afterwards changes nothing in the
+// error.
+func InvalidAll(errs []*ErrorDetail) error {
+	var kept []*ErrorDetail
+	for _, e := range errs {
+		if e != nil {
+			kept = append(kept, e)
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return Invalid(kept[0], kept[1:]...)
 }
 
 // FieldError is one entry of errors[], for Invalid and the refusals of

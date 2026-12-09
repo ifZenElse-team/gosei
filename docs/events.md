@@ -287,7 +287,9 @@ the context of a request that has ended. It carries:
   context has **no identity** (`auth.From` is empty) even when a signed-in
   user published the event; the user ID is for the logs. A handler that
   must know who caused the event takes it from the event (see
-  [Authentication](auth.md#the-model));
+  [Authentication](auth.md#the-model)). Nothing else of the request
+  reaches a handler: what it needs of the request is carried in the
+  event ([below](#what-a-handler-needs-of-the-request));
 - the delivery: `events.DeliveryFrom(ctx)` returns the event ID, the event
   name, the subscription name, the attempt (1, 2, …) and when the event was
   published;
@@ -295,6 +297,59 @@ the context of a request that has ended. It carries:
 
 A handler that returns an error, or panics, has failed. The bus logs it;
 the outbox retries it.
+
+### What a handler needs of the request
+
+The outbox stores the event and the request, trace and user IDs — nothing
+else of the request. When a subscriber needs more of it — the analytics
+IDs of the browser a submission came from, say — the publisher hands it
+on in the event, in three steps:
+
+1. **the operation declares the headers** as `header` fields of its input,
+   so that they are validated and in the OpenAPI document;
+2. **the handler reads them** and passes them to the service, like any
+   other input;
+3. **the service puts them into the event** it publishes.
+
+```go
+// internal/submissions/internal/core/dto.go
+type createInput struct {
+	ClientID  string `header:"X-Analytics-Client-Id" maxLength:"256" doc:"The analytics client ID of the browser. Optional."`
+	SessionID string `header:"X-Analytics-Session-Id" maxLength:"256" doc:"The analytics session ID of the browser. Optional."`
+	Body      CreateRequest
+}
+
+// internal/submissions/internal/core/handler.go
+sub, err := h.service.Create(ctx, in.Body.toParams(), Attribution{ClientID: in.ClientID, SessionID: in.SessionID})
+
+// internal/submissions/api.go
+type Created struct {
+	ID          uuid.UUID   `json:"id"`
+	FormID      uuid.UUID   `json:"formId"`
+	Attribution Attribution `json:"attribution"` // the browser session it was made in
+}
+
+// Attribution is the browser session of a request; an empty member was not sent.
+type Attribution struct {
+	ClientID  string `json:"clientId,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
+}
+```
+
+- **Only what the subscribers need**, named in the event: the event says
+  what its subscribers get, and a reader of `api.go` sees it. There is no
+  ambient request data to reach for in a handler.
+- **Never a secret**: no `Authorization` header, cookie, token or
+  password. The event is stored in the outbox, may cross to a broker, and
+  is kept until the retention removes it.
+- **Who caused it** is the identity's, not a header's: put the user's ID
+  from `auth.From(ctx)` into the event (see
+  [Authentication](auth.md#the-model)).
+- **A field added later is zero in older events**, like any new field of
+  an event; the subscriber treats an empty value as "not sent".
+
+[HTTP](http.md#what-an-event-handler-needs-of-the-request) points here
+from the side of the operation.
 
 ### Idempotency
 

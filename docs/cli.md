@@ -17,6 +17,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei modules [--check]` | the modules, what each depends on, their tables, the events each publishes and subscribes to, its jobs; the check of their boundaries |
 | `gosei list` | the projects created on this machine |
 | `gosei remove <name>` | delete a project and its development database |
+| `gosei pin <version\|commit>` | require every gosei module of the project at one release or commit |
 | `gosei dev` | run the project — database, application, frontend — and restart on changes |
 | `gosei build` | build the frontend and the binary that embeds it |
 | `gosei db …` | manage the development database |
@@ -339,31 +340,23 @@ directory holds no migration yet. See [Data](data.md#migrations).
 
 A released CLI creates the project on the framework version it was built
 for: `gosei` v0.3.0 requires every gosei module at v0.3.0. To move a project
-to a newer framework, `go get` the modules it uses at the new version.
+to a newer framework, run [`gosei pin`](#gosei-pin) with the new version.
 
 **An unreleased framework.** To build a project on a commit of gosei's
-`main` that is not released yet, `go get` each gosei module the project
-requires at that commit; Go resolves a pseudo-version per module, with no
-`replace`:
+`main` that is not released yet, pin it to that commit:
+`gosei pin 3ab08bc` (or `gosei pin main`, the commit `main` is at now). Every
+gosei module the project requires gets the pseudo-version of that commit,
+with no `replace`: the project builds anywhere, like on a release; move it
+to the release later with `gosei pin v0.6.0`.
 
-```sh
-c=3ab08bc   # the commit
-for m in $(go list -m all | grep '^github.com/ifzenelse-team/gosei' | cut -d' ' -f1); do
-	go get "$m@$c"
-done
-go mod tidy
-```
-
-The project then builds anywhere, like on a release; move it to the
-release later with the same loop and the version. `--local dir` is for
-working on gosei itself: it points the modules the project uses at the
-checkout with `replace` directives — a project that cannot be built
-without that directory. Go requires a module replaced by a directory at
-some version: a module without a release is written as
+`--local dir` is for working on gosei itself: it points the modules the
+project uses at the checkout with `replace` directives — a project that
+cannot be built without that directory. Go requires a module replaced by a
+directory at some version: a module without a release is written as
 `v0.0.0-00010101000000-000000000000`, which only the `replace` resolves.
 `gosei add` points what it adds at the checkout too. Before publishing such
-a project, drop the replaces (`go mod edit -dropreplace=…`) and pin a
-commit as above.
+a project, `gosei pin` it to a commit that is on `main`: the pin drops
+these replaces and the placeholder versions with them.
 
 `.env` is a working copy of `.env.example`, so the project runs right away;
 it is in `.gitignore`. `.env.example` is what `gosei env --write` writes
@@ -400,9 +393,19 @@ a microservice says so.
 The list is kept in the configuration directory of the user
 (`projects.json` under `gosei/`; `$GOSEI_HOME` overrides the location) and
 is updated by `gosei new`, `gosei add` and `gosei dev` — a project made by
-an earlier version appears once one of the last two has run in it. A
-project whose directory is gone and which left nothing in Docker is
-forgotten.
+an earlier version appears once one of the last two has run in it.
+
+A project whose directory is gone is marked, or forgotten, by what it left:
+
+- nothing in Docker — it is forgotten, by `gosei list` and `gosei remove`
+  alike. Its record pointed at nothing, so forgetting it deletes nothing,
+  and there is no command to prune the list;
+- its database in Docker — it stays, marked, with the command that deletes
+  the database: `gosei remove <name>`, or `gosei remove <path>` when
+  another project has the name. The record is the one way left to find
+  that database;
+- Docker installed but not answering — it stays, marked as undecided,
+  until Docker answers.
 
 ## gosei remove
 
@@ -421,7 +424,57 @@ asks; without a terminal it requires `--yes`.
 - A directory is deleted only if it still is the project that was recorded:
   a Go module of that name with a `main.go`. Anything else at that path is
   left alone and the command says so.
-- When several projects share a name, name one by its path.
+- When several projects share a name, the command deletes nothing: it lists
+  them by path, with what is left of each, and asks for the path. A project
+  of which nothing is left is forgotten first and does not count.
+
+```
+gosei: several projects are named "shop"; name the one to remove by its path:
+  ~/old/shop  (the directory is gone, its database is in Docker)
+  ~/work/shop
+```
+
+## gosei pin
+
+```sh
+gosei pin v0.6.0     # a release
+gosei pin 3ab08bc    # a commit of main that is not released yet
+gosei pin main       # the commit main is at now
+```
+
+```
+  gosei · pin 3ab08bc
+
+  ✔ Resolved 3ab08bc · 5 modules · 4.1s
+  · gosei          v0.5.0 → v0.5.1-0.20261208120000-3ab08bc5d2e1
+  · auth/session   v0.0.0-00010101000000-000000000000 → v0.0.0-20261208120000-3ab08bc5d2e1
+  · data           v0.5.0 → v0.5.1-0.20261208120000-3ab08bc5d2e1
+  · data/gormdb    v0.0.0-00010101000000-000000000000 → v0.5.1-0.20261208120000-3ab08bc5d2e1
+  · web            v0.5.0 → v0.5.1-0.20261208120000-3ab08bc5d2e1
+  · Replaces       5, of the checkout /home/me/gosei (--local) — dropped
+
+  ✔ Pinned go.mod
+```
+
+Requires every gosei module the project requires — the core, `web`,
+`data`, whatever it uses — at the version Go resolves for the reference: a
+release, a commit or a branch, which is resolved once, so a branch that
+moves meanwhile cannot split the modules between two commits. All gosei
+modules are released together, so they are moved together. The replaces
+`--local` wrote are dropped, with the placeholder versions only they
+resolved; then `go mod tidy` runs.
+
+- Nothing is changed until every module is resolved. A reference that does
+  not exist, or a module proxy that cannot be reached, is reported, and
+  `go.mod` is left as it was.
+- A `replace` of a gosei module that `--local` did not write — by another
+  module, by a version, by directories of different checkouts — is refused:
+  the command does not guess what it is for. Drop it by hand
+  (`go mod edit -dropreplace=…`) and run the command again. Replaces of
+  other modules are kept.
+- When `go mod tidy` fails — the reference lacks a package the project
+  imports — `go.mod` and `go.sum` are put back as they were, and the output
+  of Go is shown.
 
 ## gosei gen module
 
@@ -432,6 +485,7 @@ gosei gen module cache --db none
 gosei gen module audits --no-page   # no page in the frontend
 gosei gen module orders --grpc
 gosei gen module notifications --bare
+gosei gen module delivery --pipeline
 ```
 
 Creates `internal/<name>` — `module.go` with `New` and the routes for list,
@@ -549,6 +603,33 @@ comments how to add `Subscribe` and `Jobs`), `api.go`, a service in
 `internal/core/service.go` and a test that the module starts, registered
 in `main.go`. No table, no migration, no routes, nothing in the frontend.
 It takes no `--db`, `--entity` or `--grpc`.
+
+**A pipeline** — work in the background, one job per item, with a table
+that records each item and no routes — is
+`gosei gen module <name> --pipeline`: `module.go` (`New`, `Name`, `Jobs`
+registering the handler of its job), `api.go` (the job `Process`, named
+`<name>.process`, the `Item`, and `Submit` and `Item` for other modules),
+the service with the handler — idempotent: it locks the item and leaves a
+done one alone — the repository of the items on the project's storage
+(pgx, GORM, or memory with `--db none`), the migration of the table in
+`migrations/`, and tests through the queue's `Wait` and `jobstest`.
+Nothing in the frontend. It takes `--db`, not `--entity`, `--grpc`,
+`--no-page` or `--bare`. The module's `New` takes the queue of jobs of the
+application, the variable `queue` of `main.go`: in a project that has it,
+the module is registered (`delivery.New(db, queue)`); in one that does
+not, `main.go` is left alone and the command prints the lines to add —
+the queue (`jobqueue.New(db, cfg.Jobs)` with a database,
+`jobs.NewRunner(cfg.Jobs)` without), its section in `Config`, and the
+module:
+
+```
+  ✔ Created internal/delivery, a pipeline: the job delivery.process, its handler, the storage of its items, tests
+  ✔ Created migrations/00002_create_delivery.sql, the migration of its table
+  ! main.go was not changed (main.go declares no "queue" variable to pass to the module). The module runs its jobs on the queue of the application; add by hand:
+  …
+```
+
+See [Modules](modules.md#a-pipeline) and [Jobs](jobs.md).
 
 ## gosei gen migration
 
@@ -1060,6 +1141,9 @@ gosei jobs status             # the jobs of every kind, the schedules, the faile
 gosei jobs retry              # run the failed jobs again
 gosei jobs retry campaigns.send    # … those of one kind; or give the ID of one job
 gosei jobs cancel <id>        # cancel a job that waits; its ID is a UUID
+gosei jobs pause --group campaigns.mailing:42   # keep the waiting jobs of a group from starting
+gosei jobs resume --group campaigns.mailing:42  # … let them start again
+gosei jobs cancel --group campaigns.mailing:42  # cancel the waiting jobs of a group for good
 gosei users create you@example.com --role admin   # own accounts: the password is printed once
 echo "$PASSWORD" | gosei users set-password ann@example.com --password-stdin
 ```

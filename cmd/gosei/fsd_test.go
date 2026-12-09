@@ -62,7 +62,7 @@ func TestNewWithFeatureSlicedDesign(t *testing.T) {
 					"src/shared/ui/index.ts", "src/shared/ui/Pager." + ext,
 				}
 				if frontend == feSvelte {
-					want = append(want, "src/app/App.svelte")
+					want = append(want, "src/app/App.svelte", "src/app/routes.test.ts")
 				}
 				for _, api := range []string{"client.ts", "errors.test.ts", "errors.ts", "index.ts", "paging.test.ts", "paging.ts", "query.test.ts", "query.ts", "queryClient.ts", "schema.d.ts"} {
 					want = append(want, "src/shared/api/"+api)

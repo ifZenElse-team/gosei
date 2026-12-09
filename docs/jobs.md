@@ -82,6 +82,18 @@ func (m *Module) Jobs(r *jobs.Registry) {
 | `jobs.Concurrency(n)` | no limit | at most n jobs of the kind run at once, across all instances |
 | `jobs.Rate(n, per)` | no limit | at most n jobs of the kind start in any period of length `per`, across all instances |
 
+**What a rate counts.** The limit is applied when a worker claims a job;
+the handler starts right after the claim — within milliseconds, more on a
+loaded machine. So the start times of the handlers, and what reaches the
+service the limit protects, can bunch slightly: in a window of length
+`per`, a few more than `n` handlers may start when the claims at the two
+ends of the window were followed by different delays (the queue's own test
+saw 11 and 12 starts in a 300 ms window with `jobs.Rate(10, 300*time.Millisecond)`
+on four instances). Against a provider that counts strictly at its side,
+set the rate a little below its limit. A test of the rate counts claims
+with a `jobstest.Clock` (see [Testing](#testing)), not handler start times
+on the system clock.
+
 A kind of job has **one handler in the application**. A second `jobs.On`
 for the same name — in the same module or another — a pointer type, an
 invalid name or an invalid setting fail the start of the application with
@@ -147,7 +159,7 @@ and enqueues:
 
 ```go
 err := queue.Enqueue(ctx, campaigns.Send{Campaign: 42, Batch: 7},
-	jobs.Group("campaign-42"),
+	jobs.Group("campaigns.mailing", "42"),
 )
 ```
 
@@ -156,11 +168,12 @@ err := queue.Enqueue(ctx, campaigns.Send{Campaign: 42, Batch: 7},
 | `jobs.After(d)` | the job is due d after it is enqueued |
 | `jobs.At(t)` | the job is due at t ("send at 09:00 on Monday"); a time in the past means now |
 | `jobs.Unique(key)` | a job of the same kind with the same key is not enqueued again while the first one is kept |
-| `jobs.Group(key)` | the job belongs to a group whose progress can be read (below) |
+| `jobs.Group(kind, key)` | the job belongs to the group `key` of the kind of groups `kind` — the messages of one campaign — which can be steered, report its progress and tell when it is done ([Groups](#groups)) |
 
 `Enqueue` returns once the job is stored (or queued), not when it has
 run. It fails when the job has an invalid name, does not encode to JSON,
-or is of a kind no module of the application handles.
+is of a kind no module of the application handles, or names an invalid
+group.
 
 **Enqueue in the transaction of the change.** With the durable queue,
 `Enqueue` writes into the transaction the context carries — of `db.Tx`,
@@ -195,11 +208,14 @@ fails at subscriber 150 000 would start again from the first. Split it:
 1. the request marks the campaign as started and enqueues one job,
    `campaigns.prepare`, in the same transaction;
 2. `campaigns.prepare` enqueues one `campaigns.send` per batch of, say,
-   500 subscribers, all with `jobs.Group("campaign-42")`, with one
+   500 subscribers, all with `jobs.Group("campaigns.mailing", "42")`, with
    `EnqueueMany` (`jobs.Unique` per batch makes a retry of the preparation
-   harmless);
+   harmless), and **seals the group** after the last batch
+   (`SealGroup`, [below](#the-end-of-a-group));
 3. each `campaigns.send` sends its batch, under the rate limit of the
-   provider, and is retried alone when it fails.
+   provider, and is retried alone when it fails;
+4. when the group is sealed and its last job is final, the handler the
+   module registered with `jobs.OnGroupDone` marks the campaign sent.
 
 `EnqueueMany` enqueues many jobs as `Enqueue` would each, with options per
 job, in the order given — **one statement**, in the transaction the
@@ -211,15 +227,20 @@ func (s *Service) Prepare(ctx context.Context, p Prepare) error {
 	if err != nil {
 		return err
 	}
-	group := fmt.Sprint("campaign-", p.Campaign)
+	key := fmt.Sprint(p.Campaign)
 	items := make([]jobs.Item, 0, len(batches))
 	for i := range batches {
 		items = append(items, jobs.Item{
 			Job:     Send{Campaign: p.Campaign, Batch: i},
-			Options: []jobs.Option{jobs.Group(group), jobs.Unique(fmt.Sprintf("%s-%d", group, i))},
+			Options: []jobs.Option{jobs.Group(Mailings, key), jobs.Unique(fmt.Sprintf("campaign-%s-%d", key, i))},
 		})
 	}
-	return s.queue.EnqueueMany(ctx, items)
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		if err := s.queue.EnqueueMany(ctx, items); err != nil {
+			return err
+		}
+		return s.queue.SealGroup(ctx, Mailings, key) // every job of the group is enqueued
+	})
 }
 ```
 
@@ -231,28 +252,178 @@ func (s *Service) Prepare(ctx context.Context, p Prepare) error {
   where `Enqueue` in a loop is one per job (see the numbers below). The
   in-memory runner queues them under one lock.
 
-### Progress
+## Groups
 
-`jobs.Tracker` reports how far a group has come; both implementations
-satisfy it, so a module takes it in its constructor:
+A group is the set of jobs enqueued with one `jobs.Group(kind, key)`: the
+messages of campaign 42 are `jobs.Group("campaigns.mailing", "42")`.
+
+- **The kind is a namespace.** It is named like a job — lower-case words
+  separated by dots, the module that owns the groups first — so two
+  modules cannot meet in one group by accident, and the end of a group
+  goes to the module that registered the handler for its kind. Keep the
+  kind as a constant next to the code that enqueues
+  (`const Mailings = "campaigns.mailing"`).
+- **The key** is any non-empty string, usually the ID of what the jobs
+  work for. `jobs status` shows a group as `campaigns.mailing:42`.
+- **The jobs of a group may be of any kinds**, executed by any modules: a
+  campaign puts the `delivery.send` jobs of the delivery module into its
+  own group, and steers them as its own.
+
+Three interfaces, implemented by both the runner and the durable queue,
+work on groups; a module takes what it uses in its constructor:
+
+| Interface | Methods | For |
+|---|---|---|
+| `jobs.Tracker` | `Progress(ctx, kind, key)` | how far a group has come |
+| `jobs.Groups` | `PauseGroup`, `ResumeGroup`, `CancelGroup`, `SealGroup` (each `(ctx, kind, key)`) | steering it while it runs, and saying that it is complete |
+| — | `jobs.OnGroupDone(r, kind, handler)` in `Jobs` | reacting when one is done |
 
 ```go
-c, err := tracker.Progress(ctx, "campaign-42")
+// Queue is what the campaigns module needs of the queue.
+type Queue interface {
+	jobs.Enqueuer
+	jobs.Tracker
+	jobs.Groups
+}
+```
+
+### Progress
+
+```go
+c, err := tracker.Progress(ctx, "campaigns.mailing", "42")
 // c.Done = 120000, c.Total() = 200000: "sent 120 000 of 200 000"
 ```
 
 `jobs.Counts` has `Pending` (waiting for its first attempt, perhaps for a
-later time), `Running`, `Retrying`, `Failed` (parked), `Done` and
-`Cancelled`. A finished job stays counted after the retention deleted it:
-a group that was "5 000 of 5 000" a week ago still is. The durable queue
-keeps the counts of deleted jobs per group in `gosei_jobs_groups`, one
-small row per group, kept until deleted by hand; the in-memory runner
-keeps them for as long as the process runs. A group nobody enqueued into
-counts zero everywhere — tell "unknown" from "empty" in your own data.
+later time), `Paused` (waiting in a paused group, for a first attempt or a
+retry), `Running`, `Retrying`, `Failed` (parked), `Done` and `Cancelled`.
+Every job is in exactly one of them, so `Total()` stays the number of jobs
+enqueued through a pause, a resume, a cancellation and the retention;
+`Final()` is `Done + Failed + Cancelled`. A finished job stays counted
+after the retention deleted it: a group that was "5 000 of 5 000" a week
+ago still is. The durable queue keeps the counts of deleted jobs in the
+row of the group in `gosei_jobs_groups`, kept until deleted by hand; the
+in-memory runner keeps them for as long as the process runs. A group
+nobody enqueued into counts zero everywhere — tell "unknown" from "empty"
+in your own data.
 
-The progress is the queue's view of the work, not a report of it: what
-each job did — 4 980 imported, 20 rejected, and why — is business data,
+The progress counts jobs, not work: it is the queue's view, not a report.
+What each job did — 4 980 sent, 20 bounced, and why — is business data,
 stored by the handlers in the module's own tables.
+
+### Steering a group
+
+```go
+func (s *Service) Pause(ctx context.Context, id uuid.UUID) error {
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		if err := s.repo.SetState(ctx, id, StatePaused); err != nil {
+			return err
+		}
+		return s.queue.PauseGroup(ctx, Mailings, id.String())
+	})
+}
+```
+
+- **In the transaction of the caller.** With the durable queue every
+  method writes into the transaction the context carries (`db.Tx`, or
+  `orm.Tx` with GORM), so the campaign and its group change together or
+  not at all — one transaction where a module owns the group, even when
+  the jobs are another module's (see [a state change across two
+  modules](modules.md#a-state-change-across-two-modules)). Without a transaction it is committed at once.
+- **Idempotent and cheap.** Each method changes the row of the group, not
+  the rows of its jobs: it costs the same for ten jobs and for a million
+  (measured below). Calling one twice is calling it once.
+- **A group that does not exist yet** is created by any of them, so jobs
+  enqueued into it later find it paused, cancelled or sealed.
+
+What each does to the jobs of the group:
+
+| | `PauseGroup` | `ResumeGroup` | `CancelGroup` |
+|---|---|---|---|
+| waiting jobs (pending, waiting for a retry) | do not start; counted as `Paused` | start again, in their order | cancelled for good; counted as `Cancelled` at once |
+| a job running at that moment | finishes its attempt | — | finishes its attempt |
+| …which then fails and would be retried | waits for its retry with the others | — | is cancelled instead of retried |
+| jobs enqueued into the group afterwards | are stored and wait | start | are stored as cancelled |
+| failed (parked) jobs | stay failed; `jobs retry` puts them back, paused | — | stay failed |
+| a cancelled group | stays cancelled | stays cancelled | — |
+
+- **Once a pause is committed, no job of the group starts.** The claim of
+  a job locks the row of its group (`FOR SHARE`); a pause updates that
+  row, so it waits for the claims under way, and every claim after it
+  sees the group paused. Cancelling a running handler stays out of scope:
+  a message being sent is sent.
+- **A job enqueued into a cancelled group is stored as cancelled, not
+  refused**, because the producer is often a preparation job still
+  fanning out when the user cancels: refusing would fail it, and it would
+  be retried into the same refusal. Stored as cancelled, it shows in the
+  progress as what it is.
+- With the durable queue the rows of the waiting jobs of a cancelled group
+  are moved to `cancelled` in the background, within
+  `JOBS__POLL_INTERVAL`; the progress counts them as cancelled from the
+  commit on, and nothing starts them meanwhile.
+- The limits of a kind keep holding: a paused job is not claimed, so it
+  takes no place of a concurrency limit and no start of a rate. Schedules
+  are not affected by groups.
+
+### The end of a group
+
+A module learns that a group is done by registering a handler for its
+kind of groups:
+
+```go
+func (m *Module) Jobs(r *jobs.Registry) {
+	jobs.OnGroupDone(r, "campaigns.mailing", m.service.MailingDone)
+}
+
+// MailingDone marks the campaign sent: every message is final.
+func (s *Service) MailingDone(ctx context.Context, d jobs.GroupDone) error {
+	id, err := uuid.Parse(d.Group.Key)
+	if err != nil {
+		return err
+	}
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		// Idempotent: a campaign that is sent already stays as it is.
+		return s.repo.MarkSent(ctx, id, d.Counts.Done, d.Counts.Failed, d.Counts.Cancelled)
+	})
+}
+```
+
+**A group is done when it is sealed and every job of it is final** —
+done, failed (parked) or cancelled. Sealing is the producer saying "every
+job of this group is enqueued": without it, a group whose fan-out is
+still enqueueing would be done the moment its first batch finished. The
+pattern is
+
+1. a preparation job enqueues the jobs in batches (`EnqueueMany`, with
+   `jobs.Unique` per job so that a retried preparation adds nothing);
+2. after the last batch it calls `SealGroup(ctx, kind, key)` — in the
+   transaction of that batch, so that the seal is committed with it.
+
+Then:
+
+- **The handler is a job.** When a transaction makes a group done — the
+  outcome of its last job, the seal of a group whose jobs are all final
+  already, a cancellation — it enqueues a job of the kind `<kind>:done`
+  in that same transaction, so the end is stored with what caused it. The
+  job runs at least once, with retries, like any job, with the settings
+  given to `OnGroupDone`; `jobs status` lists it under that kind.
+- **It receives the final counts** (`jobs.GroupDone`: the group and its
+  `Counts`; `Pending`, `Paused`, `Running` and `Retrying` are zero).
+- **At least once, not exactly once.** Without failures it runs once per
+  time the group becomes done, whatever the number of instances; after a
+  crash it may run twice. Make it idempotent — the group is the key.
+- **A group can be done more than once.** `jobs retry` of a failed job
+  opens a done group again (the job is pending), and so does a job
+  enqueued into it after it was done; when that job is final, the group
+  is done again and the handler runs again, with the new counts. The
+  alternative — never again after the first time — would leave a campaign
+  whose bounced messages were retried by hand reporting its first counts.
+- **A group that is never sealed is never done.** `jobs status` lists it
+  with `SEALED  no: never ends`. A group of a kind without a handler is
+  done silently.
+- An empty group that is sealed is done at once, with zero counts — a
+  campaign with no recipients ends. So seal after the last enqueue, not
+  before the first: a job enqueued into a done group opens it again.
 
 ## Schedules
 
@@ -335,6 +506,67 @@ not run late compares `RunAt` with the time and returns early.
 - **A schedule removed from the code no longer fires.** Its row stays in
   `gosei_jobs_schedules`, read by no instance.
 
+### Schedules that are data
+
+A newsletter's "every Monday at 09:00, Europe/Moscow" is chosen by a user,
+per newsletter. `jobs.Scheduler`, implemented by both the runner and the
+durable queue, keeps such schedules:
+
+```go
+// Create stores the newsletter and its schedule together.
+func (s *Service) Create(ctx context.Context, n Newsletter) error {
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		if err := s.repo.Create(ctx, &n); err != nil {
+			return err
+		}
+		return s.scheduler.Schedule(ctx, "newsletters.issue-"+n.ID.String(), n.Cron, n.Zone, Issue{Newsletter: n.ID})
+	})
+}
+
+// Delete deletes it, and its schedule.
+func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		if err := s.repo.Delete(ctx, id); err != nil {
+			return err
+		}
+		return s.scheduler.Unschedule(ctx, "newsletters.issue-"+id.String())
+	})
+}
+```
+
+| Method | |
+|---|---|
+| `Schedule(ctx, name, spec, zone, job)` | creates the schedule, or changes it |
+| `Unschedule(ctx, name)` | deletes it: it fires no more; a job it already enqueued stays; deleting one that does not exist is not an error |
+| `Scheduled(ctx, name)` | the schedule with its next and last tick (`jobs.ScheduleInfo`), or `jobs.ErrNoSchedule` — a schedule of the code too |
+
+- **The same guarantees as a schedule of the code**: the cron syntax, a
+  named zone, the rules for the changes of the clocks, every tick enqueued
+  once whatever the number of instances, and of the ticks missed while no
+  instance ran the latest once (`jobs.InfoFrom(ctx).RunAt` is the tick).
+- **In the transaction of the caller**, with the durable queue: the
+  newsletter and its schedule are created, changed and deleted together.
+- **The name** is lower-case words separated by dots whose first word is
+  the first word of the job's name — the module that executes it:
+  `newsletters.issue-3f2b…` for a `newsletters.issue` job. That is its
+  namespace: the schedules of two modules cannot meet, and none can meet a
+  schedule of the code, named `<module>:<name>`. Put the ID of the owner
+  into it.
+- **A change** of the expression or the zone starts the schedule again
+  from the first tick of the new expression after the moment of the
+  change; the tick that was due under the old one is not enqueued. A
+  change of the job only (another payload) keeps the next tick, which
+  enqueues the new job.
+- **It is not part of the code.** A version of the application that does
+  not create it keeps it firing, and it is not "removed from the code"
+  when no code names it. Its job must be of a kind the application
+  handles: `Schedule` refuses another, and a stored schedule whose kind no
+  instance handles any more is left alone (and listed `(not handled)`).
+- `jobs status` lists the dynamic schedules after those of the code,
+  marked `(dynamic)`, soonest first, 20 at most.
+- With the runner they live in the process: lost when it stops, like its
+  jobs.
+
 ## Two implementations
 
 `main.go` chooses; a module cannot tell which it has.
@@ -345,11 +577,13 @@ not run late compares `RunAt` with the time and returns early.
 | Stored | in memory | in `gosei_jobs`, in the transaction of whoever enqueues |
 | Rolled back with the transaction of whoever enqueues | **no**: queued at once | yes |
 | Runs a job | until the process stops: what is queued, running or failed then is lost | **at least once**: retried, survives a crash |
-| Retries, parking, delays, uniqueness, groups | in the process | across instances and restarts |
+| Retries, parking, delays, uniqueness, groups — progress, pause, resume, cancel, end | in the process | across instances and restarts |
+| Steering a group, dynamic schedules | at once | in the transaction of the caller |
 | Concurrency and rate limits | per process | across all instances |
 | Several instances | each runs what it enqueued, and its own schedules | the instances share the jobs; a tick is enqueued once |
 | Missed ticks | not remembered | the latest runs once |
-| Commands | none | `jobs status`, `jobs retry`, `jobs cancel` |
+| Dynamic schedules | lost when the process stops | stored, fire in every instance |
+| Commands | none | `jobs status`, `jobs retry`, `jobs cancel`, `jobs pause`, `jobs resume` |
 | For | applications without a database, tests | everything that must not be lost |
 
 ### Wiring
@@ -465,11 +699,33 @@ another, and it holds across all of them.
 Each instance uses its own clock for due times, leases and rate windows:
 keep the clocks of the servers in step (NTP), as for anything else.
 
+**Groups.** A group has a row in `gosei_jobs_groups` from its first job
+(or its first steering) on: its state — active, paused, cancelled —,
+whether it is sealed, and the counts of its jobs the retention deleted.
+Steering a group updates that row and nothing else. The claim takes no job
+of a group that is not active (an anti-join on the row of its group), and
+locks the row of the group of every job it takes, `FOR SHARE SKIP LOCKED`:
+a pause, which updates the row, waits for the claims that hold it — they
+are short — and a claim skips a group whose row a pause or a seal is
+changing. A transaction that moves jobs of a group to a final state — the
+record of outcomes, the background cancellation of the waiting jobs of a
+cancelled group, `jobs cancel` — locks the row of the group `FOR SHARE`;
+unless it found the group not sealed, it then takes an advisory lock of
+the group and, in a statement of its own, enqueues the end when the group
+is sealed and has no job pending or running: of two transactions that
+finish the last two jobs, the second sees the first's outcome, the first
+sees the second's job running. A seal, which updates the row, waits for
+the transactions that found the group not sealed, then takes the advisory
+lock and checks the same way. So the jobs of a group whose fan-out is
+still being enqueued are recorded without waiting for each other, and
+without failures a group ends once each time it becomes done.
+
 **Schedules.** Every schedule has a row in `gosei_jobs_schedules` with its
-next tick not yet enqueued. The scheduler of every instance reads the rows
-of its schedules; when a tick has come, it moves the row to the following
-tick — only if nobody moved it meanwhile — and enqueues the job in the
-same transaction. The instance that moves the row enqueues the tick; the
+next tick not yet enqueued; a dynamic one also holds its job. The scheduler
+of every instance reads the due rows of the schedules of its code and the
+due dynamic ones of the kinds it handles; when a tick has come, it moves
+the row to the following tick — only if nobody moved or changed it
+meanwhile — and enqueues the job in the same transaction. The instance that moves the row enqueues the tick; the
 others find it moved. The uniqueness key of the job,
 `schedule:<name>@<tick>`, makes a second enqueue of one tick impossible
 even so.
@@ -494,8 +750,15 @@ With the durable queue:
   instances;
 - the concurrency and rate limits of a kind hold across all instances of
   one version of the application;
-- every tick of a schedule is enqueued at most once; of the ticks missed
-  while no instance ran, the latest is enqueued once.
+- every tick of a schedule — of the code or dynamic — is enqueued at most
+  once; of the ticks missed while no instance ran, the latest is enqueued
+  once;
+- a pause, a resume, a cancellation, a seal and a dynamic schedule are
+  stored if and only if the transaction of the caller commits; once a
+  pause or a cancellation is committed, no job of the group is claimed;
+- the end of a group is enqueued in the transaction that made it done and
+  runs at least once; without failures, once each time the group becomes
+  done, whatever the number of instances.
 
 ### What is not guaranteed
 
@@ -508,8 +771,16 @@ With the durable queue:
   the limits of its kind allow; a tick runs late when no instance was
   running.
 - **Limits during a rolling deployment**, when two versions declare a kind
-  with different limits: each version claims by its own.
-- **Cancelling a running job.** `jobs cancel` refuses it.
+  with different limits: each version claims by its own. Likewise a
+  worker of a version before groups could be steered ignores a pause.
+- **Cancelling a running job.** `jobs cancel` refuses it; `CancelGroup`
+  lets it finish its attempt.
+- **The end of a group exactly once.** A crash between its enqueue and its
+  outcome runs it again; it may run again for one completion.
+- **The end of a group that is never sealed.**
+- **A claim as cheap as before while a large group is paused**: the claim
+  skips the due jobs of a paused group one by one (see
+  [Steering a large group](#steering-a-large-group)).
 - **A job of a kind the application does not handle** is left alone: no
   instance of this application claims it, and `jobs status` lists it.
 
@@ -522,7 +793,10 @@ the payload:
 |---|---|---|
 | `jobs.enqueued` | debug | a job was stored (or queued), with when it is due |
 | `jobs.done` | info | a job succeeded, with its duration |
-| `jobs.retry` | warn | a job failed and will be retried, with the error and the wait |
+| `jobs.retry` | warn | a job failed and will be retried, with the error and the wait; with the durable queue, also a failed job of a cancelled group, which is cancelled instead |
+| `jobs.cancelled` | warn | the runner: a failed job of a cancelled group was cancelled instead of retried |
+| `jobs.group.paused`, `jobs.group.resumed`, `jobs.group.cancelled` | info | the durable queue steered a group |
+| `jobs.schedule.stored` | info | the durable queue stored a dynamic schedule |
 | `jobs.parked` | error | a job failed for the last time; it waits for `jobs retry` |
 | `jobs.scheduled` | info | a schedule enqueued a tick |
 | `jobs.schedule.missed` | warn | a schedule skipped ticks missed while no instance ran |
@@ -540,9 +814,16 @@ KIND                  PENDING  RUNNING  RETRYING  FAILED  DONE
 campaigns.send        79500    10       12        3       120475
 notifications.notify  0        0        0         0       41
 
+Groups that have not ended, newest first:
+GROUP                 STATE   SEALED          WAITING  PAUSED  RUNNING  FAILED  DONE    CANCELLED
+campaigns.mailing:42  active  yes             79500    0       10       3       120475  0
+campaigns.mailing:41  paused  yes             0        2000    0        0       8000    0
+imports.chunk:7       active  no: never ends  0        0       0        0       12      0
+
 Schedules:
-SCHEDULE           CRON         ZONE           JOB              NEXT RUN                 LAST RUN
-newsletter:weekly  0 9 * * MON  Europe/Moscow  newsletter.build  2026-12-14 06:00:00 UTC  2026-12-07 06:00:00 UTC
+SCHEDULE                           CRON         ZONE           JOB                NEXT RUN                 LAST RUN
+newsletter:weekly                  0 9 * * MON  Europe/Moscow  newsletter.build   2026-12-14 06:00:00 UTC  2026-12-07 06:00:00 UTC
+newsletters.issue-3f2b8c1e (dynamic)  0 9 * * MON  Europe/Moscow  newsletters.issue  2026-12-14 06:00:00 UTC  -
 
 Jobs with errors, newest first:
 ID                                    KIND            STATE     ATTEMPTS  NEXT ATTEMPT         LAST ERROR
@@ -554,6 +835,9 @@ re-queued 3 failed jobs of campaigns.send
 
 $ gosei jobs cancel 3f2b8c1e-9d4a-4e6f-a1b2-7c5d9e0f3a18
 cancelled job 3f2b8c1e-9d4a-4e6f-a1b2-7c5d9e0f3a18
+
+$ gosei jobs pause --group campaigns.mailing:42
+group campaigns.mailing:42 is paused
 ```
 
 - `PENDING` waits for its first attempt (perhaps for a later time),
@@ -566,6 +850,14 @@ cancelled job 3f2b8c1e-9d4a-4e6f-a1b2-7c5d9e0f3a18
   the cause first.
 - `jobs cancel <id>` cancels a job that waits — pending, retrying or
   failed. A running job cannot be cancelled.
+- `jobs pause --group <kind>:<key>`, `jobs resume --group …` and
+  `jobs cancel --group …` steer a group as `PauseGroup`, `ResumeGroup` and
+  `CancelGroup` do — for an operator; the module that owns the group keeps
+  its own state, so prefer its own operation where it has one. A cancelled
+  group stays cancelled.
+- The groups listed are those that have not ended: with jobs waiting or
+  running, or not sealed, newest first, 20 at most. `WAITING` is pending
+  and retrying jobs of an active group, `PAUSED` those of a paused one.
 - A kind the application no longer handles is listed as
   `(not handled in this application)`: jobs enqueued by an instance of
   another version. Within one application a job without a handler cannot
@@ -622,6 +914,33 @@ if err := runner.Wait(ctx); err != nil { … }
 `jobqueue.WithClock(clock)` does the same for the durable queue; every
 instance in a test shares one clock.
 
+**A rate limit**: the limit counts claims at the time the clock shows, so
+with a `jobstest.Clock` that stands still the number of jobs that run is
+exactly what the rate allows, whatever the delays between a claim and its
+handler — no tolerance for jitter, no sleeping:
+
+```go
+clock := jobstest.NewClock(start)
+runner := jobs.NewRunner(jobs.RunnerConfig{}, jobs.WithClock(clock)) // or jobqueue.WithClock
+// … 25 jobs of a kind with jobs.Rate(10, time.Minute)
+runner.Wait(ctx)           // 10 ran
+clock.Advance(time.Minute)
+runner.Wait(ctx)           // 20 ran
+```
+
+A test that measures handler start times on the system clock — what
+reaches a fake server — sees the slight bunching described under
+[Handling jobs](#handling-jobs): it asserts the total time, not the most
+starts in one window.
+
+**Groups and schedules**: `jobstest.Recorder` is also a `jobs.Groups` and
+a `jobs.Scheduler`. It remembers what it was told — `rec.GroupState(kind,
+key)` (`Paused`, `Cancelled`, `Sealed`), `rec.Schedules()` — and counts the
+recorded jobs of a group as pending, paused or cancelled. The handler of
+the end of a group runs synchronously with
+`jobstest.RunGroupDone(ctx, module, jobs.GroupDone{Group: …, Counts: …})`,
+like `jobstest.Run` for a job.
+
 **Everything, through the database**: run the application with the real
 queue and wait until it has done everything with `Wait`:
 
@@ -646,26 +965,66 @@ so that it does not wait for the real backoff.
 ## Throughput
 
 Measured with `go test -run '^$' -bench Throughput -benchtime 1x
-./jobqueue/` in `data/`: 50 000 trivial jobs, enqueued in transactions of
-1 000, then drained by 1 or 4 instances in one process, with 10 or 100
-workers each. The machine was an Apple M5 laptop with PostgreSQL 18 in
-Docker on the same machine — and other work running at the same time, so
-the numbers spread widely between runs; the table gives the range of
-three runs.
+./jobqueue/` in `data/`: 50 000 trivial jobs, all in one group, enqueued
+in transactions of 1 000, then drained by 1 or 4 instances in one process,
+with 10 or 100 workers each. The machine was an Apple M5 laptop with
+PostgreSQL 18 in Docker on the same machine, with a load average of 5 – 11
+from other work; three runs, alternating with the queue as it was before
+groups could be steered (the second column), on the same server.
 
-| Instances × workers | Jobs run per second |
+| Instances × workers | Jobs run per second | Before groups were steered |
+|---|---|---|
+| 1 × 10 (the default) | 5 400 – 7 800 | 4 500 – 12 100 |
+| 4 × 10 | 13 600 – 16 200 | 19 100 – 23 700 |
+| 1 × 100 | 28 100 – 37 500 | 21 200 – 50 600 |
+| 4 × 100 | 33 600 – 34 900 | 50 300 – 68 900 |
+
+The difference — a third less, give or take the noise — is the price of
+a pause that holds and of an end that is enqueued once: every claim locks
+the row of the group of the jobs it takes (`FOR SHARE`), so that a pause
+waits for the claims under way, and every record of outcomes locks it too,
+so that a seal waits for the outcomes being recorded. All the jobs of the
+benchmark are in one group, so every claim and every record of every
+instance meets on that one row. Jobs of many groups, or of none, do not;
+with real handlers — milliseconds to seconds each — the handlers decide
+long before the queue does.
+
+Enqueueing ran at 7 600 – 8 700 jobs a second with `Enqueue` — one
+statement, one round trip, per job (9 200 – 10 000 before groups were
+steered: a job of a group also makes sure its group has a row).
+`EnqueueMany` in batches of 1 000 (`BenchmarkEnqueueMany`) ran at 125 000
+jobs a second, before and after: about fifteen times as fast.
+
+### Steering a large group
+
+Measured with `go test -run '^$' -bench SteerAGroup -benchtime 1x
+./jobqueue/` in `data/`, on the same machine with a load average of 17
+(other test suites running), two runs: a group of 100 000 due jobs, no
+worker running.
+
+| | Time |
 |---|---|
-| 1 × 10 (the default) | 5 400 – 7 900 |
-| 4 × 10 | 1 800 – 7 400 |
-| 1 × 100 | 3 800 – 16 000 |
-| 4 × 100 | 10 600 – 46 000 |
+| `PauseGroup` | 5 – 20 ms |
+| `ResumeGroup` | 6 – 29 ms |
+| `CancelGroup` | 5 – 21 ms |
+| `SealGroup` | 33 ms |
+| `Progress` of the group | 34 – 60 ms (it counts the rows of the group, paused or not) |
+| the rows of the cancelled group moved to `cancelled` by one instance, in the background | 6.1 s (1 000 a transaction) |
+| a claim of 10 jobs | 5 – 37 ms |
+| a claim of the 10 jobs due **after** the 100 000 of the paused group | 72 – 127 ms |
 
-Enqueueing ran at 900 – 4 900 jobs a second with `Enqueue` — one
-statement, one round trip, per job. `EnqueueMany` in batches of 1 000
-(`BenchmarkEnqueueMany`) ran at 20 000 – 126 000 jobs a second, in a
-session where `Enqueue` ran at 11 000: about ten times as fast.
+Steering costs the same for a group of ten jobs. What a paused group does
+cost is in the claim: the claim reads the queue oldest due first and skips
+the jobs of a group that is not active one by one (an anti-join on the row
+of the group; the plan is an index scan of `gosei_jobs_due` with a nested
+loop on `gosei_jobs_groups_pkey`), so while a paused group has many due
+jobs ahead of the others, every claim walks past them — 100 000 of them
+added some 70 ms to each claim. A group paused for long, with many jobs,
+is cheaper cancelled; its rows then leave the queue's index.
 
-What bounds it: a worker takes a new job only after the last one
+### What bounds it
+
+A worker takes a new job only after the last one
 finished, and every round costs two round trips to the database — the
 claim and the record of the outcome, each shared by all the jobs that
 are claimed or finish at the same moment. With trivial jobs, more

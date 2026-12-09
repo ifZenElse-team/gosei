@@ -34,17 +34,32 @@ import (
 // it still counts in the row. A finished job of a kind with a concurrency
 // limit wakes the other instances.
 
+// claimDue claims due jobs of the kinds $2, of groups that are active. It
+// locks the row of the group of every job it takes, skipping a group whose
+// row is being changed: a pause or a cancellation waits for the claims
+// that took jobs of its group, and the claims after it see it. A job of a
+// group without a row (enqueued by a version before groups were steered)
+// is claimed; that is asked row by row (a count, which the planner does
+// not turn into a scan of every group) and only when the group is not
+// found active.
 const claimDue = `WITH due AS (
-	SELECT id FROM gosei_jobs
+	SELECT id, group_key FROM gosei_jobs j
 	WHERE state IN ('pending', 'running') AND run_at <= $1 AND kind = ANY($2)
+		AND NOT EXISTS (SELECT 1 FROM gosei_jobs_groups g WHERE g.group_key = j.group_key AND g.state <> 'active')
 	ORDER BY run_at, id
 	LIMIT $3
 	FOR UPDATE SKIP LOCKED
+), active AS (
+	SELECT group_key FROM gosei_jobs_groups
+	WHERE group_key IN (SELECT group_key FROM due) AND state = 'active'
+	FOR SHARE SKIP LOCKED
 )
 UPDATE gosei_jobs j
 SET state = 'running', attempts = j.attempts + 1, run_at = $1 + l.lease * interval '1 millisecond'
 FROM due, unnest($2::text[], $4::bigint[]) AS l(kind, lease)
 WHERE j.id = due.id AND l.kind = j.kind
+	AND (due.group_key IS NULL OR due.group_key IN (SELECT group_key FROM active)
+		OR (SELECT count(*) FROM gosei_jobs_groups g WHERE g.group_key = due.group_key) = 0)
 RETURNING j.id, j.uid::text, j.kind, j.payload, j.attempts, coalesce(j.group_key, ''), j.request_id, j.trace_id, j.user_id, j.scheduled_at, j.enqueued_at`
 
 type claimed struct {
@@ -53,7 +68,7 @@ type claimed struct {
 	kind        *jobs.Kind
 	payload     []byte
 	attempt     int
-	group       string
+	group       jobs.GroupID
 	requestID   string
 	traceID     string
 	userID      string
@@ -218,9 +233,17 @@ func (q *Queue) scan(rows pgx.Rows) ([]*claimed, error) {
 	var out []*claimed
 	for rows.Next() {
 		var c claimed
-		var kind string
-		if err := rows.Scan(&c.id, &c.uid, &kind, &c.payload, &c.attempt, &c.group, &c.requestID, &c.traceID, &c.userID, &c.scheduledAt, &c.enqueuedAt); err != nil {
+		var kind, group string
+		if err := rows.Scan(&c.id, &c.uid, &kind, &c.payload, &c.attempt, &group, &c.requestID, &c.traceID, &c.userID, &c.scheduledAt, &c.enqueuedAt); err != nil {
 			return nil, err
+		}
+		if group != "" {
+			// A key of a version before kinds of groups has no kind.
+			if g, err := jobs.ParseGroup(group); err == nil {
+				c.group = g
+			} else {
+				c.group = jobs.GroupID{Key: group}
+			}
 		}
 		c.kind = q.kinds[kind]
 		out = append(out, &c)
@@ -246,13 +269,17 @@ func (q *Queue) nextDue(ctx context.Context, res claimResult) time.Time {
 	if len(open) == 0 {
 		return at
 	}
-	var next *time.Time
-	err := q.db.Pool().QueryRow(ctx, `SELECT min(run_at) FROM gosei_jobs WHERE state IN ('pending', 'running') AND kind = ANY($1)`,
+	// The first in the order of the index, not min(): the jobs of a group
+	// that is not active are skipped from the front, not all counted.
+	var next time.Time
+	err := q.db.Pool().QueryRow(ctx, `SELECT run_at FROM gosei_jobs j WHERE state IN ('pending', 'running') AND kind = ANY($1)
+		AND NOT EXISTS (SELECT 1 FROM gosei_jobs_groups g WHERE g.group_key = j.group_key AND g.state <> 'active')
+		ORDER BY run_at LIMIT 1`,
 		open).Scan(&next)
-	if err != nil || next == nil || !next.Before(at) {
-		return at
+	if err != nil || !next.Before(at) {
+		return at // none (pgx.ErrNoRows), or later
 	}
-	return *next
+	return next
 }
 
 func (q *Queue) execute(handlers context.Context, c *claimed) {
@@ -268,8 +295,8 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 	}
 	k := c.kind
 	attrs := []any{"kind", k.Name, "job_id", c.uid, "attempt", c.attempt}
-	if c.group != "" {
-		attrs = append(attrs, "group", c.group)
+	if c.group != (jobs.GroupID{}) {
+		attrs = append(attrs, "group", c.group.String())
 	}
 	maxAttempts := q.maxAttempts(k)
 
@@ -288,7 +315,7 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 		cancel()
 	}
 
-	o := &outcome{id: c.id, attempt: c.attempt, at: q.clock.Now(), attrs: attrs,
+	o := &outcome{id: c.id, attempt: c.attempt, at: q.clock.Now(), attrs: attrs, grouped: c.group != (jobs.GroupID{}),
 		// A finished job of a kind with a concurrency limit frees a place:
 		// the other instances are told.
 		notify: k.Concurrency > 0}
@@ -361,6 +388,26 @@ func (q *Queue) prune(ctx context.Context) {
 // no flush of the write-ahead log, which bounds the throughput on a slow
 // disk. Enqueue does not use it: it writes in the caller's transaction.
 const unflushedCommit = "SET LOCAL synchronous_commit = off"
+
+// unflushedExec runs the statements in a transaction of its own with
+// unflushedCommit, in one round trip.
+func (q *Queue) unflushedExec(ctx context.Context, stmts ...statement) error {
+	b := &pgx.Batch{}
+	b.Queue("BEGIN")
+	b.Queue(unflushedCommit)
+	for _, st := range stmts {
+		b.Queue(st.sql, st.args...)
+	}
+	b.Queue("COMMIT")
+	br := q.db.Pool().SendBatch(ctx, b)
+	for range len(stmts) + 3 {
+		if _, err := br.Exec(); err != nil {
+			_ = br.Close()
+			return err
+		}
+	}
+	return br.Close()
+}
 
 // unflushed runs sql in a transaction of its own with unflushedCommit, in
 // one round trip, and hands its rows to scan (which may be nil).

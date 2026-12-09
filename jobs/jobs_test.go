@@ -109,6 +109,27 @@ func TestRegistrationErrors(t *testing.T) {
 		{"a schedule of an invalid job", []gosei.Module{&worker{"campaigns", func(r *jobs.Registry) {
 			jobs.Every(r, "weekly", "@weekly", "UTC", unencodable{})
 		}}}, "does not encode to JSON"},
+		{"the end of a bad kind of groups", []gosei.Module{&worker{"campaigns", func(r *jobs.Registry) {
+			jobs.OnGroupDone(r, "Mailing", func(context.Context, jobs.GroupDone) error { return nil })
+		}}}, `handles the end of groups of kind "Mailing"; a kind of groups is lower-case words`},
+		{"the end of a group with a nil handler", []gosei.Module{&worker{"campaigns", func(r *jobs.Registry) {
+			jobs.OnGroupDone(r, "campaigns.mailing", nil)
+		}}}, "with a nil handler"},
+		{"the end of a kind of groups twice", []gosei.Module{&worker{"campaigns", func(r *jobs.Registry) {
+			jobs.OnGroupDone(r, "campaigns.mailing", func(context.Context, jobs.GroupDone) error { return nil })
+			jobs.OnGroupDone(r, "campaigns.mailing", func(context.Context, jobs.GroupDone) error { return nil })
+		}}}, `handles the end of groups of kind "campaigns.mailing" twice`},
+		{"the end of a kind of groups in two modules", []gosei.Module{
+			&worker{"campaigns", func(r *jobs.Registry) {
+				jobs.OnGroupDone(r, "campaigns.mailing", func(context.Context, jobs.GroupDone) error { return nil })
+			}},
+			&worker{"delivery", func(r *jobs.Registry) {
+				jobs.OnGroupDone(r, "campaigns.mailing", func(context.Context, jobs.GroupDone) error { return nil })
+			}},
+		}, `"campaigns.mailing:done" is handled by module "campaigns" and by module "delivery"`},
+		{"the end of a group with a bad setting", []gosei.Module{&worker{"campaigns", func(r *jobs.Registry) {
+			jobs.OnGroupDone(r, "campaigns.mailing", func(context.Context, jobs.GroupDone) error { return nil }, jobs.MaxAttempts(-1))
+		}}}, "MaxAttempts(-1) must be positive"},
 	} {
 		_, _, err := jobs.Collect(tc.modules...)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -225,8 +246,8 @@ func TestBackoffDoublesWithJitter(t *testing.T) {
 
 func TestOptions(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	o := jobs.NewOptions(jobs.After(time.Hour), jobs.Unique("k"), jobs.Group("g"), nil)
-	if o.Unique != "k" || o.Group != "g" || !o.RunAt(now).Equal(now.Add(time.Hour)) {
+	o := jobs.NewOptions(jobs.After(time.Hour), jobs.Unique("k"), jobs.Group("campaigns.mailing", "g"), nil)
+	if o.Unique != "k" || o.Group != (jobs.GroupID{Kind: "campaigns.mailing", Key: "g"}) || !o.RunAt(now).Equal(now.Add(time.Hour)) {
 		t.Errorf("%+v", o)
 	}
 	at := now.Add(24 * time.Hour)
@@ -236,7 +257,76 @@ func TestOptions(t *testing.T) {
 	if got := jobs.NewOptions().RunAt(now); !got.Equal(now) {
 		t.Errorf("no option: %s", got)
 	}
-	if c := (jobs.Counts{Pending: 1, Running: 2, Retrying: 3, Failed: 4, Done: 5, Cancelled: 6}); c.Total() != 21 {
-		t.Errorf("Total: %d", c.Total())
+	if c := (jobs.Counts{Pending: 1, Paused: 7, Running: 2, Retrying: 3, Failed: 4, Done: 5, Cancelled: 6}); c.Total() != 28 || c.Final() != 15 {
+		t.Errorf("Total: %d, Final: %d", c.Total(), c.Final())
+	}
+	for _, bad := range []jobs.Option{jobs.Group("", "1"), jobs.Group("Mailing", "1"), jobs.Group("campaigns.mailing", "")} {
+		if err := jobs.NewOptions(bad).Validate(); err == nil {
+			t.Errorf("%+v is valid", jobs.NewOptions(bad).Group)
+		}
+	}
+	if err := jobs.NewOptions().Validate(); err != nil {
+		t.Errorf("no group: %v", err)
+	}
+}
+
+func TestGroupIDs(t *testing.T) {
+	g := jobs.GroupID{Kind: "campaigns.mailing", Key: "42:a"}
+	if g.String() != "campaigns.mailing:42:a" || (jobs.GroupID{}).String() != "" {
+		t.Errorf("String: %q", g.String())
+	}
+	if back, err := jobs.ParseGroup(g.String()); err != nil || back != g {
+		t.Errorf("ParseGroup: %+v %v", back, err)
+	}
+	for _, bad := range []string{"campaigns.mailing", "campaigns.mailing:", "Bad:1", ":1"} {
+		if _, err := jobs.ParseGroup(bad); err == nil {
+			t.Errorf("ParseGroup(%q) accepted", bad)
+		}
+	}
+}
+
+func TestGroupDoneIsAJobOfItsOwn(t *testing.T) {
+	var got jobs.GroupDone
+	kinds, _, err := jobs.Collect(&worker{"campaigns", func(r *jobs.Registry) {
+		jobs.OnGroupDone(r, "campaigns.mailing", func(ctx context.Context, d jobs.GroupDone) error {
+			got = d
+			return nil
+		}, jobs.MaxAttempts(3))
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := kinds[0]
+	if k.Name != "campaigns.mailing:done" || k.GroupDone != "campaigns.mailing" || k.MaxAttempts != 3 || k.Module != "campaigns" {
+		t.Errorf("the kind: %+v", k)
+	}
+	payload := `{"group":{"kind":"campaigns.mailing","key":"42"},"counts":{"done":5,"failed":1,"cancelled":2}}`
+	if err := k.Run(context.Background(), jobs.Info{}, []byte(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if got.Group != (jobs.GroupID{Kind: "campaigns.mailing", Key: "42"}) || got.Counts != (jobs.Counts{Done: 5, Failed: 1, Cancelled: 2}) {
+		t.Errorf("the handler got %+v", got)
+	}
+}
+
+func TestNewScheduleIsNamedAfterTheModuleOfItsJob(t *testing.T) {
+	s, err := jobs.NewSchedule("campaigns.weekly-42", "0 9 * * MON", "Europe/Moscow", Send{Campaign: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Dynamic || s.Module != "" || s.Kind != "campaigns.send" || string(s.Payload) != `{"Campaign":42,"Batch":0}` {
+		t.Errorf("%+v", s)
+	}
+	for _, name := range []string{"weekly", "campaigns", "newsletter.weekly", "campaigns:weekly", "Campaigns.Weekly"} {
+		if _, err := jobs.NewSchedule(name, "@daily", "UTC", Send{}); err == nil || !strings.Contains(err.Error(), `starts with "campaigns."`) {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	if _, err := jobs.NewSchedule("campaigns.x", "@daily", "UTC", unencodable{}); err == nil {
+		t.Error("an invalid job")
+	}
+	r, err := jobs.RestoreSchedule("campaigns.x", "@daily", "UTC", "campaigns.send", []byte(`{}`))
+	if err != nil || !r.Dynamic || r.Next(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)) != time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC) {
+		t.Errorf("RestoreSchedule: %+v %v", r, err)
 	}
 }

@@ -212,10 +212,12 @@ export const pages: Page[] = [
   [Signing in](#signing-in)); anybody when it is not given.
 - `load` — the component, loaded the first time the page is opened: every
   page is its own chunk of the build.
+- `shell: false` — the page is drawn alone, without the shell
+  ([a page outside the shell](#a-page-outside-the-shell)).
 
 The router (`router.ts|tsx`) makes the routes of the framework of that
-list: every page inside the shell, the sign-in page with own accounts, and
-`NotFoundPage` for any other path. A new page is a component in
+list: every page inside the shell but those with `shell: false`, the
+sign-in page with own accounts, and `NotFoundPage` for any other path. A new page is a component in
 `src/pages/` (a slice `src/pages/<page>/` with `ui/` and `index.ts`) and a
 line in the list. `gosei gen module` adds the page of a new module above
 the line `// gosei:pages`; keep the line where the next page should go.
@@ -238,8 +240,11 @@ Svelte:
 queryOptions('/v1/orders', { params: { query: { page: 2, pageSize: 20 } } })
 // { queryKey: ['/v1/orders', { query: { page: 2, pageSize: 20 } }], queryFn }
 
+postQueryOptions('/v1/templates/preview', { body: { subject, html } })
+// { queryKey: ['/v1/templates/preview', { body: { subject, html } }], queryFn }
+
 mutationOptions('patch', '/v1/orders/{id}')
-// { mutationKey: ['patch', '/v1/orders/{id}'], mutationFn, meta: { invalidates: '/v1/orders' } }
+// { mutationKey: ['patch', '/v1/orders/{id}'], mutationFn, meta: { invalidates: ['/v1/orders'] } }
 ```
 
 - The path, the parameters, the body and the result are checked against
@@ -252,6 +257,11 @@ mutationOptions('patch', '/v1/orders/{id}')
   queries whose path is under the first two segments of the mutation's,
   `/v1/orders`. `queryClient.ts` does it for every mutation, by
   `meta.invalidates`; a page does nothing for its list to follow an edit.
+  A mutation whose change shows in other modules names them
+  ([below](#refreshing-another-module-after-a-change)).
+- **A POST that changes nothing** — a preview, a lookup by a token — is a
+  query too: `postQueryOptions`, with the body in its key
+  ([below](#a-post-that-only-reads)).
 - The variables of a mutation are the request: `{ params, body }`.
 - A call that fails throws `ApiError` (TanStack's `error` is typed so); a
   refusal (4xx) is not asked again, a failure of the network or the server
@@ -333,8 +343,10 @@ declares are a type, `FieldCode<'post', '/v1/orders'>` (`'blank' | …`):
 ```ts
 const blank: FieldCode<'post', '/v1/orders'> = 'blank'
 if (errors.rules.name === blank) …
-``` No error (`null`) is nothing at all, so a form passes the
-error of its last attempt as it is.
+```
+
+No error (`null`) is nothing at all, so a form passes the error of its
+last attempt as it is.
 
 The form of a generated module shows it like this, in each framework (React
 here): a label for every input, the message under the field it names,
@@ -412,7 +424,9 @@ In a project with own accounts ([Authentication](auth.md#frontend)):
   the sign-in page, once, and back afterwards; the sign-in page asks
   nothing that could be refused, so there is no loop;
 - signing in or out refetches `meQuery` (both are mutations of `/v1/auth`),
-  and drops what was asked as somebody else.
+  and drops what was asked as somebody else;
+- `mayDo(user, access)` says whether the user may use a button or a link
+  that needs the access ([buttons for some roles](#buttons-for-some-roles)).
 
 The guards serve the person using the browser; what protects the data is
 the access every operation declares, checked by the backend.
@@ -449,12 +463,333 @@ errors of the backend. It does not decide:
 
 - a UI kit, a design system, icons: the template has a small stylesheet
   of its own, `style.css`, with its colours as CSS variables (`--accent`,
-  `--bad`, …), and plain, accessible markup to replace;
+  `--bad`, …), and plain, accessible markup to replace (the classes it
+  uses are [listed below](#the-classes-of-the-skeleton));
 - state that is not the server's — what a page remembers between its
   parts, a store (Zustand, Pinia, Svelte stores): TanStack Query holds what
   came from the API, and nothing else;
 - translations and formats (dates are shown with `toLocaleString()`);
 - client-side validation beyond what the backend answers.
+
+## Recipes
+
+What an application of several modules needs beyond the generated page,
+each the way the skeleton expects it. The examples are React; where Vue or
+Svelte differ, the difference follows. A newsletter application is the
+example: templates, subscribers, lists, campaigns.
+
+### A page outside the shell
+
+A page that is not part of the application's frame — the page a link in an
+e-mail opens for somebody who has no account, a page to print — is a line
+of `routes.ts` with `shell: false`:
+
+```ts
+{ path: '/unsubscribe', shell: false, load: () => import('./pages/UnsubscribePage').then((m) => m.UnsubscribePage) },
+```
+
+(in Vue and Svelte with the `load` of the other lines). The router draws
+it alone: no bar, no navigation (Svelte: `App.svelte` leaves the shell out
+while `withShell()` of `router.ts` is false, by `isAt` of `routes.ts`).
+The page puts its content in a `<main>` of its own, which the shell gives
+every other page. It keeps
+everything else of a page: `access` guards it like any other, and without
+`access` anybody opens it. Its operations declare `web.Public()` in the
+backend ([Authentication](auth.md)). A secret the page reads — a token —
+goes after `#` in the link (`/unsubscribe#k3J9…`), which the browser never
+sends to a server, so it is in no log; the page takes it from
+`location.hash` and sends it in a body ([below](#a-post-that-only-reads)).
+
+### The classes of the skeleton
+
+The components of the skeleton use these classes, styled by `style.css`.
+An application with a stylesheet or a UI kit of its own keeps the names
+(and gives them its look) or changes them in the components. In
+`style.css` they are the part from the comment "The classes the components
+of the skeleton use" to the end, and the few rules above it that comment
+names, which an Astro site shares.
+
+| Where | Classes and elements |
+|-------|----------------------|
+| the shell | `header.bar`, `.bar .brand`, `.bar nav` (`a[aria-current='page']` is the page shown), `.bar .who` |
+| a card of a page | `.card` (`.card h1`), `.card.narrow` (the sign-in page), `.hint` under the title |
+| a form | `form.entry` (fields in a row, `.buttons` beside them), `form.stack` (fields one under another), `.field` (a label above its input), `.field-error` (the backend's message under the field), `input[aria-invalid='true']` (and `textarea`, `select`), `.error` (the message of the rest, `role="alert"`) |
+| buttons | `button` (the main action), `button.secondary`, `button.secondary.danger` |
+| a list | `table.items` (`.meta` a quiet cell, `.actions` the buttons of a row), `.empty` (no items) |
+| the pages of a list | `nav.pager` (`.count`, `[aria-disabled='true']` for no page before or after) |
+| anywhere | `.visually-hidden` (for a screen reader only), `code` |
+
+The start page adds `.logos`, `.lead`, `.status`, `.dot` (`.up`, `.down`)
+for the state of the backend; it is the first page an application replaces.
+
+### A refusal that belongs to one field
+
+A conflict with the state of things — the address is taken, the name is
+used — is not invalid input: it is 409 with a code of its own. When it is
+about one field of the form, the backend names the field in `errors[]`
+([HTTP](http.md#a-refusal-about-a-member)):
+
+```go
+if taken {
+	return nil, web.Conflict("subscriber_email_taken", "a subscriber with this address exists already",
+		web.FieldError("body.email", "is taken", in.Body.Email))
+}
+```
+
+and declares the code where the operation is registered
+(`web.ErrorCodes(http.StatusConflict, "subscriber_email_taken")`).
+`formErrors` then does the rest with no line of the form's own:
+`errors.fields.email` is "is taken", under the input, and `errors.message`
+the detail, once — what happened and where. Without the field error the
+409 is `errors.message` alone, and the form would have to move it under
+the field itself. To say something of your own, branch on the code, never
+on the text:
+
+```tsx
+const taken: ErrorCode<'post', '/v1/subscribers'> = 'subscriber_email_taken'
+const errors = formErrors(create.error, ['email', 'name'])
+if (errors.code === taken) errors.fields.email = 'Another subscriber has this address.'
+```
+
+### Refreshing another module after a change
+
+A mutation refetches the queries of its own module. When its change shows
+in another one — adding a subscriber changes the counts of `/v1/lists`, a
+campaign that starts fills `/v1/delivery/messages` — the mutation names
+those modules, or a path under one, in the module of the API:
+
+```ts
+export const subscriberMutations = {
+  create: mutationOptions('post', '/v1/subscribers', { invalidates: ['/v1/lists'] }),
+  unsubscribe: mutationOptions('post', '/v1/subscribers/{id}/unsubscribe', { invalidates: ['/v1/lists/{id}/members'] }),
+}
+```
+
+The `meta.invalidates` of `create` is then `['/v1/subscribers',
+'/v1/lists']`, and `queryClient.ts` refetches every query under any of
+them, the shown ones at once, the others when next shown. A key holds the
+path as the document declares it, so `/v1/lists/{id}/members` is the
+members of every list. Name what the change shows in, not
+every module: a refetch is a request. A change that comes from
+elsewhere — a job of the backend, which no mutation of the page started —
+is followed by polling the query that shows it (`refetchInterval`), or by
+refetching by hand where the page knows it happened:
+`queryClient.invalidateQueries({ predicate: (q) => belongsTo(q.queryKey, '/v1/delivery') })`.
+
+### A POST that only reads
+
+Some operations read with a POST: a preview of a template whose content
+is in the body, a lookup by a token kept out of the URL. They change
+nothing, so they are queries, not mutations — cached by what they read,
+asked again when it changes — and `postQueryOptions` makes them, typed by
+`schema.d.ts` like `queryOptions`, with the body in the key:
+
+```ts
+// src/api/templates.ts
+export type PreviewRequest = components['schemas']['TemplatesPreviewRequest']
+
+export const templateQueries = {
+  …
+  /** A template rendered for sample data, saved or not: a POST that changes nothing. */
+  preview: (body: PreviewRequest) => postQueryOptions('/v1/templates/preview', { body }),
+}
+```
+
+```tsx
+const preview = useQuery(templateQueries.preview(content))
+```
+
+Its key is `['/v1/templates/preview', { body }]`: another body is another
+query, and a mutation of `/v1/templates` refetches it like the rest of the
+module. Never make it a mutation, and never call a mutation's `mutationFn`
+from a query of your own with a key written by hand: the key is the layer's
+job. A lookup by a token is the same; the query client never asks a
+refusal (4xx) again, so a token the backend refuses is asked once:
+
+```tsx
+const token = location.hash.slice(1)
+const subscription = useQuery({ ...subscriberQueries.byToken(token), enabled: token !== '' })
+```
+
+### Buttons for some roles
+
+`access` in `routes.ts` decides who opens a page. A button of a page that
+only some roles may use — start a campaign, delete a user — asks
+`mayDo(user, access)` of `access.ts`, with the same `access` as a page:
+
+```tsx
+const senders = { roles: ['operator', 'admin'] }
+
+const user = useQuery(meQuery).data ?? null
+…
+{mayDo(user, senders) && <button type="button" onClick={() => start.mutate(path)}>Start now</button>}
+```
+
+In Vue `const user = useQuery(meQuery)` and
+`computed(() => mayDo(user.data.value ?? null, senders))`; in Svelte
+`createQuery(() => meQuery)` and `$derived(mayDo(user.data ?? null, senders))`.
+`mayDo(null, …)` is false for anything that needs a user; `mayDo(user,
+undefined)` is true. It spares the user a refusal, nothing more: the
+backend checks the access of the operation (`web.Role("operator",
+"admin")`), and a refused call shows its 403 like any error.
+
+### A form of long texts
+
+A text of many lines — the HTML of a template, a description — is a
+`textarea` with the same label, `aria-invalid` and message under it as an
+input; `style.css` gives `textarea` and `select` the look of an input:
+
+```tsx
+<div className="field">
+  <label htmlFor={`${id}-html`}>HTML</label>
+  <textarea id={`${id}-html`} rows={16} value={html} onChange={(e) => setHtml(e.target.value)} spellCheck={false}
+    aria-invalid={errors.fields.html ? true : undefined}
+    aria-describedby={errors.fields.html ? `${id}-html-error` : undefined} />
+  {errors.fields.html && <small id={`${id}-html-error`} className="field-error">{errors.fields.html}</small>}
+</div>
+```
+
+- The limit is the backend's: `maxLength` on the field of `dto.go` comes
+  back as a field error under the textarea; a body over `WEB__BODY_LIMIT`
+  (4 MiB) is 413 `payload_too_large`, in `errors.message`. A rule of the
+  content — a template that does not parse — is `web.Invalid` at the
+  field, with the line in its message.
+- A form people spend minutes on should not be lost by a click on a link:
+  ask before leaving while it has unsaved changes — React Router's
+  `useBlocker(dirty)`, Vue Router's `onBeforeRouteLeave`, sv-router's
+  `blockNavigation(() => !dirty || confirm('Leave without saving?'))`.
+
+### A form in steps
+
+A form too long for one screen — a campaign: what, from whom, to whom, a
+last look — is one form with a step in the state of the page. The values
+of every step stay in the state across the steps, and the request is sent
+once, at the end, by one mutation; the backend validates the whole of it,
+as for any form. What it refuses takes the user back to the first step
+with a refused field:
+
+```tsx
+const steps = ['What', 'From', 'To', 'Check'] as const
+const fields = ['name', 'templateId', 'senderId', 'listIds'] as const
+// The step each field is on.
+const stepOf: Record<(typeof fields)[number], number> = { name: 0, templateId: 0, senderId: 1, listIds: 2 }
+
+export function CampaignWizard({ onSaved }: { onSaved: (c: Campaign) => void }) {
+  const [step, setStep] = useState(0)
+  const [name, setName] = useState('')
+  …
+  const create = useMutation({
+    ...campaignMutations.create,
+    onSuccess: (c) => c && onSaved(c),
+    onError: (error) => {
+      const refused = formErrors(error, fields).fields
+      setStep(Math.min(steps.length - 1, ...fields.filter((f) => refused[f]).map((f) => stepOf[f])))
+    },
+  })
+  const errors = formErrors(create.error, fields)
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (step < steps.length - 1) setStep(step + 1)
+    else create.mutate({ body: { name, templateId, senderId, listIds } })
+  }
+
+  return (
+    <form className="card stack" onSubmit={submit} noValidate>
+      {step === 0 && …}  {/* the fields of each step, with errors.fields.… under them */}
+      {errors.message && <p className="error" role="alert">{errors.message}</p>}
+      {step > 0 && <button type="button" className="secondary" onClick={() => setStep(step - 1)}>Back</button>}
+      <button type="submit" disabled={create.isPending}>{step < steps.length - 1 ? 'Next' : 'Create'}</button>
+    </form>
+  )
+}
+```
+
+The last step shows what will be sent. A step does not check its fields
+itself — the backend is the one rule; to stop at a step before the end,
+make that step an operation of the backend of its own (a draft saved, then
+changed), not a second set of rules. A refusal of no field (a conflict)
+leaves the wizard on the last step, where `errors.message` shows it. In
+Vue and Svelte the same: a `ref` / `$state` for the step, and `onError` in
+the options of `useMutation` / `createMutation`.
+
+### A live preview
+
+A preview the backend renders as the user types — a template, a price —
+is the query of a POST that only reads, asked with what the form holds
+once the user pauses:
+
+```tsx
+/** The value, once it has not changed for ms. */
+function useDebounced<T>(value: T, ms = 400): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms)
+    return () => clearTimeout(timer)
+  }, [value, ms])
+  return settled
+}
+
+// In the form: debounce a string, never a new object (below).
+const settled = useDebounced(JSON.stringify({ subject, html, text }))
+const content = useMemo(() => JSON.parse(settled) as PreviewRequest, [settled])
+const preview = useQuery({ ...templateQueries.preview(content), placeholderData: keepPreviousData })
+```
+
+Two traps, both handled above:
+
+- **A stale answer over a fresh one.** A request per pause, and answers
+  that come back in any order: a hand-written `useEffect` that fetches and
+  sets the state shows whichever answer arrives last, which may be of the
+  text before. With the body in the key, every answer lands in the query of
+  its own body, and the page shows only the query of the current one; the
+  query layer passes TanStack's `signal` to the call, so a request whose
+  body is no longer asked is cancelled. `placeholderData:
+  keepPreviousData` keeps the last good preview on screen meanwhile
+  instead of a blank, and `preview.isPlaceholderData` says it is the old
+  one (dim it). A template the backend refuses (422) is not asked again
+  until it changes; the placeholder is only for the wait, so a refused
+  body has no `data`: show `formErrors(preview.error, ['subject', 'html',
+  'text'])` in place of the preview.
+- **Debouncing an object that is new every render** (React). `{ subject,
+  html }` written in the component is a new object on every render, so
+  the effect of `useDebounced` restarts its timer on every render; when the
+  timer fires, the settled value renders the component again, with a new
+  object, which starts the timer again: a render every 400 ms for as long
+  as the form is open. Debounce a string (`JSON.stringify`) or the
+  primitive fields one by one, and parse back with `useMemo`, as above.
+
+In Vue the trap of the object does not exist — a `watch` runs when what it
+reads changes, not on a render — and the debounce is a `watch` with a timer:
+
+```ts
+const settled = ref<PreviewRequest>({ subject: subject.value, html: html.value, text: text.value })
+let timer: ReturnType<typeof setTimeout> | undefined
+watch([subject, html, text], ([subject, html, text]) => {
+  clearTimeout(timer)
+  timer = setTimeout(() => (settled.value = { subject, html, text }), 400)
+})
+const preview = useQuery(() => ({ ...templateQueries.preview(settled.value), placeholderData: keepPreviousData }))
+```
+
+In Svelte, an `$effect` whose cleanup clears the timer (`untrack` is
+imported from `svelte`):
+
+```ts
+// untrack: the values the fields start with, read once.
+let settled = $state<PreviewRequest>(untrack(() => ({ subject, html, text })))
+$effect(() => {
+  const next = { subject, html, text }
+  const timer = setTimeout(() => (settled = next), 400)
+  return () => clearTimeout(timer)
+})
+const preview = createQuery(() => ({ ...templateQueries.preview(settled), placeholderData: keepPreviousData }))
+```
+
+Show the HTML of a preview in a sandboxed frame — `<iframe sandbox=""
+srcDoc={preview.data.html} />` — never with `dangerouslySetInnerHTML`,
+`v-html` or `{@html}`: the content is the user's, and the frame runs no
+script of it.
 
 ## Development
 
@@ -628,8 +963,10 @@ npm test           # vitest run
 
 The template's tests cover the rule of locations (`errors.test.ts`), the
 page in the URL (`paging.test.ts`), the keys of queries and the modules of
-paths (`query.test.ts`) and, with own accounts, `safeNext`, `signInPath`
-and the guards (`access.test.ts`). They run in Node, without a browser.
+paths (`query.test.ts`), in Svelte the page of an address
+(`routes.test.ts`, for the pages outside the shell) and, with own
+accounts, `safeNext`, `signInPath`, the guards and `mayDo`
+(`access.test.ts`). They run in Node, without a browser.
 Write the tests of your own logic the same way; a test of a component
 needs a DOM (`npm install -D jsdom` and `environment: 'jsdom'` in
 `vite.config.ts`'s `test`) and the testing library of the framework.

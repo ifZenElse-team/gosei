@@ -1,0 +1,19 @@
+-- +goose Up
+-- The table of the pipeline <%.Name%>, as gosei gen module made it: one row
+-- per item of work, and how far it got. Until this migration has been
+-- applied anywhere but your own development database, shape the table here
+-- instead of adding a migration that reshapes it: edit this file, then
+-- "gosei db reset --yes" (it deletes the development database with its
+-- data) and "gosei dev" apply it again. Once it is applied anywhere shared
+-- — a branch others run, staging, production — never edit it: add a
+-- migration (gosei gen migration).
+CREATE TABLE <%.Name%> (
+    id         uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    -- pending until its job has processed it, then done.
+    state      text        NOT NULL CHECK (state IN ('pending', 'done')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- +goose Down
+DROP TABLE <%.Name%>;

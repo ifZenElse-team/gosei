@@ -49,7 +49,8 @@ The repository holds several Go modules, tied together by `go.work`.
   The Feature-Sliced Design one (`--fsd`, `.FSD` in templates) takes the
   same files to the places of its layers (`fsdPath` in `scaffold.go`,
   `fsdModulePath` in `skeleton.go`: `src/api/` → `src/shared/api/`, the
-  entry point, the router and `routes.ts` → `src/app/`, `Shell` →
+  entry point, the router and `routes.ts` (with Svelte's `routes.test.ts`)
+  → `src/app/`, `Shell` →
   `widgets/shell/ui/`, `Pager` → `shared/ui/`, `src/pages/XPage.*` →
   `pages/x/ui/`, the parts of a module's page → its entity and the
   features `save-<entity>`, `delete-<entity>`), and adds the public APIs of
@@ -96,6 +97,11 @@ The repository holds several Go modules, tied together by `go.work`.
   before this shape has flat modules; the CLI never stores the shape and
   reads it per module — `moduleFile` in `add.go` finds `dto.go`,
   `repository.go`, `pages.go` in `internal/core/` or at the root.
+  `templates/pipelinemodule` is the module of `gosei gen module
+  --pipeline`: jobs, the table of their items and its migration into the
+  project's `migrations/` (`writeModuleMigration` takes the template
+  directory), a repository per storage, no routes. Its tests run in
+  `TestPipelineModulePassesItsTests` with every storage.
   `.ModuleContracts` in the project templates is the shape of the
   project's `README.md` and `AGENTS.md`: every new project has it; a
   project of flat modules does not, which `inspectProject` reads from the
@@ -186,7 +192,19 @@ The repository holds several Go modules, tied together by `go.work`.
   instead of sleeping; never call `time.Now` for a due time, a lease or a
   rate window there. `BenchmarkThroughput` (`data/jobqueue`) measures the
   queue; `docs/jobs.md` quotes its numbers — measure again when the
-  queue's statements change.
+  queue's statements change, and `BenchmarkSteerAGroupOf100000Jobs` when
+  those of groups change (it prints the plan of the claim).
+  What groups and dynamic schedules do is written once, in
+  `jobstest.RunGroupTests` and `RunScheduleTests`, which the tests of the
+  runner and of the queue both run — a change of behaviour goes there.
+  In the queue, steering a group changes its row in `gosei_jobs_groups`
+  only, never the rows of its jobs: the claim honours the state of the
+  group and locks the row of the group of every job it takes
+  (`FOR SHARE SKIP LOCKED`), so that a pause waits for the claims under
+  way; whatever moves jobs of a group to a final state, or seals it, takes
+  the advisory lock of the group and asks `endGroups` in a statement of
+  its own (`data/jobqueue/groups.go`). Keep both when you touch the claim,
+  the record of outcomes or a new way to finish a job.
 - `httpclient/` (core) is the client of another service, a gosei module
   embedding an `*http.Client`; `httpclient/httpclienttest` the fake of a
   service for tests. The headers that carry the IDs between services
@@ -551,8 +569,14 @@ messages, issues — is in English.
   guide for. sv-router is before 1.0: a caret range stays within the minor
   version, and it recognises a page loaded on demand by the form `() =>
   import(…)` of the function, which `routes.ts` and `PageRoute` keep.
+- A page with `shell: false` in `routes.ts` is drawn outside the shell:
+  React and Vue route it outside the shell's route; in Svelte
+  `App.svelte` asks `withShell()`, which tells the page by the address of
+  the browser (`isAt` in `routes.ts`), because sv-router sets its location
+  only after the first render.
 - The logic of the skeleton (`errors.ts`, `paging.ts`, `query.ts`,
-  `access.ts`) has Vitest tests in the templates, which
+  `access.ts`, and the Svelte `routes.ts`) has Vitest tests in the
+  templates, which
   `TestFrontendTemplatesTypeCheckAndBuild` runs with `npm test` in every
   single-page case; a change of a rule there changes its test.
 - **The old layout of migrations renders byte for byte what v0.4.0

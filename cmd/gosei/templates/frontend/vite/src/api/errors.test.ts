@@ -61,6 +61,18 @@ describe('formErrors', () => {
     const errors = formErrors(conflict, ['forms'])
     expect(errors).toEqual({ fields: { forms: 'the form is not live' }, rules: { forms: 'form_not_live' }, message: 'a form is not live', code: 'form_unknown' })
   })
+
+  it('puts a conflict about one field under the field', () => {
+    // web.Conflict("subscriber_email_taken", "…", web.FieldError("body.email", "is taken", email))
+    const taken = new ApiError({
+      type: 'about:blank', title: 'Conflict', status: 409, detail: 'a subscriber with this address exists already', errorCode: 'subscriber_email_taken',
+      errors: [{ location: 'body.email', message: 'is taken' }],
+    })
+    const errors = formErrors(taken, ['email', 'name'])
+    expect(errors.fields).toEqual({ email: 'is taken' })
+    expect(errors.message).toBe('a subscriber with this address exists already')
+    expect(errors.code).toBe('subscriber_email_taken')
+  })
 })
 
 describe('userMessage', () => {

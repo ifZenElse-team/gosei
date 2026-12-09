@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mayOpen, redirectFor, safeNext, signInPath } from './access'
+import { mayDo, mayOpen, redirectFor, safeNext, signInPath } from './access'
 
 describe('safeNext', () => {
   it('keeps a path of this application', () => {
@@ -49,5 +49,22 @@ describe('redirectFor', () => {
     expect(mayOpen(null, { signedIn: true })).toBe(true)
     expect(mayOpen(ann, { roles: ['admin'] })).toBe(false)
     expect(mayOpen(ann, { roles: ['editor'] })).toBe(true)
+  })
+})
+
+describe('mayDo', () => {
+  const ann = { roles: ['editor'] }
+
+  it('lets anybody do what needs no access', () => {
+    expect(mayDo(null, undefined)).toBe(true)
+    expect(mayDo(null, {})).toBe(true)
+  })
+
+  it('wants a signed-in user, and one of the roles', () => {
+    expect(mayDo(null, { signedIn: true })).toBe(false)
+    expect(mayDo(ann, { signedIn: true })).toBe(true)
+    expect(mayDo(null, { roles: ['editor'] })).toBe(false)
+    expect(mayDo(ann, { roles: ['operator', 'admin'] })).toBe(false)
+    expect(mayDo(ann, { roles: ['operator', 'editor'] })).toBe(true)
   })
 })

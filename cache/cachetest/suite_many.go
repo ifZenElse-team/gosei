@@ -151,6 +151,42 @@ func loadManyNotFound(t *testing.T, h Harness) {
 	}
 }
 
+// A load that gives the keys without a row their zero value — the count of
+// a list without members — has it stored like any value, without
+// WithNotFound: it is the documented way to cache "nothing" that is an
+// answer.
+func loadManyZero(t *testing.T, h Harness) {
+	ctx := t.Context()
+	c := cache.Of[int](h.Store, "many.zero", ttl)
+	loads := 0
+	count := func(_ context.Context, missing []string) (map[string]int, error) {
+		loads++
+		counts := map[string]int{"full": 3} // what a GROUP BY returns
+		for _, key := range missing {
+			if _, ok := counts[key]; !ok {
+				counts[key] = 0
+			}
+		}
+		return counts, nil
+	}
+	for range 2 {
+		got, err := c.GetOrLoadMany(ctx, []string{"full", "empty"}, count)
+		if err != nil || !reflect.DeepEqual(got, map[string]int{"full": 3, "empty": 0}) {
+			t.Fatalf("GetOrLoadMany = %v, %v; want full 3 and empty 0", got, err)
+		}
+	}
+	if loads != 1 {
+		t.Fatalf("%d loads; a zero the load gives must be stored like any value", loads)
+	}
+	if v, ok, err := c.Get(ctx, "empty"); err != nil || !ok || v != 0 {
+		t.Fatalf("Get of the stored zero = %d, %v, %v; want 0, true", v, ok, err)
+	}
+	h.Wait(ttl + ttl/4)
+	if _, err := c.GetOrLoadMany(ctx, []string{"empty"}, count); err != nil || loads != 2 {
+		t.Fatalf("after the time to live of the view: %d loads, %v; want a new load", loads, err)
+	}
+}
+
 func loadManyError(t *testing.T, h Harness) {
 	ctx := t.Context()
 	c := cache.Of[int](h.Store, "many.errors", time.Minute)

@@ -371,3 +371,144 @@ func TestRegistrySurvivesGarbage(t *testing.T) {
 		t.Fatalf("an unreadable registry must not fail a command: %v", err)
 	}
 }
+
+// Two projects named alike, one of them deleted by hand. What is left of
+// the deleted one decides: nothing — it is forgotten, and the name means
+// the other; its database in Docker — the name is ambiguous, the list and
+// the refusal name each project by its path and say what is left of it,
+// and nothing is deleted until one path is given.
+func TestTwoProjectsWithOneName(t *testing.T) {
+	ctx := context.Background()
+	for _, left := range []string{"nothing", "a database"} {
+		t.Run(left, func(t *testing.T) {
+			dir := t.TempDir()
+			r := &recorder{}
+			docker(r)
+			e, out := r.env(dir)
+			e = withHome(t, e)
+			for _, sub := range []string{"a", "b"} {
+				project := e
+				project.dir = filepath.Join(dir, sub)
+				if err := os.MkdirAll(project.dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := run(ctx, []string{"new", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, project); err != nil {
+					t.Fatalf("%v\n%s", err, out)
+				}
+			}
+			deleted, kept := filepath.Join(dir, "a", "shop"), filepath.Join(dir, "b", "shop")
+			deletedDB := composeProject(deleted)
+			if left == "a database" {
+				docker(r, deletedDB)
+			}
+			if err := os.RemoveAll(deleted); err != nil {
+				t.Fatal(err)
+			}
+			elsewhere := e
+			elsewhere.dir = t.TempDir()
+
+			if left == "nothing" {
+				// No "gosei list" in between: remove forgets it itself.
+				out.Reset()
+				if err := run(ctx, []string{"remove", "shop", "--yes"}, elsewhere); err != nil {
+					t.Fatalf("the name means the one project left: %v\n%s", err, out)
+				}
+				if exists(kept) {
+					t.Error("the project named must be deleted")
+				}
+				if reg, _ := loadRegistry(e); len(reg.Projects) != 0 {
+					t.Errorf("the registry keeps %+v", reg.Projects)
+				}
+				return
+			}
+
+			out.Reset()
+			if err := run(ctx, []string{"list"}, elsewhere); err != nil {
+				t.Fatal(err)
+			}
+			if want := "its database is still in Docker — gosei remove " + shortPath(deleted); !strings.Contains(out.String(), want) {
+				t.Errorf("the list must name the project by its path, %q:\n%s", want, out)
+			}
+
+			r.calls = nil
+			err := run(ctx, []string{"remove", "shop", "--yes"}, elsewhere)
+			if err == nil || !strings.Contains(err.Error(), `several projects are named "shop"; name the one to remove by its path:`) ||
+				!strings.Contains(err.Error(), shortPath(deleted)+"  (the directory is gone, its database is in Docker)") ||
+				!strings.Contains(err.Error(), "\n  "+shortPath(kept)) {
+				t.Fatalf("got %v", err)
+			}
+			r.ran(t)
+			if !exists(filepath.Join(kept, "main.go")) {
+				t.Fatal("an ambiguous name must delete nothing")
+			}
+
+			r.calls = nil
+			if err := run(ctx, []string{"remove", deleted, "--yes"}, elsewhere); err != nil {
+				t.Fatal(err)
+			}
+			var removed []string
+			for _, call := range r.calls {
+				if strings.Contains(call, "docker compose") {
+					removed = append(removed, call[strings.Index(call, "docker compose"):])
+				}
+			}
+			if want := "docker compose --project-name " + deletedDB + " down --volumes --remove-orphans"; strings.Join(removed, "\n") != want {
+				t.Errorf("removed %v, want %q", removed, want)
+			}
+			if !exists(filepath.Join(kept, "main.go")) {
+				t.Fatal("the other project must survive")
+			}
+			out.Reset()
+			if err := run(ctx, []string{"list"}, elsewhere); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out.String(), shortPath(deleted)) || !strings.Contains(out.String(), shortPath(kept)) {
+				t.Errorf("got:\n%s", out)
+			}
+		})
+	}
+}
+
+// Docker that does not answer tells nothing about the database of a
+// deleted project: the project is kept in the list, said to be
+// undecided, and is not forgotten by remove either.
+func TestAProjectIsNotForgottenWhileDockerDoesNotAnswer(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	r := &recorder{}
+	docker(r)
+	e, out := r.env(dir)
+	e = withHome(t, e)
+	if err := run(ctx, []string{"new", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "shop")); err != nil {
+		t.Fatal(err)
+	}
+	r.fail = map[string]string{"docker volume ls": "Cannot connect to the Docker daemon", "docker ps": "Cannot connect to the Docker daemon"}
+
+	out.Reset()
+	if err := run(ctx, []string{"list"}, e); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "the directory is gone; Docker does not answer, so whether its database is left cannot be told") {
+		t.Errorf("got:\n%s", out)
+	}
+	err := run(ctx, []string{"remove", "shop", "--yes"}, e)
+	if err == nil || !strings.Contains(err.Error(), "Docker does not answer") {
+		t.Fatalf("got %v", err)
+	}
+	if reg, _ := loadRegistry(e); len(reg.Projects) != 1 {
+		t.Fatalf("the project must be kept: %+v", reg.Projects)
+	}
+
+	// Docker answers again: nothing is left, and the project is forgotten.
+	r.fail = nil
+	out.Reset()
+	if err := run(ctx, []string{"list"}, e); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "No projects yet") {
+		t.Errorf("got:\n%s", out)
+	}
+}

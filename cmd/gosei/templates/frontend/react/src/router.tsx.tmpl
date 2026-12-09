@@ -9,7 +9,7 @@ import { NotFoundPage } from '@/pages/not-found'
 import { meQuery, queryClient, redirectFor, signInPath, signInRoute, whenTheSessionEnds } from '@/shared/api'
 <%- end %>
 import { Shell } from '@/widgets/shell'
-import { pages<% if .AuthSession %>, type Page<% end %> } from './routes'
+import { pages, type Page } from './routes'
 <%- else %>
 <%- if .AuthSession %>
 import { meQuery, redirectFor, signInPath, signInRoute } from './api/access'
@@ -17,28 +17,21 @@ import { queryClient, whenTheSessionEnds } from './api/queryClient'
 <%- end %>
 import { Shell } from './components/Shell'
 import { NotFoundPage } from './pages/NotFoundPage'
-import { pages<% if .AuthSession %>, type Page<% end %> } from './routes'
+import { pages, type Page } from './routes'
 <%- end %>
 
 /**
  * The router: every page of routes.ts inside the shell<% if .AuthSession %>, the sign-in
- * page,<% end %> and the page for any other path. In production the backend
- * answers a page navigation to any path with index.html, so a reload keeps
- * the page.
+ * page,<% end %> and the page for any other path; a page with shell: false
+ * alone. In production the backend answers a page navigation to any path
+ * with index.html, so a reload keeps the page.
  */
 export const router = createBrowserRouter([
+  ...pages.filter((page) => page.shell === false).map(route),
   {
     element: <Shell pages={pages} />,
     children: [
-      ...pages.map(
-        (page): RouteObject => ({
-          path: page.path,
-<%- if .AuthSession %>
-          loader: page.access ? ({ request }) => guard(page, request) : undefined,
-<%- end %>
-          lazy: async () => ({ Component: await page.load() }),
-        }),
-      ),
+      ...pages.filter((page) => page.shell !== false).map(route),
 <%- if .AuthSession %>
       { path: signInRoute, lazy: async () => ({ Component: (await import(<% if .FSD %>'@/pages/sign-in'<% else %>'./pages/SignInPage'<% end %>)).SignInPage }) },
 <%- end %>
@@ -46,6 +39,17 @@ export const router = createBrowserRouter([
     ],
   },
 ])
+
+/** The route of a page of routes.ts. */
+function route(page: Page): RouteObject {
+  return {
+    path: page.path,
+<%- if .AuthSession %>
+    loader: page.access ? ({ request }) => guard(page, request) : undefined,
+<%- end %>
+    lazy: async () => ({ Component: await page.load() }),
+  }
+}
 <%- if .AuthSession %>
 
 /**
