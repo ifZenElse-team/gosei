@@ -147,7 +147,8 @@ func TestTheTimeOfAWholeRowUpdate(t *testing.T) {
 	if err := orm.Conn(ctx).Model(&rw).Select("name", "updated_at").Updates(&rw).Error; err != nil {
 		t.Fatal(err)
 	}
-	if got := stored(); got.Name != "gopher" || !rw.UpdatedAt.Equal(got.UpdatedAt) {
+	// PostgreSQL keeps microseconds; the clock of Linux gives nanoseconds.
+	if got := stored(); got.Name != "gopher" || !rw.UpdatedAt.Truncate(time.Microsecond).Equal(got.UpdatedAt) {
 		t.Fatalf("stored %v, the row says %v", got.UpdatedAt, rw.UpdatedAt)
 	}
 }
