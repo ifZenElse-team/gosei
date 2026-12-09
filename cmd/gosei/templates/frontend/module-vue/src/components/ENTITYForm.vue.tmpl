@@ -1,0 +1,53 @@
+<script setup lang="ts">
+// Adds a <%.EntityWords%>, or changes the one given. The backend validates the
+// request: what it refuses is shown under the field it names, the rest once
+// under the form.
+import { useMutation } from '@tanstack/vue-query'
+import { computed, ref, useId } from 'vue'
+<%- if .FSD %>
+import { type <%.Entity%>, <%.EntityLower%>Mutations } from '@/entities/<%.EntitySlice%>'
+import { formErrors } from '@/shared/api'
+<%- else %>
+import { type <%.Entity%>, <%.EntityLower%>Mutations } from '../api/<%.Name%>'
+import { formErrors } from '../api/errors'
+<%- end %>
+
+const props = defineProps<{ item?: <%.Entity%> }>()
+const emit = defineEmits<{ done: [] }>()
+
+const id = useId()
+const name = ref(props.item?.name ?? '')
+const create = useMutation(<%.EntityLower%>Mutations.create)
+const update = useMutation(<%.EntityLower%>Mutations.update)
+const saving = computed(() => (props.item ? update : create))
+const errors = computed(() => formErrors(saving.value.error.value, ['name']))
+
+function submit() {
+  if (props.item) {
+    update.mutate({ params: { path: { id: props.item.id } }, body: { name: name.value } }, { onSuccess: () => emit('done') })
+  } else {
+    create.mutate({ body: { name: name.value } }, { onSuccess: () => (name.value = '') })
+  }
+}
+</script>
+
+<template>
+  <form class="entry" novalidate @submit.prevent="submit">
+    <div class="field">
+      <label :for="`${id}-name`">{{ item ? 'New name' : 'Name' }}</label>
+      <input
+        :id="`${id}-name`"
+        v-model="name"
+        :aria-invalid="errors.fields.name ? true : undefined"
+        :aria-describedby="errors.fields.name ? `${id}-name-error` : undefined"
+        :autofocus="item !== undefined"
+      />
+      <small v-if="errors.fields.name" :id="`${id}-name-error`" class="field-error">{{ errors.fields.name }}</small>
+    </div>
+    <div class="buttons">
+      <button type="submit" :disabled="saving.isPending.value">{{ item ? 'Save' : 'Add' }}</button>
+      <button v-if="item" type="button" class="secondary" @click="emit('done')">Cancel</button>
+    </div>
+    <p v-if="errors.message" class="error" role="alert">{{ errors.message }}</p>
+  </form>
+</template>

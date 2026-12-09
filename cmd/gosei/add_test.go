@@ -139,7 +139,9 @@ func TestAddFrontend(t *testing.T) {
 	}
 	// The start page calls the module the project has, and tells the truth
 	// about where its data lives.
-	page := has(t, root, "frontend/src/App.tsx", "createHello", "POST /v1/hello", "kept in memory")
+	page := has(t, root, "frontend/src/pages/HomePage.tsx", "/v1/hello", "kept in memory")
+	has(t, root, "frontend/src/pages/HelloPage.tsx", "helloQueries.page")
+	has(t, root, "frontend/src/routes.ts", "path: '/hello'")
 	if strings.Contains(page, "PostgreSQL") {
 		t.Errorf("a project without a database:\n%s", page)
 	}
@@ -272,7 +274,7 @@ func TestAddLeavesReworkedFilesAlone(t *testing.T) {
 		}
 	}
 	// The frontend itself is written all the same, without the demo.
-	if page := has(t, root, "frontend/src/App.vue", "readiness"); strings.Contains(page, "Try the API") {
+	if page := has(t, root, "frontend/src/pages/HomePage.vue", "BackendStatus"); strings.Contains(page, "Try the API") {
 		t.Errorf("no module to call, yet the page has the demo:\n%s", page)
 	}
 

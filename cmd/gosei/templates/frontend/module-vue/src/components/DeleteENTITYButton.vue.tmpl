@@ -1,0 +1,25 @@
+<script setup lang="ts">
+// Deletes a <%.EntityWords%>, once the user confirms.
+import { useMutation } from '@tanstack/vue-query'
+<%- if .FSD %>
+import { type <%.Entity%>, <%.EntityLower%>Mutations } from '@/entities/<%.EntitySlice%>'
+import { userMessage } from '@/shared/api'
+<%- else %>
+import { type <%.Entity%>, <%.EntityLower%>Mutations } from '../api/<%.Name%>'
+import { userMessage } from '../api/errors'
+<%- end %>
+
+const props = defineProps<{ item: <%.Entity%> }>()
+const { mutate: remove, error, isPending } = useMutation(<%.EntityLower%>Mutations.delete)
+
+function confirmAndDelete() {
+  if (confirm(`Delete “${props.item.name}”?`)) {
+    remove({ params: { path: { id: props.item.id } } })
+  }
+}
+</script>
+
+<template>
+  <button type="button" class="secondary danger" :disabled="isPending" :aria-label="`Delete ${item.name}`" @click="confirmAndDelete">Delete</button>
+  <span v-if="error" class="field-error" role="alert">{{ userMessage(error) }}</span>
+</template>

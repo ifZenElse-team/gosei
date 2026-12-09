@@ -1,0 +1,63 @@
+<%- if .FirstModule %>
+import { Link } from 'react-router'
+<%- end %>
+<%- if .FSD %>
+import { BackendStatus } from './BackendStatus'
+import goseiLogo from './gosei.svg'
+import reactLogo from './react.svg'
+<%- else %>
+import goseiLogo from '../assets/gosei.svg'
+import reactLogo from '../assets/react.svg'
+import { BackendStatus } from '../components/BackendStatus'
+<%- end %>
+
+/** The start page: what this is, and whether the backend runs. */
+export function HomePage() {
+  return (
+    <>
+      <header>
+        <div className="logos">
+          <a href="https://github.com/ifzenelse-team/gosei" target="_blank" rel="noreferrer">
+            <img src={goseiLogo} alt="gosei logo" />
+          </a>
+          <span className="plus">+</span>
+          <a href="https://react.dev" target="_blank" rel="noreferrer">
+            <img src={reactLogo} alt="React logo" />
+          </a>
+        </div>
+        <h1>
+          <span>gosei</span> + React
+        </h1>
+        <p className="lead">
+          Edit <code>frontend/<%.FrontendEntry%></code> and save: the page updates in place.
+        </p>
+      </header>
+
+      <BackendStatus />
+<%- if .FirstModule %>
+
+      <section className="card">
+        <h2>Try the API</h2>
+        <p className="hint">
+          The page <Link to="/<%.FirstModule%>"><%.ModuleTitle%></Link> lists, adds, renames and deletes through <code>/v1/<%.FirstModule%></code>.{' '}
+<%- if .DemoInMemory %>
+          Items are kept in memory: restart the backend and they are gone.
+<%- else %>
+          Items are rows of the <code><%.FirstModule%></code> table in PostgreSQL.
+<%- end %>
+        </p>
+      </section>
+<%- end %>
+
+      <footer>
+        <a href="/docs">API documentation</a>
+        <a href="https://github.com/ifzenelse-team/gosei/tree/main/docs" target="_blank" rel="noreferrer">
+          gosei guide
+        </a>
+        <a href="https://react.dev" target="_blank" rel="noreferrer">
+          React
+        </a>
+      </footer>
+    </>
+  )
+}

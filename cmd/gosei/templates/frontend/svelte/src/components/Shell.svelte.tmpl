@@ -1,0 +1,69 @@
+<script lang="ts">
+  // The frame of every page: the bar with the navigation<% if .AuthSession %> and who is
+  // signed in<% end %>, and the page below it. The navigation lists the pages that
+  // have a label<% if .AuthSession %>, but those that need a role the user lacks<% end %>.
+<%- if .AuthSession %>
+  import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query'
+<%- end %>
+  import type { Snippet } from 'svelte'
+<%- if .AuthSession %>
+<%- if .FSD %>
+  import { type Access, belongsTo, mayOpen, meQuery, signInRoute, signOutMutation } from '@/shared/api'
+<%- else %>
+  import { type Access, mayOpen, meQuery, signInRoute, signOutMutation } from '../api/access'
+  import { belongsTo } from '../api/query'
+<%- end %>
+<%- end %>
+
+  /** An entry of the navigation: a page of routes.ts with a label. */
+  type Entry = { path: string; label?: string<% if .AuthSession %>; access?: Access<% end %> }
+
+<%- if .AuthSession %>
+  let {
+    pages,
+    isCurrent,
+    onsignedout,
+    children,
+  }: { pages: readonly Entry[]; isCurrent: (path: string) => boolean; onsignedout: () => void; children: Snippet } = $props()
+
+  const me = createQuery(() => meQuery)
+  const user = $derived(me.data ?? null)
+  const navigation = $derived(pages.filter((page) => page.label && mayOpen(user, page.access)))
+
+  const queryClient = useQueryClient()
+  const signOut = createMutation(() => ({
+    ...signOutMutation,
+    onSuccess: () => {
+      // What was asked as this user is not for whoever comes next.
+      queryClient.removeQueries({ predicate: (query) => !belongsTo(query.queryKey, '/v1/auth') })
+      onsignedout()
+    },
+  }))
+<%- else %>
+  let { pages, isCurrent, children }: { pages: readonly Entry[]; isCurrent: (path: string) => boolean; children: Snippet } = $props()
+
+  const navigation = $derived(pages.filter((page) => page.label))
+<%- end %>
+</script>
+
+<header class="bar">
+  <a href="/" class="brand"><%.App%></a>
+  <nav aria-label="Main">
+    {#each navigation as page (page.path)}
+      <a href={page.path} aria-current={isCurrent(page.path) ? 'page' : undefined}>{page.label}</a>
+    {/each}
+  </nav>
+<%- if .AuthSession %>
+  <div class="who">
+    {#if user}
+      <span>{user.email || user.id}</span>
+      <button type="button" class="secondary" disabled={signOut.isPending} onclick={() => signOut.mutate(undefined)}>Sign out</button>
+    {:else}
+      <a href={signInRoute}>Sign in</a>
+    {/if}
+  </div>
+<%- end %>
+</header>
+<main>
+  {@render children()}
+</main>

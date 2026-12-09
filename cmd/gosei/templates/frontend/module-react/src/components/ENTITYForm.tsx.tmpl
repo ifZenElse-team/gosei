@@ -1,0 +1,68 @@
+import { useMutation } from '@tanstack/react-query'
+import { type FormEvent, useId, useState } from 'react'
+<%- if .FSD %>
+import { type <%.Entity%>, <%.EntityLower%>Mutations } from '@/entities/<%.EntitySlice%>'
+import { formErrors } from '@/shared/api'
+<%- else %>
+import { type <%.Entity%>, <%.EntityLower%>Mutations } from '../api/<%.Name%>'
+import { formErrors } from '../api/errors'
+<%- end %>
+
+/**
+ * Adds a <%.EntityWords%>, or changes the one given. The backend validates the
+ * request: what it refuses is shown under the field it names, the rest once
+ * under the form.
+ */
+export function <%.Entity%>Form({ item, onDone }: { item?: <%.Entity%>; onDone?: () => void }) {
+  const id = useId()
+  const [name, setName] = useState(item?.name ?? '')
+  const create = useMutation(<%.EntityLower%>Mutations.create)
+  const update = useMutation(<%.EntityLower%>Mutations.update)
+  const saving = item ? update : create
+  const errors = formErrors(saving.error, ['name'])
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (item) {
+      update.mutate({ params: { path: { id: item.id } }, body: { name } }, { onSuccess: onDone })
+    } else {
+      create.mutate({ body: { name } }, { onSuccess: () => setName('') })
+    }
+  }
+
+  return (
+    <form className="entry" onSubmit={submit} noValidate>
+      <div className="field">
+        <label htmlFor={`${id}-name`}>{item ? 'New name' : 'Name'}</label>
+        <input
+          id={`${id}-name`}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          aria-invalid={errors.fields.name ? true : undefined}
+          aria-describedby={errors.fields.name ? `${id}-name-error` : undefined}
+          autoFocus={item !== undefined}
+        />
+        {errors.fields.name && (
+          <small id={`${id}-name-error`} className="field-error">
+            {errors.fields.name}
+          </small>
+        )}
+      </div>
+      <div className="buttons">
+        <button type="submit" disabled={saving.isPending}>
+          {item ? 'Save' : 'Add'}
+        </button>
+        {item && (
+          <button type="button" className="secondary" onClick={onDone}>
+            Cancel
+          </button>
+        )}
+      </div>
+      {errors.message && (
+        <p className="error" role="alert">
+          {errors.message}
+        </p>
+      )}
+    </form>
+  )
+}

@@ -429,7 +429,7 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string, l list
 
 	var where [][3]string
 	if frontendURL != "" {
-		entry := frontendEntry(state.frontend, state.fsd)
+		entry := startPage(dir, state.frontend, state.fsd)
 		hint := "open this one in the browser"
 		if entry != "" {
 			hint += "; the page is " + frontendDir + "/" + entry

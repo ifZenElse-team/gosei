@@ -1,0 +1,32 @@
+import { useMutation } from '@tanstack/react-query'
+<%- if .FSD %>
+import { type <%.Entity%>, <%.EntityLower%>Mutations } from '@/entities/<%.EntitySlice%>'
+import { userMessage } from '@/shared/api'
+<%- else %>
+import { type <%.Entity%>, <%.EntityLower%>Mutations } from '../api/<%.Name%>'
+import { userMessage } from '../api/errors'
+<%- end %>
+
+/** Deletes a <%.EntityWords%>, once the user confirms. */
+export function Delete<%.Entity%>Button({ item }: { item: <%.Entity%> }) {
+  const remove = useMutation(<%.EntityLower%>Mutations.delete)
+
+  function confirmAndDelete() {
+    if (confirm(`Delete “${item.name}”?`)) {
+      remove.mutate({ params: { path: { id: item.id } } })
+    }
+  }
+
+  return (
+    <>
+      <button type="button" className="secondary danger" onClick={confirmAndDelete} disabled={remove.isPending} aria-label={`Delete ${item.name}`}>
+        Delete
+      </button>
+      {remove.error && (
+        <span className="field-error" role="alert">
+          {userMessage(remove.error)}
+        </span>
+      )}
+    </>
+  )
+}

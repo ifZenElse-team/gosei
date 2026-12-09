@@ -1,0 +1,72 @@
+<%- if .AuthSession %>
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { NavLink, Outlet, useNavigate } from 'react-router'
+<%- if .FSD %>
+import { type Access, belongsTo, mayOpen, meQuery, signInRoute, signOutMutation } from '@/shared/api'
+<%- else %>
+import { type Access, mayOpen, meQuery, signInRoute, signOutMutation } from '../api/access'
+import { belongsTo } from '../api/query'
+<%- end %>
+<%- else %>
+import { NavLink, Outlet } from 'react-router'
+<%- end %>
+
+/** An entry of the navigation: a page of routes.ts with a label. */
+type Entry = { path: string; label?: string<% if .AuthSession %>; access?: Access<% end %> }
+
+/**
+ * The frame of every page: the bar with the navigation<% if .AuthSession %> and who is
+ * signed in<% end %>, and the page below it. The navigation lists the pages that have
+ * a label<% if .AuthSession %>, but those that need a role the user lacks<% end %>.
+ */
+export function Shell({ pages }: { pages: readonly Entry[] }) {
+<%- if .AuthSession %>
+  const user = useQuery(meQuery).data ?? null
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const signOut = useMutation({
+    ...signOutMutation,
+    onSuccess: () => {
+      // What was asked as this user is not for whoever comes next.
+      queryClient.removeQueries({ predicate: (query) => !belongsTo(query.queryKey, '/v1/auth') })
+      void navigate('/')
+    },
+  })
+<%- end %>
+
+  return (
+    <>
+      <header className="bar">
+        <NavLink to="/" className="brand">
+          <%.App%>
+        </NavLink>
+        <nav aria-label="Main">
+          {pages
+            .filter((page) => page.label<% if .AuthSession %> && mayOpen(user, page.access)<% end %>)
+            .map((page) => (
+              <NavLink key={page.path} to={page.path} end={page.path === '/'}>
+                {page.label}
+              </NavLink>
+            ))}
+        </nav>
+<%- if .AuthSession %>
+        <div className="who">
+          {user ? (
+            <>
+              <span>{user.email || user.id}</span>
+              <button type="button" className="secondary" onClick={() => signOut.mutate(undefined)} disabled={signOut.isPending}>
+                Sign out
+              </button>
+            </>
+          ) : (
+            <NavLink to={signInRoute}>Sign in</NavLink>
+          )}
+        </div>
+<%- end %>
+      </header>
+      <main>
+        <Outlet />
+      </main>
+    </>
+  )
+}
