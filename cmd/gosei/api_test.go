@@ -289,15 +289,23 @@ func TestGenModuleInAProjectWithAFrontend(t *testing.T) {
 	}
 	calls := has(t, root, "frontend/src/api/payments.ts",
 		"export type Payment = MethodResponse<typeof client, 'get', '/v1/payments/{id}'>",
-		"export async function latestPayments", "export function createPayment",
-		"client.GET('/v1/payments'", "client.POST('/v1/payments'", "from './client'")
+		"export const paymentQueries", "export const paymentMutations",
+		"queryOptions('/v1/payments'", "mutationOptions('post', '/v1/payments')", "from './client'", "from './query'")
+	// Its page, in the flat layout: the page and its parts, and the route.
+	has(t, root, "frontend/src/pages/PaymentsPage.tsx", "paymentQueries.page", "from '../components/PaymentForm'")
+	has(t, root, "frontend/src/components/PaymentList.tsx", "Payment[]")
+	has(t, root, "frontend/src/components/PaymentForm.tsx", "paymentMutations.create")
+	has(t, root, "frontend/src/components/DeletePaymentButton.tsx", "paymentMutations.delete")
+	has(t, root, "frontend/src/routes.ts", "  { path: '/payments', label: 'Payments', load: () => import('./pages/PaymentsPage').then((m) => m.PaymentsPage) },\n  // gosei:pages")
 	if strings.Contains(calls, "<%") {
 		t.Errorf("unrendered template:\n%s", calls)
 	}
 	has(t, root, apiTypesPath(false), `{"v":1}`)
 	has(t, root, "main.go", "payments.New(),")
 	r.ran(t, "go run . openapi -json", "[frontend] npm exec --no -- openapi-typescript")
-	for _, want := range []string{"Created internal/payments", "✔ Wrote the calls of the module for the frontend · frontend/src/api/payments.ts", "✔ Generated the API types · frontend/src/api/schema.d.ts"} {
+	for _, want := range []string{"Created internal/payments", "✔ Wrote the module of the API for the frontend · frontend/src/api/payments.ts",
+		"✔ Wrote the page of the module · frontend/src/components/DeletePaymentButton.tsx, frontend/src/components/PaymentForm.tsx, frontend/src/components/PaymentList.tsx, frontend/src/pages/PaymentsPage.tsx",
+		"✔ Added the page to the routes and the navigation · frontend/src/routes.ts", "✔ Generated the API types · frontend/src/api/schema.d.ts"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
@@ -311,7 +319,7 @@ func TestGenModuleInAProjectWithAFrontend(t *testing.T) {
 	if err := run(ctx, []string{"gen", "module", "payments", "--entity", "Charge"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	has(t, root, "frontend/src/api/payments.ts", "export type Charge = ", "createCharge")
+	has(t, root, "frontend/src/api/payments.ts", "export type Charge = ", "chargeMutations")
 	if read(t, filepath.Join(root, apiTypesPath(false))) != types {
 		t.Error("schema.d.ts must be left as it is")
 	}
@@ -359,6 +367,49 @@ func TestGenModuleInAProjectWithAFrontend(t *testing.T) {
 	}
 }
 
+// TestGenModuleInAFrontendWithoutTheSkeleton: a frontend generated before
+// the router and the query layer gets the calls of a new module as it got
+// them then, and no page; the command says what adopting the skeleton
+// brings. The project is the only record of which kind it is.
+func TestGenModuleInAFrontendWithoutTheSkeleton(t *testing.T) {
+	ctx := context.Background()
+	for _, fsd := range []bool{false, true} {
+		var root string
+		var r *recorder
+		if fsd {
+			root, r, _ = fsdProject(t)
+		} else {
+			root, r, _ = frontendProject(t, false)
+		}
+		// What a frontend of v0.6.0 has in place of the skeleton.
+		if err := os.Remove(filepath.Join(root, frontendDir, apiDir(fsd), apiQueryName)); err != nil {
+			t.Fatal(err)
+		}
+		routes := read(t, filepath.Join(root, frontendDir, routesFile(fsd)))
+		e, out := r.env(root)
+		if err := run(ctx, []string{"gen", "module", "payments"}, e); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		calls := "frontend/src/api/payments.ts"
+		if fsd {
+			calls = "frontend/src/entities/payment/api/payments.ts"
+			has(t, root, "frontend/src/entities/payment/index.ts", "export { createPayment, latestPayments } from './api/payments'")
+		}
+		has(t, root, calls, "export async function latestPayments", "export function createPayment", "client.GET('/v1/payments'")
+		for _, page := range []string{"frontend/src/pages/PaymentsPage.tsx", "frontend/src/pages/payments"} {
+			if _, err := os.Stat(filepath.Join(root, page)); err == nil {
+				t.Errorf("fsd=%v: %s must not be written without the skeleton", fsd, page)
+			}
+		}
+		if read(t, filepath.Join(root, frontendDir, routesFile(fsd))) != routes {
+			t.Errorf("fsd=%v: the routes must be left alone", fsd)
+		}
+		if !strings.Contains(out.String(), `"Adopting the skeleton" in the frontend guide`) {
+			t.Errorf("fsd=%v: got:\n%s", fsd, out)
+		}
+	}
+}
+
 func TestNewRefusesAFirstModuleNamedLikeTheClient(t *testing.T) {
 	r := &recorder{}
 	e, _ := r.env(t.TempDir())
@@ -397,7 +448,7 @@ func TestAddFrontendGeneratesTheAPITypes(t *testing.T) {
 	}
 	r.ran(t, "[frontend] npm install", "go run . openapi -json", "[frontend] npm exec --no -- openapi-typescript")
 	has(t, root, apiTypesPath(false), apiTypesHeader, `{"modules":["hello","orders"]}`)
-	has(t, root, "frontend/src/api/hello.ts", "createHello")
+	has(t, root, "frontend/src/api/hello.ts", "helloQueries")
 	if _, err := os.Stat(filepath.Join(root, "frontend/src/api/orders.ts")); err == nil {
 		t.Error("only the module of the start page gets its calls written")
 	}

@@ -1,0 +1,36 @@
+<script setup lang="ts">
+// The pages of a list of the API ({ total, page, pageSize }): which items
+// are shown, and links to the page before and after. The page is in the
+// URL (?page=2), so a reload and the back button keep it.
+import { computed } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
+<%- if .FSD %>
+import { pageInfo, pageParam } from '@/shared/api'
+<%- else %>
+import { pageInfo, pageParam } from '../api/paging'
+<%- end %>
+
+const props = defineProps<{ page: number; pageSize: number; total: number }>()
+const route = useRoute()
+const info = computed(() => pageInfo(props))
+
+/** The current URL at another page; the first page has no parameter. */
+function at(page: number) {
+  return { query: { ...route.query, [pageParam]: page > 1 ? String(page) : undefined } }
+}
+</script>
+
+<template>
+  <nav v-if="total > 0 || page > 1" class="pager" aria-label="Pages">
+    <span class="count">{{ info.from }}–{{ info.to }} of {{ total }}</span>
+    <RouterLink v-if="page > 1" v-slot="{ href, navigate }" :to="at(Math.min(page, info.pages + 1) - 1)" custom>
+      <a :href="href" @click="navigate">Previous</a>
+    </RouterLink>
+    <span v-else aria-disabled="true">Previous</span>
+    <span>Page {{ page }} of {{ info.pages }}</span>
+    <RouterLink v-if="page < info.pages" v-slot="{ href, navigate }" :to="at(page + 1)" custom>
+      <a :href="href" @click="navigate">Next</a>
+    </RouterLink>
+    <span v-else aria-disabled="true">Next</span>
+  </nav>
+</template>

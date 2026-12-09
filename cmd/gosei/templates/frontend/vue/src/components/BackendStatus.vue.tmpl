@@ -1,0 +1,49 @@
+<script setup lang="ts">
+// Asks the backend whether it is ready, every few seconds.
+import { onMounted, onUnmounted, ref } from 'vue'
+<%- if .FSD %>
+import { type Readiness, readiness } from '@/shared/api'
+<%- else %>
+import { type Readiness, readiness } from '../api/client'
+<%- end %>
+
+const ready = ref<Readiness | null>(null)
+let timer: ReturnType<typeof setInterval> | undefined
+
+async function check() {
+  ready.value = await readiness()
+}
+
+onMounted(() => {
+  check()
+  timer = setInterval(check, 5000)
+})
+
+onUnmounted(() => clearInterval(timer))
+</script>
+
+<template>
+  <section class="card">
+    <h2>Backend</h2>
+    <p class="hint">Read from <code>GET /readyz</code>, the endpoint an orchestrator probes.</p>
+    <div class="status">
+      <span class="dot" :class="ready === null ? '' : ready.status === 'unreachable' ? 'down' : 'up'" />
+      <span class="name">API</span>
+      <span v-if="ready === null">checking…</span>
+      <span v-else-if="ready.status === 'unreachable'">not reachable — is <code>gosei dev</code> running?</span>
+      <span v-else>running</span>
+    </div>
+<%- if ne .DB "none" %>
+    <div class="status">
+      <span class="dot" :class="ready?.checks?.db?.status" />
+      <span class="name">Database</span>
+      <span v-if="ready === null">checking…</span>
+      <span v-else-if="!ready.checks?.db">unknown</span>
+      <span v-else-if="ready.checks.db.status === 'up'">
+        PostgreSQL connected · {{ ready.checks.db.latencyMs }} ms
+      </span>
+      <span v-else>not connected: {{ ready.checks.db.error }}</span>
+    </div>
+<%- end %>
+  </section>
+</template>

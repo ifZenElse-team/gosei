@@ -1,0 +1,37 @@
+// The pages of the application, in the order of the navigation: the one
+// place that says which pages exist, at which path, who may open them and
+// what the navigation calls them. A page's component is loaded the first
+// time it is opened. router.ts makes the router of them<% if .AuthSession %>, and adds the
+// sign-in page<% end %>.
+import type { Component } from 'vue'
+<%- if .AuthSession %>
+<%- if .FSD %>
+import type { Access } from '@/shared/api'
+<%- else %>
+import type { Access } from './api/access'
+<%- end %>
+<%- end %>
+
+/** A page of the application. */
+export type Page = {
+  /** Its path: '/orders'; '/orders/:id' takes a parameter. */
+  path: string
+  /** Its entry in the navigation; a page without one is reached by links. */
+  label?: string
+<%- if .AuthSession %>
+  /** Who may open it; anybody, when it is not given. */
+  access?: Access
+<%- end %>
+  /** Loads its component. */
+  load: () => Promise<Component>
+}
+
+// "gosei gen module" adds the page of a new module above the line
+// "gosei:pages": keep the line where the next page should go.
+export const pages: Page[] = [
+  { path: '/', label: 'Home', load: () => import(<% if .FSD %>'@/pages/home').then((m) => m.HomePage)<% else %>'./pages/HomePage.vue').then((m) => m.default)<% end %> },
+<%- if .FirstModule %>
+  <% .PageRoute %>
+<%- end %>
+  // gosei:pages
+]

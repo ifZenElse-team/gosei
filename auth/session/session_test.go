@@ -121,7 +121,11 @@ func TestSignInAndMe(t *testing.T) {
 	u := f.user("Ann@Example.com", "admin")
 	c := f.c
 
-	c.Get("/v1/auth/me").RequireUnauthenticated()
+	// Nobody signed in: "me" says so, {} with 200 — it is public — and a
+	// signed-in operation refuses.
+	if body := strings.TrimSpace(string(c.Get("/v1/auth/me").RequireStatus(http.StatusOK).Body)); body != `{}` {
+		t.Errorf("me of nobody: %s", body)
+	}
 	c.Get("/v1/notes").RequireUnauthenticated()
 
 	var got session.User
@@ -129,8 +133,12 @@ func TestSignInAndMe(t *testing.T) {
 	if got.ID != u.ID || got.Email != "Ann@Example.com" || strings.Join(got.Roles, ",") != "admin" {
 		t.Errorf("signed in as %+v", got)
 	}
-	var me session.Me
-	c.Get("/v1/auth/me").RequireStatus(http.StatusOK).JSON(&me)
+	var got2 session.MeResponse
+	c.Get("/v1/auth/me").RequireStatus(http.StatusOK).JSON(&got2)
+	if got2.User == nil {
+		t.Fatal("me: nobody after signing in")
+	}
+	me := *got2.User
 	if me.ID != u.ID || me.Method != session.SchemeName || me.Email != u.Email || me.Roles[0] != "admin" {
 		t.Errorf("me: %+v", me)
 	}
@@ -141,6 +149,16 @@ func TestSignInAndMe(t *testing.T) {
 
 	// Another browser is nobody.
 	c.NewBrowser().Get("/v1/notes").RequireUnauthenticated()
+
+	// A session ended on the server is nobody to "me", and a refusal to the
+	// rest: a frontend learns the session ended from the 401 of an operation.
+	if err := f.m.EndSessions(context.Background(), u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if body := strings.TrimSpace(string(c.Get("/v1/auth/me").RequireStatus(http.StatusOK).Body)); body != `{}` {
+		t.Errorf("me after the session ended: %s", body)
+	}
+	c.Get("/v1/notes").RequireUnauthenticated()
 
 	if e := eventstest.Published[session.SignedIn](f.rec); len(e) != 1 || e[0].UserID != u.ID {
 		t.Errorf("SignedIn events: %+v", e)
@@ -679,8 +697,12 @@ func TestAnOperationOfAnotherWayOfSigningIn(t *testing.T) {
 	db := data.New(datatest.Config(t))
 	m := session.New(db, dev())
 	c := webtest.New(t, []gosei.Module{db, m, webtest.Auth()})
-	var me session.Me
-	c.As("6ba7b810-9dad-11d1-80b4-00c04fd430c8", "ops").Get("/v1/auth/me").RequireStatus(http.StatusOK).JSON(&me)
+	var got session.MeResponse
+	c.As("6ba7b810-9dad-11d1-80b4-00c04fd430c8", "ops").Get("/v1/auth/me").RequireStatus(http.StatusOK).JSON(&got)
+	if got.User == nil {
+		t.Fatal("me: nobody")
+	}
+	me := *got.User
 	if me.Method != webtest.TestScheme || me.Roles[0] != "ops" {
 		t.Errorf("me: %+v", me)
 	}

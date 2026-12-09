@@ -1,0 +1,64 @@
+<script setup lang="ts">
+// The frame of every page: the bar with the navigation<% if .AuthSession %> and who is
+// signed in<% end %>, and the page below it. The navigation lists the pages that
+// have a label<% if .AuthSession %>, but those that need a role the user lacks<% end %>.
+<%- if .AuthSession %>
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { computed } from 'vue'
+import { RouterLink, RouterView, useRouter } from 'vue-router'
+<%- if .FSD %>
+import { type Access, belongsTo, mayOpen, meQuery, signInRoute, signOutMutation } from '@/shared/api'
+<%- else %>
+import { type Access, mayOpen, meQuery, signInRoute, signOutMutation } from '../api/access'
+import { belongsTo } from '../api/query'
+<%- end %>
+<%- else %>
+import { computed } from 'vue'
+import { RouterLink, RouterView } from 'vue-router'
+<%- end %>
+
+/** An entry of the navigation: a page of routes.ts with a label. */
+type Entry = { path: string; label?: string<% if .AuthSession %>; access?: Access<% end %> }
+
+const props = defineProps<{ pages: readonly Entry[] }>()
+<%- if .AuthSession %>
+
+const { data: me } = useQuery(meQuery)
+const user = computed(() => me.value ?? null)
+const navigation = computed(() => props.pages.filter((page) => page.label && mayOpen(user.value, page.access)))
+
+const queryClient = useQueryClient()
+const router = useRouter()
+const { mutate: signOut, isPending: signingOut } = useMutation({
+  ...signOutMutation,
+  onSuccess: () => {
+    // What was asked as this user is not for whoever comes next.
+    queryClient.removeQueries({ predicate: (query) => !belongsTo(query.queryKey, '/v1/auth') })
+    void router.push('/')
+  },
+})
+<%- else %>
+const navigation = computed(() => props.pages.filter((page) => page.label))
+<%- end %>
+</script>
+
+<template>
+  <header class="bar">
+    <RouterLink to="/" class="brand"><%.App%></RouterLink>
+    <nav aria-label="Main">
+      <RouterLink v-for="page in navigation" :key="page.path" :to="page.path">{{ page.label }}</RouterLink>
+    </nav>
+<%- if .AuthSession %>
+    <div class="who">
+      <template v-if="user">
+        <span>{{ user.email || user.id }}</span>
+        <button type="button" class="secondary" :disabled="signingOut" @click="signOut(undefined)">Sign out</button>
+      </template>
+      <RouterLink v-else :to="signInRoute">Sign in</RouterLink>
+    </div>
+<%- end %>
+  </header>
+  <main>
+    <RouterView />
+  </main>
+</template>

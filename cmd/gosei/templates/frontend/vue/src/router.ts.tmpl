@@ -1,0 +1,68 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+<%- if .FSD %>
+import { NotFoundPage } from '@/pages/not-found'
+<%- if .AuthSession %>
+import { type Access, meQuery, queryClient, redirectFor, signInPath, signInRoute, whenTheSessionEnds } from '@/shared/api'
+<%- end %>
+import { Shell } from '@/widgets/shell'
+<%- else %>
+<%- if .AuthSession %>
+import { type Access, meQuery, redirectFor, signInPath, signInRoute } from './api/access'
+import { queryClient, whenTheSessionEnds } from './api/queryClient'
+<%- end %>
+import Shell from './components/Shell.vue'
+import NotFoundPage from './pages/NotFoundPage.vue'
+<%- end %>
+import { pages } from './routes'
+<%- if .AuthSession %>
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    /** Who may open the page (routes.ts). */
+    access?: Access
+  }
+}
+<%- end %>
+
+/**
+ * The router: every page of routes.ts inside the shell<% if .AuthSession %>, the sign-in
+ * page,<% end %> and the page for any other path. In production the backend
+ * answers a page navigation to any path with index.html, so a reload keeps
+ * the page.
+ */
+export const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    {
+      path: '/',
+      component: Shell,
+      props: { pages },
+      children: [
+        ...pages.map((page): RouteRecordRaw => ({ path: page.path, component: page.load<% if .AuthSession %>, meta: { access: page.access }<% end %> })),
+<%- if .AuthSession %>
+        { path: signInRoute, component: () => import(<% if .FSD %>'@/pages/sign-in').then((m) => m.SignInPage)<% else %>'./pages/SignInPage.vue')<% end %> },
+<%- end %>
+        { path: '/:path(.*)*', component: NotFoundPage },
+      ],
+    },
+  ],
+})
+<%- if .AuthSession %>
+
+// Before a page that declares its access opens: a visitor goes to the
+// sign-in page and comes back afterwards; a user without the role goes to
+// the start page.
+router.beforeEach(async (to) => {
+  if (!to.meta.access) return true
+  // A backend that cannot be reached is nobody signed in: the sign-in page says why.
+  const user = await queryClient.ensureQueryData(meQuery).catch(() => null)
+  return redirectFor(user, to.meta.access, to.fullPath) ?? true
+})
+
+// A call refused because the session ended — it expired, or was ended
+// elsewhere: to the sign-in page, and back to this page afterwards.
+whenTheSessionEnds(() => {
+  const { path, fullPath } = router.currentRoute.value
+  if (path !== signInRoute) void router.push(signInPath(fullPath))
+})
+<%- end %>

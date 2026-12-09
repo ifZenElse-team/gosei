@@ -1,25 +1,35 @@
-// The calls of the <%.Name%> module. Paths, parameters, bodies and responses
-// are all typed by schema.d.ts, generated from the API types of the module
-// (dto.go in internal/<%.Name%>): when the backend changes, whatever here no
-// longer matches it fails the type check.
+// The <%.Name%> module of the API for the pages: its type, its queries and
+// its mutations. Paths, parameters, bodies and responses are all typed by
+// schema.d.ts, generated from the API types of the module (dto.go in
+// internal/<%.Name%>): when the backend changes, whatever no longer matches
+// it fails the type check. An operation added to the module later gets its
+// line here the same way: queryOptions for a GET, mutationOptions for the
+// rest — never a fetch call or a query key of its own.
 import type { MethodResponse } from 'openapi-fetch'
 <%- if .FSD %>
-import { client, unwrap } from '@/shared/api'
+import { client, mutationOptions, queryOptions } from '@/shared/api'
 <%- else %>
-import { client, unwrap } from './client'
+import { client } from './client'
+import { mutationOptions, queryOptions } from './query'
 <%- end %>
 
 /** One <%.EntityWords%>, as the API returns it. */
 export type <%.Entity%> = MethodResponse<typeof client, 'get', '/v1/<%.Name%>/{id}'>
 
-/** The newest items, newest first, and how many there are in total. */
-export async function latest<%.Entity%>s(count: number): Promise<{ items: <%.Entity%>[]; total: number }> {
-  // The list is newest first, so its first page holds the newest.
-  const { items, total } = await unwrap(client.GET('/v1/<%.Name%>', { params: { query: { page: 1, pageSize: count } } }))
-  return { items, total }
+/** The queries of the module; each refetches after any of its mutations. */
+export const <%.EntityLower%>Queries = {
+  /** A page of <%.EntityWords%>s, newest first: { items, total, page, pageSize }. */
+  page: (page: number, pageSize = 20) => queryOptions('/v1/<%.Name%>', { params: { query: { page, pageSize } } }),
+  /** One <%.EntityWords%>. */
+  one: (id: string) => queryOptions('/v1/<%.Name%>/{id}', { params: { path: { id } } }),
 }
 
-/** Creates one <%.EntityWords%>; the backend validates the request. */
-export function create<%.Entity%>(name: string): Promise<<%.Entity%>> {
-  return unwrap(client.POST('/v1/<%.Name%>', { body: { name } }))
+/** The mutations of the module; their variables are the request: { params, body }. */
+export const <%.EntityLower%>Mutations = {
+  /** Creates one: { body: { name } }. */
+  create: mutationOptions('post', '/v1/<%.Name%>'),
+  /** Changes what the body gives: { params: { path: { id } }, body: { name } }. */
+  update: mutationOptions('patch', '/v1/<%.Name%>/{id}'),
+  /** Deletes one: { params: { path: { id } } }. */
+  delete: mutationOptions('delete', '/v1/<%.Name%>/{id}'),
 }

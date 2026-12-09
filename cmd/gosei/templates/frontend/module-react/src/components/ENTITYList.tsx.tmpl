@@ -1,0 +1,33 @@
+import type { ReactNode } from 'react'
+import type { <%.Entity%> } from '../api/<%.Name%>'
+
+/** A page of <%.EntityWords%>s in a table, with what can be done with each. */
+export function <%.Entity%>List({ items, actions }: { items: <%.Entity%>[]; actions: (item: <%.Entity%>) => ReactNode }) {
+  if (items.length === 0) {
+    return <p className="empty">Nothing here yet.</p>
+  }
+  return (
+    <table className="items">
+      <thead>
+        <tr>
+          <th scope="col">Name</th>
+          <th scope="col">Created</th>
+          <th scope="col">
+            <span className="visually-hidden">Actions</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((item) => (
+          <tr key={item.id}>
+            <td>{item.name}</td>
+            <td className="meta" title={item.id}>
+              <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
+            </td>
+            <td className="actions">{actions(item)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}

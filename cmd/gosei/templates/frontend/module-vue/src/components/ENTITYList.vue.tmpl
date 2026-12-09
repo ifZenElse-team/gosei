@@ -1,0 +1,30 @@
+<script setup lang="ts">
+// A page of <%.EntityWords%>s in a table; the slot "actions" is what can be
+// done with each.
+import type { <%.Entity%> } from '../api/<%.Name%>'
+
+defineProps<{ items: <%.Entity%>[] }>()
+defineSlots<{ actions(props: { item: <%.Entity%> }): unknown }>()
+</script>
+
+<template>
+  <p v-if="items.length === 0" class="empty">Nothing here yet.</p>
+  <table v-else class="items">
+    <thead>
+      <tr>
+        <th scope="col">Name</th>
+        <th scope="col">Created</th>
+        <th scope="col"><span class="visually-hidden">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr v-for="item in items" :key="item.id">
+        <td>{{ item.name }}</td>
+        <td class="meta" :title="item.id">
+          <time :datetime="item.createdAt">{{ new Date(item.createdAt).toLocaleString() }}</time>
+        </td>
+        <td class="actions"><slot name="actions" :item="item" /></td>
+      </tr>
+    </tbody>
+  </table>
+</template>

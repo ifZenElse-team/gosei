@@ -239,3 +239,182 @@ a {
 a:hover {
   text-decoration: underline;
 }
+<%- if .Vite %>
+
+/* The shell: the bar above every page, with the navigation. */
+
+header.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  margin: 0;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  text-align: left;
+}
+
+.bar .brand {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.bar nav {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.bar nav a {
+  color: var(--muted);
+}
+
+.bar nav a[aria-current='page'] {
+  color: var(--accent);
+}
+
+.bar .who {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.card h1 {
+  margin-bottom: 0.25rem;
+  font-size: 1.5rem;
+}
+
+/* Forms: a label above each field, the backend's message under it. */
+
+.field {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.field label {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.field-error {
+  color: var(--bad);
+  font-size: 0.85rem;
+}
+
+input[aria-invalid='true'] {
+  border-color: var(--bad);
+}
+
+form.entry {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+form.entry .buttons {
+  display: flex;
+  gap: 0.5rem;
+  padding-top: 1.55rem;
+}
+
+form.stack {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+form .error {
+  flex-basis: 100%;
+}
+
+button.secondary {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-weight: 500;
+}
+
+button.danger {
+  color: var(--bad);
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Lists: a table of items, and its pages. */
+
+table.items {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+table.items th,
+table.items td {
+  padding: 0.45rem 0.5rem 0.45rem 0;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+table.items th {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+table.items .meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+table.items .actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+table.items .actions button {
+  margin-left: 0.4rem;
+  padding: 0.25rem 0.7rem;
+  font-size: 0.85rem;
+}
+
+nav.pager {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.75rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+nav.pager .count {
+  flex: 1;
+}
+
+nav.pager [aria-disabled='true'] {
+  opacity: 0.5;
+}
+
+.narrow {
+  max-width: 420px;
+  margin: 0 auto;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+<%- end %>

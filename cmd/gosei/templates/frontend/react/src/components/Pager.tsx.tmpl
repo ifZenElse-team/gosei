@@ -1,0 +1,33 @@
+import { Link, useLocation } from 'react-router'
+<%- if .FSD %>
+import { pageInfo, withPage } from '@/shared/api'
+<%- else %>
+import { pageInfo, withPage } from '../api/paging'
+<%- end %>
+
+/**
+ * The pages of a list of the API ({ total, page, pageSize }): which items
+ * are shown, and links to the page before and after. The page is in the
+ * URL (?page=2), so a reload and the back button keep it.
+ */
+export function Pager({ page, pageSize, total }: { page: number; pageSize: number; total: number }) {
+  const { search } = useLocation()
+  const { from, to, pages } = pageInfo({ page, pageSize, total })
+  if (total === 0 && page === 1) return null
+  return (
+    <nav className="pager" aria-label="Pages">
+      <span className="count">
+        {from}–{to} of {total}
+      </span>
+      {page > 1 ? (
+        <Link to={{ search: withPage(search, Math.min(page, pages + 1) - 1) }}>Previous</Link>
+      ) : (
+        <span aria-disabled="true">Previous</span>
+      )}
+      <span>
+        Page {page} of {pages}
+      </span>
+      {page < pages ? <Link to={{ search: withPage(search, page + 1) }}>Next</Link> : <span aria-disabled="true">Next</span>}
+    </nav>
+  )
+}

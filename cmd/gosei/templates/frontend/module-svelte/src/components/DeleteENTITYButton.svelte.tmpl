@@ -1,0 +1,26 @@
+<script lang="ts">
+  // Deletes a <%.EntityWords%>, once the user confirms.
+  import { createMutation } from '@tanstack/svelte-query'
+<%- if .FSD %>
+  import { type <%.Entity%>, <%.EntityLower%>Mutations } from '@/entities/<%.EntitySlice%>'
+  import { userMessage } from '@/shared/api'
+<%- else %>
+  import { type <%.Entity%>, <%.EntityLower%>Mutations } from '../api/<%.Name%>'
+  import { userMessage } from '../api/errors'
+<%- end %>
+
+  let { item }: { item: <%.Entity%> } = $props()
+
+  const remove = createMutation(() => <%.EntityLower%>Mutations.delete)
+
+  function confirmAndDelete() {
+    if (confirm(`Delete “${item.name}”?`)) {
+      remove.mutate({ params: { path: { id: item.id } } })
+    }
+  }
+</script>
+
+<button type="button" class="secondary danger" disabled={remove.isPending} aria-label="Delete {item.name}" onclick={confirmAndDelete}>Delete</button>
+{#if remove.error}
+  <span class="field-error" role="alert">{userMessage(remove.error)}</span>
+{/if}

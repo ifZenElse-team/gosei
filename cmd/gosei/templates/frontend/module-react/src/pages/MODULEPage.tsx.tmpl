@@ -1,0 +1,63 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useSearchParams } from 'react-router'
+<%- if .FSD %>
+import { type <%.Entity%>, <%.Entity%>List, <%.EntityLower%>Queries } from '@/entities/<%.EntitySlice%>'
+import { Delete<%.Entity%>Button } from '@/features/delete-<%.EntitySlice%>'
+import { <%.Entity%>Form } from '@/features/save-<%.EntitySlice%>'
+import { pageOf, pageParam, userMessage } from '@/shared/api'
+import { Pager } from '@/shared/ui'
+<%- else %>
+import { type <%.Entity%>, <%.EntityLower%>Queries } from '../api/<%.Name%>'
+import { userMessage } from '../api/errors'
+import { pageOf, pageParam } from '../api/paging'
+import { Delete<%.Entity%>Button } from '../components/Delete<%.Entity%>Button'
+import { <%.Entity%>Form } from '../components/<%.Entity%>Form'
+import { <%.Entity%>List } from '../components/<%.Entity%>List'
+import { Pager } from '../components/Pager'
+<%- end %>
+
+/** The <%.EntityWords%>s of the <%.Name%> module, newest first: add, rename, delete. */
+export function <%.ModuleTitle%>Page() {
+  const [params] = useSearchParams()
+  const page = pageOf(params.get(pageParam))
+  // The page shown stays on screen while the next one loads.
+  const list = useQuery({ ...<%.EntityLower%>Queries.page(page), placeholderData: keepPreviousData })
+  const [editing, setEditing] = useState<<%.Entity%> | null>(null)
+
+  return (
+    <section className="card">
+      <h1><%.ModuleTitle%></h1>
+      <p className="hint">
+        <code>/v1/<%.Name%></code>: the form adds one, or renames the one being edited; what the backend refuses is
+        shown under the field.
+      </p>
+      {editing ? (
+        <<%.Entity%>Form key={editing.id} item={editing} onDone={() => setEditing(null)} />
+      ) : (
+        <<%.Entity%>Form key="new" />
+      )}
+      {list.error && (
+        <p className="error" role="alert">
+          {userMessage(list.error)}
+        </p>
+      )}
+      {list.data && (
+        <>
+          <<%.Entity%>List
+            items={list.data.items}
+            actions={(item) => (
+              <>
+                <button type="button" className="secondary" onClick={() => setEditing(item)} aria-label={`Edit ${item.name}`}>
+                  Edit
+                </button>
+                <Delete<%.Entity%>Button item={item} />
+              </>
+            )}
+          />
+          <Pager page={list.data.page} pageSize={list.data.pageSize} total={list.data.total} />
+        </>
+      )}
+    </section>
+  )
+}

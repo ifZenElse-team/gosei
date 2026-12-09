@@ -127,7 +127,7 @@ func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
 	check(banner(dir, projectState{app: "shop", db: dbPgx, frontend: feVue}, "http://localhost:5174",
 		listening{api: "http://127.0.0.1:9000", docs: true, db: "127.0.0.1:5544/shop_db"}),
 		[]string{
-			"Frontend       http://localhost:5174", "open this one in the browser; the page is frontend/src/App.vue",
+			"Frontend       http://localhost:5174", "open this one in the browser; the page is frontend/src/pages/HomePage.vue",
 			"API            http://127.0.0.1:9000",
 			"API docs       http://127.0.0.1:9000/docs",
 			"Database       PostgreSQL · 127.0.0.1:5544/shop_db", "gosei db psql opens it",
@@ -139,6 +139,12 @@ func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
 		},
 		[]string{"gosei add"},
 	)
+
+	// A flat frontend generated before the skeleton: its start page is App.
+	dir = project(false)
+	write(t, filepath.Join(dir, "frontend", "src", "App.vue"), "<template></template>\n")
+	check(banner(dir, projectState{app: "shop", db: dbNone, frontend: feVue}, "http://localhost:5173", listening{api: "http://127.0.0.1:9000"}),
+		[]string{"the page is frontend/src/App.vue"}, []string{"HomePage"})
 
 	// Astro: the page to edit is the start page of the site.
 	dir = project(false)
