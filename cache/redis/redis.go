@@ -291,6 +291,37 @@ func (s *Store) Set(ctx context.Context, key string, value []byte, ttl time.Dura
 	return nil
 }
 
+// increment is INCR with the expiry set by the increment that creates the
+// counter, in one step: a counter never exists without its expiry, even
+// when the client goes away between the two commands.
+var increment = goredis.NewScript(`
+local n = redis.call('INCR', KEYS[1])
+if n == 1 then
+	redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+return n
+`)
+
+// Increment implements cache.Store: INCR and, for a new counter, PEXPIRE,
+// in one script.
+func (s *Store) Increment(ctx context.Context, key string, ttl time.Duration) (int64, error) {
+	if s.cfgErr != nil {
+		return 0, s.cfgErr
+	}
+	if ttl <= 0 {
+		return 0, fmt.Errorf("cache/redis: INCR with a time to live of %s; every counter expires", ttl)
+	}
+	ms := max(ttl.Milliseconds(), 1)
+	n, err := increment.Run(ctx, s.client, []string{s.prefix + key}, ms).Int64()
+	if err != nil {
+		if strings.Contains(err.Error(), "not an integer") {
+			return 0, fmt.Errorf("cache/redis: INCR: %w", cache.ErrNotACounter)
+		}
+		return 0, fmt.Errorf("cache/redis: INCR: %w", err)
+	}
+	return n, nil
+}
+
 // Delete implements cache.Store.
 func (s *Store) Delete(ctx context.Context, keys ...string) error {
 	if s.cfgErr != nil {

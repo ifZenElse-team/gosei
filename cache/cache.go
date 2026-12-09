@@ -53,7 +53,9 @@ import (
 //     slice given to Set;
 //   - keep an empty value as present (it is how a Cache records that the
 //     source has no value);
-//   - not fail Delete for a key it does not hold.
+//   - not fail Delete for a key it does not hold;
+//   - count atomically in Increment: of n concurrent increments of a key,
+//     each returns a different count, and the last count is n higher.
 //
 // A store may drop any entry before it expires.
 type Store interface {
@@ -67,6 +69,14 @@ type Store interface {
 	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
 	// Delete removes the keys.
 	Delete(ctx context.Context, keys ...string) error
+	// Increment adds one to the counter under key and returns the new
+	// count. A key that holds nothing — never counted, expired, evicted —
+	// starts at 1 and expires ttl later; an increment of a counter that
+	// exists keeps its expiry, so a counter lives ttl from its first
+	// increment however often it is counted. It fails when key holds a
+	// value Set put there that is not a counter (ErrNotACounter). Modules count through a
+	// Counter (CounterOf).
+	Increment(ctx context.Context, key string, ttl time.Duration) (int64, error)
 }
 
 // Monitored is implemented by a Store that keeps the statistics of the
@@ -84,6 +94,10 @@ const MaxKeyLen = 1024
 // store is considered down: after a failure, a Cache leaves the store alone
 // for a second before trying it again.
 var ErrUnavailable = errors.New("cache: the store is unavailable")
+
+// ErrNotACounter is returned (wrapped) by Store.Increment for a key that
+// holds a value Set put there which is not a counter.
+var ErrNotACounter = errors.New("cache: the key holds a value that is not a counter")
 
 // Cache is the typed view of one namespace of a Store. Build it with Of.
 // It is safe for concurrent use.

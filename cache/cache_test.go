@@ -214,6 +214,14 @@ func (b *breakable) Set(ctx context.Context, key string, value []byte, ttl time.
 	return b.Memory.Set(ctx, key, value, ttl)
 }
 
+func (b *breakable) Increment(ctx context.Context, key string, ttl time.Duration) (int64, error) {
+	b.calls.Add(1)
+	if b.broken.Load() {
+		return 0, errDown
+	}
+	return b.Memory.Increment(ctx, key, ttl)
+}
+
 // records collects the log records of an application.
 type records struct {
 	mu  sync.Mutex
@@ -433,5 +441,56 @@ func mustDo(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCounterLeavesAFailedStoreAlone(t *testing.T) {
+	ctx := t.Context()
+	clock := cachetest.NewClock()
+	store := &breakable{Memory: cache.NewMemory(cache.MemoryConfig{}, cache.WithClock(clock.Now))}
+	rec := registered(t, store)
+	hits := cache.CounterOf(store, "hits")
+
+	store.broken.Store(true)
+	if _, err := hits.Increment(ctx, "k", time.Minute); !errors.Is(err, errDown) {
+		t.Fatalf("Increment of a failing store = %v; want its error", err)
+	}
+	if _, err := hits.Increment(ctx, "k", time.Minute); !errors.Is(err, cache.ErrUnavailable) {
+		t.Fatalf("Increment within RetryAfter = %v; want cache.ErrUnavailable", err)
+	}
+	if n := store.calls.Load(); n != 1 {
+		t.Fatalf("the failing store got %d calls within RetryAfter; want 1", n)
+	}
+	if rec.count("cache.unavailable") != 1 {
+		t.Errorf("the failure was not logged once:\n%s", rec.buf.String())
+	}
+	if st := store.Monitor().Stats(); len(st) != 1 || st[0].Namespace != "hits" || st[0].Errors != 2 {
+		t.Errorf("stats = %+v; want 2 errors in hits", st)
+	}
+
+	store.broken.Store(false)
+	clock.Advance(cache.RetryAfter)
+	if n, err := hits.Increment(ctx, "k", time.Minute); err != nil || n != 1 {
+		t.Fatalf("Increment once the store works = %d, %v; want 1", n, err)
+	}
+	if !store.Monitor().Available() {
+		t.Error("the store is not available again")
+	}
+}
+
+func TestMemoryCountersExpireOnItsClock(t *testing.T) {
+	store, clock := cachetest.New()
+	ctx := t.Context()
+	for range 3 {
+		if _, err := store.Increment(ctx, "k", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clock.Advance(time.Minute)
+	if n, err := store.Increment(ctx, "k", time.Minute); err != nil || n != 1 {
+		t.Fatalf("Increment after the window = %d, %v; want 1", n, err)
+	}
+	if v, ok, _ := store.Get(ctx, "k"); !ok || string(v) != "1" {
+		t.Fatalf("a counter is held as %q, %v; want its decimal digits", v, ok)
 	}
 }

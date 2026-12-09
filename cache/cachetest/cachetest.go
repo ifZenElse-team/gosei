@@ -62,7 +62,8 @@ var ErrFailing = errors.New("cachetest: the store is failing")
 
 // Failing returns a store whose every operation fails with err (ErrFailing
 // when err is nil), like a Redis server that is down. GetOrLoad over it
-// loads from the source every time; Get, Set and Delete return the error.
+// loads from the source every time; Get, Set, Delete and Increment return
+// the error.
 func Failing(err error) cache.Store {
 	if err == nil {
 		err = ErrFailing
@@ -79,3 +80,5 @@ func (f failing) GetMany(context.Context, []string) (map[string][]byte, error) {
 func (f failing) Set(context.Context, string, []byte, time.Duration) error { return f.err }
 
 func (f failing) Delete(context.Context, ...string) error { return f.err }
+
+func (f failing) Increment(context.Context, string, time.Duration) (int64, error) { return 0, f.err }
