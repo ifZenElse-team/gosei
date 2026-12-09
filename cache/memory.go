@@ -131,6 +131,27 @@ func (m *Memory) Get(_ context.Context, key string) ([]byte, bool, error) {
 	return append([]byte{}, e.value...), true, nil
 }
 
+// GetMany implements Store.
+func (m *Memory) GetMany(_ context.Context, keys []string) (map[string][]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	values := make(map[string][]byte, len(keys))
+	for _, key := range keys {
+		el, ok := m.items[key]
+		if !ok {
+			continue
+		}
+		e := el.Value.(*memEntry)
+		if !m.now().Before(e.expires) {
+			m.remove(el)
+			continue
+		}
+		m.lru.MoveToFront(el)
+		values[key] = append([]byte{}, e.value...)
+	}
+	return values, nil
+}
+
 // Set implements Store. A value too large to be held at all — more than
 // MaxBytes with its key — is not held, and what key held before is removed.
 func (m *Memory) Set(_ context.Context, key string, value []byte, ttl time.Duration) error {

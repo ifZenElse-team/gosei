@@ -74,6 +74,8 @@ type failing struct{ err error }
 
 func (f failing) Get(context.Context, string) ([]byte, bool, error) { return nil, false, f.err }
 
+func (f failing) GetMany(context.Context, []string) (map[string][]byte, error) { return nil, f.err }
+
 func (f failing) Set(context.Context, string, []byte, time.Duration) error { return f.err }
 
 func (f failing) Delete(context.Context, ...string) error { return f.err }

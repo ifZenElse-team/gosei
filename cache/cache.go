@@ -59,6 +59,10 @@ import (
 type Store interface {
 	// Get returns the value held under key; ok is false when there is none.
 	Get(ctx context.Context, key string) (value []byte, ok bool, err error)
+	// GetMany returns the values held under keys, in one round trip to
+	// the store: a key that holds nothing is absent from the map. Every
+	// value is the caller's, as for Get.
+	GetMany(ctx context.Context, keys []string) (map[string][]byte, error)
 	// Set holds value under key for ttl, replacing what was there.
 	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
 	// Delete removes the keys.

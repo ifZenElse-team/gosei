@@ -641,7 +641,10 @@ type Transactor interface {
 ```
 
 Both `*data.DB` and `*gormdb.DB` satisfy it, and a test can pass a fake
-that just calls `fn`.
+that just calls `fn`. A service that also deletes what a cache holds once
+the change is committed adds `AfterCommit(ctx context.Context, fn
+func(ctx context.Context))`, which both have too
+([Cache](cache.md#a-module-that-caches)).
 
 ## The outbox of events
 

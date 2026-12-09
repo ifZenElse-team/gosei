@@ -24,41 +24,57 @@ type flight[T any] struct {
 	stale bool // Set or Delete of the key was called: do not store
 
 	// Written before done is closed.
-	value T
-	data  []byte // value as JSON; nil when it does not encode
-	err   error
+	value  T
+	data   []byte // value as JSON; nil when it does not encode
+	err    error
+	absent bool // the load of a batch returned nothing for the key
 }
 
 // load runs load once for all concurrent callers of the key.
 func (c *Cache[T]) load(ctx context.Context, key string, load func(ctx context.Context) (T, error)) (T, error) {
-	c.mu.Lock()
-	f, ok := c.flights[key]
-	if !ok || f.abandoned {
-		lctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		nf := &flight[T]{done: make(chan struct{}), cancel: cancel}
-		if ok {
-			nf.prev = f
-		}
-		f = nf
-		c.flights[key] = f
-		go c.run(lctx, key, f, load)
-	}
-	f.waiters++
-	c.mu.Unlock()
-
-	select {
-	case <-f.done:
-		return c.result(f)
-	case <-ctx.Done():
+	for {
 		c.mu.Lock()
+		f, ok := c.flights[key]
+		if !ok || f.abandoned {
+			lctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+			nf := &flight[T]{done: make(chan struct{}), cancel: cancel}
+			if ok {
+				nf.prev = f
+			}
+			f = nf
+			c.flights[key] = f
+			go c.run(lctx, key, f, load)
+		}
+		f.waiters++
+		c.mu.Unlock()
+
+		select {
+		case <-f.done:
+			if f.absent {
+				// The flight was a batch's whose load returned nothing
+				// for the key: load it alone.
+				continue
+			}
+			return c.result(f)
+		case <-ctx.Done():
+			c.leave(f)
+			var zero T
+			return zero, ctx.Err()
+		}
+	}
+}
+
+// leave withdraws a caller that gave up from the flights it waited for:
+// the load of a flight nobody waits for any more is cancelled.
+func (c *Cache[T]) leave(flights ...*flight[T]) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, f := range flights {
 		f.waiters--
 		if f.waiters == 0 {
 			f.abandoned = true
 			f.cancel()
 		}
-		c.mu.Unlock()
-		var zero T
-		return zero, ctx.Err()
 	}
 }
 

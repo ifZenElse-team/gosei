@@ -12,7 +12,8 @@ next request does not compute it again. gosei has one way to do it:
   in the module's constructor; the namespace keeps the keys of the modules
   apart;
 - **`GetOrLoad`**, which returns the cached value or loads it from the
-  source, once for all concurrent callers, and stores it.
+  source, once for all concurrent callers, and stores it;
+  **`GetOrLoadMany`** does the same for a page of keys with one load.
 
 The database stays the source of truth. A cache only ever holds a copy, for
 a limited time, and the application works — slower — without it: a failing
@@ -74,6 +75,27 @@ func New(db *data.DB, store cache.Store) *Module {
 }
 ```
 
+The service declares what it needs of the database: transactions, and
+running a function after the commit, which both `*data.DB` and
+`*gormdb.DB` have:
+
+```go
+// internal/segments/internal/core/service.go
+
+// Transactor runs a function in a transaction and, after the commit,
+// what must wait for it.
+type Transactor interface {
+	Tx(ctx context.Context, fn func(ctx context.Context) error) error
+	AfterCommit(ctx context.Context, fn func(ctx context.Context))
+}
+
+type Service struct {
+	tx    Transactor
+	repo  Repository
+	sizes *cache.Cache[int]
+}
+```
+
 ```go
 // internal/segments/internal/core/service.go
 
@@ -87,20 +109,17 @@ func (s *Service) Size(ctx context.Context, id string) (int, error) {
 
 // AddMember adds a subscriber and forgets the size, once it is committed.
 func (s *Service) AddMember(ctx context.Context, id, email string) error {
-	return s.db.Tx(ctx, func(ctx context.Context) error {
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
 		if err := s.repo.AddMember(ctx, id, email); err != nil {
 			return err
 		}
-		s.db.AfterCommit(ctx, func(ctx context.Context) {
+		s.tx.AfterCommit(ctx, func(ctx context.Context) {
 			_ = s.sizes.Delete(ctx, id) // a failure is logged by the cache; the entry expires
 		})
 		return nil
 	})
 }
 ```
-
-`Service` holds `db *data.DB` (or a `Transactor` and an `AfterCommit`
-method in an interface of its own) and `sizes *cache.Cache[int]`.
 
 ## The typed view
 
@@ -110,6 +129,7 @@ method in an interface of its own) and `sizes *cache.Cache[int]`.
 | Method | |
 |---|---|
 | `GetOrLoad(ctx, key, load) (T, error)` | the value under `key`, or `load`'s, stored for next time |
+| `GetOrLoadMany(ctx, keys, load) (map[string]T, error)` | the values under `keys`; one call of `load` for those missing |
 | `Get(ctx, key) (T, bool, error)` | the value; `false` when there is none; an error when the store failed |
 | `Set(ctx, key, value) error` | store a value you already have |
 | `Delete(ctx, keys...) error` | forget values |
@@ -167,6 +187,45 @@ prefs, err := s.prefs.GetOrLoad(ctx, subscriberID, func(ctx context.Context) (Pr
 - **Never inside a transaction.** `load` would run in the caller's
   transaction, from another goroutine, and other callers would get what it
   has not committed. Read through the cache outside `db.Tx`.
+
+## `GetOrLoadMany`
+
+A page that shows twenty segments with their sizes would make twenty
+loads when the cache is cold — twenty `COUNT` queries where one
+`GROUP BY` does. `GetOrLoadMany` asks the store for every key at once (one
+`MGET` with Redis) and calls `load` once, with the keys that were missing:
+
+```go
+// Sizes returns the sizes of the segments, by ID.
+func (s *Service) Sizes(ctx context.Context, ids []string) (map[string]int, error) {
+	return s.sizes.GetOrLoadMany(ctx, ids, func(ctx context.Context, missing []string) (map[string]int, error) {
+		return s.repo.CountMembersOf(ctx, missing) // SELECT segment_id, count(*) … GROUP BY segment_id
+	})
+}
+```
+
+- **`load` gets the missing keys**, each once, in the order of `keys`, and
+  returns their values by key. It may leave a key out: that key is absent
+  from the result and not stored — or, with `WithNotFound`, its absence is
+  stored, and until it expires the key is absent from the result without a
+  load. A `COUNT … GROUP BY` returns no row for an empty segment: give such
+  keys their zero value in `load` when zero is the answer.
+- **The result** holds every key that has a value, each a copy of its own.
+- **Concurrent loads are shared per key**, across `GetOrLoad` and
+  `GetOrLoadMany` of the view: a key that another call is loading is not
+  loaded again — the call waits for that load — and the keys this call
+  loads are joined by the calls that need them meanwhile. A hundred
+  requests for one cold page make one query; two pages that overlap share
+  the keys they have in common, and each loads the rest. `load` runs in a
+  goroutine of its own and is cancelled when every caller waiting for one
+  of its keys has given up, as with `GetOrLoad`.
+- **An error of `load`** — or of a load the call waited for — is returned,
+  and nothing of that load is stored. A failing store is not an error:
+  every key is loaded.
+- **Never inside a transaction**, as with `GetOrLoad`.
+
+`Delete` and `Set` of a key keep a running `GetOrLoadMany` from storing
+what it loaded for that key, and only for that key.
 
 ### Remembering that there is nothing
 
@@ -374,7 +433,7 @@ The web module serves the statistics of every registered store at
 |---|---|
 | `cache_hits_total` | lookups answered from the store (a remembered absence included) |
 | `cache_misses_total` | lookups that found nothing usable |
-| `cache_loads_total` | calls of `load`; concurrent callers sharing one count once |
+| `cache_loads_total` | calls of `load`; concurrent callers sharing one count once, a `GetOrLoadMany` once for all its keys |
 | `cache_load_errors_total` | calls of `load` that failed |
 | `cache_errors_total` | failures of the store, operations skipped while it was down, values that did not encode or decode |
 | `cache_available` | 1 while the store works, 0 from a failure until it works again (by store) |
@@ -437,8 +496,9 @@ func TestSizeIsCachedUntilAMemberIsAdded(t *testing.T) {
   server that is down: build the module on it and check that it still
   answers from the source.
 - `cachetest.RunStoreTests(t, open)` is the behaviour every store must
-  have; the in-memory and the Redis store both pass it. A store of your own
-  runs it the same way.
+  have — `Get`, `GetMany`, `Set` and `Delete` of `cache.Store`, and the
+  views built on it; the in-memory and the Redis store both pass it. A
+  store of your own runs it the same way.
 - The tests of the framework run the Redis store against a real server
   (`make redis`); an application rarely needs to: the stores behave alike,
   and the in-memory one is what its tests use.

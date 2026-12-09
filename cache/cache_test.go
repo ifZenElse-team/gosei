@@ -198,6 +198,14 @@ func (b *breakable) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	return b.Memory.Get(ctx, key)
 }
 
+func (b *breakable) GetMany(ctx context.Context, keys []string) (map[string][]byte, error) {
+	b.calls.Add(1)
+	if b.broken.Load() {
+		return nil, errDown
+	}
+	return b.Memory.GetMany(ctx, keys)
+}
+
 func (b *breakable) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	b.calls.Add(1)
 	if b.broken.Load() {
