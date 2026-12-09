@@ -425,6 +425,12 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 - Tests act as a user without signing in: `webtest.Auth()` among the
   modules, then `c.As(userID, "role")`; check refusals with
   `RequireUnauthenticated()` and `RequireForbidden()`.
+<%- if .AuthSession %>
+  Act as a real user of the accounts: `sessiontest.User(t, c.App, "role")`
+  creates one (the accounts module among the modules, as in `client(t)` of
+  a generated module); a made-up ID breaks a foreign key to
+  `gosei_auth_users`.
+<%- end %>
 <%- end %>
 <%- if .GRPC %>
 

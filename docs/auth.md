@@ -364,7 +364,8 @@ CREATE TABLE campaigns (
 ```
 
 with ON DELETE / ON UPDATE RESTRICT or NO ACTION only (users are disabled,
-not deleted). The architecture check (`archtest`) accepts exactly that, and
+not deleted). The tests of such a module then need the accounts among their
+modules and a real user — `sessiontest.User`, see [Testing](#testing). The architecture check (`archtest`) accepts exactly that, and
 reports any other reference to a `gosei_*` table and any query that names
 one: those tables are the framework's and change with its version. Read
 users through the module (`userAccounts.User(ctx, id)`).
@@ -473,9 +474,31 @@ is registered by mistake. Tests of the accounts themselves sign in for
 real: the client keeps cookies like a browser (`NewBrowser` for another
 one, `WithoutRedirects` to see a redirect).
 
+`As` takes any user ID: nothing checks that the user exists. Where a table
+refers to the users of the accounts (`REFERENCES gosei_auth_users (id)`,
+above), a made-up ID breaks the key and the request fails. Act as a real
+user instead: `sessiontest.User(t, c.App, roles…)` creates one in the
+accounts of the application under test — the accounts module must be among
+its modules — and returns it.
+
+```go
+import "github.com/ifzenelse-team/gosei/auth/session/sessiontest"
+
+db := datatest.DB(t, migrations.Files())
+c := webtest.New(t, []gosei.Module{webtest.Auth(), db, session.New(db, session.Config{}), campaigns.New(db)})
+owner := sessiontest.User(t, c.App, "editor")
+c.As(owner.ID, owner.Roles...).Post("/v1/campaigns", body).RequireStatus(http.StatusCreated)
+```
+
+Every call is another user. It works with `rpctest` alike
+(`c.ConnAs(sessiontest.User(t, c.App).ID)`).
+
 The generated modules of a project with authentication are tested as a
-user (`client(t)` returns `.As(testUser)`), with `TestSignedInOnly` for the
-refusal.
+user, with `TestSignedInOnly` for the refusal: with own accounts the
+accounts are among the modules of `client(t)` and the user is a real one
+(`sessiontest.User`), so a table of the module may refer to the users
+from the start; behind a gateway, which keeps no users, it is a fixed ID
+(`.As(testUser)`).
 
 ## Not provided
 

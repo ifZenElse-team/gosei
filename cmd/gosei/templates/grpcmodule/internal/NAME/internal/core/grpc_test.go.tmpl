@@ -10,6 +10,10 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ifzenelse-team/gosei"
+<%- if .AuthSession %>
+	"github.com/ifzenelse-team/gosei/auth/session"
+	"github.com/ifzenelse-team/gosei/auth/session/sessiontest"
+<%- end %>
 <%- if .OwnMigrations %>
 	"github.com/ifzenelse-team/gosei/data"
 <%- end %>
@@ -35,8 +39,15 @@ import (
 func grpcClient(t *testing.T) <%.Name%>v1.<%.Entity%>ServiceClient {
 	t.Helper()
 <%- if .HasAuth %>
+<%- if .AuthSession %>
+	// Every call comes from a user of the accounts, created for the test,
+	// without signing in.
+	s := grpcServer(t)
+	return <%.Name%>v1.New<%.Entity%>ServiceClient(s.ConnAs(sessiontest.User(t, s.App).ID))
+<%- else %>
 	// Every call comes from testUser (handler_test.go), without signing in.
 	return <%.Name%>v1.New<%.Entity%>ServiceClient(grpcServer(t).ConnAs(testUser))
+<%- end %>
 }
 
 // grpcServer runs the module in a real application with a gRPC server and
@@ -50,7 +61,7 @@ func grpcServer(t *testing.T) *rpctest.Client {
 <%- else %>
 	db := data.New(datatest.Config(t))
 <%- end %>
-	c := rpctest.New(t, []gosei.Module{<% if .HasAuth %>rpctest.Auth(), <% end %>db, <%.Name%>.New(db)})
+	c := rpctest.New(t, []gosei.Module{<% if .HasAuth %>rpctest.Auth(), <% end %>db, <% if .AuthSession %>session.New(db, session.Config{}), <% end %><%.Name%>.New(db)})
 <%- else if eq .DB "gorm" %>
 <%- if .ProjectMigrations %>
 	db := datatest.DB(t, migrations.Files())
@@ -58,7 +69,7 @@ func grpcServer(t *testing.T) *rpctest.Client {
 	db := data.New(datatest.Config(t))
 <%- end %>
 	orm := gormdb.New(db)
-	c := rpctest.New(t, []gosei.Module{<% if .HasAuth %>rpctest.Auth(), <% end %>db, orm, <%.Name%>.New(orm)})
+	c := rpctest.New(t, []gosei.Module{<% if .HasAuth %>rpctest.Auth(), <% end %>db, <% if .AuthSession %>session.New(db, session.Config{}), <% end %>orm, <%.Name%>.New(orm)})
 <%- else %>
 	c := rpctest.New(t, []gosei.Module{<% if .HasAuth %>rpctest.Auth(), <% end %><%.Name%>.New()})
 <%- end %>

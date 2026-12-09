@@ -9,6 +9,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ifzenelse-team/gosei"
+<%- if .AuthSession %>
+	"github.com/ifzenelse-team/gosei/auth/session"
+	"github.com/ifzenelse-team/gosei/auth/session/sessiontest"
+<%- end %>
 <%- if .OwnMigrations %>
 	"github.com/ifzenelse-team/gosei/data"
 <%- end %>
@@ -35,6 +39,13 @@ import (
 <%- else if ne .DB "none" %> Every test gets its own empty database with the migrations
 // of the module applied; without GOSEI_TEST_DATABASE_URL the test is skipped.
 <%- end %>
+<%- if .AuthSession %>
+//
+// The requests come from a user of the accounts, created for the test
+// (sessiontest.User), so that a table of the module may refer to
+// gosei_auth_users (id); webtest.Auth lets the test act as them without
+// signing in.
+<%- end %>
 func client(t *testing.T) *webtest.Client {
 	t.Helper()
 <%- if eq .DB "pgx" %>
@@ -43,7 +54,12 @@ func client(t *testing.T) *webtest.Client {
 <%- else %>
 	db := data.New(datatest.Config(t))
 <%- end %>
+<%- if .AuthSession %>
+	c := webtest.New(t, []gosei.Module{webtest.Auth(), db, session.New(db, session.Config{}), <%.Name%>.New(db)})
+	return c.As(sessiontest.User(t, c.App).ID)
+<%- else %>
 	return webtest.New(t, []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>db, <%.Name%>.New(db)})<% if .HasAuth %>.As(testUser)<% end %>
+<%- end %>
 <%- else if eq .DB "gorm" %>
 <%- if .ProjectMigrations %>
 	db := datatest.DB(t, migrations.Files())
@@ -51,16 +67,23 @@ func client(t *testing.T) *webtest.Client {
 	db := data.New(datatest.Config(t))
 <%- end %>
 	orm := gormdb.New(db)
+<%- if .AuthSession %>
+	c := webtest.New(t, []gosei.Module{webtest.Auth(), db, session.New(db, session.Config{}), orm, <%.Name%>.New(orm)})
+	return c.As(sessiontest.User(t, c.App).ID)
+<%- else %>
 	return webtest.New(t, []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>db, orm, <%.Name%>.New(orm)})<% if .HasAuth %>.As(testUser)<% end %>
+<%- end %>
 <%- else %>
 	return webtest.New(t, []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %><%.Name%>.New()})<% if .HasAuth %>.As(testUser)<% end %>
 <%- end %>
 }
 <%- if .HasAuth %>
+<%- if not .AuthSession %>
 
 // testUser is who the requests of the tests come from: webtest.Auth lets a
 // test act as a user without signing in.
 const testUser = "0b0e5d2e-0000-4000-8000-000000000001"
+<%- end %>
 
 func TestSignedInOnly(t *testing.T) {
 	c := client(t).Anonymous()

@@ -8,6 +8,10 @@ import (
 	"testing"
 
 	"github.com/ifzenelse-team/gosei"
+<%- if .AuthSession %>
+	"github.com/ifzenelse-team/gosei/auth/session"
+	"github.com/ifzenelse-team/gosei/auth/session/sessiontest"
+<%- end %>
 <%- if .OwnMigrations %>
 	"github.com/ifzenelse-team/gosei/data"
 <%- end %>
@@ -52,7 +56,13 @@ func pages(t *testing.T) *webtest.Client {
 <%- else %>
 	modules := []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>engine, <%.Name%>.New()}
 <%- end %>
+<%- if .AuthSession %>
+	modules = append(modules, session.New(db, session.Config{}))
+	c := webtest.New(t, modules, web.WithViews(engine))
+	return c.As(sessiontest.User(t, c.App).ID)
+<%- else %>
 	return webtest.New(t, modules, web.WithViews(engine))<% if .HasAuth %>.As(testUser)<% end %>
+<%- end %>
 }
 
 func form(name string) string {

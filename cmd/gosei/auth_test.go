@@ -62,7 +62,8 @@ func TestNewWithAuthentication(t *testing.T) {
 		has(t, root, "internal/site/templates/home.html", `action="/sign-out"`, "{{with .User}}")
 		has(t, root, "internal/site/site.go", `r.Fiber().Get("/", web.Public(), m.home)`, "auth.From(ctx)")
 		has(t, root, "internal/hello/module.go", `r.Fiber().Get("/hello", web.SignedIn(), m.handler.Page)`)
-		has(t, root, "internal/hello/internal/core/pages_test.go", ".As(testUser)")
+		has(t, root, "internal/hello/internal/core/pages_test.go", "session.New(db, session.Config{})", ".As(sessiontest.User(t, c.App).ID)")
+		has(t, root, "internal/hello/internal/core/handler_test.go", "session.New(db, session.Config{})", ".As(sessiontest.User(t, c.App).ID)")
 		has(t, root, "AGENTS.md", "gosei users create", "gosei_auth_users (id)")
 		if !strings.Contains(out, "gosei users create you@example.com --role admin") {
 			t.Errorf("the summary does not say how to create the first administrator:\n%s", out)
