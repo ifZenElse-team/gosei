@@ -182,6 +182,11 @@ type Config struct {
 With the bus, `bus := events.NewBus(cfg.Events)` and
 `Events events.BusConfig`; the rest is the same.
 
+A project created with a broker (`gosei new --broker nats`, or
+`gosei add broker nats`) has the outbox wired already, as `box`, with the
+broker that carries its public events to other services; pass `box` to
+the modules that publish. See [Events between services](broker.md#created-with-a-broker).
+
 The publisher is registered after the modules and before the HTTP server.
 On shutdown the server stops first, so no request publishes any more; then
 the publisher waits for the handlers that are running, up to

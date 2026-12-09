@@ -23,14 +23,20 @@ go install github.com/ifzenelse-team/gosei/cmd/gosei@latest
 gosei new
 ```
 
-`gosei new` (or `gosei init`) walks through the setup step by step: the
-directory, the Go module path, the database (none, PostgreSQL with pgx, or
-PostgreSQL with GORM), the frontend (none; React, Vue or Svelte; an Astro
-site; or pages rendered by the application with Go templates and htmx), for
-React, Vue and Svelte the layout of the frontend (flat, or
+`gosei new` (or `gosei init`) walks through the setup step by step. First
+what is built — an application or a microservice: the same architecture,
+the kind decides what is asked next — then the directory, the Go module
+path, the database (none, PostgreSQL with pgx, or PostgreSQL with GORM),
+authentication, for an application the frontend (none; React, Vue or
+Svelte; an Astro site; or pages rendered by the application with Go
+templates and htmx) and for React, Vue and Svelte its layout (flat, or
 [Feature-Sliced Design](https://feature-sliced.design) checked by its
-linter Steiger), an example module, the HTTP port, a git repository.
-Flags set the suggested answers; `--yes` skips the questions:
+linter Steiger), gRPC, for a service with a database a broker of events
+(NATS), an example module, the HTTP port, a git repository.
+Flags set the suggested answers; `--yes` skips the questions;
+`gosei new --choices` lists them all. An AI agent asked to create an
+application settles the stack with the person first:
+[docs/README.md](docs/README.md#creating-an-application-settle-the-stack-first).
 
 ```sh
 gosei new shop --module example.com/acme/shop --db pgx --frontend react --first-module orders --yes
@@ -44,7 +50,7 @@ The API is at http://127.0.0.1:8080, its documentation at `/docs`. Then:
 gosei gen module orders   # internal/orders: its contract (api.go), routes; handlers, service, repository, tests in internal/orders/internal/core; its migration in migrations/
 gosei modules --check     # the modules, their dependencies and tables; the check of their boundaries
 gosei gen migration add_status_to_orders   # the next SQL migration in migrations/
-gosei add                 # add a database or a frontend to a project created without one
+gosei add                 # add a database, a frontend, authentication, gRPC or a broker to a project created without one
 go test ./...
 gosei routes              # list the API operations
 gosei openapi -o api.yaml # write the OpenAPI document
@@ -194,8 +200,9 @@ box := outbox.New(db, cfg.Events, outbox.WithBroker(broker, orders.Created{}))
 
 The outbox relays public events at least once, in a CloudEvents JSON
 envelope, and stores received ones before its modules handle them, with
-the same retries and de-duplication by event ID. See
-[docs/broker.md](docs/broker.md).
+the same retries and de-duplication by event ID. `gosei new --kind service
+--db pgx --broker nats` (or `gosei add broker nats`) wires the broker and
+the outbox. See [docs/broker.md](docs/broker.md).
 
 ## Calling other services
 
@@ -439,6 +446,7 @@ See [docs/data.md](docs/data.md).
 - [x] Server-rendered pages: Go templates and htmx
 - [x] JavaScript frontends: API types and a typed client generated from OpenAPI
 - [x] JavaScript frontends: Feature-Sliced Design as an option
+- [x] `gosei new`: an application or a microservice; the stack recorded in the project; every choice listed for agents
 
 ## Development
 

@@ -35,7 +35,8 @@ other's contract in Go ([Modules and their boundaries](modules.md)).
 
 ## Setting it up
 
-New projects have no gRPC unless asked:
+New projects have no gRPC unless asked — an application and a microservice
+alike; the wizard asks both:
 
 ```sh
 gosei new shop --db pgx --grpc     # or answer "yes" to the gRPC step of the wizard

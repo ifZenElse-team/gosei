@@ -26,6 +26,35 @@ application or also leaves it is decided in `main.go`; whether a module
 reacts to an event of its own application or of another service is
 decided by the module (`events.On` or `events.OnExternal`).
 
+## Created with a broker
+
+`gosei new --kind service --db pgx --broker nats` creates a service with
+the broker and the outbox wired, and `gosei add broker nats` wires them
+into an existing project with a database (see [CLI](cli.md#gosei-new)).
+Either way `main.go` gets:
+
+```go
+broker := nats.New(cfg.Broker)
+app.Use(broker)
+
+box := outbox.New(db, cfg.Events, outbox.WithBroker(broker))
+
+app.Use(
+	hello.New(db),
+	// gosei:modules — `gosei gen module` adds new modules above this line
+)
+app.Use(box)
+```
+
+`config.go` the sections `Events outbox.Config` and `Broker nats.Config`,
+and `.env` the settings `BROKER__PREFIX=events` and
+`BROKER__NATS__URLS=nats://127.0.0.1:4222`. No event is public yet: list
+the ones other services may consume in `WithBroker`, as below, and pass
+`box` to the modules that publish. `gosei dev` does not start NATS; for
+local development run one with JetStream —
+`docker run --rm -p 127.0.0.1:4222:4222 nats:2 -js` — or let the
+application run without it: it relays the events once the broker answers.
+
 ## Making an event public
 
 An event leaves the application only when `main.go` lists it. Every
