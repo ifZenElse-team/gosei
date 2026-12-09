@@ -118,7 +118,8 @@ func (r row) toDomain() *Item {
 
 func (r *repository) Create(ctx context.Context, item *Item) error {
 	rw := row{State: StatePending}
-	if err := r.orm.Conn(ctx).Create(&rw).Error; err != nil {
+	// RETURNING fills rw with the stored row.
+	if err := r.orm.Conn(ctx).Clauses(clause.Returning{}).Create(&rw).Error; err != nil {
 		return err
 	}
 	*item = *rw.toDomain()

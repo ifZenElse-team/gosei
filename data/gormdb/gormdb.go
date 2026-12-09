@@ -53,7 +53,8 @@ type Option func(*DB)
 
 // WithConfig replaces the GORM configuration. The logger of the given
 // configuration is kept only if it is set; otherwise queries are logged
-// through the application logger.
+// through the application logger. Its NowFunc, if set, is kept too, and
+// what it returns is truncated to microseconds like the default (see DB).
 func WithConfig(cfg gorm.Config) Option {
 	return func(db *DB) { db.cfg = cfg }
 }
@@ -65,6 +66,15 @@ func WithSlowThreshold(d time.Duration) Option {
 }
 
 // DB is the GORM module.
+//
+// The times GORM sets itself — CreatedAt and UpdatedAt on Create, Save and
+// Updates — are taken at microseconds, the precision PostgreSQL keeps, so
+// the struct GORM fills in holds the time that is stored and the next read
+// gives back the same value. (The clock of Linux has nanoseconds; without
+// this, the struct and the row would differ on Linux and agree on macOS.)
+// A time the application sets itself is stored at microseconds as well,
+// but its struct keeps what it had: write with clause.Returning{} for the
+// struct to be the stored row (docs/data.md, "Queries with GORM").
 type DB struct {
 	data *data.DB
 	cfg  gorm.Config
@@ -120,6 +130,7 @@ func (g *DB) Start(context.Context) error {
 			log: g.log,
 		}
 	}
+	cfg.NowFunc = microseconds(cfg.NowFunc)
 	orm, err := gorm.Open(postgres.New(postgres.Config{Conn: g.sqlDB}), &cfg)
 	if err != nil {
 		_ = g.sqlDB.Close()
@@ -127,6 +138,15 @@ func (g *DB) Start(context.Context) error {
 	}
 	g.orm = orm
 	return nil
+}
+
+// microseconds returns the clock of GORM — now, or the local time when now
+// is nil, as GORM's own default — truncated to the precision of PostgreSQL.
+func microseconds(now func() time.Time) func() time.Time {
+	if now == nil {
+		now = func() time.Time { return time.Now().Local() }
+	}
+	return func() time.Time { return now().Truncate(time.Microsecond) }
 }
 
 // Stop releases the database/sql wrapper. The pool itself belongs to the

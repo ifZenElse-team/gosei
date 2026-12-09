@@ -7,6 +7,8 @@ minor version may change the API.
 
 ## [Unreleased]
 
+## [v0.6.0] — 2026-12-09
+
 ### Upgrading from v0.5.0
 
 Everything an application written on v0.5.0 must check or change, by
@@ -221,6 +223,27 @@ command:
 - A call of `httpclient` that got no answer names the URL it went to:
   a test that compares the exact text of such an error sees
   `calling <url>:` added.
+
+**Modules with GORM generated before v0.6.0** answered a create on Linux
+with times the next read did not repeat (`createdAt` `…693181294`, then
+`…693181`): GORM took them from the clock, with nanoseconds there, and
+PostgreSQL keeps microseconds. With v0.6.0 `gormdb` takes GORM's clock at
+microseconds, so the times GORM sets are the stored ones without a change
+of code — but a time the application sets (a `ConsentAt: time.Now()` in
+the service) is still answered as it was given. Fix each repository by
+hand as the generated one does now:
+
+- `Create`: `r.orm.Conn(ctx).Clauses(clause.Returning{}).Create(&rw)`
+  (import `gorm.io/gorm/clause`): PostgreSQL returns the stored row and
+  GORM scans it into `rw`.
+- `Update`: `Model(&rw).Clauses(clause.Returning{}).Where("id = ?",
+  id).Updates(set)` with `var rw row`, then `rw.toDomain()` — one
+  statement instead of `Updates` and `Get`; `RowsAffected == 0` is still
+  not found. A repository that reads the row back after `Updates` is
+  already right.
+- In the tests, compare the answer of every write with a fresh read on
+  every time of the item, not only `createdAt` and `updatedAt`. A Mac does
+  not show this (its clock has microseconds); CI on Linux does.
 
 **Tests**:
 
@@ -973,6 +996,18 @@ command:
 
 ### Fixed
 
+- A module generated with GORM answered a create on Linux with times the
+  next read did not repeat: GORM took `CreatedAt` and `UpdatedAt` from a
+  clock with nanoseconds, PostgreSQL stores microseconds, and the
+  repository returned the struct as GORM left it — two values for one row
+  for a client that compares or caches by `updatedAt`. The generated GORM
+  repositories (the module's `Create` and `Update`, the pipeline module's
+  `Create`) write with `clause.Returning{}` and answer with the stored
+  row, and `gormdb` takes GORM's clock (`NowFunc`, also one given with
+  `WithConfig`) at microseconds, so a struct GORM fills in holds the stored
+  times ([Data](docs/data.md#queries-with-gorm)). The test of `gormdb`
+  drives every write path with a clock that has nanoseconds, so this fails
+  on macOS too.
 - A command that connects to the database (`events status`, `jobs`,
   `users`, `migrate`) logged `db.connected` at INFO into the terminal next
   to its result; it logs it at DEBUG there, and at INFO when the
@@ -1365,7 +1400,8 @@ The first release.
 - The guide in `docs/` and `AGENTS.md` for AI agents, in the repository and
   in every generated project.
 
-[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.6.0...HEAD
+[v0.6.0]: https://github.com/ifZenElse-team/gosei/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/ifZenElse-team/gosei/compare/v0.4.0...v0.5.0
 [v0.4.0]: https://github.com/ifZenElse-team/gosei/compare/v0.3.0...v0.4.0
 [v0.3.0]: https://github.com/ifZenElse-team/gosei/compare/v0.2.0...v0.3.0
