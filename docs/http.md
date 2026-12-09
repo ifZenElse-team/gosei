@@ -150,6 +150,24 @@ in the values of a map — so a client generated from the document (with
 a type that writes its own JSON (`MarshalJSON`) is written as it says.
 The value the handler returned is not changed.
 
+`omitempty` leaves out an empty slice too, not only a nil one (that is
+what `encoding/json` does), so a response cannot tell a member that is
+absent from one that is empty. Where the two mean different things — a
+node of a rule language, where `"any": []` is a group without rules and
+no `any` is no group — tag the member `omitzero`: a nil slice is left
+out, an empty one is sent as `[]`. A request decodes the same way (absent
+is nil, `[]` is empty), so a node sent back as it was answered keeps its
+shape. In the document both tags make the member optional, an array,
+never `null` (`any?: Node[]` in `schema.d.ts`):
+
+```go
+type Node struct {
+	Any    []*Node  `json:"any,omitzero"`   // absent: nil; []: empty
+	Tags   []string `json:"tags,omitempty"` // nil and empty: both absent
+	Status string   `json:"status,omitempty"`
+}
+```
+
 Keep API types separate from domain types, and keep them together: by
 convention a module has a `dto.go` (in `internal/core/`) with its request
 bodies (`CreateOrderRequest`), its responses (`OrderResponse`), the input

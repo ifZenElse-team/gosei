@@ -20,6 +20,14 @@ minor version may change the API.
   src/features/save-order src/features/order/save` and change its imports
   (`@/features/order/save`).
 
+### Added
+
+- The guide and the project `AGENTS.md` say how a response tells an absent
+  list from an empty one: `omitzero` (a nil slice left out, an empty one
+  sent as `[]`, and a request decoded alike), where `omitempty` leaves out
+  both ([HTTP](docs/http.md#lists)). `web` already honoured both tags; a
+  test now holds it.
+
 ## [v0.6.0] — 2026-12-09
 
 ### Upgrading from v0.5.0

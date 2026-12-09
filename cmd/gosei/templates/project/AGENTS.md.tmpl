@@ -477,7 +477,9 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   needed. Keep new operations of a module in that style.
 - A slice in a DTO is never `null`: a required list refuses `null`, and a
   nil slice in a response is sent as `[]`. Tag a member `nullable:"true"`
-  only when `null` means something.
+  only when `null` means something. `omitempty` leaves out an empty slice
+  as well as a nil one; where absent and empty differ, tag it `omitzero`
+  (nil is left out, empty is `[]`).
 - A query parameter the operation does not declare is refused (422 at
   `query.<name>`): add a `query` field for every parameter a client may
   send.
