@@ -111,6 +111,10 @@ func TestNewWithGRPC(t *testing.T) {
 		content := read(t, filepath.Join(dir, "plain", file))
 		// The guide table of AGENTS.md lists every page, grpc.md too.
 		content = strings.Replace(content, "| `grpc.md` | serve gRPC, or call another service over gRPC |", "", 1)
+		// The stack the project was created with says it has none.
+		content = strings.Replace(content, "| gRPC | no |", "", 1)
+		content = strings.Replace(content, "- **gRPC:** no", "", 1)
+		content = strings.Replace(content, "part of the stack — a database, a frontend, authentication, gRPC, a broker", "", 1)
 		if strings.Contains(content, "GRPC") || strings.Contains(content, "rpc.") || strings.Contains(content, "gRPC") {
 			t.Errorf("%s of a project without gRPC mentions it:\n%s", file, content)
 		}

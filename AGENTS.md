@@ -80,11 +80,10 @@ The repository holds several Go modules, tied together by `go.work`.
   reads it per module — `moduleFile` in `add.go` finds `dto.go`,
   `repository.go`, `pages.go` in `internal/core/` or at the root.
   `.ModuleContracts` in the project templates is the shape of the
-  project's `README.md` and `AGENTS.md`: every new project has it;
-  `refreshDocs` recognises both shapes of those files and keeps the one a
-  project has, so the false branch must render byte for byte what it
-  rendered before (`TestDocumentsOfFlatModulesAreKept`, and the v0.4.0
-  fixtures). `web` names the schemas of a closed part after the module
+  project's `README.md` and `AGENTS.md`: every new project has it; a
+  project of flat modules does not, which `inspectProject` reads from the
+  absence of `architecture_test.go` (`TestDocumentsOfFlatModulesAreKept`,
+  and the v0.4.0 fixtures). `web` names the schemas of a closed part after the module
   (`schemaName`), so the OpenAPI document, and `schema.d.ts.tmpl`, did not
   change with the move.
   A generated module is a complete resource — list (newest first, the ID
@@ -138,15 +137,26 @@ The repository holds several Go modules, tied together by `go.work`.
   adapter of NATS JetStream; another broker is another module next to it
   (`docs/broker.md`, "Another broker"). The names of the ID attributes of
   the envelope are in `logger`, next to the headers.
-  The project `README.md` and `AGENTS.md` describe events behind
-  `.Events` (set with `.ModuleContracts`); `refreshDocs` recognises the
-  documents of a project generated before and keeps them without it.
-  Text that every project should get, whatever its shape, goes behind a
-  flag of an earlier rendering instead (`.GofmtList`, `.PreErrorCodes`):
-  `refreshDocs` recognises those renderings, listed newest first, and
-  replaces them with the current one. `.PreErrorCodes` is the rendering of
-  v0.5.0: everything added to the documents since — not only the error
-  codes — is behind `<% if not .PreErrorCodes %>`.
+- **The documents of a project** (`README.md`, `AGENTS.md`) start with its
+  stack and end with a marker (`cmd/gosei/stamp.go`): an HTML comment
+  `<!-- gosei:generated format=1 kind=… sha256=… -->` whose hash covers the
+  text above it, CRLF and whitespace at the end forgiven. `refreshDocs`
+  regenerates a document only while its marker matches; an edited one, or
+  one without its marker, is the user's. The marker also records the kind
+  of the project (`projectKind`), the one choice the code does not show;
+  it only grows — a new field goes after `sha256`, a change to what the
+  hash covers is a new format. **New text goes into
+  `templates/project` directly, behind no flag**: every project whose
+  document still matches gets it with its next `gosei add`.
+  Documents written before the marker are recognised by
+  `templates/legacy/` — a frozen copy of the two templates as they were
+  when the marker came, with the flags that reproduce every earlier
+  rendering (`.Events`, `.GofmtList` of v0.4.0, `.PreErrorCodes` of
+  v0.5.0, `.ModuleContracts` false for flat modules) — rendered from the
+  state of the project before the change; on a match they come out in the
+  current form with the marker. Never edit `templates/legacy`, and never
+  use those flags outside it (`.ModuleContracts`, the shape, stays in the
+  live templates).
 - `jobs/` (core) is the model of jobs, the cron parser and the in-memory
   runner; `data/jobqueue` is the durable queue, which uses the core's
   `jobs.Collect` and `Kind.Run`, so both run handlers alike. It owns its
@@ -493,19 +503,36 @@ third-party dependencies. If so, create a directory with its own `go.mod`
 `MODULES` in the `Makefile` and to `DIRS` in `scripts/release.sh`. Write `docs/<part>.md` and link it from
 `docs/README.md` and the README.
 
-**A new option for generated projects**: add the field to `newOptions` and
-`templateData` (`cmd/gosei`), a flag, a step in `wizard`, the template
-changes, and tests for the flag path, the wizard path and the end-to-end
-build. Describe it in `docs/cli.md`.
+**A new option for generated projects**: the choices of `gosei new` are
+data — `newChoices` in `cmd/gosei/choices.go`, one `choice` per question
+in the order of the wizard: its flag, question, values with their
+meaning, default (per kind with `byKind`), the kinds that ask it and the
+condition on earlier answers, whether it is part of the stack. The same
+definitions register the flags and their help, drive the styled wizard and
+the plain prompts, decide which choices apply (`asked`) for the defaulted
+note and `--explicit`, and are printed by `gosei new --choices [--json]`.
+So a new option is: the field in `newOptions` and `templateData`, a
+`choice` in `newChoices`, a check of impossible combinations in
+`createProject` (and not offering them in the wizard: a value's `when`),
+the template changes, and tests for the flag path, the wizard path and the
+end-to-end build. `TestChoicesListEveryStepAndFlag` fails on a question or
+a flag of `new` outside `newChoices`. The JSON of `--choices` is read by
+agents: add fields, never rename or remove one. A stack choice also goes
+into the "Stack" section of the project `README.md` and `AGENTS.md`.
+Describe it in `docs/cli.md`.
+The kind of project (`--kind app|service`) is a preset over the same
+templates: it changes what is asked and suggested, never what a flag
+means. Files only one kind gets would go into `templates/kind/<kind>/`,
+which `writeProject` renders when it exists (`kindTemplates`); there is
+none yet.
 
 **A change to what `gosei add` wires in**: the edits of a project's Go
 files live in `cmd/gosei/edit.go`. Each one looks for one specific place and
 returns an error when it is not there; the caller then prints the lines to
 add by hand. Keep it that way — never guess, never rewrite a file, and
 change several files together or not at all. A file the generator wrote
-(`README.md`, `AGENTS.md`) is regenerated only while it is byte-for-byte
-what the templates produce, so a change to those templates must keep
-`TestAdd…` green.
+(`README.md`, `AGENTS.md`) is regenerated only while its marker matches
+its text (see "The documents of a project" above).
 
 **A new command of the application binary**: implement
 `gosei.CommandProvider` in the module that owns it; add a pass-through in

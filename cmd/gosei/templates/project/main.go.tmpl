@@ -18,6 +18,10 @@ import (
 <%- if eq .DB "gorm" %>
 	"github.com/ifzenelse-team/gosei/data/gormdb"
 <%- end %>
+<%- if .NATS %>
+	"github.com/ifzenelse-team/gosei/data/outbox"
+	"github.com/ifzenelse-team/gosei/events/nats"
+<%- end %>
 <%- if .GRPC %>
 	"github.com/ifzenelse-team/gosei/rpc"
 <%- end %>
@@ -70,6 +74,21 @@ func main() {
 	orm := gormdb.New(db)
 	app.Use(orm)
 <% end %>
+<%- if .NATS %>
+	// Events between services. The broker goes before the outbox: it is
+	// started before it and stopped after it.
+	broker := nats.New(cfg.Broker)
+	app.Use(broker)
+
+	// The outbox stores the events of the modules in the transaction of
+	// their change and delivers them: to the modules subscribed to them, and
+	// the public ones to other services, through the broker. Pass box to the
+	// modules that publish. Only the events listed in WithBroker leave the
+	// service — outbox.WithBroker(broker, orders.Created{}); see broker.md
+	// of the gosei guide.
+	box := outbox.New(db, cfg.Events, outbox.WithBroker(broker))
+
+<% end %>
 <%- if .AuthSession %>
 	// Users sign in with an e-mail address and a password; the session is
 	// kept in a cookie. The first administrator:
@@ -94,6 +113,12 @@ func main() {
 	// gosei:modules — `gosei gen module` adds new modules above this line
 	)
 
+<% if .NATS -%>
+	// The relay of events goes after the modules whose handlers it runs, so
+	// that it stops before them.
+	app.Use(box)
+
+<% end -%>
 <% if .GRPC -%>
 	// The gRPC server serves the services of the modules (their Services
 	// method) on its own port, next to the HTTP API.

@@ -30,6 +30,9 @@ const (
 	gormPath = dataPath + "/gormdb"
 	viewPath = webPath + "/view"
 	rpcPath  = corePath + "/rpc"
+	// The broker of events between services and the outbox that feeds it.
+	natsPath   = corePath + "/events/nats"
+	outboxPath = dataPath + "/outbox"
 	// The ways of signing in (see docs/auth.md).
 	gatewayPath = corePath + "/auth/gateway"
 	sessionPath = corePath + "/auth/session"
@@ -125,6 +128,64 @@ type templateData struct {
 	GRPC bool
 	// GRPCPort is the gRPC port for local development.
 	GRPCPort int
+
+	// Kind is what the project is: app or service. It is the one choice
+	// the code of a project does not show; the marker of its README.md and
+	// AGENTS.md records it (see stamp.go).
+	Kind string
+	// Broker is the broker of events between services: none or nats. It
+	// is never stored: projectBroker reads it from main.go.
+	Broker string
+}
+
+// NATS tells the templates that events between services go through NATS
+// JetStream, relayed by the outbox.
+func (d templateData) NATS() bool { return d.Broker == brokerNATS }
+
+// Service tells the templates that the project is a microservice.
+func (d templateData) Service() bool { return d.Kind == kindService }
+
+// KindName names the kind of project in the documents.
+func (d templateData) KindName() string {
+	if d.Kind == kindService {
+		return "service — a microservice: an API for other services"
+	}
+	return "app — a full application"
+}
+
+// AuthName names the way of signing in in the documents.
+func (d templateData) AuthName() string {
+	switch d.Auth {
+	case authGateway:
+		return "gateway headers (`auth/gateway`)"
+	case authSession:
+		return "own accounts with sessions (`auth/session`)"
+	}
+	return "none"
+}
+
+// DBAccess names the storage in the documents.
+func (d templateData) DBAccess() string {
+	switch d.DB {
+	case dbPgx:
+		return "PostgreSQL through pgx (`data`)"
+	case dbGorm:
+		return "PostgreSQL through GORM (`data/gormdb`)"
+	}
+	return "none: the modules keep their data in memory"
+}
+
+// FrontendStack names the frontend and its layout in the documents.
+func (d templateData) FrontendStack() string {
+	switch {
+	case d.Frontend == feNone || d.Frontend == "":
+		return "none: the API only"
+	case d.FSD:
+		return d.FrontendName + ", laid out by Feature-Sliced Design"
+	case usesVite(d.Frontend):
+		return d.FrontendName + ", flat layout"
+	}
+	return d.FrontendName
 }
 
 // HasAuth tells the templates that the project signs users in, one way or
@@ -842,6 +903,11 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 			if content, err = format.Source(content); err != nil {
 				return fmt.Errorf("%s: %w", p, err)
 			}
+		}
+		// The documents of a project end with the marker that lets
+		// "gosei add" recognise them later (stamp.go).
+		if dir == "templates/project" && docsWithStamp[rel] {
+			content = stamp(content, data.Kind)
 		}
 		return emit(rel, content)
 	})

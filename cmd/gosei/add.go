@@ -22,6 +22,7 @@ const (
 	addDatabase = "db"
 	addAuth     = "auth"
 	addGRPC     = "grpc"
+	addBroker   = "broker"
 )
 
 type addOptions struct {
@@ -43,8 +44,8 @@ type addOptions struct {
 func newAddCommand(e env) *cobra.Command {
 	o := addOptions{}
 	cmd := &cobra.Command{
-		Use:   "add [frontend|db|auth|grpc] [variant]",
-		Short: "Add a frontend, a database, authentication or gRPC to the project",
+		Use:   "add [frontend|db|auth|grpc|broker] [variant]",
+		Short: "Add a frontend, a database, authentication, gRPC or a broker to the project",
 		Long: `Add to an existing project what it was created without.
 
 Without arguments the command looks at the project, says what it has and
@@ -56,6 +57,9 @@ offers what it lacks. With arguments it adds one thing directly:
   gosei add auth session       gateway (headers of a trusted gateway) or
                                session (own accounts; needs a database)
   gosei add grpc               a gRPC server next to the HTTP API
+  gosei add broker nats        events between services through NATS
+                               JetStream, relayed by the outbox (needs a
+                               database)
 
 Existing code is extended, never rewritten: the frontend or the database is
 wired into main.go and config.go, and the modules of the project stay as
@@ -66,7 +70,8 @@ recognised, the command leaves it alone and prints what to add by hand.`,
   gosei add frontend svelte
   gosei add db gorm --db-port 5433
   gosei add auth gateway
-  gosei add grpc --grpc-port 9091`,
+  gosei add grpc --grpc-port 9091
+  gosei add broker nats`,
 		Args: cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -102,6 +107,11 @@ type projectState struct {
 	dbPort   int
 	grpc     bool // the project serves gRPC
 	grpcPort int
+	kind     string // app or service, as the marker of its documents records
+	broker   string // none or nats
+	// contracts tells that the modules of the project have a contract and
+	// a closed part, and its architecture test checks them.
+	contracts bool
 	// migrations tells that the project keeps its migrations in
 	// migrations/ at the root rather than in its modules.
 	migrations bool
@@ -141,6 +151,11 @@ func inspectProject(dir string) (projectState, error) {
 		dbPort:     number("DATABASE__PORT", 5432),
 		grpc:       projectGRPC(dir),
 		grpcPort:   number("GRPC__PORT", defaultGRPCPort),
+		kind:       projectKind(dir),
+		broker:     projectBroker(dir),
+		// architecture_test.go is written only into projects whose modules
+		// have a contract.
+		contracts: exists(filepath.Join(dir, "architecture_test.go")),
 	}, nil
 }
 
@@ -178,9 +193,11 @@ func (p projectState) data() templateData {
 		Auth:              p.auth,
 		ProjectMigrations: p.db != dbNone && p.migrations,
 		GRPC:              p.grpc, GRPCPort: p.grpcPort,
-		// Which documents a project has is told by refreshDocs.
-		ModuleContracts: true,
-		Events:          true,
+		Kind: p.kind, Broker: p.broker,
+		ModuleContracts: p.contracts,
+		// Events is the shape of documents before the marker; refreshDocs
+		// tells which ones a project without the marker has.
+		Events: true,
 	}
 }
 
@@ -196,6 +213,9 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 	if state.auth != authNone {
 		u.fact("Authentication", authLabel(state.auth))
 	}
+	if state.broker != brokerNone {
+		u.fact("Broker", brokerLabel(state.broker))
+	}
 	fmt.Fprintln(u.out)
 
 	var missing []string
@@ -207,6 +227,10 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 	}
 	if state.auth == authNone {
 		missing = append(missing, addAuth)
+	}
+	// A broker is offered to a service, which has the database it needs.
+	if state.kind == kindService && state.db != dbNone && state.broker == brokerNone {
+		missing = append(missing, addBroker)
 	}
 
 	switch o.Kind {
@@ -225,6 +249,7 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 				addFrontend: "A frontend — React, Vue, Svelte, Astro or Go templates",
 				addDatabase: "A database — PostgreSQL",
 				addAuth:     "Authentication — gateway headers or own accounts",
+				addBroker:   "A broker — events between services through NATS",
 			}
 			options := make([]huh.Option[string], len(missing))
 			for i, m := range missing {
@@ -269,8 +294,29 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 		if state.auth != authNone {
 			return fmt.Errorf("the project already signs users in (%s); a second way is wired by hand, see docs/auth.md", authLabel(state.auth))
 		}
+	case addBroker:
+		if state.broker != brokerNone {
+			return fmt.Errorf("the project already has a broker (%s)", brokerLabel(state.broker))
+		}
+		if o.FSD {
+			return errors.New("--fsd lays out a frontend; a broker has no layout")
+		}
 	default:
-		return fmt.Errorf("cannot add %q: want frontend, db, auth or grpc", o.Kind)
+		return fmt.Errorf("cannot add %q: want frontend, db, auth, grpc or broker", o.Kind)
+	}
+
+	if o.Kind == addBroker {
+		if err := chooseVariant(e, &o.Variant, "Broker",
+			"Events the service announces to other services, and theirs it reacts to,\nrelayed by the transactional outbox in PostgreSQL.",
+			[]string{brokerNATS}, brokerLabel, "gosei add broker nats"); err != nil {
+			return err
+		}
+		if err := validateBroker(o.Variant, state.db); err != nil {
+			return errors.New("a broker is fed by the transactional outbox, which keeps the events in PostgreSQL: run \"gosei add db pgx\" (or gorm) first")
+		}
+		u.answered("Broker", brokerLabel(o.Variant))
+		fmt.Fprintln(u.out)
+		return addBrokerTo(ctx, e, u, state, o)
 	}
 
 	if o.Kind == addAuth {
@@ -355,6 +401,8 @@ func addHints(missing []string) []string {
 			hints[i] = `"gosei add frontend react|vue|svelte|astro|templates"`
 		case addDatabase:
 			hints[i] = `"gosei add db pgx|gorm"`
+		case addBroker:
+			hints[i] = `"gosei add broker nats"`
 		default:
 			hints[i] = `"gosei add auth gateway|session"`
 		}
@@ -735,7 +783,7 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		quiet := e
 		quiet.stdout, quiet.stderr = &output, &output
 		err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
-			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: o.Variant, Auth: state.auth, GRPC: state.grpc})
+			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: o.Variant, Auth: state.auth, GRPC: state.grpc, Broker: state.broker})
 		})
 		if err != nil {
 			return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
@@ -912,7 +960,7 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 			quiet := e
 			quiet.stdout, quiet.stderr = &output, &output
 			err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
-				return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: authSession, GRPC: state.grpc})
+				return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: authSession, GRPC: state.grpc, Broker: state.broker})
 			})
 			if err != nil {
 				return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
@@ -1141,6 +1189,165 @@ func modulesOf(dir string) []string {
 	return names
 }
 
+// --- broker -----------------------------------------------------------------
+
+// addBrokerTo makes the project exchange events with other services: the
+// broker and the outbox that feeds it in main.go and config.go, the
+// settings of the broker in .env. No event is public yet: main.go lists
+// them.
+func addBrokerTo(ctx context.Context, e env, u *ui, state projectState, o addOptions) error {
+	before := state.data()
+	after := before
+	after.Broker = o.Variant
+
+	err := u.step("Writing the settings", "Wrote the settings in .env", func() (string, error) {
+		for _, name := range []string{".env.example", ".env"} {
+			if !exists(filepath.Join(e.dir, name)) {
+				continue
+			}
+			if err := appendSection(e.dir, name, "BROKER__", "# Events between services", after); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
+	})
+	if err != nil {
+		return err
+	}
+
+	wired := wireBroker(e.dir, state)
+	if wired == nil {
+		u.done("Wired it into main.go and config.go")
+	} else {
+		u.manual("main.go and config.go were not changed ("+wired.Error()+"). Add by hand:", brokerManual(state.db)...)
+	}
+
+	if o.NoTidy {
+		u.skipped("Dependencies", "--no-tidy; run \"go mod tidy\" in the project")
+	} else {
+		var output bytes.Buffer
+		quiet := e
+		quiet.stdout, quiet.stderr = &output, &output
+		err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
+			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: state.auth, GRPC: state.grpc, Broker: o.Variant})
+		})
+		if err != nil {
+			return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
+		}
+	}
+
+	refreshDocs(e.dir, u, before, after)
+	remember(e, e.dir)
+	u.outro("The broker is added", []string{
+		"docker run --rm -p 127.0.0.1:4222:4222 nats:2 -js  # NATS for local development",
+		"gosei dev",
+	}, [][2]string{
+		{"Broker", "NATS JetStream at BROKER__NATS__URLS (.env)"},
+		{"Public events", "none yet: list them in main.go, outbox.WithBroker(broker, orders.Created{}) (broker.md)"},
+		{"Publishers", "pass box, the outbox, to the modules that publish"},
+	})
+	return nil
+}
+
+// brokerStatements create the broker and the outbox, after the database;
+// boxStatements register the outbox after the modules. They are what the
+// template of main.go writes.
+const (
+	brokerStatements = "\n\t// Events between services. The broker goes before the outbox: it is\n" +
+		"\t// started before it and stopped after it.\n" +
+		"\tbroker := nats.New(cfg.Broker)\n\tapp.Use(broker)\n" +
+		"\n\t// The outbox stores the events of the modules in the transaction of\n" +
+		"\t// their change and delivers them: to the modules subscribed to them, and\n" +
+		"\t// the public ones to other services, through the broker. Pass box to the\n" +
+		"\t// modules that publish. Only the events listed in WithBroker leave the\n" +
+		"\t// service — outbox.WithBroker(broker, orders.Created{}); see broker.md\n" +
+		"\t// of the gosei guide.\n" +
+		"\tbox := outbox.New(db, cfg.Events, outbox.WithBroker(broker))\n"
+	boxStatements = "\n\t// The relay of events goes after the modules whose handlers it runs, so\n" +
+		"\t// that it stops before them.\n" +
+		"\tapp.Use(box)\n"
+)
+
+// wireBroker adds the broker and the outbox to main.go and their sections to
+// config.go. Both files are changed, or neither. A project that has an
+// outbox already gets nothing: its outbox is given the broker by hand.
+func wireBroker(dir string, state projectState) error {
+	mainFile, configFile := filepath.Join(dir, "main.go"), filepath.Join(dir, "config.go")
+	main, err := os.ReadFile(mainFile)
+	if err != nil {
+		return err
+	}
+	config, err := os.ReadFile(configFile)
+	if err != nil {
+		return err
+	}
+	if callsFunction(main, "outbox", "New") {
+		return errors.New("main.go creates an outbox already; give it the broker: outbox.WithBroker(broker)")
+	}
+	for _, name := range []string{"broker", "box"} {
+		if declares(main, name) {
+			return fmt.Errorf("main.go already declares a variable named %q", name)
+		}
+	}
+	for _, imp := range []string{outboxPath, natsPath} {
+		if main, err = addImport(main, imp, corePath); err != nil {
+			return fmt.Errorf("main.go: %w", err)
+		}
+	}
+	after := "db"
+	if state.db == dbGorm {
+		after = "orm"
+	}
+	if main, err = addAfterUse(main, after, brokerStatements); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if main, err = addAfterModules(main, boxStatements); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if main, err = formatted(main); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+
+	for _, imp := range []string{outboxPath, natsPath} {
+		if config, err = addImport(config, imp, corePath); err != nil {
+			return fmt.Errorf("config.go: %w", err)
+		}
+	}
+	if config, err = addStructField(config, "Config", "\tEvents outbox.Config\n\tBroker nats.Config"); err != nil {
+		return fmt.Errorf("config.go: %w", err)
+	}
+	if config, err = formatted(config); err != nil {
+		return fmt.Errorf("config.go: %w", err)
+	}
+
+	if err := os.WriteFile(configFile, config, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(mainFile, main, 0o644)
+}
+
+// brokerManual is what to add by hand when the files were not recognised.
+func brokerManual(db string) []string {
+	after := "app.Use(db)"
+	if db == dbGorm {
+		after = "app.Use(orm)"
+	}
+	return []string{
+		"// config.go, in the Config struct:",
+		"Events outbox.Config",
+		"Broker nats.Config",
+		"",
+		"// main.go, after " + after + ":",
+		"broker := nats.New(cfg.Broker)",
+		"app.Use(broker)",
+		"box := outbox.New(db, cfg.Events, outbox.WithBroker(broker))",
+		"",
+		"// main.go, after the app.Use of the modules (or, with an outbox already,",
+		"// give it outbox.WithBroker(broker) instead):",
+		"app.Use(box)",
+	}
+}
+
 // --- shared -----------------------------------------------------------------
 
 // coreDir is where a module of the current shape keeps everything but its
@@ -1218,6 +1425,13 @@ func appendSection(dir, name, present, from string, data templateData) error {
 // refreshDocs regenerates README.md and AGENTS.md of the project for its
 // new shape — but only a file that is still exactly what the generator
 // wrote. A file somebody edited is theirs, and is left alone with a note.
+//
+// A document written since the marker exists is recognised by it
+// (stamp.go). One written before has no marker and is recognised by
+// rendering what earlier versions wrote — the frozen templates of
+// templates/legacy, with the flags that reproduce each rendering — from the
+// state of the project before the change. Either way it is written anew
+// from the current templates, with a marker.
 func refreshDocs(dir string, u *ui, before, after templateData) {
 	var updated, kept []string
 	for _, name := range []string{"README.md", "AGENTS.md"} {
@@ -1226,27 +1440,17 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 		if err != nil {
 			continue
 		}
-		// A project generated before modules had a contract has the
-		// documents of flat modules, and one generated before events the
-		// documents without them; each keeps what it has. One generated
-		// before the formatting check failed on unformatted files is
-		// recognised by its bare "gofmt -l ." and gets the check that fails;
-		// one generated before web.Invalid and web.ErrorCodes gets their
-		// rules. Those two are the renderings of earlier versions, newest
-		// first.
-		generated := false
 		fresh := after
-	search:
-		for _, shape := range []struct{ contracts, events bool }{{true, true}, {true, false}, {false, false}} {
-			for _, earlier := range []struct{ gofmtList, preErrorCodes bool }{{false, false}, {false, true}, {true, true}} {
-				b := before
-				b.ModuleContracts, b.Events = shape.contracts, shape.events
-				b.GofmtList, b.PreErrorCodes = earlier.gofmtList, earlier.preErrorCodes
-				if original, err := renderFile("templates/project", name, b); err == nil && bytes.Equal(current, original) {
-					generated, fresh.ModuleContracts, fresh.Events = true, shape.contracts, shape.events
-					break search
-				}
-			}
+		generated := false
+		if s := readStamp(current); s.found {
+			generated = s.intact
+			fresh.Kind = s.kind
+		} else {
+			var contracts bool
+			generated, contracts = legacyDocument(name, current, before)
+			// A project generated before modules had a contract keeps
+			// documents of flat modules.
+			fresh.ModuleContracts = contracts
 		}
 		if !generated {
 			kept = append(kept, name)
@@ -1265,4 +1469,27 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 	if len(kept) > 0 {
 		u.skipped(strings.Join(kept, " and "), "edited by hand, left as it is; describe the change there yourself")
 	}
+}
+
+// legacyDocument reports whether a document without a marker is one of the
+// renderings of earlier versions for the project described by before, and
+// whether that rendering describes modules with a contract. The renderings,
+// newest first: modules with a contract and events; with a contract and
+// without events; flat modules (v0.4.0 and before). Each of them as the
+// current main wrote it before the marker, as v0.5.0 wrote it (without the
+// error codes and what came after), and as v0.4.0 wrote it (a bare
+// "gofmt -l ."). Those templates are frozen: new text goes into
+// templates/project only.
+func legacyDocument(name string, current []byte, before templateData) (generated, contracts bool) {
+	for _, shape := range []struct{ contracts, events bool }{{true, true}, {true, false}, {false, false}} {
+		for _, earlier := range []struct{ gofmtList, preErrorCodes bool }{{false, false}, {false, true}, {true, true}} {
+			b := before
+			b.ModuleContracts, b.Events = shape.contracts, shape.events
+			b.GofmtList, b.PreErrorCodes = earlier.gofmtList, earlier.preErrorCodes
+			if original, err := renderFile("templates/legacy", name, b); err == nil && bytes.Equal(current, original) {
+				return true, shape.contracts
+			}
+		}
+	}
+	return false, false
 }

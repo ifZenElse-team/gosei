@@ -47,6 +47,16 @@ func projectGRPC(dir string) bool {
 	return err == nil && bytes.Contains(main, []byte(`"`+rpcPath+`"`))
 }
 
+// projectBroker tells which broker of events between services the project
+// at dir uses, by what its main.go imports: nats or none.
+func projectBroker(dir string) string {
+	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
+	if err == nil && bytes.Contains(main, []byte(`"`+natsPath+`"`)) {
+		return brokerNATS
+	}
+	return brokerNone
+}
+
 // grpcModuleReady says why a module with gRPC cannot be generated in the
 // project at e.dir, or returns nil when it can.
 func grpcModuleReady(e env) error {
@@ -263,7 +273,7 @@ func addGRPCTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 		quiet := e
 		quiet.stdout, quiet.stderr = &output, &output
 		err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
-			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: state.auth, GRPC: true})
+			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: state.auth, GRPC: true, Broker: state.broker})
 		})
 		if err != nil {
 			return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))

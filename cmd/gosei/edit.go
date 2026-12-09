@@ -271,3 +271,51 @@ func addAfterUse(src []byte, name, statements string) ([]byte, error) {
 	}
 	return splice(src, fset.Position(stmt.End()).Offset, "\n"+statements), nil
 }
+
+// addAfterModules inserts statements right after the statement that
+// registers the modules — the app.Use call holding the line
+// "// gosei:modules".
+func addAfterModules(src []byte, statements string) ([]byte, error) {
+	marker := bytes.Index(src, []byte(modulesMarker))
+	if marker < 0 {
+		return nil, fmt.Errorf("no %q marker", modulesMarker)
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", src, parser.ParseComments)
+	if err != nil {
+		return nil, err
+	}
+	var stmt *ast.ExprStmt
+	ast.Inspect(file, func(n ast.Node) bool {
+		e, ok := n.(*ast.ExprStmt)
+		if !ok || stmt != nil {
+			return stmt == nil
+		}
+		c, ok := e.X.(*ast.CallExpr)
+		if ok && isSelector(c.Fun, "app", "Use") &&
+			fset.Position(e.Pos()).Offset < marker && marker < fset.Position(e.End()).Offset {
+			stmt = e
+		}
+		return stmt == nil
+	})
+	if stmt == nil {
+		return nil, fmt.Errorf("the %q marker is not inside an app.Use call", modulesMarker)
+	}
+	return splice(src, fset.Position(stmt.End()).Offset, "\n"+statements), nil
+}
+
+// callsFunction reports whether the file calls pkg.fn anywhere.
+func callsFunction(src []byte, pkg, fn string) bool {
+	file, err := parser.ParseFile(token.NewFileSet(), "", src, 0)
+	if err != nil {
+		return false
+	}
+	found := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && isSelector(c.Fun, pkg, fn) {
+			found = true
+		}
+		return !found
+	})
+	return found
+}

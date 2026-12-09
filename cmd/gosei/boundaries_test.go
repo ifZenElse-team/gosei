@@ -140,9 +140,15 @@ func TestFlatModulesNextToNewOnes(t *testing.T) {
 }
 
 // README.md and AGENTS.md written before modules had a contract are still
-// recognised as generated, and are regenerated describing flat modules.
+// recognised as generated, and are regenerated describing flat modules,
+// with the marker of the current form.
 func TestDocumentsOfFlatModulesAreKept(t *testing.T) {
 	root, r := plainProject(t)
+	// A project of flat modules has no architecture test: it is what tells
+	// the shape once the documents carry the marker.
+	if err := os.Remove(filepath.Join(root, "architecture_test.go")); err != nil {
+		t.Fatal(err)
+	}
 	state, err := inspectProject(root)
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +156,7 @@ func TestDocumentsOfFlatModulesAreKept(t *testing.T) {
 	flat := state.data()
 	flat.ModuleContracts, flat.Events = false, false
 	for _, name := range []string{"README.md", "AGENTS.md"} {
-		content, err := renderFile("templates/project", name, flat)
+		content, err := renderFile("templates/legacy", name, flat)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,16 +169,30 @@ func TestDocumentsOfFlatModulesAreKept(t *testing.T) {
 	if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
 		t.Errorf("the documents must be recognised:\n%s", out)
 	}
-	agents := has(t, root, "AGENTS.md", "frontend/", "dto.go           the API contract")
+	agents := has(t, root, "AGENTS.md", "frontend/", "dto.go           the API contract", "| Frontend | React, flat layout |", "<!-- gosei:generated format=1 kind=app ")
 	for _, unwanted := range []string{"modules.md", "internal/core", "gosei modules"} {
 		if strings.Contains(agents, unwanted) {
 			t.Errorf("AGENTS.md of flat modules mentions %q", unwanted)
 		}
 	}
+
+	// From then on the marker recognises them, still flat.
+	e, out = r.env(root)
+	if err := run(context.Background(), []string{"add", "auth", "gateway"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
+		t.Errorf("the documents must be recognised by their marker:\n%s", out)
+	}
+	agents = has(t, root, "AGENTS.md", "dto.go           the API contract", "| Authentication | gateway headers (`auth/gateway`) |")
+	if strings.Contains(agents, "internal/core") {
+		t.Error("the documents of flat modules must stay flat")
+	}
 }
 
 // AGENTS.md as v0.5.0 wrote it, without web.Invalid and web.ErrorCodes, is
-// recognised as generated and brought up to date.
+// recognised as generated and brought up to date, in the current form with
+// the marker.
 func TestDocumentsWithoutErrorCodesAreUpdated(t *testing.T) {
 	root, r := plainProject(t)
 	state, err := inspectProject(root)
@@ -181,7 +201,7 @@ func TestDocumentsWithoutErrorCodesAreUpdated(t *testing.T) {
 	}
 	before := state.data()
 	before.PreErrorCodes = true
-	content, err := renderFile("templates/project", "AGENTS.md", before)
+	content, err := renderFile("templates/legacy", "AGENTS.md", before)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,12 +220,14 @@ func TestDocumentsWithoutErrorCodesAreUpdated(t *testing.T) {
 	has(t, root, "AGENTS.md", "frontend/", "`web.Invalid(web.FieldError(\"body.slug\", message, value), …)`",
 		"`web.ErrorCodes(http.StatusNotFound, core.CodeNotFound)`",
 		"| `httpclient.md` |", "Never `http.DefaultClient`",
-		"| `jobs.md` |", "**Never do slow work in a\n  request**", "**job handlers must be idempotent**", "**Do work in the background**")
+		"| `jobs.md` |", "**Never do slow work in a\n  request**", "**job handlers must be idempotent**", "**Do work in the background**",
+		"| Kind | app — a full application |", "<!-- gosei:generated format=1 kind=app ")
 }
 
 // README.md and AGENTS.md written before events were described are still
-// recognised as generated, and are regenerated without them.
-func TestDocumentsWithoutEventsAreKept(t *testing.T) {
+// recognised as generated, and come out in the current form, which
+// describes events to every project whose modules have a contract.
+func TestDocumentsWithoutEventsAreUpdated(t *testing.T) {
 	root, r := plainProject(t)
 	state, err := inspectProject(root)
 	if err != nil {
@@ -214,9 +236,12 @@ func TestDocumentsWithoutEventsAreKept(t *testing.T) {
 	before := state.data()
 	before.Events = false
 	for _, name := range []string{"README.md", "AGENTS.md"} {
-		content, err := renderFile("templates/project", name, before)
+		content, err := renderFile("templates/legacy", name, before)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if strings.Contains(string(content), "events.md") {
+			t.Fatalf("the rendering before events must not describe them:\n%s", content)
 		}
 		write(t, filepath.Join(root, name), string(content))
 	}
@@ -227,25 +252,7 @@ func TestDocumentsWithoutEventsAreKept(t *testing.T) {
 	if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
 		t.Errorf("the documents must be recognised:\n%s", out)
 	}
-	agents := has(t, root, "AGENTS.md", "frontend/", "modules.md", "internal/core")
-	readme := read(t, filepath.Join(root, "README.md"))
-	for _, doc := range []string{agents, readme} {
-		for _, unwanted := range []string{"events.md", "events.Publisher", "\"Events\""} {
-			if strings.Contains(doc, unwanted) {
-				t.Errorf("a document generated before events mentions %q", unwanted)
-			}
-		}
-	}
-
-	// A new project describes them.
-	fresh := state.data()
-	agents2, err := renderFile("templates/project", "AGENTS.md", fresh)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"| `events.md` |", "**handlers must be idempotent**", "**Never publish from inside\n    another module's transaction.**"} {
-		if !strings.Contains(string(agents2), want) {
-			t.Errorf("AGENTS.md of a new project lacks %q", want)
-		}
-	}
+	has(t, root, "AGENTS.md", "frontend/", "modules.md", "internal/core", "| `events.md` |", "**handlers must be idempotent**",
+		"**Never publish from inside\n    another module's transaction.**", "<!-- gosei:generated format=1 kind=app ")
+	has(t, root, "README.md", "\"Events\" in the\nguide", "<!-- gosei:generated format=1 kind=app ")
 }

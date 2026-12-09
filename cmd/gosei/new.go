@@ -19,51 +19,112 @@ import (
 
 // newOptions is everything "gosei new" needs to know. It is filled from the
 // flags, then — when a person is at the terminal — reviewed step by step in
-// the wizard.
+// the wizard. The choices among them are described by newChoices.
 type newOptions struct {
+	Kind        string // what is built: app or service; empty means not chosen yet (app)
 	Dir         string // project directory
 	Module      string // Go module path; empty means the directory name
 	FirstModule string // name of the example module; empty means none
 	Port        int    // HTTP port for local development
 	DB          string // storage: none, pgx or gorm
 	DBPort      int    // PostgreSQL port for local development
-	Auth        string // how users sign in: none, gateway or session
-	Frontend    string // frontend: none, react, vue, svelte, astro or templates
-	FSD         bool   // lay a single-page frontend out by Feature-Sliced Design
-	GRPC        bool   // serve gRPC next to the HTTP API
-	GRPCPort    int    // gRPC port for local development
-	Git         bool   // run "git init"
+	// Auth is how users sign in: none, gateway or session; empty means not
+	// chosen yet, and the kind decides.
+	Auth     string
+	Frontend string // frontend: none, react, vue, svelte, astro or templates
+	FSD      bool   // lay a single-page frontend out by Feature-Sliced Design
+	GRPC     bool   // serve gRPC next to the HTTP API
+	GRPCPort int    // gRPC port for local development
+	Broker   string // broker of events between services: none or nats
+	Git      bool   // run "git init"
 
 	Local     string // path to a gosei checkout to use instead of the published module
 	NoTidy    bool
 	NoInstall bool // do not install the dependencies of the frontend
 	Yes       bool // take the defaults, ask nothing
+	// Explicit refuses to default a stack choice: every one that applies
+	// must be given as a flag.
+	Explicit bool
+
+	// given are the choices given as flags.
+	given choiceSet
+}
+
+// choiceSet is a set of names of choices; a string, so that newOptions
+// stays comparable.
+type choiceSet string
+
+func (o *newOptions) give(name string) {
+	if !o.isGiven(name) {
+		o.given += choiceSet(" " + name)
+	}
+}
+
+func (o *newOptions) isGiven(name string) bool {
+	return strings.Contains(string(o.given)+" ", " "+name+" ")
+}
+
+// kind is the kind of project, app until one is chosen.
+func (o *newOptions) kind() string {
+	if o.Kind == "" {
+		return kindApp
+	}
+	return o.Kind
+}
+
+// defaultNewOptions are the options before any flag: the defaults that do
+// not depend on the kind of project.
+func defaultNewOptions() newOptions {
+	return newOptions{
+		FirstModule: "hello", Port: 8080, DB: dbNone, DBPort: 5432, Frontend: feNone,
+		GRPCPort: defaultGRPCPort, Broker: brokerNone, Git: true,
+	}
 }
 
 func newNewCommand(e env) *cobra.Command {
-	o := newOptions{}
+	o := defaultNewOptions()
+	choices := newChoices()
+	var listing, asJSON bool
 	cmd := &cobra.Command{
 		Use:     "new [dir]",
 		Aliases: []string{"init"},
 		Short:   "Create a project",
 		Long: `Create a project.
 
+The first choice is the kind of project: an application (--kind app) or a
+microservice (--kind service). Both have the same structure, modules and
+rules; the kind decides which questions follow and what they suggest.
+
 In a terminal the command walks through the choices step by step; the flags
 set the suggested answers. With --yes, or when the input is not a terminal,
-nothing is asked: the flags and their defaults are used as they are.`,
+nothing is asked: the flags and their defaults are used as they are, and the
+stack choices that were left to a default are listed.
+
+For AI agents: settle the stack with the person before creating anything.
+"gosei new --choices --json" lists every choice; ask each one that applies,
+then run gosei new with --explicit and a flag for every choice.`,
 		Example: `  gosei new                      # ask everything
   gosei new shop                 # ask everything, suggest "shop"
+  gosei new --choices            # list every choice, its values and default
   gosei new shop --yes           # ask nothing
   gosei new shop --db pgx --yes  # with PostgreSQL through pgx
   gosei new shop --db pgx --frontend react --yes
   gosei new shop --frontend vue --fsd --yes   # Feature-Sliced Design layout
   gosei new shop --db pgx --auth session --frontend react --yes   # own accounts
   gosei new shop --db pgx --grpc --yes        # gRPC next to the HTTP API
+  gosei new orders --kind service --db pgx --auth gateway --grpc --broker nats --yes
   gosei init . --module example.com/acme/shop --first-module orders --yes`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if asJSON && !listing {
+				return errors.New("--json goes with --choices: gosei new --choices --json")
+			}
+			if listing {
+				return printChoices(e.stdout, choices, asJSON)
+			}
 			if len(args) == 1 {
 				o.Dir = args[0]
+				o.give("dir")
 			}
 			u := newUI(e)
 			if e.interactive && !o.Yes {
@@ -72,27 +133,56 @@ nothing is asked: the flags and their defaults are used as they are.`,
 				}
 			} else {
 				u.intro("new project")
+				defaulted := settleDefaults(&o, choices)
+				if len(defaulted) > 0 {
+					if o.Explicit {
+						return fmt.Errorf("--explicit: these choices were not given and would take their defaults: %s; pass each as a flag (gosei new --choices lists them)", strings.Join(defaulted, ", "))
+					}
+					u.note("Defaulted, not given as flags: " + strings.Join(defaulted, ", ") + ".")
+					u.note("Every choice: gosei new --choices. Give each as a flag, or --explicit to refuse defaults.")
+					fmt.Fprintln(u.out)
+				}
 			}
 			return createProject(cmd.Context(), e, o, u)
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&o.Module, "module", "", "Go module `path` (default: the directory name)")
-	f.StringVar(&o.FirstModule, "first-module", "hello", "`name` of the example module; empty for none")
-	f.IntVar(&o.Port, "port", 8080, "HTTP port for local development")
-	f.StringVar(&o.DB, "db", dbNone, "database: none, pgx (PostgreSQL with plain SQL, sqlc-ready) or gorm (PostgreSQL with GORM)")
-	f.IntVar(&o.DBPort, "db-port", 5432, "PostgreSQL port for local development")
-	f.StringVar(&o.Auth, "auth", authNone, "authentication: none; gateway (the identity from the headers of a trusted gateway); or session (own accounts: e-mail, password, a session cookie; needs --db)")
-	f.StringVar(&o.Frontend, "frontend", feNone, "frontend: none; react, vue or svelte (a Vite application in frontend/); astro (a static site in frontend/); or templates (pages rendered by the application with Go templates and htmx)")
-	f.BoolVar(&o.FSD, "fsd", false, "lay the frontend (react, vue or svelte) out by Feature-Sliced Design — layers app, pages, features, entities, shared — instead of one App component")
-	f.BoolVar(&o.GRPC, "grpc", false, "serve gRPC next to the HTTP API: the gRPC server, buf.yaml, and the first module with its gRPC contract (needs buf)")
-	f.IntVar(&o.GRPCPort, "grpc-port", 9090, "gRPC port for local development")
+	registerChoiceFlags(f, &o, choices)
+	f.BoolVar(&listing, "choices", false, "list every choice of the wizard, in order — its flag, values, default and when it is asked — and create nothing")
+	f.BoolVar(&asJSON, "json", false, "with --choices: the listing as JSON")
+	f.BoolVar(&o.Explicit, "explicit", false, "refuse to default a stack choice: every one that applies (gosei new --choices) must be given as a flag")
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
-	f.BoolVar(&o.Git, "git", true, "initialize a git repository, with a first commit when git has user.name and user.email")
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
 	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
 	f.BoolVarP(&o.Yes, "yes", "y", false, "ask nothing, use the flags and defaults")
 	return cmd
+}
+
+// settleDefaults fills in the choices that depend on the kind of project
+// and were not given, and returns the stack choices that apply to the
+// project and were left to their defaults, as the flags that would give
+// them ("--kind app") — what a non-interactive run reports, and --explicit
+// refuses.
+func settleDefaults(o *newOptions, choices []*choice) []string {
+	var defaulted []string
+	for _, c := range choices {
+		if c.unset(o) {
+			_ = c.set(o, c.def(o))
+		}
+		if c.Stack && !o.isGiven(c.Name) && c.asked(o) {
+			defaulted = append(defaulted, c.flagWith(c.get(o)))
+		}
+	}
+	return defaulted
+}
+
+// flagWith is the flag of the choice with a value, as it is typed:
+// "--db pgx", "--grpc=false".
+func (c *choice) flagWith(value string) string {
+	if (choiceFlag{c: c}).Type() == "bool" {
+		return "--" + c.Flag + "=" + value
+	}
+	return "--" + c.Flag + " " + value
 }
 
 var errCancelled = errors.New("cancelled")
@@ -142,19 +232,22 @@ func wizard(o *newOptions, e env, u *ui) error {
 	}
 }
 
-// askOptions asks every question once.
+// askOptions asks every question that applies once, in the order of the
+// choices. A stack choice the kind of project does not ask keeps a value
+// given as a flag; one the earlier answers rule out falls back to its
+// default.
 func askOptions(o *newOptions, e env, u *ui) error {
+	choices := newChoices()
 	// The number of questions depends on the answers: a database brings its
-	// port along.
+	// port along, the kind of project the frontend or the broker.
 	step := 0
 	title := func(text, suggestion string) string {
 		step++
-		total := 9
-		if o.DB != dbNone {
-			total++
-		}
-		if usesVite(o.Frontend) {
-			total++ // the layout of the frontend
+		total := 0
+		for _, c := range choices {
+			if c.asked(o) {
+				total++
+			}
 		}
 		// The plain prompts show nothing but the title, so the suggestion
 		// an empty answer keeps has to be part of it.
@@ -163,209 +256,107 @@ func askOptions(o *newOptions, e env, u *ui) error {
 		}
 		return fmt.Sprintf("%s  (%d/%d)", text, step, total)
 	}
-	// In the plain-prompt mode an empty line means "keep the suggestion",
-	// but the answer is validated as typed. So an empty answer passes
-	// whenever there is a suggestion to keep.
-	suggested := func(value *string, validate func(string) error) func(string) error {
-		return func(input string) error {
-			if e.accessible && strings.TrimSpace(input) == "" && *value != "" {
-				return nil
+
+	for _, c := range choices {
+		if !c.asked(o) {
+			// A setting (a port) not asked is unused and stays as it is.
+			ruledOut := c.when != nil && !c.when(o)
+			if c.Stack && (ruledOut || !o.isGiven(c.Name)) {
+				_ = c.set(o, c.def(o))
 			}
-			return validate(input)
+			continue
 		}
+		if err := askChoice(c, o, e, title); err != nil {
+			return err
+		}
+		u.answered(c.Label, c.display(o))
 	}
+	return nil
+}
 
-	// 1. Where.
-	err := ask(e, huh.NewInput().
-		Title(title("Project directory", o.Dir)).
-		Description("Where to create the project. It must not exist yet, or be empty.").
-		Placeholder("shop").
-		Value(&o.Dir).
-		Validate(suggested(&o.Dir, func(dir string) error { return validateDir(e, dir) })))
-	if err != nil {
-		return err
-	}
-	o.Dir = strings.TrimSpace(o.Dir)
-	u.answered("Directory", o.Dir)
-
-	// 2. The module path, suggested from the directory.
-	if strings.TrimSpace(o.Module) == "" {
+// askChoice asks one question; the current value is the suggestion, or the
+// default when there is none yet.
+func askChoice(c *choice, o *newOptions, e env, title func(text, suggestion string) string) error {
+	if c.Name == "module" && strings.TrimSpace(o.Module) == "" {
+		// The module path is suggested from the directory.
 		o.Module = filepath.Base(resolve(e, o.Dir))
 		if abs, err := filepath.Abs(resolve(e, o.Dir)); err == nil {
 			o.Module = filepath.Base(abs)
 		}
 	}
-	err = ask(e, huh.NewInput().
-		Title(title("Go module path", o.Module)).
-		Description("The import path of the project, e.g. github.com/acme/shop.").
-		Value(&o.Module).
-		Validate(suggested(&o.Module, func(p string) error {
-			if strings.TrimSpace(p) == "" {
-				return errors.New("enter a module path")
-			}
-			return validateModulePath(p)
-		})))
-	if err != nil {
-		return err
+	value := c.get(o)
+	if c.unset(o) {
+		value = c.def(o)
 	}
-	o.Module = strings.TrimSpace(o.Module)
-	u.answered("Module path", o.Module)
 
-	// 3. Storage.
-	err = ask(e, huh.NewSelect[string]().
-		Title(title("Database", "")).
-		Description("How the modules store their data. PostgreSQL comes with migrations,\ntransactions and a compose.yaml for local development.").
-		Filtering(false).
-		Options(
-			huh.NewOption(databaseLabel(dbNone), dbNone),
-			huh.NewOption(databaseLabel(dbPgx), dbPgx),
-			huh.NewOption(databaseLabel(dbGorm), dbGorm),
-		).
-		Value(&o.DB))
-	if err != nil {
-		return err
-	}
-	u.answered("Database", databaseShort(o.DB))
-
-	// 4. Its port — only when there is a database.
-	if o.DB != dbNone {
-		port := strconv.Itoa(o.DBPort)
-		err = ask(e, huh.NewInput().
-			Title(title("PostgreSQL port", port)).
-			Description("The local port of the database started by compose.yaml (DATABASE__PORT in .env).\nPick another one if 5432 is taken on this machine.").
-			Value(&port).
-			Validate(suggested(&port, validatePort)))
-		if err != nil {
-			return err
+	switch c.Type {
+	case answerSelect:
+		offered := c.offered(o)
+		options := make([]huh.Option[string], len(offered))
+		found := false
+		for i, v := range offered {
+			options[i] = huh.NewOption(v.Label, v.Value)
+			found = found || v.Value == value
 		}
-		o.DBPort, _ = strconv.Atoi(strings.TrimSpace(port))
-		u.answered("Database port", strconv.Itoa(o.DBPort))
-	}
-
-	// 5. Authentication. Own accounts live in the database, so they are
-	// offered only with one.
-	if o.DB == dbNone && o.Auth == authSession {
-		o.Auth = authNone
-	}
-	if o.Auth == "" {
-		o.Auth = authNone
-	}
-	authOptions := []huh.Option[string]{
-		huh.NewOption("None — every operation is public", authNone),
-		huh.NewOption("Gateway headers — a gateway in front signs users in (X-User-ID, X-User-Roles)", authGateway),
-	}
-	description := "Who may call what: operations declare web.Public, web.SignedIn or web.Role.\nGateway headers: for a service behind a gateway that authenticates users."
-	if o.DB != dbNone {
-		authOptions = append(authOptions, huh.NewOption("Own accounts — e-mail and password, a session cookie", authSession))
-		description += "\nOwn accounts: users of the application itself, kept in PostgreSQL."
-	} else {
-		description += "\nOwn accounts need a database: choose PostgreSQL above to have them."
-	}
-	err = ask(e, huh.NewSelect[string]().
-		Title(title("Authentication", "")).
-		Description(description).
-		Filtering(false).
-		Options(authOptions...).
-		Value(&o.Auth))
-	if err != nil {
-		return err
-	}
-	u.answered("Authentication", authLabel(o.Auth))
-
-	// 6. The frontend.
-	err = ask(e, huh.NewSelect[string]().
-		Title(title("Frontend", "")).
-		Description("React, Vue, Svelte: a single-page application in frontend/, built with Vite\nand served by the Go binary. Astro: a static site with a page per route, in\nfrontend/, served the same way. Go templates: pages rendered by the\napplication itself, made interactive with htmx; no Node.js at all.").
-		Filtering(false).
-		Options(
-			huh.NewOption("None — the API only", feNone),
-			huh.NewOption("React", feReact),
-			huh.NewOption("Vue", feVue),
-			huh.NewOption("Svelte", feSvelte),
-			huh.NewOption("Astro", feAstro),
-			huh.NewOption("Go templates + htmx", feTemplates),
-		).
-		Value(&o.Frontend))
-	if err != nil {
-		return err
-	}
-	u.answered("Frontend", frontendLabel(o.Frontend))
-
-	// 7. Its layout — only for a single-page application.
-	if usesVite(o.Frontend) {
-		err = ask(e, huh.NewSelect[bool]().
-			Title(title("Frontend layout", "")).
-			Description("Flat: the start page is one App component, and you organise the rest.\nFeature-Sliced Design: the code is split into layers, each importing only\nfrom the layers below it, checked by the Steiger linter (npm run lint:fsd).").
+		// An answer of a previous round the answers since rule out.
+		if !found {
+			value = c.def(o)
+		}
+		// The plain prompts show no selected option: the title names the
+		// one an empty answer keeps, as the option starts.
+		suggestion := ""
+		for _, v := range offered {
+			if v.Value == value {
+				suggestion, _, _ = strings.Cut(v.Label, " — ")
+			}
+		}
+		err := ask(e, huh.NewSelect[string]().
+			Title(title(c.Title, suggestion)).
+			Description(c.Description(o)).
 			Filtering(false).
-			Options(
-				huh.NewOption("Flat — one App component", false),
-				huh.NewOption("Feature-Sliced Design — layers: app, pages, features, entities, shared", true),
-			).
-			Value(&o.FSD))
+			Options(options...).
+			Value(&value))
 		if err != nil {
 			return err
 		}
-		u.answered("Layout", layoutLabel(o.FSD))
-	} else {
-		// Only a single-page application has the choice.
-		o.FSD = false
+	case answerConfirm:
+		yes := value == "true"
+		err := ask(e, huh.NewConfirm().
+			Title(title(c.Title, "")).
+			Description(c.Description(o)).
+			Value(&yes))
+		if err != nil {
+			return err
+		}
+		value = boolString(yes)
+	default:
+		// In the plain-prompt mode an empty line means "keep the
+		// suggestion", but the answer is validated as typed. So an empty
+		// answer passes whenever there is a suggestion to keep — except
+		// for the first module, where empty means none.
+		suggestion := value
+		keepsSuggestion := c.Name != "first-module"
+		input := huh.NewInput().
+			Title(title(c.Title, suggestion)).
+			Description(c.Description(o)).
+			Value(&value).
+			Validate(func(in string) error {
+				if keepsSuggestion && e.accessible && strings.TrimSpace(in) == "" && value != "" {
+					return nil
+				}
+				if c.validate == nil {
+					return nil
+				}
+				return c.validate(e, in)
+			})
+		if c.Name == "dir" {
+			input = input.Placeholder("shop")
+		}
+		if err := ask(e, input); err != nil {
+			return err
+		}
 	}
-
-	// 8. gRPC.
-	err = ask(e, huh.NewSelect[bool]().
-		Title(title("gRPC", "")).
-		Description("A gRPC server next to the HTTP API, for calls from other services: typed\ncontracts in proto/, code generated with buf, the same errors and IDs as HTTP.").
-		Filtering(false).
-		Options(
-			huh.NewOption("No — the HTTP API only", false),
-			huh.NewOption("Yes — gRPC next to the HTTP API", true),
-		).
-		Value(&o.GRPC))
-	if err != nil {
-		return err
-	}
-	u.answered("gRPC", yesNo(o.GRPC))
-
-	// 9. An example to start from.
-	err = ask(e, huh.NewInput().
-		Title(title("First module", o.FirstModule)).
-		Description("A working example of a module — routes, handlers, a service, tests —\nin internal/<name>. Leave empty to start without one.").
-		Value(&o.FirstModule).
-		Validate(func(name string) error {
-			if strings.TrimSpace(name) == "" {
-				return nil
-			}
-			return validateModuleName(strings.TrimSpace(name))
-		}))
-	if err != nil {
-		return err
-	}
-	o.FirstModule = strings.TrimSpace(o.FirstModule)
-	u.answered("First module", o.FirstModule)
-
-	// 10. The HTTP port.
-	port := strconv.Itoa(o.Port)
-	err = ask(e, huh.NewInput().
-		Title(title("HTTP port", port)).
-		Description("The port the API listens on in local development (WEB__PORT in .env).").
-		Value(&port).
-		Validate(suggested(&port, validatePort)))
-	if err != nil {
-		return err
-	}
-	o.Port, _ = strconv.Atoi(strings.TrimSpace(port))
-	u.answered("HTTP port", strconv.Itoa(o.Port))
-
-	// 11. Git.
-	err = ask(e, huh.NewConfirm().
-		Title(title("Initialize a git repository?", "")).
-		Description("With a first commit of the generated project, when git knows your user.name and user.email.").
-		Value(&o.Git))
-	if err != nil {
-		return err
-	}
-	u.answered("Git", yesNo(o.Git))
-	return nil
+	return c.set(o, strings.TrimSpace(value))
 }
 
 // ask shows one question and waits for the answer. The question disappears
@@ -435,13 +426,18 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	if err := validatePort(strconv.Itoa(o.Port)); err != nil {
 		return err
 	}
+	// What was not chosen takes the default of the kind of project.
+	settleDefaults(&o, newChoices())
+	if err := validateKind(o.Kind); err != nil {
+		return err
+	}
 	if err := validateDB(o.DB); err != nil {
 		return err
 	}
-	if o.Auth == "" {
-		o.Auth = authNone
-	}
 	if err := validateAuth(o.Auth, o.DB); err != nil {
+		return err
+	}
+	if err := validateBroker(o.Broker, o.DB); err != nil {
 		return err
 	}
 	if err := validateFrontend(o.Frontend); err != nil {
@@ -573,7 +569,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	}
 	commands = append(commands, "gosei dev  # "+devSummary(o))
 
-	facts := [][2]string{}
+	facts := [][2]string{{"Kind", kindLabel(o.Kind) + "  (the stack is recorded in AGENTS.md and README.md)"}}
 	if isJSFrontend(o.Frontend) {
 		facts = append(facts, [2]string{"Frontend", devServerURL(o.Frontend) + "  (" + frontendSummary(o.Frontend, o.FSD) + ", in " + frontendDir + "/)"})
 	}
@@ -592,6 +588,9 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 			facts = append(facts, [2]string{"gRPC sign-in", "own accounts sign in with a cookie, which gRPC calls do not carry: gRPC methods for signed-in callers need the gateway as well, or rpc.Public (docs/grpc.md)"})
 		}
 	}
+	if o.Broker == brokerNATS {
+		facts = append(facts, [2]string{"Broker", "NATS JetStream at BROKER__NATS__URLS (.env); list the public events in main.go (outbox.WithBroker)"})
+	}
 	u.outro(app+" is ready", commands, append(facts, [][2]string{
 		{"Add a module", "gosei gen module <name>"},
 		{"For AI agents", "AGENTS.md"},
@@ -607,12 +606,19 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		DB: o.DB, DBPort: o.DBPort, DBName: databaseName(app), ComposeName: newComposeProject(app),
 		Frontend: o.Frontend, FrontendName: frontendLabel(o.Frontend), FSD: o.FSD, FirstModule: o.FirstModule,
 		Auth: o.Auth, GRPC: o.GRPC, GRPCPort: o.GRPCPort,
+		Kind: o.Kind, Broker: o.Broker,
 		ProjectMigrations: o.DB != dbNone,
 		ModuleContracts:   true,
-		Events:            true,
 	}
 	if err := render("templates/project", target, data); err != nil {
 		return "", err
+	}
+	// What only one kind of project gets lives in templates/kind/<kind>;
+	// there is no such file yet, for either kind.
+	if dir := kindTemplates(o.Kind); dir != "" {
+		if err := render(dir, target, data); err != nil {
+			return "", err
+		}
 	}
 	if isJSFrontend(o.Frontend) {
 		// The start page of the frontend calls the API of the first module.
@@ -671,6 +677,16 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 	return fmt.Sprintf("%d files", files), nil
 }
 
+// kindTemplates is the directory of templates only the given kind of
+// project gets, or "" when there is none.
+func kindTemplates(kind string) string {
+	dir := "templates/kind/" + kind
+	if _, err := fs.Stat(templates, dir); err != nil {
+		return ""
+	}
+	return dir
+}
+
 // frontendSummary names the frontend and, for one laid out by
 // Feature-Sliced Design, its layout: "React" or "React, Feature-Sliced
 // Design".
@@ -707,10 +723,11 @@ func requireFramework(ctx context.Context, project env, o newOptions) error {
 			"-replace="+gormPath+"="+filepath.Join(local, "data", "gormdb"),
 			"-replace="+sessionPath+"="+filepath.Join(local, "auth", "session"),
 			"-replace="+rpcPath+"="+filepath.Join(local, "rpc"),
+			"-replace="+natsPath+"="+filepath.Join(local, "events", "nats"),
 		); err != nil {
 			return err
 		}
-	} else if pins := frameworkPins(version(), o.DB, o.Auth, o.GRPC); len(pins) > 0 {
+	} else if pins := frameworkPins(version(), o.DB, o.Auth, o.GRPC, o.Broker); len(pins) > 0 {
 		// A released CLI creates projects on the framework version it was
 		// built for, instead of whatever the module proxy calls latest.
 		//
@@ -785,11 +802,11 @@ func databaseName(app string) string {
 var releaseVersion = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
 // frameworkPins lists the framework modules a project with the given
-// storage, way of signing in, and with gRPC or without, uses, each at the
+// storage, way of signing in, gRPC or not, and broker uses, each at the
 // version of the CLI: all gosei modules are
 // released together under one version. A development build of the CLI has
 // no release version and pins nothing.
-func frameworkPins(cliVersion, db, auth string, withGRPC bool) []string {
+func frameworkPins(cliVersion, db, auth string, withGRPC bool, broker string) []string {
 	if !releaseVersion.MatchString(cliVersion) {
 		return nil
 	}
@@ -805,6 +822,9 @@ func frameworkPins(cliVersion, db, auth string, withGRPC bool) []string {
 	}
 	if withGRPC {
 		modules = append(modules, rpcPath)
+	}
+	if broker == brokerNATS {
+		modules = append(modules, natsPath)
 	}
 	pins := make([]string, len(modules))
 	for i, m := range modules {

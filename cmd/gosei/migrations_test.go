@@ -206,6 +206,18 @@ func TestProjectsWhoseModulesCarryTheirMigrations(t *testing.T) {
 			if strings.Contains(agents, "gosei gen migration") {
 				t.Errorf("AGENTS.md describes a layout the project does not have:\n%s", agents)
 			}
+			// They come out in the current form, with the stack and the
+			// marker, which recognises them from then on.
+			has(t, root, "AGENTS.md", "| Kind | app — a full application |", "| Frontend | Vue, flat layout |", "<!-- gosei:generated format=1 kind=app ")
+			has(t, root, "README.md", "- **Frontend:** Vue, flat layout", "<!-- gosei:generated format=1 kind=app ")
+			re, out = r.env(root)
+			if err := run(ctx, []string{"add", "auth", "gateway"}, re); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
+				t.Errorf("the documents must be recognised by their marker:\n%s", out)
+			}
+			has(t, root, "AGENTS.md", "| Authentication | gateway headers (`auth/gateway`) |", "SQL migrations of the tables this module owns")
 		})
 	}
 }
