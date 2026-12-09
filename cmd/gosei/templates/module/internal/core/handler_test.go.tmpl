@@ -171,8 +171,14 @@ func TestUpdate(t *testing.T) {
 			t.Fatalf("%v: %+v", body, p)
 		}
 	}
+	// A name of spaces only breaks a rule of the service, reported like a
+	// failed tag, with the code of the rule.
+	p := c.Patch(path, map[string]any{"name": "   "}).RequireStatus(http.StatusUnprocessableEntity).Problem()
+	if p.Code != web.CodeInvalidArgument || len(p.Errors) != 1 || p.Errors[0].Location != "body.name" || p.Errors[0].Code != core.RuleBlank {
+		t.Fatalf("a blank name: %+v", p)
+	}
 
-	p := c.Patch("/v1/<%.Name%>/"+uuid.NewString(), map[string]any{"name": "x"}).RequireStatus(http.StatusNotFound).Problem()
+	p = c.Patch("/v1/<%.Name%>/"+uuid.NewString(), map[string]any{"name": "x"}).RequireStatus(http.StatusNotFound).Problem()
 	if p.Code != core.CodeNotFound {
 		t.Fatalf("errorCode = %q", p.Code)
 	}
@@ -236,4 +242,17 @@ func TestErrors(t *testing.T) {
 		}
 	}
 	c.Post("/v1/<%.Name%>", map[string]any{"name": ""}).RequireStatus(http.StatusUnprocessableEntity)
+
+	// A rule of the service: a name of spaces only is refused at its
+	// location with the code of the rule, and a name is stored without the
+	// spaces around it.
+	p = c.Post("/v1/<%.Name%>", map[string]any{"name": " \t "}).RequireStatus(http.StatusUnprocessableEntity).Problem()
+	if p.Code != web.CodeInvalidArgument || len(p.Errors) != 1 || p.Errors[0].Location != "body.name" || p.Errors[0].Code != core.RuleBlank {
+		t.Fatalf("a blank name: %+v", p)
+	}
+	var created core.<%.Entity%>Response
+	c.Post("/v1/<%.Name%>", map[string]any{"name": "  spaced  "}).RequireStatus(http.StatusCreated).JSON(&created)
+	if created.Name != "spaced" {
+		t.Fatalf("name = %q, want it without the spaces around it", created.Name)
+	}
 }

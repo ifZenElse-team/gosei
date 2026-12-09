@@ -482,8 +482,12 @@ func NewService(repo Repository, users Users, tx Transactor, events Events) *Ser
 ```go
 // Create stores a new order and announces it, in one transaction.
 func (s *Service) Create(ctx context.Context, name string) (*Order, error) {
+	name, err := cleanName(name)
+	if err != nil {
+		return nil, err
+	}
 	item := &Order{Name: name}
-	err := s.tx.Tx(ctx, func(ctx context.Context) error {
+	err = s.tx.Tx(ctx, func(ctx context.Context) error {
 		if err := s.repo.Create(ctx, item); err != nil {
 			return err
 		}

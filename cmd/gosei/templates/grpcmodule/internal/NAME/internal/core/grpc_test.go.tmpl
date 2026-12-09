@@ -27,6 +27,7 @@ import (
 	"github.com/ifzenelse-team/gosei/rpc/rpctest"
 
 	"<%.Module%>/internal/<%.Name%>"
+	"<%.Module%>/internal/<%.Name%>/internal/core"
 <%- if .ProjectMigrations %>
 	"<%.Module%>/migrations"
 <%- end %>
@@ -214,5 +215,11 @@ func TestGRPCErrors(t *testing.T) {
 		if status.Code(err) != codes.InvalidArgument || d.Code != "invalid_argument" || len(d.Fields) != 1 || d.Fields[0].Location != field {
 			t.Fatalf("%s: %v (%+v)", field, err, d)
 		}
+	}
+
+	// A rule of the service carries its code.
+	_, err = client.Create(t.Context(), &<%.Name%>v1.CreateRequest{Name: "   "})
+	if d, _ := rpc.Problem(err); status.Code(err) != codes.InvalidArgument || len(d.Fields) != 1 || d.Fields[0].Location != "name" || d.Fields[0].Code != core.RuleBlank {
+		t.Fatalf("a blank name: %v (%+v)", err, d)
 	}
 }

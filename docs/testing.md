@@ -45,7 +45,8 @@ list newest first, page by page), `TestUpdate` (a partial update, 409
 `no_changes`, invalid input, 404), `TestDeleteIsSoft` (a deleted item is not
 found, not listed, not changed, and its name can be created again) and
 `TestErrors` (404, a malformed UUID at `path.id`, an unknown query
-parameter) — and pass with every storage: in memory, and against
+parameter, a name of spaces only — a rule of the service, refused at
+`body.name` with the code of the rule, `core.RuleBlank`) — and pass with every storage: in memory, and against
 PostgreSQL with pgx and with GORM. Keep them passing when you change the
 module; they are the description of its API.
 
