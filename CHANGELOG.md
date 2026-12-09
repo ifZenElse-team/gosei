@@ -811,6 +811,16 @@ command:
 
 ### Fixed
 
+- A command that connects to the database (`events status`, `jobs`,
+  `users`, `migrate`) logged `db.connected` at INFO into the terminal next
+  to its result; it logs it at DEBUG there, and at INFO when the
+  application starts, as before.
+- `gosei add` and the banner of `gosei dev` suggested adding a frontend to
+  a service, whose kind is not asked for one; `gosei add frontend` still
+  adds one to it when named.
+- `docs/cache.md` says what a configuration polled from another service
+  takes instead of a view of the cache: a `Run` loop keeping the last good
+  value.
 - The outbox logged an event as published (`events.published`) and, with
   no subscriber, as unheard (`events.unheard`) when it was stored, also
   when its transaction then rolled back. Both are logged once the

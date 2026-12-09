@@ -158,6 +158,27 @@ func TestNewWithAKind(t *testing.T) {
 		return filepath.Join(dir, "svc"), out.String(), r, err
 	}
 
+	// A service is not asked for a frontend; gosei add and the banner of
+	// gosei dev do not suggest one either.
+	t.Run("a service is not offered a frontend", func(t *testing.T) {
+		root, out, r, err := newProject(t, "--kind", "service", "--no-tidy")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		e, _ := r.env(root)
+		err = run(ctx, []string{"add"}, e)
+		if err == nil || !strings.Contains(err.Error(), "gosei add db") || strings.Contains(err.Error(), "frontend") {
+			t.Errorf("gosei add in a service: %v", err)
+		}
+		state, err := inspectProject(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parts := strings.Join(missingParts(state), ","); parts != "a database" {
+			t.Errorf("the banner suggests %q", parts)
+		}
+	})
+
 	t.Run("a service signs users in through the gateway by default", func(t *testing.T) {
 		root, out, _, err := newProject(t, "--kind", "service", "--db", "pgx", "--no-tidy")
 		if err != nil {

@@ -135,7 +135,7 @@ func (db *DB) Init(app *gosei.App) error {
 // Start opens the connection pool, checks that the database answers and
 // applies the migrations.
 func (db *DB) Start(ctx context.Context) error {
-	if err := db.connect(ctx); err != nil {
+	if err := db.connect(ctx, slog.LevelInfo); err != nil {
 		return err
 	}
 	if !db.cfg.Migrate {
@@ -165,7 +165,10 @@ func (db *DB) CheckHealth(ctx context.Context) error {
 	return db.pool.Ping(ctx)
 }
 
-func (db *DB) connect(ctx context.Context) error {
+// connect opens the pool and logs db.connected at level: info when the
+// application starts, debug for a command, whose log shares the terminal
+// with its result.
+func (db *DB) connect(ctx context.Context, level slog.Level) error {
 	if err := db.cfg.Validate(); err != nil {
 		return fmt.Errorf("data: %w", err)
 	}
@@ -201,7 +204,7 @@ func (db *DB) connect(ctx context.Context) error {
 			poolCfg.ConnConfig.Host+":"+fmt.Sprint(poolCfg.ConnConfig.Port), err)
 	}
 	db.pool = pool
-	db.log.InfoContext(ctx, "db.connected",
+	db.log.Log(ctx, level, "db.connected",
 		"host", poolCfg.ConnConfig.Host, "port", poolCfg.ConnConfig.Port,
 		"database", poolCfg.ConnConfig.Database, "max_conns", poolCfg.MaxConns)
 	return nil
@@ -375,7 +378,7 @@ func (db *DB) Connected(ctx context.Context, fn func(ctx context.Context) error)
 	if db.pool != nil {
 		return fn(ctx)
 	}
-	if err := db.connect(ctx); err != nil {
+	if err := db.connect(ctx, slog.LevelDebug); err != nil {
 		return err
 	}
 	defer func() {

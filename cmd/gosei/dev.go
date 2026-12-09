@@ -479,8 +479,8 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string, l list
 			next = append(next, "gosei gen migration <name>  # add the next migration to migrations/")
 		}
 	}
-	if state.db == dbNone || state.frontend == feNone {
-		next = append(next, "gosei add  # add "+strings.Join(missingParts(state), " or "))
+	if parts := missingParts(state); len(parts) > 0 {
+		next = append(next, "gosei add  # add "+strings.Join(parts, " or "))
 	}
 	switch {
 	case state.frontend == feTemplates:
@@ -519,7 +519,8 @@ func missingParts(state projectState) []string {
 	if state.db == dbNone {
 		parts = append(parts, "a database")
 	}
-	if state.frontend == feNone {
+	// A service has no frontend: it is not suggested there.
+	if state.frontend == feNone && state.kind != kindService {
 		parts = append(parts, "a frontend")
 	}
 	return parts

@@ -455,6 +455,32 @@ In code, `view.Stats()` returns the counters of a namespace and
   or a JSON decode, and a way to be wrong.
 - **Results of a transaction not yet committed**: never fill the cache
   inside `db.Tx`.
+- **A configuration polled from another service** — rules, flags, a price
+  list — that must keep its last good value while the service is down. A
+  view of the cache loads in the caller's path and does not keep a failed
+  load, so every request would wait for the fetch and its timeout while
+  the service is away. Refresh it in the module's `Run` instead, on a
+  ticker, into an `atomic.Pointer`, keep the last good value on a failure
+  (and log it), and read the pointer where it is used:
+
+```go
+func (m *Module) Run(ctx context.Context) error {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		if rules, err := m.remote.Rules(ctx); err == nil {
+			m.rules.Store(&rules)
+		} else if ctx.Err() == nil {
+			m.log.WarnContext(ctx, "rules.refresh.failed", "err", err) // the last good rules stay
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-t.C:
+		}
+	}
+}
+```
 
 ## Testing
 

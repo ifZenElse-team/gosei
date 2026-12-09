@@ -222,7 +222,9 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 	fmt.Fprintln(u.out)
 
 	var missing []string
-	if state.frontend == feNone {
+	// A frontend is offered to an application: a service has none (it can
+	// still be added by name).
+	if state.frontend == feNone && state.kind != kindService {
 		missing = append(missing, addFrontend)
 	}
 	if state.db == dbNone {
@@ -240,7 +242,7 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 	case "":
 		switch {
 		case len(missing) == 0:
-			u.note("The project has a database, a frontend and authentication; there is nothing to add.")
+			u.note("The project has everything gosei adds to its kind of project; there is nothing to add.")
 			return nil
 		case !e.interactive:
 			return fmt.Errorf("say what to add: %s", strings.Join(addHints(missing), " or "))

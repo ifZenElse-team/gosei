@@ -2,11 +2,14 @@ package data_test
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 
+	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/config"
 	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/data/datatest"
 	"github.com/ifzenelse-team/gosei/goseitest"
 )
 
@@ -97,5 +100,35 @@ func TestModuleNameMustFitATableName(t *testing.T) {
 	err := app.Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "becomes part of a table name") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// connectedCommand is a command that uses the database, as events status
+// does.
+type connectedCommand struct{ db *data.DB }
+
+func (connectedCommand) Name() string { return "report" }
+
+func (c connectedCommand) Commands() []gosei.Command {
+	return []gosei.Command{{Name: "report", Summary: "reads the database", Run: func(ctx context.Context, out io.Writer, _ []string) error {
+		return c.db.Connected(ctx, func(ctx context.Context) error {
+			_, err := io.WriteString(out, "the report\n")
+			return err
+		})
+	}}}
+}
+
+// A command's log shares the terminal with its result: connecting is not
+// news there, as it is when the application starts.
+func TestACommandDoesNotAnnounceTheConnection(t *testing.T) {
+	db := data.New(datatest.Config(t))
+	var stdout, stderr strings.Builder
+	app := gosei.New(gosei.Config{Name: "shop"}, gosei.WithStdout(&stdout), gosei.WithStderr(&stderr))
+	app.Use(db, connectedCommand{db})
+	if err := app.Execute(context.Background(), []string{"report"}); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.String() != "the report\n" || strings.Contains(stderr.String(), "db.connected") {
+		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
 	}
 }
