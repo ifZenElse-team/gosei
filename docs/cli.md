@@ -384,9 +384,19 @@ a microservice says so.
 The list is kept in the configuration directory of the user
 (`projects.json` under `gosei/`; `$GOSEI_HOME` overrides the location) and
 is updated by `gosei new`, `gosei add` and `gosei dev` — a project made by
-an earlier version appears once one of the last two has run in it. A
-project whose directory is gone and which left nothing in Docker is
-forgotten.
+an earlier version appears once one of the last two has run in it.
+
+A project whose directory is gone is marked, or forgotten, by what it left:
+
+- nothing in Docker — it is forgotten, by `gosei list` and `gosei remove`
+  alike. Its record pointed at nothing, so forgetting it deletes nothing,
+  and there is no command to prune the list;
+- its database in Docker — it stays, marked, with the command that deletes
+  the database: `gosei remove <name>`, or `gosei remove <path>` when
+  another project has the name. The record is the one way left to find
+  that database;
+- Docker installed but not answering — it stays, marked as undecided,
+  until Docker answers.
 
 ## gosei remove
 
@@ -405,7 +415,15 @@ asks; without a terminal it requires `--yes`.
 - A directory is deleted only if it still is the project that was recorded:
   a Go module of that name with a `main.go`. Anything else at that path is
   left alone and the command says so.
-- When several projects share a name, name one by its path.
+- When several projects share a name, the command deletes nothing: it lists
+  them by path, with what is left of each, and asks for the path. A project
+  of which nothing is left is forgotten first and does not count.
+
+```
+gosei: several projects are named "shop"; name the one to remove by its path:
+  ~/old/shop  (the directory is gone, its database is in Docker)
+  ~/work/shop
+```
 
 ## gosei pin
 

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,24 +37,33 @@ func newComposeProject(app string) string {
 }
 
 // hasDatabaseInDocker reports whether Docker still holds the volume or a
-// container of a Compose project.
+// container of a Compose project; false also when Docker cannot be asked.
 func hasDatabaseInDocker(ctx context.Context, e env, project string) bool {
+	held, _ := databaseInDocker(ctx, e, project)
+	return held
+}
+
+// databaseInDocker reports whether Docker still holds the volume or a
+// container of a Compose project, and whether that is known: Docker that
+// is installed but does not answer (not running) tells nothing. Without
+// Docker installed, or without a Compose project, nothing is held.
+func databaseInDocker(ctx context.Context, e env, project string) (held, known bool) {
 	if project == "" || !e.has("docker") {
-		return false
+		return false, true
 	}
 	for _, args := range [][]string{
 		{"volume", "ls", "--quiet", "--filter", "label=" + composeLabel + "=" + project},
 		{"ps", "--all", "--quiet", "--filter", "label=" + composeLabel + "=" + project},
 	} {
 		var out bytes.Buffer
-		if err := e.exec(ctx, command{dir: e.dir, name: "docker", args: args, stdout: &out}); err != nil {
-			return false // Docker is not running: nothing can be said, nothing is claimed
+		if err := e.exec(ctx, command{dir: e.dir, name: "docker", args: args, stdout: &out, stderr: io.Discard}); err != nil {
+			return false, false // Docker is not running: nothing can be said, nothing is claimed
 		}
 		if strings.TrimSpace(out.String()) != "" {
-			return true
+			return true, true
 		}
 	}
-	return false
+	return false, true
 }
 
 // removeDatabaseInDocker deletes the containers, the volume and the network
@@ -152,7 +162,8 @@ func newListCommand(e env) *cobra.Command {
 		Short:   "List the projects created on this machine",
 		Long: `List the projects created on this machine: where each one is and what it
 has. A project whose directory is gone but whose development database is
-still in Docker is shown as such; "gosei remove" cleans it up.
+still in Docker is shown as such; "gosei remove" cleans it up. One of which
+nothing is left is forgotten.
 
 Projects made by earlier versions appear after "gosei dev" or "gosei add"
 has run in them once.`,
@@ -170,17 +181,9 @@ func listProjects(ctx context.Context, e env, u *ui) error {
 	}
 	u.intro("projects")
 
-	// A project that is gone without a trace is forgotten.
+	states := forgetVanished(ctx, e, r)
 	var rows [][3]string
-	changed := false
-	for _, p := range append([]projectRecord(nil), r.Projects...) {
-		here := exists(p.Path)
-		left := !here && hasDatabaseInDocker(ctx, e, p.Compose)
-		if !here && !left {
-			r.drop(p.Path)
-			changed = true
-			continue
-		}
+	for _, p := range r.Projects {
 		what := []string{}
 		if p.Kind == kindService {
 			what = append(what, kindLabel(p.Kind))
@@ -195,13 +198,13 @@ func listProjects(ctx context.Context, e env, u *ui) error {
 			what = append(what, "API only")
 		}
 		detail := strings.Join(what, ", ")
-		if left {
-			detail = "the directory is gone, its database is still in Docker — gosei remove " + p.Name
+		switch states[p.Path] {
+		case leftInDocker:
+			detail = "the directory is gone, its database is still in Docker — gosei remove " + r.nameFor(p)
+		case leftUnknown:
+			detail = "the directory is gone; Docker does not answer, so whether its database is left cannot be told"
 		}
 		rows = append(rows, [3]string{p.Name, shortPath(p.Path), detail})
-	}
-	if changed {
-		_ = r.save()
 	}
 	if len(rows) == 0 {
 		u.note("No projects yet. Create one with \"gosei new\".")
@@ -210,6 +213,55 @@ func listProjects(ctx context.Context, e env, u *ui) error {
 	u.places(rows)
 	fmt.Fprintln(u.out)
 	return nil
+}
+
+// What is left of a recorded project.
+const (
+	leftAll      = iota // its directory is there
+	leftInDocker        // its directory is gone, its database is in Docker
+	leftUnknown         // its directory is gone, and Docker does not answer
+)
+
+// forgetVanished drops from the registry, and saves, the projects of which
+// nothing is left: no directory, nothing in Docker. Such a record points
+// at nothing, so forgetting it deletes nothing; a project whose database
+// is left — or may be, while Docker does not answer — is kept, being the
+// one way to find that database. It returns what is left of each project
+// it keeps, by path.
+func forgetVanished(ctx context.Context, e env, r *registry) map[string]int {
+	states := map[string]int{}
+	changed := false
+	for _, p := range append([]projectRecord(nil), r.Projects...) {
+		if exists(p.Path) {
+			states[p.Path] = leftAll
+			continue
+		}
+		held, known := databaseInDocker(ctx, e, p.Compose)
+		switch {
+		case held:
+			states[p.Path] = leftInDocker
+		case !known:
+			states[p.Path] = leftUnknown
+		default:
+			r.drop(p.Path)
+			changed = true
+		}
+	}
+	if changed {
+		_ = r.save()
+	}
+	return states
+}
+
+// nameFor is how a command names a recorded project: by its name, or by its
+// path when another project has the name too.
+func (r *registry) nameFor(p projectRecord) string {
+	for _, other := range r.Projects {
+		if other.Name == p.Name && other.Path != p.Path {
+			return shortPath(p.Path)
+		}
+	}
+	return p.Name
 }
 
 // shortPath writes a path the way people do: relative to the home directory.
@@ -237,7 +289,10 @@ The command says exactly what it is about to delete and asks. Without a
 terminal it requires --yes. With --keep-files only the database is deleted.
 
 It deletes a directory only if it still is the project that was recorded:
-a Go module with a main.go. Anything else is left alone.`,
+a Go module with a main.go. Anything else is left alone.
+
+A name shared by several projects deletes nothing: the command lists them
+by path, and one is named by its path.`,
 		Example: `  gosei remove shop
   gosei remove shop --keep-files     # only the database
   gosei remove ./old/shop --yes`,
@@ -256,6 +311,9 @@ func removeProject(ctx context.Context, e env, u *ui, nameOrPath string, yes, ke
 	if err != nil {
 		return err
 	}
+	// A project of which nothing is left is not a candidate: it would only
+	// make a name ambiguous.
+	states := forgetVanished(ctx, e, r)
 	found := r.find(resolve(e, nameOrPath))
 	if len(found) == 0 {
 		found = r.find(nameOrPath)
@@ -265,16 +323,22 @@ func removeProject(ctx context.Context, e env, u *ui, nameOrPath string, yes, ke
 		return fmt.Errorf("no project %q is recorded; \"gosei list\" shows the ones that are", nameOrPath)
 	case 1:
 	default:
-		paths := make([]string, len(found))
+		candidates := make([]string, len(found))
 		for i, p := range found {
-			paths[i] = shortPath(p.Path)
+			candidates[i] = "\n  " + shortPath(p.Path)
+			switch states[p.Path] {
+			case leftInDocker:
+				candidates[i] += "  (the directory is gone, its database is in Docker)"
+			case leftUnknown:
+				candidates[i] += "  (the directory is gone)"
+			}
 		}
-		return fmt.Errorf("several projects are named %q; name one by its path: %s", nameOrPath, strings.Join(paths, ", "))
+		return fmt.Errorf("several projects are named %q; name the one to remove by its path:%s", nameOrPath, strings.Join(candidates, ""))
 	}
 	p := found[0]
 
 	here := exists(p.Path)
-	database := hasDatabaseInDocker(ctx, e, p.Compose)
+	database, known := databaseInDocker(ctx, e, p.Compose)
 	deleteFiles := here && !keepFiles
 	if deleteFiles {
 		if err := looksLikeProject(p); err != nil {
@@ -295,6 +359,8 @@ func removeProject(ctx context.Context, e env, u *ui, nameOrPath string, yes, ke
 		u.fact("Database", "in Docker ("+p.Compose+")  — deleted with all its data")
 	case p.Compose != "" && !e.has("docker"):
 		u.fact("Database", "cannot be checked: docker is not installed")
+	case !known:
+		u.fact("Database", "cannot be checked: Docker does not answer")
 	default:
 		u.fact("Database", "")
 	}
@@ -303,6 +369,9 @@ func removeProject(ctx context.Context, e env, u *ui, nameOrPath string, yes, ke
 	if !deleteFiles && !database {
 		// Nothing to delete: only the record is dropped, when there is
 		// nothing left for it to point at.
+		if !here && !known {
+			return errors.New("the directory is gone, and Docker does not answer, so whether the database of the project is left cannot be told; start Docker and run the command again")
+		}
 		if !here {
 			r.drop(p.Path)
 			_ = r.save()
