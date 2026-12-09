@@ -216,7 +216,7 @@ func newGenCommand(e env) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	entity, db, withGRPC := "", "", false
+	entity, db, withGRPC, bare := "", "", false, false
 	module := &cobra.Command{
 		Use:   "module <name>",
 		Short: "Add a module in internal/<name> and register it in main.go",
@@ -233,12 +233,29 @@ With --grpc, in a project that serves gRPC ("gosei add grpc"), the module
 also serves its operations over gRPC: its contract in
 proto/<name>/v1/<name>.proto, the handler that calls the same service in
 internal/<name>/internal/core/grpc.go, and the generated code, written by
-"gosei gen proto", which needs buf.`,
+"gosei gen proto", which needs buf.
+
+With --bare the module has no storage and no routes: a module that reacts
+to the events of other modules, executes jobs or calls another service.
+It gets module.go (New, Name, and how to add Subscribe and Jobs), api.go,
+internal/core/service.go and a test that it starts, and is registered in
+main.go.`,
 		Example: `  gosei gen module orders
   gosei gen module people --entity Person
-  gosei gen module orders --grpc`,
+  gosei gen module orders --grpc
+  gosei gen module notifications --bare`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if bare {
+				if db != "" || entity != "" || withGRPC {
+					return errors.New("--bare makes a module without storage and routes: it takes no --db, --entity or --grpc")
+				}
+				if err := generateBareModule(e, args[0]); err != nil {
+					return err
+				}
+				fmt.Fprintf(e.stdout, "Created internal/%s, a module without storage and routes, and registered it in main.go.\n", args[0])
+				return nil
+			}
 			if db == "" {
 				db = projectDB(e.dir)
 			}
@@ -270,6 +287,7 @@ internal/<name>/internal/core/grpc.go, and the generated code, written by
 	}
 	module.Flags().StringVar(&entity, "entity", "", "`name` of the main type of the module (default: the singular of the module name)")
 	module.Flags().StringVar(&db, "db", "", "storage of the module: none, pgx or gorm (default: what the project uses)")
+	module.Flags().BoolVar(&bare, "bare", false, "a module without storage and routes: one that reacts to events, executes jobs or calls another service")
 	module.Flags().BoolVar(&withGRPC, "grpc", false, "serve the module over gRPC too: a .proto mirroring its operations and the handler over the same service (needs a project that serves gRPC, and buf)")
 	gen.AddCommand(module, newGenMigrationCommand(e), newGenAPICommand(e), newGenProtoCommand(e))
 	return gen
@@ -650,6 +668,34 @@ func constructorArg(db string) string {
 // migration of its table: in migrations/ of the project, whose path it
 // returns, or — in a project whose modules carry their own migrations —
 // in internal/<name>/migrations/.
+// generateBareModule writes a module without storage and routes and
+// registers it in main.go.
+func generateBareModule(e env, name string) error {
+	if err := validateModuleName(name); err != nil {
+		return err
+	}
+	modulePath, err := projectModulePath(e.dir)
+	if err != nil {
+		return err
+	}
+	if name == "auth" && projectAuth(e.dir) == authSession {
+		return errors.New(`the module of own accounts is named "auth"; choose another name`)
+	}
+	target := filepath.Join(e.dir, "internal", name)
+	if _, err := os.Stat(target); err == nil {
+		return fmt.Errorf("internal/%s already exists", name)
+	}
+	data := templateData{App: path.Base(modulePath), Module: modulePath, Name: name, DB: dbNone, Frontend: feNone}
+	if err := render("templates/baremodule", target, data); err != nil {
+		return err
+	}
+	if err := registerModule(filepath.Join(e.dir, "main.go"), modulePath, name, ""); err != nil {
+		fmt.Fprintf(e.stderr, "warning: main.go was not changed (%v).\nAdd the module by hand:\n\n\timport \"%s/internal/%s\"\n\n\tapp.Use(%s.New())\n\n",
+			err, modulePath, name, name)
+	}
+	return nil
+}
+
 func generateModule(e env, name, entity, db string, withGRPC bool) (string, error) {
 	if err := validateModuleName(name); err != nil {
 		return "", err

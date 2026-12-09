@@ -1,0 +1,42 @@
+// Package <%.Name%> is a module without storage and routes: it reacts to
+// what happens in other modules (events), does work in the background
+// (jobs), calls other services, or offers a contract (api.go). Its code
+// is in internal/core; this file is the assembly.
+package <%.Name%>
+
+import (
+	"<%.Module%>/internal/<%.Name%>/internal/core"
+)
+
+// Module is the module <%.Name%>.
+type Module struct {
+	service *core.Service
+}
+
+// New creates the module. Take what it needs here — the contract of another
+// module (through an interface of core), an events.Publisher, a
+// jobs.Enqueuer, the client of another service — pass it to the service,
+// and pass it from main.go.
+func New() *Module {
+	return &Module{service: core.NewService()}
+}
+
+// Name implements gosei.Module.
+func (m *Module) Name() string { return "<%.Name%>" }
+
+// To react to an event of another module, subscribe the handler of the
+// service — it imports the publisher's root package, which declares the
+// event:
+//
+//	func (m *Module) Subscribe(s *events.Subscriptions) {
+//		events.On(s, m.service.OnOrderCreated)
+//	}
+//
+// and to execute a job:
+//
+//	func (m *Module) Jobs(r *jobs.Registry) {
+//		jobs.On(r, m.service.Notify)
+//	}
+//
+// Handlers are idempotent; test them with eventstest and jobstest. See
+// "Events" and "Jobs" in the guide (docs/events.md, docs/jobs.md).

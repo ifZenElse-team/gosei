@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1284,6 +1285,64 @@ func TestLocalPointsTheModulesInUseAtTheCheckout(t *testing.T) {
 			if strings.Contains(edit, core+u+"=") {
 				t.Errorf("%v: a replace of %s, which the project does not use: %q", tc.args, u, edit)
 			}
+		}
+	}
+}
+
+// gen module --bare writes a module without storage and routes, which the
+// project builds and tests.
+func TestGenBareModule(t *testing.T) {
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	e, out := testEnv(dir)
+	ctx := context.Background()
+	if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--db", "pgx", "--frontend", "none", "--local", repo, "--git=false"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	root := filepath.Join(dir, "shop")
+	project, out := testEnv(root)
+	if err := run(ctx, []string{"gen", "module", "notifications", "--bare"}, project); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var files []string
+	_ = filepath.WalkDir(filepath.Join(root, "internal", "notifications"), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(root, p)
+			files = append(files, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	want := "internal/notifications/api.go internal/notifications/internal/core/module_test.go internal/notifications/internal/core/service.go internal/notifications/module.go"
+	if strings.Join(files, " ") != want {
+		t.Fatalf("files: %v", files)
+	}
+	has(t, root, "main.go", `"example.com/acme/shop/internal/notifications"`, "notifications.New(),")
+	// No migration of its own: the first module's only, and migrations.go.
+	if entries, _ := os.ReadDir(filepath.Join(root, "migrations")); len(entries) != 2 {
+		t.Errorf("migrations/ has %d entries", len(entries))
+	}
+
+	for _, args := range [][]string{{"--bare", "--db", "pgx"}, {"--bare", "--grpc"}, {"--bare", "--entity", "Note"}} {
+		if err := run(ctx, append([]string{"gen", "module", "other"}, args...), project); err == nil || !strings.Contains(err.Error(), "--bare") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+
+	if testing.Short() {
+		return
+	}
+	for _, args := range [][]string{{"vet", "./..."}, {"test", "-count=1", "-run", "TestTheModuleStarts|TestArchitecture", "-v", "./..."}} {
+		cmd := exec.Command("go", args...)
+		cmd.Dir = root
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, output)
+		}
+		if args[0] == "test" && (!strings.Contains(string(output), "--- PASS: TestTheModuleStarts") || !strings.Contains(string(output), "--- PASS: TestArchitecture")) {
+			t.Fatalf("the tests did not run:\n%s", output)
 		}
 	}
 }

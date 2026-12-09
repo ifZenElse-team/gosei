@@ -421,6 +421,7 @@ gosei gen module orders
 gosei gen module people --entity Person
 gosei gen module cache --db none
 gosei gen module orders --grpc
+gosei gen module notifications --bare
 ```
 
 Creates `internal/<name>` — `module.go` with `New` and the routes for list,
@@ -508,6 +509,14 @@ Created internal/payments and registered the module in main.go.
   ✔ Wrote the calls of the module for the frontend · frontend/src/entities/payment/
   ✔ Generated the API types · frontend/src/shared/api/schema.d.ts · 2.1s
 ```
+
+**A module without storage and routes** — one that reacts to the events of
+other modules, executes jobs or calls another service — is
+`gosei gen module <name> --bare`: `module.go` (`New`, `Name`, and in
+comments how to add `Subscribe` and `Jobs`), `api.go`, a service in
+`internal/core/service.go` and a test that the module starts, registered
+in `main.go`. No table, no migration, no routes, nothing in the frontend.
+It takes no `--db`, `--entity` or `--grpc`.
 
 ## gosei gen migration
 

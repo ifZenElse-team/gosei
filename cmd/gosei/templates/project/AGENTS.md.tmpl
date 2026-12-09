@@ -299,7 +299,9 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 - Registration order in `main.go` is dependency order: the database first,
   then the modules others depend on, the HTTP server last.
 - Add a module with `gosei gen module <name>` rather than by copying a
-  directory: it also registers the module in `main.go`.
+  directory: it also registers the module in `main.go`. A module without
+  storage and routes — one that reacts to events, executes jobs or calls
+  another service — is `gosei gen module <name> --bare`.
 - A flat module (code next to `module.go`, no `internal/core`) predates
   this layout; to move one, follow "Moving a flat module" in `modules.md`.
 - Run `go test ./...`: `architecture_test.go` checks these rules.

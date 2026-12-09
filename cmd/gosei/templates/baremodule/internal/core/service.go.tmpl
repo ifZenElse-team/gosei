@@ -1,0 +1,16 @@
+package core
+
+// Service holds the logic of the module. It knows nothing about HTTP and
+// nothing about how other modules store their data: what it needs of them
+// it declares here, as interfaces with only the methods it uses, and the
+// module passes them in. Its handlers of events and jobs are its methods:
+//
+//	// OnOrderCreated reacts to orders.Created; it may be delivered more
+//	// than once, so it is idempotent (events.DeliveryFrom(ctx).ID).
+//	func (s *Service) OnOrderCreated(ctx context.Context, e orders.Created) error { … }
+type Service struct{}
+
+// NewService creates the service.
+func NewService() *Service {
+	return &Service{}
+}
