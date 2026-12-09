@@ -107,7 +107,7 @@ func WithStdout(w io.Writer) Option {
 }
 
 // WithStderr replaces os.Stderr as the destination of the log while a
-// command runs (see Execute).
+// command runs (see Execute) and of the error Main prints.
 func WithStderr(w io.Writer) Option {
 	return func(a *App) { a.stderr = w }
 }
@@ -258,8 +258,10 @@ func Find[T any](a *App) []T {
 var ErrAlreadyRun = errors.New("gosei: application has already been run")
 
 // initialize runs the Init phase and seals registration. It returns the
-// final list of components.
-func (a *App) initialize() ([]*component, error) {
+// final list of components. Serving, it logs a failure (app.init.failed,
+// with the module): a command does not, because its log goes to the
+// standard error, where Main prints the error anyway.
+func (a *App) initialize(serve bool) ([]*component, error) {
 	a.mu.Lock()
 	if a.initialized {
 		a.mu.Unlock()
@@ -271,6 +273,9 @@ func (a *App) initialize() ([]*component, error) {
 	// index and registration stays open until Init is over.
 	a.mu.Unlock()
 	if err != nil {
+		if serve {
+			a.log.Error("app.init.failed", "err", err)
+		}
 		return nil, err
 	}
 
@@ -280,25 +285,40 @@ func (a *App) initialize() ([]*component, error) {
 			continue
 		}
 		if err := guard(func() error { return c.init(a) }); err != nil {
+			if serve {
+				a.log.Error("app.init.failed", "module", c.name, "err", err)
+			}
 			return nil, fmt.Errorf("init %s: %w", c.name, err)
 		}
 	}
 
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.sealed = true
-	return a.components, validateNames(a.components)
+	components := a.components
+	err = validateNames(components)
+	a.mu.Unlock()
+	if err != nil && serve {
+		a.log.Error("app.init.failed", "err", err)
+	}
+	return components, err
 }
 
 // Run runs the application until ctx is cancelled or a module fails, then
 // shuts it down. It returns nil after a clean shutdown requested through ctx.
 //
+// Every failure is logged before Run returns it: a configuration that
+// does not load (app.config.failed), an Init (app.init.failed), a Start
+// (app.start.failed) or a Runner (app.run.failed) that fails, each with the
+// module when there is one. Run prints nothing else; Main also prints the
+// error, once, on the standard error.
+//
 // An App runs once.
 func (a *App) Run(ctx context.Context) error {
 	if err := a.checkConfig(true); err != nil {
+		a.log.Error("app.config.failed", "err", a.configErr)
 		return err
 	}
-	components, err := a.initialize()
+	components, err := a.initialize(true)
 	if err != nil {
 		return err
 	}
@@ -333,7 +353,7 @@ func (a *App) Run(ctx context.Context) error {
 				// A runner reporting the cancellation it was asked for is not a failure.
 				asked := runCtx.Err() != nil && errors.Is(err, context.Canceled)
 				if err != nil && !asked {
-					failed <- fmt.Errorf("run %s: %w", c.name, err)
+					failed <- &runError{module: c.name, err: err}
 				}
 			})
 		}
@@ -343,7 +363,7 @@ func (a *App) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			a.log.Info("app.stopping", "reason", "context cancelled")
 		case cause = <-failed:
-			a.log.Error("app.run.failed", "err", cause)
+			a.log.Error("app.run.failed", "module", cause.(*runError).module, "err", cause.(*runError).err)
 		}
 	}
 
@@ -393,19 +413,22 @@ func (a *App) Run(ctx context.Context) error {
 // Main executes the command given on the command line (see Execute) until
 // SIGINT or SIGTERM and exits the process with status 1 if it fails. Without
 // arguments it runs the application. It is the usual last line of main.
+//
+// A failure is printed once on the standard error (see WithStderr), for a
+// person: "error: init auth-gateway: …", or "configuration:" and every
+// problem of it. Serving, the log has it too, in its own stream and shape
+// (see Run); a command's log goes to the standard error itself, so the
+// error is not logged again there.
 func (a *App) Main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := a.Execute(ctx, os.Args[1:])
 	stop()
 	if err != nil {
-		// Run has already logged its failure; a command has not, and
-		// neither has a configuration that refused either.
 		var cfgErr *ConfigError
-		switch {
-		case errors.As(err, &cfgErr):
-			fmt.Fprintln(os.Stderr, err)
-		case !isServe(os.Args[1:]):
-			fmt.Fprintln(os.Stderr, "error:", err)
+		if errors.As(err, &cfgErr) {
+			fmt.Fprintln(a.stderr, err)
+		} else {
+			fmt.Fprintln(a.stderr, "error:", err)
 		}
 		os.Exit(1)
 	}
@@ -444,6 +467,16 @@ func names(components []*component) []string {
 	}
 	return out
 }
+
+// runError is the failure of a Runner: "run <module>: <error>".
+type runError struct {
+	module string
+	err    error
+}
+
+func (e *runError) Error() string { return "run " + e.module + ": " + e.err.Error() }
+
+func (e *runError) Unwrap() error { return e.err }
 
 // PanicError is the error a panic in a module is turned into.
 type PanicError struct {

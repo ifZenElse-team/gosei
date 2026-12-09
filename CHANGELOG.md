@@ -139,6 +139,13 @@ command:
 
 **At run time**:
 
+- A failure to start or to run is printed on the standard error (`error:
+  start db: …`), besides the log record, which now exists for `Init`
+  (`app.init.failed`) and for a configuration that does not load
+  (`app.config.failed`) too, and names the module of `app.run.failed`
+  (`module`, with the error of the module alone in `err`). An alert that
+  matched the whole `err` of `app.run.failed` (`run <module>: …`) matches
+  the record's `module` and `err`.
 - The outbox and the durable queue of jobs bring new migrations of their
   own (`gosei_outbox_unheard`; the `uid` of a job and
   `gosei_jobs_groups`), applied at startup like their others and
@@ -697,6 +704,13 @@ command:
 
 ### Fixed
 
+- A failed start was silent: an application whose module failed `Init`
+  while serving — a service behind a gateway without
+  `GATEWAY__TRUSTED_NETWORKS` — exited with status 1 and printed nothing,
+  and a failed `Start` or `Run` was only in the log. `Run` logs every
+  failure (`app.config.failed`, `app.init.failed`, `app.start.failed`,
+  `app.run.failed`, with the module), and `Main` prints it once on the
+  standard error, for a command as for serving.
 - `web`: a query parameter an operation does not declare was reported with
   `"value": ""`; it carries the value sent, none for a parameter without
   one.

@@ -67,7 +67,7 @@ func (a *App) Execute(ctx context.Context, args []string) error {
 	if err := a.checkConfig(false); err != nil {
 		return err
 	}
-	if _, err := a.initialize(); err != nil {
+	if _, err := a.initialize(false); err != nil {
 		return err
 	}
 
