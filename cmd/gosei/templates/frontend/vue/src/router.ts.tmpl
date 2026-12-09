@@ -13,7 +13,7 @@ import { queryClient, whenTheSessionEnds } from './api/queryClient'
 import Shell from './components/Shell.vue'
 import NotFoundPage from './pages/NotFoundPage.vue'
 <%- end %>
-import { pages } from './routes'
+import { type Page, pages } from './routes'
 <%- if .AuthSession %>
 
 declare module 'vue-router' {
@@ -26,19 +26,20 @@ declare module 'vue-router' {
 
 /**
  * The router: every page of routes.ts inside the shell<% if .AuthSession %>, the sign-in
- * page,<% end %> and the page for any other path. In production the backend
- * answers a page navigation to any path with index.html, so a reload keeps
- * the page.
+ * page,<% end %> and the page for any other path; a page with shell: false
+ * alone. In production the backend answers a page navigation to any path
+ * with index.html, so a reload keeps the page.
  */
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
+    ...pages.filter((page) => page.shell === false).map(route),
     {
       path: '/',
       component: Shell,
       props: { pages },
       children: [
-        ...pages.map((page): RouteRecordRaw => ({ path: page.path, component: page.load<% if .AuthSession %>, meta: { access: page.access }<% end %> })),
+        ...pages.filter((page) => page.shell !== false).map(route),
 <%- if .AuthSession %>
         { path: signInRoute, component: () => import(<% if .FSD %>'@/pages/sign-in').then((m) => m.SignInPage)<% else %>'./pages/SignInPage.vue')<% end %> },
 <%- end %>
@@ -47,6 +48,11 @@ export const router = createRouter({
     },
   ],
 })
+
+/** The route of a page of routes.ts. */
+function route(page: Page): RouteRecordRaw {
+  return { path: page.path, component: page.load<% if .AuthSession %>, meta: { access: page.access }<% end %> }
+}
 <%- if .AuthSession %>
 
 // Before a page that declares its access opens: a visitor goes to the
