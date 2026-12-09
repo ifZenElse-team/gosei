@@ -95,6 +95,12 @@ minor version may change the API.
 
 ### Added
 
+- The generated pipelines (GitHub, GitLab) have a variable
+  `RUNTIME_IMAGE`, empty by default: set, it is passed to the build of the
+  image in place of the Dockerfile's runtime image — for runners that
+  reach `gcr.io` only through a proxy or a mirror
+  ([Deployment](docs/deployment.md#ci)). An unchanged pipeline gets it
+  with the next `gosei docs`.
 - `webtest.NewBehindProxy`: the server of a test configured as a
   deployment behind a proxy (`WEB__TRUST_PROXY`, the loopback network in
   `WEB__TRUSTED_PROXIES`), the test being the proxy — the rightmost

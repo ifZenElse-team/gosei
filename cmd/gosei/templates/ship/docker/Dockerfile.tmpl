@@ -14,7 +14,8 @@
 # gosei writes while this file is unchanged. A mirror or a proxy of Docker
 # Hub is a prefix of the images of Docker Hub, IMAGE_PREFIX — the variable
 # of the same name of the pipeline is passed here —; another image, or a
-# digest pin, is a build argument of its own:
+# digest pin, is a build argument of its own — the pipeline passes its
+# variable RUNTIME_IMAGE as the one of the runtime when it is set:
 #   docker build --build-arg IMAGE_PREFIX=mirror.gcr.io/library/ .
 #   docker build --build-arg GO_IMAGE=<%.GoImage%>@sha256:… .
 ARG IMAGE_PREFIX=""

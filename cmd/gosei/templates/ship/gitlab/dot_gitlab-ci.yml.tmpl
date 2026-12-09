@@ -28,6 +28,13 @@ variables:
   # dependency proxy of GitLab (the build of the image then needs a docker
   # login to it), "mirror.gcr.io/library/" for Google's mirror.
   IMAGE_PREFIX: ""
+<%- if .Docker %>
+  # The image the application runs on, in place of the Dockerfile's
+  # (<%.RuntimeImage%>), for a runner that reaches gcr.io only
+  # through a proxy or a mirror: the same image there, by its full name.
+  # Empty, the Dockerfile's.
+  RUNTIME_IMAGE: ""
+<%- end %>
 
 .go-cache: &go-cache
   key:
@@ -136,7 +143,7 @@ build-image:
   variables:
     DOCKER_TLS_CERTDIR: /certs
   script:
-    - docker build --build-arg REVISION="$CI_COMMIT_SHA" --build-arg IMAGE_PREFIX="$IMAGE_PREFIX" --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" .
+    - docker build --build-arg REVISION="$CI_COMMIT_SHA" --build-arg IMAGE_PREFIX="$IMAGE_PREFIX" ${RUNTIME_IMAGE:+--build-arg RUNTIME_IMAGE="$RUNTIME_IMAGE"} --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" .
     - |
       if [ "$PUSH_IMAGE" = "true" ] && [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
         echo "$CI_REGISTRY_PASSWORD" | docker login --username "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
