@@ -1,5 +1,6 @@
-# Servers for the tests: PostgreSQL for the data layer (`make db`) and Redis
-# for the cache store (`make redis`); then `make test`.
+# Servers for the tests: PostgreSQL for the data layer (`make db`), Redis
+# for the cache store (`make redis`) and NATS with JetStream for the broker
+# of events (`make nats`); then `make test`.
 services:
   postgres:
     image: postgres:18
@@ -22,6 +23,17 @@ services:
       - "127.0.0.1:56379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  nats:
+    image: nats:2-alpine
+    container_name: gosei-test-nats
+    command: ["-js", "-m", "8222"]
+    ports:
+      - "127.0.0.1:54222:4222"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
       interval: 2s
       timeout: 3s
       retries: 20

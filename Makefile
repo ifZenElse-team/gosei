@@ -1,6 +1,6 @@
 # The repository holds several Go modules: the dependency-free core in the
 # root and the packages with third-party dependencies next to it.
-MODULES := . ./web ./rpc ./data ./data/gormdb ./cache/redis ./integration ./cmd/gosei
+MODULES := . ./web ./rpc ./data ./data/gormdb ./cache/redis ./events/nats ./integration ./cmd/gosei
 
 # Tests of the data layer need a PostgreSQL server to create throwaway
 # databases on and are skipped without one. `make db` starts it.
@@ -10,7 +10,11 @@ export GOSEI_TEST_DATABASE_URL ?= postgres://gosei:gosei@127.0.0.1:55432/gosei?s
 # without a reachable one. `make redis` starts it.
 export GOSEI_TEST_REDIS_ADDRESS ?= 127.0.0.1:56379
 
-.PHONY: gate fmt-check test test-short lint fmt db redis db-down
+# Tests of the NATS JetStream broker need a NATS server with JetStream and
+# are skipped without a reachable one. `make nats` starts it.
+export GOSEI_TEST_NATS_URL ?= nats://127.0.0.1:54222
+
+.PHONY: gate fmt-check test test-short lint fmt db redis nats db-down
 
 # The Go files of every module, the fixtures in testdata included. Hidden
 # directories (.git, .claude with the worktrees of agents, .idea) and
@@ -30,6 +34,9 @@ db:
 
 redis:
 	docker compose up -d --wait redis
+
+nats:
+	docker compose up -d --wait nats
 
 db-down:
 	docker compose down --volumes
