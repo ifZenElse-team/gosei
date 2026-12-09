@@ -22,12 +22,18 @@ func TestUnknownQueryParametersAreRefused(t *testing.T) {
 	if p.Code != web.CodeInvalidArgument || len(p.Errors) != 2 {
 		t.Fatalf("problem: %+v", p)
 	}
-	locations := map[string]bool{}
+	values := map[string]any{}
 	for _, d := range p.Errors {
-		locations[d.Location] = true
+		values[d.Location] = d.Value
 	}
-	if !locations["query.pagesize"] || !locations["query.limit"] {
-		t.Errorf("locations: %v", locations)
+	// Each with the value it was sent with.
+	if len(values) != 2 || values["query.pagesize"] != "5" || values["query.limit"] != "0" {
+		t.Errorf("errors: %v", values)
+	}
+	// A parameter without a value has none.
+	p = c.Get("/v1/alpha/items?limit").RequireStatus(http.StatusUnprocessableEntity).Problem()
+	if len(p.Errors) != 1 || p.Errors[0].Location != "query.limit" || p.Errors[0].Value != nil {
+		t.Errorf("errors: %+v", p.Errors[0])
 	}
 
 	// What is not an operation of a module takes any query: the probes,

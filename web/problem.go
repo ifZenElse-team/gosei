@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -291,6 +292,38 @@ func locateMissingMember(d *ErrorDetail) *ErrorDetail {
 	return &ErrorDetail{Location: d.Location + "." + name, Message: d.Message}
 }
 
+// unknownQueryParameter is the message Huma gives a query parameter the
+// operation does not declare.
+const unknownQueryParameter = "unknown query parameter"
+
+// withUnknownQueryValues gives the error of a query parameter the operation
+// does not declare the value the request sent, as every other error of
+// invalid input has: Huma reports it with an empty value, which a client
+// cannot tell from an empty parameter. A parameter sent without a value
+// has none. The errors are copied when one changes.
+func withUnknownQueryValues(ctx huma.Context, errs []*ErrorDetail) []*ErrorDetail {
+	var out []*ErrorDetail
+	for i, d := range errs {
+		name, ok := strings.CutPrefix(d.Location, "query.")
+		if !ok || d.Message != unknownQueryParameter || d.Value != "" {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(errs)
+		}
+		fixed := *d
+		fixed.Value = nil
+		if v := ctx.Query(name); v != "" {
+			fixed.Value = v
+		}
+		out[i] = &fixed
+	}
+	if out == nil {
+		return errs
+	}
+	return out
+}
+
 // locateFormPart reports an error of a part of a multipart form in the
 // body, where it is: Huma reports a file at the bare name of its part
 // ("file") and a value at "form.<name>", while every other member of a
@@ -372,6 +405,9 @@ func (s *Server) finishProblem(ctx huma.Context, _ string, v any) (any, error) {
 	}
 	if out.Code == "" {
 		out.Code = codeForStatus(out.Status)
+	}
+	if out.Status == http.StatusUnprocessableEntity {
+		out.Errors = withUnknownQueryValues(ctx, out.Errors)
 	}
 	if out.Status >= http.StatusInternalServerError && len(out.Errors) > 0 {
 		causes := make([]string, len(out.Errors))

@@ -114,9 +114,17 @@ operation does not declare is refused, as invalid input (422
 `invalid_argument`): an unknown member of the body, and a query parameter
 it has no `query` field for — `?pagesize=5` (for `pageSize`) or `?limit=0`
 is reported at `query.pagesize`, `query.limit` with the message `unknown
-query parameter`, rather than silently answered with the first page. Plain
+query parameter` and the value sent (`"5"`, `"0"`; none for `?limit`),
+rather than silently answered with the first page. Plain
 routes (`r.Fiber()`), the probes, `/metrics` and the documentation take
 any query.
+
+A member that is a pointer to a struct (``Context *ContextRequest
+`json:"context,omitempty"` ``) is optional, and `null` is taken as absent.
+The document cannot say so: Huma supports `nullable:"true"` on scalars and
+lists only, and refuses it on an object at startup (`nullable is not
+supported for field …`). Leave the tag out and say it in the `doc` of the
+member (`doc:"… null is the same as absent"`).
 
 ### Lists
 
