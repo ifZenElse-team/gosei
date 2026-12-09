@@ -357,9 +357,19 @@ clock.Advance(11 * time.Minute) // past the time to live
   module registered, synchronously, through JSON, with a `jobs.Info` in
   the context; `jobstest.RunWith` runs one job again with the same
   `Info`, to show the handler is idempotent.
-- **Delays and schedules**: give `jobs.NewRunner` (`jobs.WithClock`) or
-  `jobqueue.New` (`jobqueue.WithClock`) a `jobstest.Clock`, move it with
-  `Set` or `Advance`, then `Wait` — no sleeping.
+- **Groups and dynamic schedules**: the `jobstest.Recorder` is also a
+  `jobs.Groups` and a `jobs.Scheduler`: `rec.GroupState(kind, key)` says
+  whether a group was paused, cancelled or sealed, `rec.Schedules()` lists
+  the schedules it was given. `jobstest.RunGroupDone(ctx, module,
+  jobs.GroupDone{…})` runs the handler of the end of a group, as
+  `jobstest.Run` runs a job's.
+- **Delays, schedules and rate limits**: give `jobs.NewRunner`
+  (`jobs.WithClock`) or `jobqueue.New` (`jobqueue.WithClock`) a
+  `jobstest.Clock`, move it with `Set` or `Advance`, then `Wait` — no
+  sleeping. A rate limit counts claims at the time of that clock, so while
+  it stands still exactly the allowed number of jobs runs; handler start
+  times on the system clock bunch slightly (see
+  [Jobs](jobs.md#handling-jobs)).
 - **Through the queue**: register `jobqueue.New(db, jobqueue.Config{})`
   with the modules, act, then `queue.Wait(ctx)` returns once every job
   that is due is done or parked.

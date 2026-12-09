@@ -468,7 +468,7 @@ func TestCommandsOfTheApplicationPassThrough(t *testing.T) {
 		ran = append(ran, c.dir+": "+c.String())
 		return nil
 	}
-	for _, args := range [][]string{{"events", "status"}, {"events", "retry", "notifications"}, {"migrate", "down", "billing"}, {"jobs", "cancel", "42"}} {
+	for _, args := range [][]string{{"events", "status"}, {"events", "retry", "notifications"}, {"migrate", "down", "billing"}, {"jobs", "cancel", "42"}, {"jobs", "pause", "--group", "campaigns.mailing:42"}} {
 		if err := run(context.Background(), args, e); err != nil {
 			t.Fatal(err)
 		}
@@ -478,6 +478,7 @@ func TestCommandsOfTheApplicationPassThrough(t *testing.T) {
 		dir + ": go run . events retry notifications",
 		dir + ": go run . migrate down billing",
 		dir + ": go run . jobs cancel 42",
+		dir + ": go run . jobs pause --group campaigns.mailing:42",
 	}
 	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
 		t.Errorf("ran:\n%s", strings.Join(ran, "\n"))

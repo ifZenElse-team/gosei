@@ -152,7 +152,7 @@ func newRoot(e env) *cobra.Command {
 		passThrough(e, "grpc-methods", "List the gRPC methods of the project"),
 		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module])"),
 		passThrough(e, "events", "Inspect the deliveries of events and retry the failed ones (status, retry [subscriber])"),
-		passThrough(e, "jobs", "Inspect the queue of jobs, retry failed jobs, cancel waiting ones (status, retry [kind|id], cancel <id>)"),
+		passThrough(e, "jobs", "Inspect the queue of jobs, retry failed jobs, cancel waiting ones, steer groups (status, retry [kind|id], cancel <id>|--group <group>, pause|resume --group <group>)"),
 		passThrough(e, "users", "Administer the users of own accounts (create, list, disable, enable, set-password, set-roles)"),
 	)
 	return root

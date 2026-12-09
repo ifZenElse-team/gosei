@@ -330,7 +330,18 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
     what it calls, and `jobs.Every` its schedules;
   - whoever asks takes a `jobs.Enqueuer` in `New` and enqueues in the
     transaction of its change; `jobs.Unique` for work that must not be
-    asked for twice, `jobs.Group` to report progress (`jobs.Tracker`);
+    asked for twice;
+  - work split into many jobs (a campaign's messages) goes into a group,
+    `jobs.Group("<module>.<kind>", id)`, owned by the module that
+    enqueues: it reads the progress (`jobs.Tracker`), pauses, resumes and
+    cancels the group in the transaction of its own state change
+    (`jobs.Groups`; never a state row read by every job), seals it after
+    the last enqueue (`SealGroup`), and reacts when it is done with
+    `jobs.OnGroupDone` (never a counter row updated by every job);
+  - a schedule a user chooses (a newsletter's time) is a dynamic schedule,
+    `jobs.Scheduler.Schedule(ctx, "<module>.<name>-<id>", spec, zone,
+    job)` in the transaction that stores its owner, `Unschedule` with its
+    deletion — never a chain of `jobs.At`;
   - **job handlers must be idempotent** too: a job may run more than
     once. Store `jobs.InfoFrom(ctx).ID` (a UUID string, like an event ID)
     with the effect, under a unique key;
