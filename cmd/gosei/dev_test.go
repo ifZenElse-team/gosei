@@ -124,6 +124,7 @@ func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
 
 	// Everything: a frontend, documentation, a database run by compose.
 	dir := project(true)
+	write(t, filepath.Join(dir, "frontend/src/App.vue"), "<template />\n")
 	check(banner(dir, projectState{app: "shop", db: dbPgx, frontend: feVue}, "http://localhost:5174",
 		listening{api: "http://127.0.0.1:9000", docs: true, db: "127.0.0.1:5544/shop_db"}),
 		[]string{
@@ -142,6 +143,7 @@ func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
 
 	// Astro: the page to edit is the start page of the site.
 	dir = project(false)
+	write(t, filepath.Join(dir, "frontend/src/pages/index.astro"), "---\n---\n")
 	check(banner(dir, projectState{app: "site", db: dbNone, frontend: feAstro}, "http://localhost:4321", listening{api: "http://127.0.0.1:9000"}),
 		[]string{"Frontend       http://localhost:4321", "open this one in the browser; the page is frontend/src/pages/index.astro", "one binary with the frontend inside"},
 		[]string{"5173", "App."},
@@ -149,9 +151,17 @@ func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
 
 	// Feature-Sliced Design: the start page is the page slice home.
 	dir = project(false)
+	write(t, filepath.Join(dir, "frontend/src/pages/home/ui/HomePage.svelte"), "<p></p>\n")
 	check(banner(dir, projectState{app: "shop", db: dbNone, frontend: feSvelte, fsd: true}, "http://localhost:5173", listening{api: "http://127.0.0.1:9000"}),
 		[]string{"the page is frontend/src/pages/home/ui/HomePage.svelte"},
 		[]string{"App."},
+	)
+
+	// A start page the application replaced is not named.
+	dir = project(false)
+	check(banner(dir, projectState{app: "shop", db: dbNone, frontend: feReact, fsd: true}, "http://localhost:5173", listening{api: "http://127.0.0.1:9000"}),
+		[]string{"Frontend       http://localhost:5173", "open this one in the browser"},
+		[]string{"the page is", "HomePage"},
 	)
 
 	// The bare minimum: an API only, documentation off.

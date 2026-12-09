@@ -431,7 +431,9 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string, l list
 	if frontendURL != "" {
 		entry := frontendEntry(state.frontend, state.fsd)
 		hint := "open this one in the browser"
-		if entry != "" {
+		// Named while it is there: an application replaces the start page
+		// of the template sooner or later.
+		if entry != "" && exists(filepath.Join(dir, frontendDir, entry)) {
 			hint += "; the page is " + frontendDir + "/" + entry
 		}
 		where = append(where, [3]string{"Frontend", frontendURL, hint})
