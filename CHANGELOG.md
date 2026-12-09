@@ -147,7 +147,11 @@ minor version may change the API.
   `SIGN__PREVIOUS_SECRETS`, `ErrExpired` only for a valid token. The
   `Signer` is a module that refuses to start without `SIGN__SECRET`.
 - `sign.Compact[T](signer, purpose)`: the typed view of a value of fixed
-  size — `uuid.UUID`s, `uint16`s — laid out in bytes; two UUIDs are a token
+  size — `uuid.UUID`s, `uint16`s — laid out in bytes, a
+  `sign.CompactToken[T]` whose `Issue` returns the token alone (every
+  value of the type encodes; an application on `main` that kept the view
+  in a `sign.Token[T]` field names `sign.CompactToken[T]` and drops the
+  error of `Issue`); two UUIDs are a token
   of 66 characters, where their JSON through `sign.Of` is 139. A token of
   `Compact` never verifies as one of `Of` or `signer.Issue`, nor the other
   way round; tokens of `Of` and `Issue` are unchanged. The guide has a

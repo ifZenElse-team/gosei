@@ -194,10 +194,7 @@ func TestCompactTokens(t *testing.T) {
 	s := newSigner(t, sign.Config{Secret: secret}, sign.WithClock(clock.Now))
 	links := sign.Compact[click](s, "tracking.click")
 	v := click{Mailing: id{1, 2, 3}, Subscriber: id{15: 0xff}, Link: 513}
-	token, err := links.Issue(v)
-	if err != nil {
-		t.Fatal(err)
-	}
+	token := links.Issue(v) // a value of fixed size always encodes: no error
 	if got, err := links.Verify(token); err != nil || got != v {
 		t.Fatalf("Verify = %+v, %v; want %+v", got, err, v)
 	}
@@ -212,8 +209,8 @@ func TestCompactTokens(t *testing.T) {
 		token string
 		want  int
 	}{
-		"one ID":            {must(sign.Compact[id](s, "p").Issue(id{1})), 44},
-		"two IDs":           {must(sign.Compact[[2]id](s, "p").Issue([2]id{})), 66},
+		"one ID":            {sign.Compact[id](s, "p").Issue(id{1}), 44},
+		"two IDs":           {sign.Compact[[2]id](s, "p").Issue([2]id{}), 66},
 		"two IDs, a number": {token, 68},
 	} {
 		if len(c.token) != c.want {
@@ -221,7 +218,7 @@ func TestCompactTokens(t *testing.T) {
 		}
 	}
 
-	expiring := must(links.Issue(v, sign.ExpiresIn(time.Hour)))
+	expiring := links.Issue(v, sign.ExpiresIn(time.Hour))
 	if got, err := links.Verify(expiring); err != nil || got != v {
 		t.Fatalf("Verify of an expiring token = %+v, %v", got, err)
 	}
@@ -234,7 +231,7 @@ func TestCompactTokens(t *testing.T) {
 	}
 	// A payload of another size — T changed, or another T of the purpose —
 	// never decodes.
-	short := must(sign.Compact[[2]id](s, "tracking.click").Issue([2]id{}))
+	short := sign.Compact[[2]id](s, "tracking.click").Issue([2]id{})
 	if got, err := links.Verify(short); !errors.Is(err, sign.ErrInvalid) || got != (click{}) {
 		t.Errorf("a payload of 32 bytes for a T of 34 = %+v, %v; want ErrInvalid", got, err)
 	}
@@ -269,8 +266,8 @@ func TestTheEncodingIsBoundToTheToken(t *testing.T) {
 			t.Errorf("a token %s verifies as compact: %d, %v", name, got, err)
 		}
 	}
-	compact := must(asBytes.Issue(0x22616222)) // the bytes of `"ab"`
-	compactExpiring := must(asBytes.Issue(0x22616222, sign.ExpiresIn(time.Hour)))
+	compact := asBytes.Issue(0x22616222) // the bytes of `"ab"`
+	compactExpiring := asBytes.Issue(0x22616222, sign.ExpiresIn(time.Hour))
 	for name, token := range map[string]string{"compact": compact, "compact with an expiry": compactExpiring} {
 		if got, err := asJSON.Verify(token); !errors.Is(err, sign.ErrInvalid) {
 			t.Errorf("a %s token verifies for Of: %q, %v", name, got, err)
@@ -410,7 +407,7 @@ func FuzzVerifyNeverAcceptsWhatItDidNotIssue(f *testing.F) {
 	s := sign.New(sign.Config{Secret: secret})
 	f.Add(s.Issue("p", []byte("x")))
 	f.Add(s.Issue("p", []byte("x"), sign.ExpiresIn(time.Hour)))
-	f.Add(must(sign.Compact[click](s, "p").Issue(click{Link: 1})))
+	f.Add(sign.Compact[click](s, "p").Issue(click{Link: 1}))
 	f.Add("")
 	f.Fuzz(func(t *testing.T, token string) {
 		payload, err := s.Verify("p", token)
@@ -428,14 +425,14 @@ func FuzzVerifyNeverAcceptsWhatItDidNotIssue(f *testing.F) {
 func FuzzCompactVerifyNeverAcceptsWhatItDidNotIssue(f *testing.F) {
 	s := sign.New(sign.Config{Secret: secret})
 	links := sign.Compact[click](s, "p")
-	f.Add(must(links.Issue(click{Link: 1})))
-	f.Add(must(links.Issue(click{Link: 1}, sign.ExpiresIn(time.Hour))))
+	f.Add(links.Issue(click{Link: 1}))
+	f.Add(links.Issue(click{Link: 1}, sign.ExpiresIn(time.Hour)))
 	f.Add(s.Issue("p", make([]byte, 34)))
 	f.Add(must(sign.Of[click](s, "p").Issue(click{})))
 	f.Add("")
 	f.Fuzz(func(t *testing.T, token string) {
 		v, err := links.Verify(token)
-		if err == nil && must(links.Issue(v)) != token {
+		if err == nil && links.Issue(v) != token {
 			raw, _ := base64.RawURLEncoding.DecodeString(token)
 			if len(raw) == 0 || raw[0] != 4 {
 				t.Fatalf("Verify accepted %q", token)

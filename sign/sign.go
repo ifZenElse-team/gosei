@@ -332,12 +332,19 @@ func checkPurpose(purpose string) {
 	}
 }
 
-// Token is the typed view of the tokens of one purpose: the payload is a
-// value of T, encoded to JSON (Of) or laid out in bytes (Compact).
+// Token is the typed view of the tokens of one purpose whose payload is a
+// value of T encoded to JSON (Of). CompactToken is the view of Compact.
 type Token[T any] struct {
 	signer  *Signer
 	purpose string
-	compact bool
+}
+
+// CompactToken is the typed view of the tokens of one purpose whose payload
+// is a value of T of fixed size laid out in bytes (Compact). Its Issue
+// cannot fail: Compact has checked that every value of T encodes.
+type CompactToken[T any] struct {
+	signer  *Signer
+	purpose string
 }
 
 // Of returns the tokens of the purpose carrying values of T, encoded to
@@ -370,7 +377,7 @@ func Of[T any](s *Signer, purpose string) Token[T] {
 //		Mailing    uuid.UUID
 //	}
 //	links := sign.Compact[unsubscribe](signer, "newsletter.unsubscribe")
-//	token, err := links.Issue(unsubscribe{Subscriber: id, Mailing: mailing})
+//	token := links.Issue(unsubscribe{Subscriber: id, Mailing: mailing})
 //	ref, err := links.Verify(token)
 //
 // The layout is encoding/binary's, big-endian: the fields in their order,
@@ -386,7 +393,7 @@ func Of[T any](s *Signer, purpose string) Token[T] {
 // what the MAC covers. Compact panics on an invalid purpose and on a T
 // that is not of fixed size, has unexported fields or is larger than
 // MaxPayload: mistakes of the code, found when the module is built.
-func Compact[T any](s *Signer, purpose string) Token[T] {
+func Compact[T any](s *Signer, purpose string) CompactToken[T] {
 	checkPurpose(purpose)
 	var zero T
 	typ := reflect.TypeFor[T]()
@@ -406,20 +413,12 @@ func Compact[T any](s *Signer, purpose string) Token[T] {
 		var v T
 		_, _ = binary.Decode(make([]byte, size), binary.BigEndian, &v)
 	}()
-	return Token[T]{signer: s, purpose: purpose, compact: true}
+	return CompactToken[T]{signer: s, purpose: purpose}
 }
 
 // Issue returns a token of v. It fails when v does not encode to JSON or
 // is longer than MaxPayload; it panics like Signer.Issue without a secret.
-// A value of Compact always encodes.
 func (t Token[T]) Issue(v T, opts ...IssueOption) (string, error) {
-	if t.compact {
-		data, err := binary.Append(nil, binary.BigEndian, v)
-		if err != nil { // a fixed-size value, checked by Compact
-			return "", fmt.Errorf("sign: a value of %q does not encode: %w", t.purpose, err)
-		}
-		return t.signer.issue(t.purpose, data, true, opts), nil
-	}
 	data, err := json.Marshal(v)
 	if err != nil {
 		return "", fmt.Errorf("sign: a value of %q does not encode to JSON: %w", t.purpose, err)
@@ -431,22 +430,41 @@ func (t Token[T]) Issue(v T, opts ...IssueOption) (string, error) {
 }
 
 // Verify returns the value of a token, with the errors of Signer.Verify;
-// a token whose payload does not decode into T — of Compact, a payload of
-// another size — is ErrInvalid.
+// a token whose payload does not decode into T is ErrInvalid.
 func (t Token[T]) Verify(token string) (T, error) {
 	var v T
-	data, err := t.signer.verify(t.purpose, token, t.compact)
+	data, err := t.signer.verify(t.purpose, token, false)
 	if err != nil {
 		return v, err
 	}
-	if t.compact {
-		if n, err := binary.Decode(data, binary.BigEndian, &v); err != nil || n != len(data) {
-			var zero T
-			return zero, ErrInvalid
-		}
-		return v, nil
-	}
 	if err := json.Unmarshal(data, &v); err != nil {
+		var zero T
+		return zero, ErrInvalid
+	}
+	return v, nil
+}
+
+// Issue returns a token of v. Every value of T encodes — Compact checked
+// the type —, so there is no error to handle; it panics like Signer.Issue
+// without a secret.
+func (t CompactToken[T]) Issue(v T, opts ...IssueOption) string {
+	data, err := binary.Append(nil, binary.BigEndian, v)
+	if err != nil {
+		// Compact refused every type binary.Append fails on.
+		panic(fmt.Sprintf("sign: a value of %q does not encode: %v", t.purpose, err))
+	}
+	return t.signer.issue(t.purpose, data, true, opts)
+}
+
+// Verify returns the value of a token, with the errors of Signer.Verify; a
+// token whose payload is of another size than T is ErrInvalid.
+func (t CompactToken[T]) Verify(token string) (T, error) {
+	var v T
+	data, err := t.signer.verify(t.purpose, token, true)
+	if err != nil {
+		return v, err
+	}
+	if n, err := binary.Decode(data, binary.BigEndian, &v); err != nil || n != len(data) {
 		var zero T
 		return zero, ErrInvalid
 	}
