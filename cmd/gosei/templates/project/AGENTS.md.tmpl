@@ -623,7 +623,9 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   field under that field (from `errors[].location`: `body.name` is `name`),
   the rest once (`message`). Anywhere else show `userMessage(error)`. Branch
   on the code (`errorCode(error)`; the codes an operation declares are
-  `ErrorCode<'patch', '/v1/orders/{id}'>`); never parse the text. Do not
+  `ErrorCode<'patch', '/v1/orders/{id}'>`), and per field on the code of
+  the rule it breaks (`errors.rules.name`, typed by
+  `FieldCode<'post', '/v1/orders'>`); never parse the text. Do not
   repeat in the frontend the validation the backend does: send the form and
   show what it answers.
 <%- else %>

@@ -1,7 +1,10 @@
 // What an error of the backend means for the person using the application.
 // The backend answers every error with a Problem (RFC 9457) whose errorCode
 // is stable; invalid input is 422 invalid_argument with errors[], each at a
-// location such as "body.name" (see "Errors" in the HTTP guide of gosei).
+// location such as "body.name" and, for a rule of the application, with the
+// stable code of the rule ("blank"); a refusal of another status may name
+// the members it is about in errors[] too (see "Errors" in the HTTP guide
+// of gosei).
 // This file turns that into a message to show and a message per field of a
 // form, so that no page parses an error itself.
 import { ApiError } from './client'
@@ -11,6 +14,12 @@ import type { paths } from './schema'
 export type FormErrors<Field extends string = string> = {
   /** The message of each field of the form that the backend refused. */
   fields: Partial<Record<Field, string>>
+  /**
+   * The stable code of the rule each refused field breaks, when the backend
+   * gives one (errors[].code): branch on it, never on the message. A field
+   * refused by a check of the API's types (a length, a format) has none.
+   */
+  rules: Partial<Record<Field, string>>
   /** What belongs to no field of the form; '' when there is nothing else. Show it once. */
   message: string
   /** The errorCode of the answer, for branching; '' when there is none. */
@@ -41,7 +50,7 @@ export function fieldOf(location: string | undefined): string | null {
  * attempt as it is.
  */
 export function formErrors<Field extends string>(error: unknown, fields: readonly Field[]): FormErrors<Field> {
-  const out: FormErrors<Field> = { fields: {}, message: '', code: errorCode(error) }
+  const out: FormErrors<Field> = { fields: {}, rules: {}, message: '', code: errorCode(error) }
   if (error === null || error === undefined) return out
   const entries = error instanceof ApiError ? (error.problem.errors ?? []) : []
   if (entries.length === 0) {
@@ -54,10 +63,14 @@ export function formErrors<Field extends string>(error: unknown, fields: readonl
     const text = entry.message || 'is not valid'
     if (field === null) {
       rest.push(entry.location ? `${entry.location}: ${text}` : text)
-    } else {
-      out.fields[field] ??= text
+    } else if (out.fields[field] === undefined) {
+      out.fields[field] = text
+      if (entry.code) out.rules[field] = entry.code
     }
   }
+  // A refusal that is not invalid input (409 about one member of a list)
+  // says what happened; its errors[] only say where.
+  if (error instanceof ApiError && error.problem.status !== 422) rest.unshift(userMessage(error))
   out.message = rest.join('; ')
   return out
 }
@@ -96,6 +109,31 @@ export function errorCode(error: unknown): string {
 type Method = 'get' | 'put' | 'post' | 'delete' | 'patch'
 
 type Responses<M extends Method, P extends keyof paths> = paths[P] extends { [K in M]: { responses: infer R } } ? R : never
+
+/**
+ * The codes of the rules an operation declares for the field errors of its
+ * answers (web.FieldCodes), as a union: FieldCode<'post', '/v1/orders'> is
+ * 'blank' | …. A field refused by a check of the API's types has no code.
+ *
+ *   const blank: FieldCode<'post', '/v1/orders'> = 'blank'
+ *   if (errors.rules.name === blank) …
+ */
+export type FieldCode<M extends Method, P extends keyof paths> = {
+  [S in keyof Responses<M, P>]: S extends 'default'
+    ? never
+    : Responses<M, P>[S] extends { content: { 'application/problem+json': infer Body } }
+      ? Body extends { errors?: unknown }
+        ? DeclaredRule<RuleOf<NonNullable<Body['errors']>>>
+        : never
+      : never
+}[keyof Responses<M, P>]
+
+// The code of an entry of errors[]: in a response that declares its rules,
+// the entry is ErrorDetail & { code?: 'a' | 'b' }, whose code is the union.
+type RuleOf<List> = List extends readonly unknown[] ? Exclude<List[number] extends { code?: infer Code } ? Code : never, undefined> : never
+
+// A response that declares no rules leaves the code a plain string.
+type DeclaredRule<Code> = string extends Code ? never : Code
 
 /**
  * The error codes an operation declares in the API document, as a union:
