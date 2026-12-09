@@ -506,6 +506,11 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   empty skeleton and prints its path. `gosei gen module` adds the migration
   of a new module's table the same way.
 - **Never edit a migration that has been applied anywhere.** Add a new one.
+  Your own development database does not count: a migration nobody else
+  has applied yet — the first one of a new module, before you push it — is
+  edited in place, then `gosei db reset --yes` and `gosei dev` apply it
+  again. Never start a module's life with a migration that reshapes its
+  first one.
 - **Keys and soft delete.** A table of a generated module has
   `id uuid PRIMARY KEY DEFAULT gen_random_uuid()`, `created_at`,
   `updated_at` and `deleted_at`. A delete sets `deleted_at`; every query

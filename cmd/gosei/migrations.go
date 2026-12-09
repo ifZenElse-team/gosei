@@ -106,6 +106,7 @@ func writeMigrationsPackage(dir string, data templateData) error {
 func writeModuleMigration(dir string, data templateData) (string, error) {
 	own := data
 	own.ProjectMigrations = false
+	own.IntoProjectMigrations = true
 	content, err := renderFile("templates/module", "migrations/00001_create_"+data.Name+".sql", own)
 	if err != nil {
 		return "", err

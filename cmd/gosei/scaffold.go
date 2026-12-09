@@ -77,6 +77,10 @@ type templateData struct {
 	// main.go. Without it, as in projects generated before that layout,
 	// every module with a database ships its own.
 	ProjectMigrations bool
+	// IntoProjectMigrations tells the migration of a module's table that
+	// it is written into migrations/ of the project, the current layout,
+	// which renders it with ProjectMigrations off.
+	IntoProjectMigrations bool
 	// ModuleContracts tells that the project is laid out for modules with
 	// a contract and a closed part (internal/<name>/internal/core), and
 	// checks their boundaries with its architecture test. README.md and

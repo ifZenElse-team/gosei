@@ -289,6 +289,11 @@ boundaries](modules.md#data) explains the rules and why.
 Rules for writing them:
 
 - **Never edit a migration that has been applied anywhere.** Add a new one.
+  Your own development database does not count. The migration
+  `gosei gen module` writes for a new module is a placeholder (a name);
+  until it has been applied anywhere shared, shape the table in it rather
+  than in a second migration, and recreate the development database:
+  `gosei db reset --yes`, then `gosei dev` applies the migrations again.
 - Keep a migration compatible with the previous version of the code: during
   a rolling deploy both run against the same schema. Add a column first,
   start using it in the next release, drop the old one in the release after.
