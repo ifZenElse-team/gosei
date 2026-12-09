@@ -365,6 +365,7 @@ depend on `web`.
 problem.NotFound("order_not_found", "no such order")
 problem.Conflict("order_already_paid", "the order is already paid")
 problem.Invalid(problem.FieldError("name", "expected length >= 1", ""))
+problem.InvalidAll(fields) // a []problem.Field collected beforehand; nil when it is empty
 ```
 
 ## What every call gets

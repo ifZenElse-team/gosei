@@ -424,6 +424,7 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   "at least one of", a rule across fields) is
   `web.Invalid(web.FieldError("body.slug", message, value), …)`: 422
   `invalid_argument` with `errors[]`, the same answer as a failed tag.
+  Errors collected in a slice: `web.InvalidAll(errs)` (nil when empty).
   Never give invalid input a code of your own; a code of your own is for
   refusing a valid request (`web.Conflict("no_changes", …)`).
 - When one member can break several rules, give each field error the

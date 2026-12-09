@@ -188,9 +188,10 @@ web.Forbidden(code, detail)     // 403
 web.NotFound(code, detail)      // 404
 web.Conflict(code, detail)      // 409
 web.Invalid(fieldErrors…)       // 422 invalid_argument, see below
+web.InvalidAll(errs)            // the same for a []*web.ErrorDetail; nil when it is empty
 ```
 
-Each of them but `web.Invalid` takes field errors after the detail, for a
+Each of them but `web.Invalid` and `web.InvalidAll` takes field errors after the detail, for a
 refusal about particular members of the request (below, [A refusal about
 a member](#a-refusal-about-a-member)).
 
@@ -298,9 +299,28 @@ if !slugPattern.MatchString(in.Body.Slug) {
 
 `web.FieldError(location, message, value)` is one entry of `errors[]`; a
 `nil` value is left out, and a rule about the body as a whole is at
-`body`. `web.Invalid` takes one or more entries and keeps their order; to
-report a list collected beforehand, `web.Invalid(errs[0], errs[1:]...)`.
+`body`. `web.Invalid` takes one or more entries and keeps their order.
 It works the same returned from an operation and from a plain route.
+
+A check that collects its errors in a slice — every duplicate key, every
+line of an import that fails — ends with `web.InvalidAll`: the same answer
+for the entries of the slice, and `nil` when there are none, like
+`errors.Join`, so the check needs no `len` of its own:
+
+```go
+var errs []*web.ErrorDetail
+seen := map[string]bool{}
+for i, f := range in.Body.Fields {
+	if seen[f.Key] {
+		errs = append(errs, web.FieldError(fmt.Sprintf("body.fields[%d].key", i), "is used twice", f.Key).WithCode("duplicate_key"))
+	}
+	seen[f.Key] = true
+}
+if err := web.InvalidAll(errs); err != nil {
+	return nil, err
+}
+```
+
 When the service is the one that finds the problem, it returns an error of
 its own and `mapErr` turns it into `web.Invalid`, like any other error of
 the service.

@@ -119,6 +119,34 @@ func TestInvalidReportsEveryField(t *testing.T) {
 	}
 }
 
+// A slice of field errors is reported as Invalid reports them; nil entries
+// are skipped, and a slice without any is no error at all.
+func TestInvalidAllTakesASlice(t *testing.T) {
+	errs := []*web.ErrorDetail{
+		web.FieldError("body.fields[3].key", "duplicate key", "email"),
+		nil,
+		web.FieldError("body.fields[3].options", "a select needs options", nil),
+	}
+	err := web.InvalidAll(errs)
+	errs[0] = web.FieldError("body.other", "changed", nil) // the slice is not kept
+	got, gErr := json.Marshal(err)
+	want, wErr := json.Marshal(web.Invalid(
+		web.FieldError("body.fields[3].key", "duplicate key", "email"),
+		web.FieldError("body.fields[3].options", "a select needs options", nil),
+	))
+	if gErr != nil || wErr != nil || string(got) != string(want) {
+		t.Fatalf("InvalidAll: %s, %v\nInvalid:    %s, %v", got, gErr, want, wErr)
+	}
+	for _, empty := range [][]*web.ErrorDetail{nil, {}, {nil}} {
+		if err := web.InvalidAll(empty); err != nil {
+			t.Errorf("InvalidAll(%v) = %v; want nil", empty, err)
+		}
+	}
+	if code := web.ErrorCode(web.InvalidAll(errs)); code != "invalid_argument" {
+		t.Errorf("ErrorCode(InvalidAll(…)) = %q", code)
+	}
+}
+
 // A missing required member is reported at its own location, like a wrong
 // value of the same member, not at the object that lacks it.
 func TestMissingMemberIsReportedAtItsLocation(t *testing.T) {
