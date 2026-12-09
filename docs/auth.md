@@ -208,7 +208,7 @@ command, and owns the tables `gosei_auth_users`, `gosei_auth_sessions`,
 |-----------|--------|---|
 | `POST /v1/auth/sign-in` | public | `{email, password}` → the user, and the session cookie |
 | `POST /v1/auth/sign-out` | public | ends the session of this browser, removes the cookie |
-| `GET /v1/auth/me` | signed in | who is signed in: `{id, email, name, roles, method}` — whichever way |
+| `GET /v1/auth/me` | public | who is signed in, whichever way: `{"user": {id, email, name, roles, method}}`, or `{}` when nobody is — an answer, not a 401, so that a page asking it for a visitor logs no error |
 | `PUT /v1/auth/me/password` | signed in | `{currentPassword, newPassword}`; ends one's other sessions |
 | `GET /v1/auth/me/sessions` | signed in | one's sessions, the current one marked |
 | `DELETE /v1/auth/me/sessions/{id}` | signed in | ends one of them |

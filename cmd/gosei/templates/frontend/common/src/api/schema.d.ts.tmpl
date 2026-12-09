@@ -189,6 +189,11 @@ export interface components {
             /** @description The roles of the user, sorted */
             roles: string[];
         };
+<%- else if eq .Kind "SessionMeResponse" %>
+        SessionMeResponse: {
+            /** @description Who is signed in; absent when nobody is */
+            user?: components["schemas"]["SessionMe"];
+        };
 <%- else if eq .Kind "SessionSetPasswordRequest" %>
         SessionSetPasswordRequest: {
             password: string;
@@ -718,7 +723,7 @@ export type operations = Record<string, never>;
             path?: never;
             cookie?: never;
         };
-        /** Who is signed in */
+        /** Who is signed in, if anybody */
         get: operations["auth-me"];
         put?: never;
         post?: never;
@@ -883,7 +888,7 @@ export type operations = Record<string, never>;
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionMe"];
+                    "application/json": components["schemas"]["SessionMeResponse"];
                 };
             };
             /** @description Unauthorized */

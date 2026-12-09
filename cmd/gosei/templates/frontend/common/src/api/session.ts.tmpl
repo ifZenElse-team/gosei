@@ -3,20 +3,16 @@
 // every request by itself — this code never sees it — and the backend
 // refuses the requests another site makes the browser send; requests of
 // this application pass by themselves.
-import { ApiError, client, unwrap } from './client'
+import { client, unwrap } from './client'
 import type { components } from './schema'
 
 /** Who is signed in. */
 export type Me = components['schemas']['SessionMe']
 
-/** Who is signed in, or null when nobody is. */
+/** Who is signed in, or null when nobody is. The backend answers it to anybody. */
 export async function me(): Promise<Me | null> {
-  try {
-    return await unwrap(client.GET('/v1/auth/me'))
-  } catch (e) {
-    if (e instanceof ApiError && e.problem.errorCode === 'unauthenticated') return null
-    throw e
-  }
+  const { user } = await unwrap(client.GET('/v1/auth/me'))
+  return user ?? null
 }
 
 /** Signs in; the backend sets the session cookie. */

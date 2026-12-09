@@ -30,10 +30,10 @@ export function whenTheSessionEnds(handler: () => void): void {
   sessionEnded = handler
 }
 
-function refused(error: unknown, queryKey?: readonly unknown[]): void {
+function refused(error: unknown): void {
   // 401 unauthenticated; a failed sign-in is 401 too, with another code.
+  // "me" never refuses: it answers nobody with 200.
   if (!(error instanceof ApiError) || error.problem.errorCode !== 'unauthenticated') return
-  if (queryKey && queryKey[0] === meQuery.queryKey[0]) return
   // Known already: the session ended with an earlier call.
   if (queryClient.getQueryData(meQuery.queryKey) === null) return
   queryClient.setQueryData(meQuery.queryKey, null)
@@ -42,7 +42,7 @@ function refused(error: unknown, queryKey?: readonly unknown[]): void {
 <% end %>
 export const queryClient: QueryClient = new QueryClient({
 <%- if .AuthSession %>
-  queryCache: new QueryCache({ onError: (error, query) => refused(error, query.queryKey) }),
+  queryCache: new QueryCache({ onError: (error) => refused(error) }),
 <%- else %>
   queryCache: new QueryCache(),
 <%- end %>

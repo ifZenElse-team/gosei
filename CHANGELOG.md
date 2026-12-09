@@ -74,6 +74,16 @@ likely to hit:
 - **`webtest.Client` keeps cookies** like a browser and uses its own HTTP
   client instead of `http.DefaultClient`; responses with `Set-Cookie` are
   sent back on the next request of the same client.
+- **`GET /v1/auth/me` is public and answers `{"user": …}`** — or `{}`
+  when nobody is signed in, with 200 instead of 401 `unauthenticated`.
+  A page that asks who is signed in no longer logs a failed request for
+  every visitor. A client that read the user from the body reads
+  `body.user`, and one that took the 401 for "nobody" takes the missing
+  `user`: in a generated frontend, `me()` in `src/api/session.ts`
+  (`src/shared/api/`) becomes
+  `const { user } = await unwrap(client.GET('/v1/auth/me')); return user ?? null`
+  — `gosei gen api` makes the old one a type error. Every other operation
+  of a signed-in user still answers 401.
 - **A React, Vue or Svelte frontend generated before is not converted.**
   The CLI tells it by the missing `query.ts` next to its client:
   `gosei gen module` keeps writing the plain calls of a module there
