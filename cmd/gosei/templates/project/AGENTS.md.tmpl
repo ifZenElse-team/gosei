@@ -6,6 +6,25 @@ Instructions for AI coding agents working on this project. `CLAUDE.md` and
 `<%.App%>` is a modular monolith built with
 [gosei](https://github.com/ifzenelse-team/gosei).
 
+## Stack
+
+The choices the project was created with; `gosei add` keeps this list
+current when it adds something.
+
+| Choice | |
+|---|---|
+| Kind | <%.KindName%> |
+| Database | <%.DBAccess%> |
+| Authentication | <%.AuthName%> |
+| Frontend | <%.FrontendStack%> |
+| gRPC | <% if .GRPC %>yes, on port <%.GRPCPort%><% else %>no<% end %> |
+| Broker | <% if .NATS %>NATS JetStream (`events/nats`), fed by the outbox<% else %>none<% end %> |
+
+These are the person's decisions, not yours. When you are asked to add a
+part of the stack — a database, a frontend, authentication, gRPC, a broker
+— ask which variant they want (`gosei add --help` lists them) instead of
+choosing one, then add it with `gosei add`, which updates this table.
+
 ## Framework documentation
 
 Read the guide of the framework before guessing how something works. It
@@ -23,21 +42,17 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 <%- if .ModuleContracts %>
 | `modules.md` | let one module use another, add a table, or wonder where code goes |
 <%- end %>
-<%- if .Events %>
+<%- if .ModuleContracts %>
 | `events.md` | let modules react to what happens in another: events, the outbox, idempotent handlers |
-<%- if not .PreErrorCodes %>
 | `broker.md` | announce events to other services, or react to theirs: the broker, the envelope, the inbox |
 | `jobs.md` | do work outside a request: background jobs, limits, delays, schedules, the durable queue |
 <%- end %>
-<%- end %>
 | `configuration.md` | add or change a setting |
 | `http.md` | add a route, an error, pagination, middleware |
-<%- if not .PreErrorCodes %>
 | `httpclient.md` | call another service over HTTP |
 | `grpc.md` | serve gRPC, or call another service over gRPC |
 | `cache.md` | cache a query, a computed value or the answer of another service |
 | `auth.md` | sign users in, declare who may call an operation or open a page, refer to a user |
-<%- end %>
 | `data.md` | write a query, a migration or a transaction |
 | `testing.md` | write a test |
 | `frontend.md` | work on a JavaScript frontend (React, Vue, Svelte, Astro), or on how it is served and built |
@@ -63,11 +78,7 @@ https://github.com/ifzenelse-team/gosei/tree/main/docs
 ```sh
 gosei dev                 # run everything; rebuilds and restarts on changes
 go test ./...             # tests
-<%- if .GofmtList %>
-go vet ./... && gofmt -l . # must be clean before a commit
-<%- else %>
 go vet ./... && test -z "$(gofmt -l .)" # must pass before a commit
-<%- end %>
 gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
 gosei gen module <name>   # add a module<% if .Pages %>, with its pages<% end %>
@@ -89,7 +100,7 @@ gosei db up               # start the development database (gosei dev does it to
 gosei db psql             # open psql in it
 gosei db reset --yes      # delete it with its data and start an empty one
 <%- end %>
-<%- if and (not .PreErrorCodes) .AuthSession %>
+<%- if .AuthSession %>
 gosei users create <email> --role admin  # a user; the password is printed once
 gosei users list          # the users (also: disable, enable, set-password, set-roles)
 <%- end %>
@@ -239,7 +250,6 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   take it in A's `New`, and pass B in `main.go`. A's import of B's root
   package is the dependency; Go refuses cycles.
 - Modules never call each other over HTTP.
-<%- if .Events %>
 - **Contract or event.** Call another module's contract when you need an
   answer now. When other modules must react to what happened in a module,
   and the module must not know them, publish an event (`events.md`):
@@ -258,7 +268,6 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
     unique key;
   - a handler's work is its own transaction. **Never publish from inside
     another module's transaction.**
-<%- if not .PreErrorCodes %>
 - **Event or job.** An event says what happened, and the subscribers
   decide what to do. Work that must be done outside the request — slow,
   retried, limited, at a time or on a schedule — is a job (`jobs.md`): it
@@ -287,8 +296,6 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
     the other service's packages;
   - these handlers are idempotent like any other, by
     `events.DeliveryFrom(ctx).ID`.
-<%- end %>
-<%- end %>
 - Registration order in `main.go` is dependency order: the database first,
   then the modules others depend on, the HTTP server last.
 - Add a module with `gosei gen module <name>` rather than by copying a
@@ -349,7 +356,6 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 - Add every new service error to `mapErr`. An error that is not mapped
   becomes a 500 with its text hidden from the client — correct for
   unexpected failures, wrong for expected ones.
-<%- if not .PreErrorCodes %>
 - Invalid input that no tag can express (a format with a business meaning,
   "at least one of", a rule across fields) is
   `web.Invalid(web.FieldError("body.slug", message, value), …)`: 422
@@ -362,9 +368,7 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   `mapErr`. Invalid input and internal errors are declared by the
   framework; a code that is returned but not declared is missing from the
   types of every client.
-<%- end %>
 - Lists take `web.PageQuery` and return `web.Page[T]`.
-<%- if not .PreErrorCodes %>
 - A module from `gosei gen module` is a complete resource: list (newest
   first), get, create, update (`PATCH`, partial: an absent member is left as
   it is; one without any member is 409 `no_changes`) and delete (soft, 204).
@@ -421,7 +425,6 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
 - Tests act as a user without signing in: `webtest.Auth()` among the
   modules, then `c.As(userID, "role")`; check refusals with
   `RequireUnauthenticated()` and `RequireForbidden()`.
-<%- end %>
 <%- end %>
 <%- if .GRPC %>
 
@@ -489,7 +492,6 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   empty skeleton and prints its path. `gosei gen module` adds the migration
   of a new module's table the same way.
 - **Never edit a migration that has been applied anywhere.** Add a new one.
-<%- if not .PreErrorCodes %>
 - **Keys and soft delete.** A table of a generated module has
   `id uuid PRIMARY KEY DEFAULT gen_random_uuid()`, `created_at`,
   `updated_at` and `deleted_at`. A delete sets `deleted_at`; every query
@@ -500,7 +502,6 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   turns its refusal into an error of the service (409). Lists are ordered
   `created_at DESC, id DESC`. A module generated before (integer keys, no
   `deleted_at`) keeps its kind; do not convert it unless asked.
-<%- end %>
 <%- if .ModuleContracts %>
 - **A table belongs to the module it is named after**: `orders` or
   `orders_<anything>`. A migration changes the tables of one module. Name
@@ -513,8 +514,8 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   `ON DELETE RESTRICT` / `NO ACTION` (or no action at all) — never
   `CASCADE`, `SET NULL` or `SET DEFAULT`. Foreign keys inside a module are
   free.
-- A transaction stays inside one module.<% if .Events %> When another module must react to the
-  change, publish an event in the transaction (`events.md`).<% end %>
+- A transaction stays inside one module. When another module must react to the
+  change, publish an event in the transaction (`events.md`).
 <%- else %>
 - A migration changes the tables of one module. Modules refer to each
   other's rows by ID and never query each other's tables.
@@ -697,14 +698,9 @@ with htmx. There is no JavaScript build and no `node_modules`.
 - Assert on `errorCode`, not on the error text.
 - No mocking libraries. For a unit test of a service, write a small
   in-memory fake of its `Repository` interface.
-<%- if .GofmtList %>
-- A change is not finished until `go vet ./...`, `gofmt -l .` and
-  `go test ./...` are clean.
-<%- else %>
 - A change is not finished until `go vet ./...` and `go test ./...` pass
   and `gofmt -l .` lists nothing: it succeeds even when it lists files.
   `gofmt -w .` formats them.
-<%- end %>
 
 ## Recipes
 
@@ -716,12 +712,7 @@ response, input and output types in `dto.go`; the handler, a method of
 `Routes` in `module.go`; add its errors to `mapErr`; add a test. Check it
 with `gosei routes`.
 
-<% if .PreErrorCodes %>**Let module A use module B**: in `internal/b/api.go`, declare what A needs
-— a plain type and a method of `Module` that maps from the service (give
-`Module` the service in `New`). In A's `internal/core/`, declare an
-interface with only that method, keep it in the service and take it in A's
-`New`; in `main.go`, create B first and pass it to A. A test of A passes a
-stub of the interface. See `modules.md` for the full example.<% else %>**Let module A use module B**: in `internal/b/api.go`, declare what A needs
+**Let module A use module B**: in `internal/b/api.go`, declare what A needs
 — a plain type and a method of `Module` that maps from the service (give
 `Module` the service in `New`). In A's `internal/core/`, declare an
 interface with only that method, keep it in the service and take it in A's
@@ -732,19 +723,30 @@ declared, and its import of B's root package is what declares the
 dependency — the only import of B when the methods of the interface name no
 type of B; without it the architecture test refuses a foreign key from A's
 tables to B's. A test of A passes a stub of the interface. See `modules.md`
-for the full example.<% end %>
-<%- if .Events %>
+for the full example.
 
 **Let other modules react to module B**: declare the event in
 `internal/b/api.go` (a type and its `EventName`); take an
 `events.Publisher` in B's `New` and publish in the transaction of the
-change. In `main.go`, create the publisher — `outbox.New(db, cfg.Events)`
+change.<% if .NATS %> In `main.go`, pass B the outbox, `box`.<% else %> In `main.go`, create the publisher — `outbox.New(db, cfg.Events)`
 with a database, `events.NewBus(cfg.Events)` without — pass it to B, and
 register it after the modules and before the HTTP server (`app.Use(bus)`);
-add `Events outbox.Config` to `Config`. In each reacting module, implement
+add `Events outbox.Config` to `Config`.<% end %> In each reacting module, implement
 `Subscribe` and an idempotent handler, and test it with `eventstest`.
 `gosei events status` shows the deliveries. See `events.md`.
-<%- if not .PreErrorCodes %>
+<%- if .NATS %>
+
+**Announce an event to other services**: declare it like any event, in the
+`api.go` of the module that publishes it, with `json` tags on its fields.
+Then list it in `main.go`, in `outbox.WithBroker(broker, …)`: only the
+events listed there leave the service. From then on it is a contract with
+services you do not deploy: it only gains fields. Test it with
+`events.NewMemoryBroker` in place of the broker (`broker.md`, "Testing").
+
+**React to another service's event**: declare the event in the module's
+`internal/core` — its name and the fields you read — and subscribe with
+`events.OnExternal`. See `broker.md`.
+<%- end %>
 
 **Do work in the background**: declare the job in the module that executes
 it and register an idempotent handler in its `Jobs` method; take a
@@ -754,8 +756,6 @@ transaction of the change. In `main.go`, create the queue —
 without — pass it on, and register it after the modules and before the
 HTTP server (`app.Use(queue)`); add `Jobs jobqueue.Config` to `Config`.
 Test with `jobstest`. `gosei jobs status` shows the queue. See `jobs.md`.
-<%- end %>
-<%- end %>
 <%- else -%>
 **Add an endpoint**: the request, response, input and output types in
 `dto.go`; the handler in `handler.go`; the logic in `service.go`; a method on `Repository` and its

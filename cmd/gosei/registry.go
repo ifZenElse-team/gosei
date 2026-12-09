@@ -27,6 +27,7 @@ type projectRecord struct {
 	Path     string    `json:"path"`
 	DB       string    `json:"db,omitempty"`
 	Frontend string    `json:"frontend,omitempty"`
+	Kind     string    `json:"kind,omitempty"`    // service; empty for an app
 	Compose  string    `json:"compose,omitempty"` // Compose project of the development database
 	Created  time.Time `json:"created"`
 }
@@ -150,6 +151,9 @@ func remember(e env, dir string) {
 	}
 	if state.frontend != feNone {
 		record.Frontend = state.frontend
+	}
+	if state.kind == kindService {
+		record.Kind = state.kind
 	}
 	r.put(record)
 	_ = r.save()

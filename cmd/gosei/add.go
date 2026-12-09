@@ -102,6 +102,11 @@ type projectState struct {
 	dbPort   int
 	grpc     bool // the project serves gRPC
 	grpcPort int
+	kind     string // app or service, as the marker of its documents records
+	broker   string // none or nats
+	// contracts tells that the modules of the project have a contract and
+	// a closed part, and its architecture test checks them.
+	contracts bool
 	// migrations tells that the project keeps its migrations in
 	// migrations/ at the root rather than in its modules.
 	migrations bool
@@ -141,6 +146,11 @@ func inspectProject(dir string) (projectState, error) {
 		dbPort:     number("DATABASE__PORT", 5432),
 		grpc:       projectGRPC(dir),
 		grpcPort:   number("GRPC__PORT", defaultGRPCPort),
+		kind:       projectKind(dir),
+		broker:     projectBroker(dir),
+		// architecture_test.go is written only into projects whose modules
+		// have a contract.
+		contracts: exists(filepath.Join(dir, "architecture_test.go")),
 	}, nil
 }
 
@@ -178,9 +188,11 @@ func (p projectState) data() templateData {
 		Auth:              p.auth,
 		ProjectMigrations: p.db != dbNone && p.migrations,
 		GRPC:              p.grpc, GRPCPort: p.grpcPort,
-		// Which documents a project has is told by refreshDocs.
-		ModuleContracts: true,
-		Events:          true,
+		Kind: p.kind, Broker: p.broker,
+		ModuleContracts: p.contracts,
+		// Events is the shape of documents before the marker; refreshDocs
+		// tells which ones a project without the marker has.
+		Events: true,
 	}
 }
 
@@ -735,7 +747,7 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		quiet := e
 		quiet.stdout, quiet.stderr = &output, &output
 		err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
-			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: o.Variant, Auth: state.auth, GRPC: state.grpc})
+			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: o.Variant, Auth: state.auth, GRPC: state.grpc, Broker: state.broker})
 		})
 		if err != nil {
 			return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
@@ -912,7 +924,7 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 			quiet := e
 			quiet.stdout, quiet.stderr = &output, &output
 			err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
-				return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: authSession, GRPC: state.grpc})
+				return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: authSession, GRPC: state.grpc, Broker: state.broker})
 			})
 			if err != nil {
 				return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
@@ -1218,6 +1230,13 @@ func appendSection(dir, name, present, from string, data templateData) error {
 // refreshDocs regenerates README.md and AGENTS.md of the project for its
 // new shape — but only a file that is still exactly what the generator
 // wrote. A file somebody edited is theirs, and is left alone with a note.
+//
+// A document written since the marker exists is recognised by it
+// (stamp.go). One written before has no marker and is recognised by
+// rendering what earlier versions wrote — the frozen templates of
+// templates/legacy, with the flags that reproduce each rendering — from the
+// state of the project before the change. Either way it is written anew
+// from the current templates, with a marker.
 func refreshDocs(dir string, u *ui, before, after templateData) {
 	var updated, kept []string
 	for _, name := range []string{"README.md", "AGENTS.md"} {
@@ -1226,27 +1245,17 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 		if err != nil {
 			continue
 		}
-		// A project generated before modules had a contract has the
-		// documents of flat modules, and one generated before events the
-		// documents without them; each keeps what it has. One generated
-		// before the formatting check failed on unformatted files is
-		// recognised by its bare "gofmt -l ." and gets the check that fails;
-		// one generated before web.Invalid and web.ErrorCodes gets their
-		// rules. Those two are the renderings of earlier versions, newest
-		// first.
-		generated := false
 		fresh := after
-	search:
-		for _, shape := range []struct{ contracts, events bool }{{true, true}, {true, false}, {false, false}} {
-			for _, earlier := range []struct{ gofmtList, preErrorCodes bool }{{false, false}, {false, true}, {true, true}} {
-				b := before
-				b.ModuleContracts, b.Events = shape.contracts, shape.events
-				b.GofmtList, b.PreErrorCodes = earlier.gofmtList, earlier.preErrorCodes
-				if original, err := renderFile("templates/project", name, b); err == nil && bytes.Equal(current, original) {
-					generated, fresh.ModuleContracts, fresh.Events = true, shape.contracts, shape.events
-					break search
-				}
-			}
+		generated := false
+		if s := readStamp(current); s.found {
+			generated = s.intact
+			fresh.Kind = s.kind
+		} else {
+			var contracts bool
+			generated, contracts = legacyDocument(name, current, before)
+			// A project generated before modules had a contract keeps
+			// documents of flat modules.
+			fresh.ModuleContracts = contracts
 		}
 		if !generated {
 			kept = append(kept, name)
@@ -1265,4 +1274,27 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 	if len(kept) > 0 {
 		u.skipped(strings.Join(kept, " and "), "edited by hand, left as it is; describe the change there yourself")
 	}
+}
+
+// legacyDocument reports whether a document without a marker is one of the
+// renderings of earlier versions for the project described by before, and
+// whether that rendering describes modules with a contract. The renderings,
+// newest first: modules with a contract and events; with a contract and
+// without events; flat modules (v0.4.0 and before). Each of them as the
+// current main wrote it before the marker, as v0.5.0 wrote it (without the
+// error codes and what came after), and as v0.4.0 wrote it (a bare
+// "gofmt -l ."). Those templates are frozen: new text goes into
+// templates/project only.
+func legacyDocument(name string, current []byte, before templateData) (generated, contracts bool) {
+	for _, shape := range []struct{ contracts, events bool }{{true, true}, {true, false}, {false, false}} {
+		for _, earlier := range []struct{ gofmtList, preErrorCodes bool }{{false, false}, {false, true}, {true, true}} {
+			b := before
+			b.ModuleContracts, b.Events = shape.contracts, shape.events
+			b.GofmtList, b.PreErrorCodes = earlier.gofmtList, earlier.preErrorCodes
+			if original, err := renderFile("templates/legacy", name, b); err == nil && bytes.Equal(current, original) {
+				return true, shape.contracts
+			}
+		}
+	}
+	return false, false
 }

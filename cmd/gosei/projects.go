@@ -182,6 +182,9 @@ func listProjects(ctx context.Context, e env, u *ui) error {
 			continue
 		}
 		what := []string{}
+		if p.Kind == kindService {
+			what = append(what, kindLabel(p.Kind))
+		}
 		if p.DB != "" {
 			what = append(what, databaseShort(p.DB))
 		}

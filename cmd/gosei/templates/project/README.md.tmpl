@@ -1,6 +1,15 @@
 # <%.App%>
 
-A [gosei](https://github.com/ifzenelse-team/gosei) application.
+A [gosei](https://github.com/ifzenelse-team/gosei) <% if .Service %>service<% else %>application<% end %>.
+
+## Stack
+
+- **Kind:** <%.KindName%>
+- **Database:** <%.DBAccess%>
+- **Authentication:** <%.AuthName%>
+- **Frontend:** <%.FrontendStack%>
+- **gRPC:** <% if .GRPC %>yes<% else %>no<% end %>
+- **Broker:** <% if .NATS %>NATS JetStream<% else %>none<% end %>
 
 ## Run
 
@@ -32,7 +41,17 @@ when the code changes:
 
 Configuration is read from the environment and from `.env`; see
 `.env.example`.
-<%- if and (not .PreErrorCodes) .AuthSession %>
+<%- if .NATS %>
+
+Events between services go through NATS JetStream at `BROKER__NATS__URLS`.
+`gosei dev` does not start it; the application runs without it and relays
+the events once it answers. Locally:
+
+```sh
+docker run --rm -p 127.0.0.1:4222:4222 nats:2 -js
+```
+<%- end %>
+<%- if .AuthSession %>
 
 ## Sign in
 
@@ -47,7 +66,7 @@ Operations declare who may call them (`web.Public()`, `web.SignedIn()`,
 `web.Role("admin")`); the operations of the accounts are under `/v1/auth`.
 See the `auth.md` page of the gosei guide.
 <%- end %>
-<%- if and (not .PreErrorCodes) .AuthGateway %>
+<%- if .AuthGateway %>
 
 ## Sign in
 
@@ -173,10 +192,12 @@ table belongs to the module it is named after, and a foreign key to another
 module's table needs that dependency and never cascades.<% end %> The
 architecture test (`go test ./...`, or `gosei modules --check`) checks it;
 see "Modules and their boundaries" in the gosei guide.
-<%- if .Events %>
 When other modules must react to what happens in a module, it publishes an
 event declared in its `api.go`, and they subscribe; see "Events" in the
 guide.
+<%- if .NATS %>
+Events listed in `outbox.WithBroker` in `main.go` are announced to other
+services through NATS; see "Events between services" in the guide.
 <%- end %>
 <%- else -%>
 A module owns its routes, its logic and its data. Modules talk to each other
