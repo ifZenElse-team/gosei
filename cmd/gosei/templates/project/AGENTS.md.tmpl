@@ -518,7 +518,7 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   the tolerance. Test it with `c.SignedWith(hook)`.
 - **A link in an e-mail, a confirmation or a download carries a token of
   `sign`** (`sign.md`): `signer.Issue("<module>.<what>", payload)` or the
-  typed `sign.Of[T](signer, purpose)`, verified by the same purpose; never
+  typed `sign.Compact[T]` (IDs, numbers) or `sign.Of[T]` (JSON), verified by the same purpose; never
   an ID alone, never a token of your own with `crypto/hmac`, and never a
   secret in the payload, which anyone holding the link can read.
 - Cache only through the framework's cache (`cache.md`): one store in

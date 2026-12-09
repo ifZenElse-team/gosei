@@ -286,6 +286,8 @@ The repository holds several Go modules, tied together by `go.work`.
     (`TestCookieAttributes`); unsafe cross-site requests are refused where
     a cookie authenticates, not where a header does;
   - a lockout never exceeds `AUTH__MAX_LOCKOUT` (`TestTheWaitGrowsAndEnds`);
+    the sign-in has a rate limit by address before the password check
+    (`TestSignInIsRateLimited`);
   - the gRPC server (`rpc/auth.go`) resolves the identity with the same
     authenticators and the same rules, enforces the access declared per
     method (`Registrar.With`, `rpc.Method`) with the same default, and never
@@ -309,7 +311,10 @@ The repository holds several Go modules, tied together by `go.work`.
     `HMAC` has no secret (`TestAWebhookWithoutASecretDoesNotStart`).
   `sign/` (core) is the signed tokens of an application; its rules —
   purpose-bound, constant-time, `ErrExpired` only for a valid token, the
-  secret never in an error — are in `sign/sign_test.go`. `auth/session`
+  secret never in an error, a token of `Compact` never verifying as one of
+  `Of` or `Issue` nor the other way round, the tokens of earlier code still
+  verifying (`TestTokensOfEarlierReleasesVerify`: never change its tokens)
+  — are in `sign/sign_test.go`. `auth/session`
   keeps its own tokens: they are random and stored (single use,
   revocable), which `sign` is not.
   `auth/authtest` (core) is the authenticator of tests behind

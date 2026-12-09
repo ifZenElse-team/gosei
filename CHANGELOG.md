@@ -100,6 +100,13 @@ minor version may change the API.
   compared in constant time, base64url, rotation through
   `SIGN__PREVIOUS_SECRETS`, `ErrExpired` only for a valid token. The
   `Signer` is a module that refuses to start without `SIGN__SECRET`.
+- `sign.Compact[T](signer, purpose)`: the typed view of a value of fixed
+  size — `uuid.UUID`s, `uint16`s — laid out in bytes; two UUIDs are a token
+  of 66 characters, where their JSON through `sign.Of` is 139. A token of
+  `Compact` never verifies as one of `Of` or `signer.Issue`, nor the other
+  way round; tokens of `Of` and `Issue` are unchanged. The guide has a
+  recipe for verifying the tokens of an application's earlier format
+  ([Signed tokens](docs/sign.md#moving-from-tokens-of-your-own)).
 - `cache.CounterOf(store, namespace)`: a counting view of the cache store,
   `Increment(ctx, key, window)`, with the failures of the store counted,
   logged and skipped like those of `cache.Of`.

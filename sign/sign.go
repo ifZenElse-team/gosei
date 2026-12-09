@@ -375,9 +375,11 @@ func Of[T any](s *Signer, purpose string) Token[T] {
 //
 // The layout is encoding/binary's, big-endian: the fields in their order,
 // without names (a MarshalBinary of T is not used). Two UUIDs are a token
-// of 66 characters, where their JSON is about 140. Changing T — a field
-// added, moved or resized — makes the tokens issued before invalid, as a
-// payload of another size never decodes.
+// of 66 characters, where their JSON is about 140. The type is the
+// format: a payload of another size never decodes (a field added or
+// resized makes the tokens issued before invalid), and one of the same
+// size decodes into the fields as they are now — give a changed T a new
+// purpose while the tokens of the old one are in use.
 //
 // A token of Compact never verifies as one of Of or of Signer.Verify, nor
 // the other way round, even for the same purpose: the encoding is part of

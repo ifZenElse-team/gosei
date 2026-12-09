@@ -56,7 +56,8 @@ working; after the longest expiry, for tokens that expire).
 | `signer.Issue(purpose, payload, opts...) string` | a token of the payload (up to 2048 bytes) for the purpose |
 | `signer.Verify(purpose, token) ([]byte, error)` | the payload; `sign.ErrInvalid` or `sign.ErrExpired` |
 | `sign.ExpiresIn(d)`, `sign.ExpiresAt(t)` | an expiry, in whole seconds rounded up; without one, a token is valid for as long as its secret |
-| `sign.Of[T](signer, purpose)` | the typed view: `Issue(v T) (string, error)`, `Verify(token) (T, error)`; the payload is the JSON of `v` |
+| `sign.Compact[T](signer, purpose)` | the typed view of a value of fixed size — IDs, numbers — laid out in bytes: `Issue(v T) (string, error)`, `Verify(token) (T, error)` |
+| `sign.Of[T](signer, purpose)` | the same view of any value, encoded to JSON |
 
 - **The purpose binds a token.** A token issued for
   `"newsletter.unsubscribe"` never verifies for `"orders.download"`, so one
@@ -75,11 +76,56 @@ working; after the longest expiry, for tokens that expire).
   the payload, under a key derived from the secret for this package alone.
   128 bits: a token cannot be forged or altered without the secret but by
   a guess with a chance of 2⁻¹²⁸. A token of a UUID without expiry is 44
-  characters; the typed view's JSON is longer, so keep its field names
-  short (`json:"s"`).
+  characters.
 - Verification compares in constant time, refuses a token longer than any
   token can be before decoding it, and returns a payload the caller may
   keep.
+
+## Typed payloads: Compact or Of
+
+A link usually names rows: a subscriber and a mailing, an order, a file.
+`sign.Compact[T]` carries such a value laid out in bytes; `sign.Of[T]`
+carries any value as JSON.
+
+```go
+type unsubscribeRef struct {
+	Subscriber uuid.UUID
+	Mailing    uuid.UUID
+}
+links := sign.Compact[unsubscribeRef](signer, "newsletter.unsubscribe")
+token, err := links.Issue(unsubscribeRef{Subscriber: id, Mailing: mailing})
+ref, err := links.Verify(token)
+```
+
+| Payload | `Compact` | `Of` (JSON) |
+|---------|-----------|-------------|
+| one UUID | 44 characters | 74 |
+| two UUIDs | 66 | 139 (`json:"s"`, `json:"m"`) |
+| two UUIDs and a `uint16` | 68 | 147–152 |
+
+- **`Compact` takes a value of fixed size**: a struct or an array of
+  `uuid.UUID` (or any `[16]byte`), integers of a fixed size (`uint16`,
+  `int64` — not `int`), bools, floats, and arrays and structs of them,
+  every field exported. The layout is that of `encoding/binary`,
+  big-endian: the fields in their order, without names — what a payload
+  packed by hand is (a `MarshalBinary` of the type is not used).
+  `Compact` panics on any other type (a string, a slice, a pointer, `int`):
+  a mistake of the code, found when the module is built. An optional ID
+  is the zero UUID.
+- **`Of` takes anything JSON encodes** — strings, slices, optional fields —
+  up to 2048 bytes, and is about twice as long; keep its field names short.
+- **The type is the format.** Adding or resizing a field of a `Compact`
+  type makes the tokens issued before invalid (a payload of another size
+  never decodes); swapping two fields of one size would read them into the
+  wrong fields. For links that must keep working, give the changed type a
+  new purpose (`newsletter.unsubscribe.v2`) and verify both while the old
+  links matter. A field added to a type of `Of` is absent from the tokens
+  issued before and decodes as its zero value.
+- **A token of one encoding never verifies as another**, even for the same
+  purpose: a token of `Compact` is refused by `Of` and by
+  `signer.Verify`, and their tokens by `Compact`; the encoding is part of
+  what the MAC covers. (A token of `Of` is a token of
+  `signer.Issue(purpose, jsonOfV)`.)
 
 ## An unsubscribe link
 
@@ -91,8 +137,8 @@ without a session, for ever, and names the subscriber and the mailing:
 const purposeUnsubscribe = "newsletter.unsubscribe"
 
 type unsubscribeRef struct {
-	Subscriber uuid.UUID `json:"s"`
-	Mailing    uuid.UUID `json:"m"`
+	Subscriber uuid.UUID
+	Mailing    uuid.UUID
 }
 
 type Links struct {
@@ -101,7 +147,7 @@ type Links struct {
 }
 
 func NewLinks(signer *sign.Signer, baseURL string) *Links {
-	return &Links{tokens: sign.Of[unsubscribeRef](signer, purposeUnsubscribe), baseURL: baseURL}
+	return &Links{tokens: sign.Compact[unsubscribeRef](signer, purposeUnsubscribe), baseURL: baseURL}
 }
 
 // Unsubscribe is the URL of the link in an e-mail of the mailing.
@@ -146,6 +192,87 @@ A confirmation link that expires is the same with an option:
 ```go
 token := signer.Issue("accounts.confirm-email", userID[:], sign.ExpiresIn(24*time.Hour))
 ```
+
+## Moving from tokens of your own
+
+An application that signed its links by hand before it took `sign` has
+links in mail people keep: an unsubscribe link must work for 30 days after
+its mail at least (CAN-SPAM), and a person may click one a year later. Such
+an application **issues only tokens of `sign` and verifies both**, the
+earlier format after `sign`'s, until the earlier links no longer matter.
+Here, a mailing application whose earlier unsubscribe token was the
+subscriber's ID and an HMAC-SHA256 of it under its own key, cut to 16
+bytes:
+
+```go
+// internal/subscribers/internal/core/token.go
+type Tokens struct {
+	tokens sign.Token[unsubscribe]
+	legacy [][]byte // SUBSCRIBERS__TOKEN_SECRET and its previous keys; none: no earlier token verifies
+}
+
+func (t *Tokens) Verify(token string) (id, mailing uuid.UUID, err error) {
+	u, err := t.tokens.Verify(token)
+	if errors.Is(err, sign.ErrInvalid) {
+		return t.verifyLegacy(token) // the earlier format: remove with it (below)
+	}
+	if err != nil {
+		return uuid.Nil, uuid.Nil, ErrInvalidToken
+	}
+	return u.Subscriber, u.Mailing, nil
+}
+
+// The earlier format, verified only, for the links of mail sent before
+// sign: the subscriber's ID and an HMAC-SHA256 of it under
+// SUBSCRIBERS__TOKEN_SECRET, cut to 128 bits. Remove this — the function,
+// the call above and the setting — no earlier than a year after the last
+// mailing sent before the move (2026-12-10).
+func (t *Tokens) verifyLegacy(token string) (id, mailing uuid.UUID, err error) {
+	if base64.RawURLEncoding.DecodedLen(len(token)) != 32 {
+		return uuid.Nil, uuid.Nil, ErrInvalidToken // before decoding: a long string costs nothing
+	}
+	b, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || len(b) != 32 {
+		return uuid.Nil, uuid.Nil, ErrInvalidToken
+	}
+	for _, key := range t.legacy {
+		h := hmac.New(sha256.New, key)
+		h.Write([]byte("mailer.subscribers.unsubscribe.v1:"))
+		h.Write(b[:16])
+		if hmac.Equal(b[16:], h.Sum(nil)[:16]) {
+			return uuid.UUID(b[:16]), uuid.Nil, nil
+		}
+	}
+	return uuid.Nil, uuid.Nil, ErrInvalidToken
+}
+```
+
+What keeps the earlier format from becoming a way around `sign`:
+
+- **Only on `sign.ErrInvalid`.** An expired token is one `sign` issued: it
+  is `ErrExpired`, never handed to the earlier verifier.
+- **The earlier verifier answers yes only where a MAC compared equal**,
+  with `hmac.Equal`, under a key of its own setting. Every other path —
+  a length, a decoding, no key at all — is `ErrInvalidToken`; with the
+  setting empty, no earlier token verifies.
+- **One verifier per purpose**, called from the module that owns the
+  purpose, with the context string of the earlier format: an earlier token
+  of one kind never verifies as another.
+- **The length is checked before decoding**, and the payload it returns is
+  read like `sign`'s, so the code after `Verify` does not know which format
+  it came from.
+- **Its tests make earlier tokens by hand** and prove that they verify
+  under each key, and that one altered, of an unknown key or without the
+  setting does not.
+
+The removal is one function, the line that calls it and the setting, on
+the date the comment names.
+
+`sign` has no option for this: the earlier verifier is the application's
+code whatever the API (the call above is the whole saving), and `sign`
+cannot tell an earlier token from its own by its shape — an earlier format
+may begin with the byte `1`, as `sign`'s tokens do — so a hook could only
+run after `ErrInvalid`, which the three lines above already say.
 
 ## Testing
 
