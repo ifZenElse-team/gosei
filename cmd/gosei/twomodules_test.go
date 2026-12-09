@@ -35,7 +35,7 @@ func guideExample(t *testing.T) (steps [2]exampleStep) {
 			}
 		}
 	}
-	if len(steps[0].files) != 4 || len(steps[0].excerpts) != 4 || len(steps[1].files) != 5 || len(steps[1].excerpts) != 8 {
+	if len(steps[0].files) != 4 || len(steps[0].excerpts) != 4 || len(steps[1].files) != 6 || len(steps[1].excerpts) != 10 {
 		t.Fatalf("the example of docs/modules.md: %d+%d files, %d+%d excerpts",
 			len(steps[0].files), len(steps[1].files), len(steps[0].excerpts), len(steps[1].excerpts))
 	}
@@ -83,8 +83,9 @@ func replace(t *testing.T, root, file string, pairs ...string) {
 // TestTwoModules builds the example of the guide for real: orders depends
 // on the contract of users and refers to its table; then orders publishes
 // orders.Created in the transaction of the order, and a third module,
-// notifications, reacts to it. The project builds and passes its tests, the
-// architecture test and the tests of the events included; then each way of
+// notifications, reacts to it by enqueueing a job that records the
+// notification. The project builds and passes its tests, the architecture
+// test and the tests through the outbox and the queue included; then each way of
 // breaking the boundaries fails with a message a person can act on.
 func TestTwoModules(t *testing.T) {
 	if testing.Short() {
@@ -153,7 +154,15 @@ func TestTwoModules(t *testing.T) {
 		"orders.New(db, users.New(db))", "orders.New(db, users.New(db), &eventstest.Recorder{})")
 	replace(t, root, "internal/notifications/internal/core/service.go",
 		"\tDelete(ctx context.Context, id uuid.UUID) error\n}",
-		"\tDelete(ctx context.Context, id uuid.UUID) error\n\t// CreateOnce stores a notification of an event, once: a second call\n\t// with the same event ID does nothing.\n\tCreateOnce(ctx context.Context, eventID, name string) error\n}")
+		"\tDelete(ctx context.Context, id uuid.UUID) error\n\t// CreateOnce stores a notification of an event, once: a second call\n\t// with the same event ID does nothing.\n\tCreateOnce(ctx context.Context, eventID, name string) error\n}",
+		"type Service struct {\n\trepo Repository\n}", "type Service struct {\n\trepo  Repository\n\ttx    Transactor\n\tqueue jobs.Enqueuer\n}",
+		"func NewService(repo Repository) *Service {\n\treturn &Service{repo: repo}\n}",
+		"func NewService(repo Repository, tx Transactor, queue jobs.Enqueuer) *Service {\n\treturn &Service{repo: repo, tx: tx, queue: queue}\n}")
+	replace(t, root, "internal/notifications/internal/core/service.go",
+		"\t\"github.com/google/uuid\"\n)", "\t\"github.com/google/uuid\"\n\n\t\"github.com/ifzenelse-team/gosei/jobs\"\n)")
+	replace(t, root, "internal/notifications/internal/core/handler_test.go",
+		"\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n", "\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n\t\"github.com/ifzenelse-team/gosei/jobs/jobstest\"\n",
+		"notifications.New(db)", "notifications.New(db, &jobstest.Recorder{})")
 	write(t, filepath.Join(root, "internal/notifications/internal/core/repository.go"),
 		read(t, filepath.Join(root, "internal/notifications/internal/core/repository.go"))+"\n"+
 			"func (r *repository) CreateOnce(ctx context.Context, eventID, name string) error {\n"+
@@ -161,22 +170,26 @@ func TestTwoModules(t *testing.T) {
 			"\t\t\"INSERT INTO notifications (name, event_id) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING\",\n"+
 			"\t\tname, eventID)\n\treturn err\n}\n")
 	replace(t, root, "internal/notifications/module.go",
-		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/events\"\n",
+		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/events\"\n\t\"github.com/ifzenelse-team/gosei/jobs\"\n",
 		"type Module struct {\n\thandler *core.Handler\n}", "type Module struct {\n\tservice *core.Service\n\thandler *core.Handler\n}",
+		"func New(db *data.DB) *Module {\n\tservice := core.NewService(core.NewRepository(db))",
+		"func New(db *data.DB, queue jobs.Enqueuer) *Module {\n\tservice := core.NewService(core.NewRepository(db), db, queue)",
 		"\treturn &Module{handler: core.NewHandler(service)}", "\treturn &Module{service: service, handler: core.NewHandler(service)}")
 	write(t, filepath.Join(root, "internal/notifications/module.go"),
 		read(t, filepath.Join(root, "internal/notifications/module.go"))+"\n"+
 			"// Subscribe implements events.Subscriber: the handlers of the events of\n// other modules.\n"+
-			"func (m *Module) Subscribe(s *events.Subscriptions) {\n\tevents.On(s, m.service.OrderCreated)\n}\n")
+			"func (m *Module) Subscribe(s *events.Subscriptions) {\n\tevents.On(s, m.service.OrderCreated)\n}\n\n"+
+			"// Jobs implements jobs.Worker: the jobs the module executes.\n"+
+			"func (m *Module) Jobs(r *jobs.Registry) {\n\tjobs.On(r, m.service.Notify)\n}\n")
 	replace(t, root, "main.go",
-		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/data/outbox\"\n",
-		"\tusersModule := users.New(db)\n\tapp.Use(\n\t\tusersModule,\n\t\torders.New(db, usersModule),\n",
-		"\tusersModule := users.New(db)\n\tbus := outbox.New(db, cfg.Events)\n\tapp.Use(\n\t\tusersModule,\n\t\torders.New(db, usersModule, bus),\n",
+		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/data/jobqueue\"\n\t\"github.com/ifzenelse-team/gosei/data/outbox\"\n",
+		"\tusersModule := users.New(db)\n\tapp.Use(\n\t\tusersModule,\n\t\torders.New(db, usersModule),\n\t\tnotifications.New(db),\n",
+		"\tusersModule := users.New(db)\n\tbus := outbox.New(db, cfg.Events)\n\tqueue := jobqueue.New(db, cfg.Jobs)\n\tapp.Use(\n\t\tusersModule,\n\t\torders.New(db, usersModule, bus),\n\t\tnotifications.New(db, queue),\n",
 		"\t)\n\n\t// The server goes last",
-		"\t)\n\n\t// The relay of events goes after the modules whose handlers it runs, so\n\t// that it stops before them.\n\tapp.Use(bus)\n\n\t// The server goes last")
+		"\t)\n\n\t// The relay of events and the workers of jobs go after the modules\n\t// whose handlers they run, so that they stop before them.\n\tapp.Use(bus, queue)\n\n\t// The server goes last")
 	replace(t, root, "config.go",
-		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/data/outbox\"\n",
-		"\tDatabase data.Config\n", "\tDatabase data.Config\n\tEvents   outbox.Config\n")
+		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/data/jobqueue\"\n\t\"github.com/ifzenelse-team/gosei/data/outbox\"\n",
+		"\tDatabase data.Config\n", "\tDatabase data.Config\n\tEvents   outbox.Config\n\tJobs     jobqueue.Config\n")
 	steps[1].check(t, root)
 
 	goCmd := func(args ...string) (string, error) {

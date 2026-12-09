@@ -613,16 +613,23 @@ func (s *Service) Pay(ctx context.Context, orderID uuid.UUID) error {
   savepoints.
 - `db.TxWith(ctx, pgx.TxOptions{…}, fn)` sets the isolation level or access
   mode. `db.InTx(ctx)` tells whether a transaction is running.
+- `db.AfterCommit(ctx, fn)` runs `fn` once the transaction is committed —
+  at the outermost `Tx`, so a nested `Tx` does not run it early — and
+  never after a rollback; outside a transaction it runs `fn` at once. It
+  is for what must not happen before the change is visible to everybody,
+  like deleting what a cache holds of a changed row ([Cache](cache.md#invalidation)).
+  `Tx` returns after the functions ran, in the order they were given.
 - GORM has the same API on `gormdb.DB`: `orm.Tx(ctx, fn)`,
-  `orm.TxWith(ctx, &sql.TxOptions{…}, fn)`, `orm.InTx(ctx)`.
+  `orm.TxWith(ctx, &sql.TxOptions{…}, fn)`, `orm.InTx(ctx)`,
+  `orm.AfterCommit(ctx, fn)`.
 
 **The transactions of `data.DB` and of `gormdb.DB` are separate.** A
 `db.Tx` does not cover GORM calls and the other way round. A module uses one
 of the two; an operation that must be atomic stays within one of them — and,
 in a modular monolith, within one module (see [Modules and their
-boundaries](modules.md#data)). The one exception is the outbox of events
-(below): an event published inside `orm.Tx` is written in the GORM
-transaction.
+boundaries](modules.md#data)). The exceptions are the outbox of events
+and the queue of jobs (below): an event published or a job enqueued
+inside `orm.Tx` is written in the GORM transaction.
 
 To hand a service the ability to open transactions without the rest of the
 database, declare what it needs:
@@ -664,8 +671,42 @@ the events left without deliveries; failed deliveries stay until they are
 retried. The other settings — workers, timeout, attempts, backoff, poll
 interval — are in [Events](events.md#configuration).
 
+## The queue of jobs
+
+`jobqueue.New(db, cfg.Jobs)` (package
+`github.com/ifzenelse-team/gosei/data/jobqueue`) is the durable queue of
+[jobs](jobs.md). `Enqueue` writes into the transaction the context carries
+— of `db.Tx`, or of `orm.Tx` in a GORM project — and, without one, at
+once; the workers of every instance run what is committed.
+
+Like the outbox, it brings its own tables, created by its migrations when
+the database starts (`data.Migrator`, recorded in
+`gosei_migrations_jobs`):
+
+| Table | Rows |
+|-------|------|
+| `gosei_jobs` | one per job: kind, JSON payload, state (`pending`, `running`, `done`, `failed`, `cancelled`), attempts, when it is due or its lease runs out, when it was first due, the uniqueness and group keys, the request, trace and user IDs of whoever enqueued it, the last error |
+| `gosei_jobs_limits` | one per kind with a concurrency or rate limit: the lock the instances take to apply it, and the claim times a rate limit still counts |
+| `gosei_jobs_schedules` | one per schedule: its cron expression and zone, its next tick not yet enqueued, its last tick |
+
+They belong to the framework: the architecture test of a project does not
+see them, and no module queries them. Read the progress of a group with
+`Progress` and the state of the queue with `gosei jobs status`, not with
+SQL.
+
+Done and cancelled jobs are deleted after `JOBS__RETENTION` (default
+`168h`); failed jobs stay until they are retried or cancelled. Every job
+costs one statement to enqueue; claims and outcomes are written in
+batches. A running handler that uses the database holds a connection of
+the pool:
+size `DATABASE__MAX_CONNS` with `JOBS__WORKERS` in mind. The other
+settings are in [Jobs](jobs.md#configuration).
+
+## Commands and writers on behalf of a caller
+
 For commands, which run without the `Start` phase, `db.Connected(ctx, fn)`
-runs `fn` with the pool open; the `events` command uses it. For code that
-writes on behalf of its caller, like the outbox, `db.TxExecutor(ctx)`
-returns how to run a statement in the transaction the context carries,
-whether it is one of `db.Tx` or of `orm.Tx`.
+runs `fn` with the pool open; the `events` and `jobs` commands use it. For
+code that writes on behalf of its caller, like the outbox and the queue of
+jobs, `db.TxExecutor(ctx)` returns how to run a statement in the
+transaction the context carries, whether it is one of `db.Tx` or of
+`orm.Tx`.

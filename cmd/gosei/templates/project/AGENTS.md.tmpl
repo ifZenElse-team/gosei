@@ -25,11 +25,15 @@ ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
 <%- end %>
 <%- if .Events %>
 | `events.md` | let modules react to what happens in another: events, the outbox, idempotent handlers |
+<%- if not .PreErrorCodes %>
+| `jobs.md` | do work outside a request: background jobs, limits, delays, schedules, the durable queue |
+<%- end %>
 <%- end %>
 | `configuration.md` | add or change a setting |
 | `http.md` | add a route, an error, pagination, middleware |
 <%- if not .PreErrorCodes %>
 | `httpclient.md` | call another service over HTTP |
+| `cache.md` | cache a query, a computed value or the answer of another service |
 | `auth.md` | sign users in, declare who may call an operation or open a page, refer to a user |
 <%- end %>
 | `data.md` | write a query, a migration or a transaction |
@@ -252,6 +256,25 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
     unique key;
   - a handler's work is its own transaction. **Never publish from inside
     another module's transaction.**
+<%- if not .PreErrorCodes %>
+- **Event or job.** An event says what happened, and the subscribers
+  decide what to do. Work that must be done outside the request — slow,
+  retried, limited, at a time or on a schedule — is a job (`jobs.md`): it
+  says what to do, and one handler does it. **Never do slow work in a
+  request** (sending mail, calling a slow service, going through many
+  rows): enqueue a job and answer.
+  - a job is a value type with a stable `JobName()` (`"campaigns.send"`),
+    declared by the module that executes it — in its `api.go` when other
+    modules enqueue it. It carries IDs and only ever gains fields;
+  - that module implements `Jobs(r *jobs.Registry)`: `jobs.On` registers
+    the handler, with `jobs.Rate` and `jobs.Concurrency` for the limits of
+    what it calls, and `jobs.Every` its schedules;
+  - whoever asks takes a `jobs.Enqueuer` in `New` and enqueues in the
+    transaction of its change; `jobs.Unique` for work that must not be
+    asked for twice, `jobs.Group` to report progress (`jobs.Tracker`);
+  - **job handlers must be idempotent** too: a job may run more than
+    once. Store `jobs.InfoFrom(ctx).ID` with the effect, under a unique key.
+<%- end %>
 <%- end %>
 - Registration order in `main.go` is dependency order: the database first,
   then the modules others depend on, the HTTP server last.
@@ -348,6 +371,15 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   uses. Never `http.DefaultClient`, `http.Get` or an `http.Client` of your
   own: they forward no request ID and have no timeout. Test the calls
   against `httpclienttest.New(t)`.
+- Cache only through the framework's cache (`cache.md`): one store in
+  `main.go`, a `cache.Of[T](store, "<module>", ttl)` view per module built
+  in its constructor, `GetOrLoad` to read. Never a map with a mutex of
+  your own. The database stays the source of truth: never cache what must
+  be exact (a balance, stock, a permission checked for a write), never
+  fill the cache inside a transaction, and delete what a write changes
+  with `db.AfterCommit` (`orm.AfterCommit` with GORM) — never before the
+  commit. Every entry has a time to live. Never cache per-user data under
+  a key that lacks the user, and never put a secret in a key or a value.
 <%- if .HasAuth %>
 - **Access** (`auth.md`). Every operation and every page declares who may
   call it, where it is registered, next to its error codes: `web.Public()`,
@@ -662,6 +694,17 @@ register it after the modules and before the HTTP server (`app.Use(bus)`);
 add `Events outbox.Config` to `Config`. In each reacting module, implement
 `Subscribe` and an idempotent handler, and test it with `eventstest`.
 `gosei events status` shows the deliveries. See `events.md`.
+<%- if not .PreErrorCodes %>
+
+**Do work in the background**: declare the job in the module that executes
+it and register an idempotent handler in its `Jobs` method; take a
+`jobs.Enqueuer` in the `New` of whoever asks and enqueue in the
+transaction of the change. In `main.go`, create the queue —
+`jobqueue.New(db, cfg.Jobs)` with a database, `jobs.NewRunner(cfg.Jobs)`
+without — pass it on, and register it after the modules and before the
+HTTP server (`app.Use(queue)`); add `Jobs jobqueue.Config` to `Config`.
+Test with `jobstest`. `gosei jobs status` shows the queue. See `jobs.md`.
+<%- end %>
 <%- end %>
 <%- else -%>
 **Add an endpoint**: the request, response, input and output types in

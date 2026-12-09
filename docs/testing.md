@@ -219,6 +219,50 @@ if sent.Header.Get("X-Request-Id") != "test-request-1" { … }
 [Calling other services](httpclient.md#testing) has a test of a call made
 from an event handler.
 
+## A cache
+
+The in-memory store is the store of tests. `cachetest.New()` returns one
+on a clock the test moves, so a test of a time to live does not sleep:
+
+```go
+db := datatest.DB(t, migrations.Files())
+store, clock := cachetest.New()
+c := webtest.New(t, []gosei.Module{db, store, segments.New(db, store)})
+
+c.Get("/v1/segments/s-1/size").RequireStatus(http.StatusOK)
+c.Get("/v1/segments/s-1/size").RequireStatus(http.StatusOK)
+stats := cache.Of[int](store, "segments", time.Minute).Stats() // views of a namespace share its counters
+if stats.Loads != 1 || stats.Hits != 1 { … }
+
+clock.Advance(11 * time.Minute) // past the time to live
+```
+
+- Assert on `Stats()` — hits, misses, loads — not on timing.
+- `cachetest.Failing(nil)` is a store that always fails: a module built on
+  it must still answer, from the source.
+- `cachetest.RunStoreTests(t, open)` checks a `cache.Store`
+  implementation; both stores of the framework pass it.
+
+[Cache](cache.md#testing) has the whole test.
+
+## Jobs
+
+- **A module that enqueues**: pass a `jobstest.Recorder` as its
+  `jobs.Enqueuer` and assert with `jobstest.Enqueued[campaigns.Send](rec)`,
+  or `rec.Calls()` for the options (`Unique`, `Group`, `At`, `After`).
+- **A handler**: `jobstest.Run(ctx, module, job)` runs the handler the
+  module registered, synchronously, through JSON, with a `jobs.Info` in
+  the context; `jobstest.RunWith` runs one job again with the same
+  `Info`, to show the handler is idempotent.
+- **Delays and schedules**: give `jobs.NewRunner` (`jobs.WithClock`) or
+  `jobqueue.New` (`jobqueue.WithClock`) a `jobstest.Clock`, move it with
+  `Set` or `Advance`, then `Wait` — no sleeping.
+- **Through the queue**: register `jobqueue.New(db, jobqueue.Config{})`
+  with the modules, act, then `queue.Wait(ctx)` returns once every job
+  that is due is done or parked.
+
+[Jobs](jobs.md#testing) has the examples.
+
 ## The architecture test
 
 A generated project has `architecture_test.go` at its root:

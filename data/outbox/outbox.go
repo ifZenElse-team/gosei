@@ -50,6 +50,7 @@ import (
 
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/data/internal/relay"
 	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/logger"
 )
@@ -118,7 +119,7 @@ type Outbox struct {
 	byName map[string][]*events.Subscription
 	names  []string // the subscription names, for queries
 
-	wake *signal
+	wake *relay.Signal
 
 	mu      sync.Mutex
 	stop    context.CancelFunc // ends the loops of the relay
@@ -134,7 +135,7 @@ var (
 
 // New creates the outbox on the database module.
 func New(db *data.DB, cfg Config) *Outbox {
-	return &Outbox{db: db, cfg: cfg.withDefaults(), log: slog.New(slog.DiscardHandler), wake: newSignal()}
+	return &Outbox{db: db, cfg: cfg.withDefaults(), log: slog.New(slog.DiscardHandler), wake: relay.NewSignal()}
 }
 
 // Name implements gosei.Module.
@@ -316,25 +317,4 @@ func (o *Outbox) Wait(ctx context.Context) error {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-}
-
-// signal wakes every goroutine waiting on it.
-type signal struct {
-	mu sync.Mutex
-	ch chan struct{}
-}
-
-func newSignal() *signal { return &signal{ch: make(chan struct{})} }
-
-func (s *signal) wait() <-chan struct{} {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.ch
-}
-
-func (s *signal) broadcast() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	close(s.ch)
-	s.ch = make(chan struct{})
 }

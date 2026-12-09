@@ -66,6 +66,36 @@ likely to hit:
 
 ### Added
 
+- Background jobs (`jobs`, core): a job is a value type with a stable
+  `JobName()`, declared by the module that executes it; the module
+  implements `jobs.Worker` and registers a typed handler with `jobs.On`
+  and the settings of the kind — `jobs.MaxAttempts`, `jobs.Timeout`,
+  `jobs.Concurrency`, `jobs.Rate(n, per)` — and its schedules with
+  `jobs.Every(r, name, cron, zone, job)`. Modules enqueue through
+  `jobs.Enqueuer` with `jobs.After`, `jobs.At`, `jobs.Unique` and
+  `jobs.Group`, and read the progress of a group through `jobs.Tracker`;
+  a handler finds its job ID and attempt in `jobs.InfoFrom(ctx)`.
+  `jobs.ParseCron` reads five-field cron expressions and the named
+  shortcuts, matched on the wall clock of a time zone, with defined
+  behaviour when the clocks change. `jobs.NewRunner` runs jobs in memory
+  with delays, retries, limits and schedules in the process.
+- `jobs/jobstest`: a `Recorder` of enqueued jobs, `Run`/`RunWith` to run a
+  handler synchronously, and a `Clock` that moves only when told, for
+  tests of delays and schedules without sleeping.
+- The durable queue of jobs (`data/jobqueue`): `jobqueue.New(db, cfg.Jobs)`
+  stores a job in the transaction the context carries (pgx or GORM) and
+  runs it at least once — batch claiming with `FOR UPDATE SKIP LOCKED` and
+  a lease, `LISTEN/NOTIFY` wake-ups, retries with backoff and jitter,
+  parking after the last attempt, concurrency and rate limits that hold
+  across instances, every tick of a schedule enqueued once across
+  instances and the latest missed tick run once, retention of finished
+  jobs, `Wait` for tests. Its tables (`gosei_jobs`, `gosei_jobs_limits`,
+  `gosei_jobs_schedules`) come with its own migrations.
+- The `jobs` command of the application binary (`jobs status`,
+  `jobs retry [kind|id]`, `jobs cancel <id>`) and `gosei jobs`, which runs
+  it in the project.
+- `docs/jobs.md`; the `AGENTS.md` of a project says when to use a job and
+  when an event, and that job handlers are idempotent.
 - Authentication and access (`docs/auth.md`, #4). The core package
   `auth` carries the identity of a request (`auth.From`, `Require`,
   `RequireRole`; the user ID of the logs comes from it) and the interface
@@ -169,6 +199,34 @@ likely to hit:
   context.
 - The server takes the trace ID of a valid W3C `traceparent` of a request
   into its context (`trace_id` in its log records).
+- Package `cache` (core): one cache store per application and a typed,
+  namespaced view per module. `cache.Of[T](store, namespace, ttl)` gives
+  `Get`, `Set`, `Delete` and `GetOrLoad`, which shares one load among
+  concurrent callers of a key in the process, loads from the source when
+  the store fails, does not cache a load error unless
+  `cache.WithNotFound(err, ttl)` asks for the absence to be remembered,
+  and keeps a load running across a `Set` or `Delete` of its key from
+  storing. Values are JSON, every caller gets a copy; every entry has a
+  time to live, with up to a tenth of jitter. `cache.NewMemory(cfg)` is the
+  in-memory store (`CACHE__MAX_ENTRIES`, `CACHE__MAX_BYTES`, least
+  recently used first), per instance. Failures of the store are logged on
+  a change of state (`cache.unavailable`, `cache.available`) and the
+  views skip a failed store for a second. `cachetest`: a clock, a failing
+  store, and `RunStoreTests` for any store. Guide page `docs/cache.md`;
+  the `AGENTS.md` of a project says to cache only through it.
+- Module `github.com/ifzenelse-team/gosei/cache/redis`: the cache store on
+  Redis, shared by every instance, chosen in `main.go` instead of the
+  in-memory one (`CACHE__ADDRESS`, `CACHE__PASSWORD`, `CACHE__PREFIX` —
+  the application name by default — `CACHE__TLS`, timeouts). It starts
+  without the server and is not a readiness check.
+- `web` serves the statistics of the cache stores at `/metrics`:
+  `cache_hits_total`, `cache_misses_total`, `cache_loads_total`,
+  `cache_load_errors_total`, `cache_errors_total` by store and namespace,
+  `cache_available` by store.
+- `data.DB.AfterCommit(ctx, fn)` and `gormdb.DB.AfterCommit(ctx, fn)`: run
+  `fn` once the transaction is committed at the outermost `Tx`, never
+  after a rollback, at once outside a transaction — to delete what a
+  cache holds of a changed row.
 
 ### Changed
 

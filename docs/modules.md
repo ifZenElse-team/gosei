@@ -489,7 +489,11 @@ and delivers nothing:
 
 `gosei gen module notifications` adds the module that reacts. It records a
 notification for every order, once — a handler may run more than once for
-one event, and the ID of the event makes the second time a no-op:
+one event, and the ID of the event makes the second time a no-op. Sending
+a notification is work of its own, which in a real application may fail
+and be retried — an e-mail, a push message — so the handler of the event
+does not do it: it enqueues a [job](jobs.md), and the job records the
+notification:
 
 <!-- file: migrations/00005_add_event_to_notifications.sql -->
 ```sql
@@ -509,15 +513,63 @@ import (
 	"fmt"
 
 	"github.com/ifzenelse-team/gosei/events"
+	"github.com/ifzenelse-team/gosei/jobs"
 
 	"example.com/shop/internal/orders"
 )
 
-// OrderCreated records a notification of a placed order. It may run more
-// than once for one order: the ID of the event makes it record one.
+// OrderCreated asks for a notification of a placed order, in the
+// transaction of the handler: whatever else it writes there is committed
+// with the job. It may run more than once for one order: the ID of the
+// event, as the uniqueness key of the job, makes it ask once.
 func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
 	d, _ := events.DeliveryFrom(ctx)
-	return s.repo.CreateOnce(ctx, d.ID, fmt.Sprintf("order %s placed: %s", e.ID, e.Name))
+	return s.tx.Tx(ctx, func(ctx context.Context) error {
+		job := Notify{EventID: d.ID, Text: fmt.Sprintf("order %s placed: %s", e.ID, e.Name)}
+		return s.queue.Enqueue(ctx, job, jobs.Unique(d.ID))
+	})
+}
+```
+
+The job is declared by the module that executes it. No other module
+enqueues it, so it stays in the closed part:
+
+<!-- file: internal/notifications/internal/core/jobs.go -->
+```go
+package core
+
+import "context"
+
+// Notify records one notification. The name of the job is stored with it:
+// never change it.
+type Notify struct {
+	EventID string `json:"event_id"`
+	Text    string `json:"text"`
+}
+
+// JobName implements jobs.Job.
+func (Notify) JobName() string { return "notifications.notify" }
+
+// Transactor runs a function in a transaction.
+type Transactor interface {
+	Tx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// Notify runs the job. It may run more than once for one job: the ID of
+// the event makes it record one notification.
+func (s *Service) Notify(ctx context.Context, j Notify) error {
+	return s.repo.CreateOnce(ctx, j.EventID, j.Text)
+}
+```
+
+The service keeps what it needs to open a transaction and to enqueue:
+
+<!-- excerpt: internal/notifications/internal/core/service.go -->
+```go
+type Service struct {
+	repo  Repository
+	tx    Transactor
+	queue jobs.Enqueuer
 }
 ```
 
@@ -538,7 +590,14 @@ func (r *repository) CreateOnce(ctx context.Context, eventID, name string) error
 }
 ```
 
-The module subscribes — it keeps its service, as `users` does:
+The module takes the queue, subscribes to the event and handles the job
+— it keeps its service, as `users` does:
+
+<!-- excerpt: internal/notifications/module.go -->
+```go
+func New(db *data.DB, queue jobs.Enqueuer) *Module {
+	service := core.NewService(core.NewRepository(db), db, queue)
+```
 
 <!-- excerpt: internal/notifications/module.go -->
 ```go
@@ -547,7 +606,15 @@ The module subscribes — it keeps its service, as `users` does:
 func (m *Module) Subscribe(s *events.Subscriptions) {
 	events.On(s, m.service.OrderCreated)
 }
+
+// Jobs implements jobs.Worker: the jobs the module executes.
+func (m *Module) Jobs(r *jobs.Registry) {
+	jobs.On(r, m.service.Notify)
+}
 ```
+
+Its HTTP test passes a `jobstest.Recorder`, which records what is
+enqueued and runs nothing: `notifications.New(db, &jobstest.Recorder{})`.
 
 The handler names `orders.Created`, so `notifications` imports the root
 package of `orders`: the dependency goes from the subscriber to the
@@ -564,23 +631,25 @@ package example.com/shop
 	imports example.com/shop/internal/notifications from peek.go: import cycle not allowed
 ```
 
-`main.go` creates the outbox and gives it to the publisher; the outbox is
-registered after the modules, so that it stops before them:
+`main.go` creates the outbox and gives it to the publisher, and the queue
+of jobs and gives it to `notifications`; both are registered after the
+modules, so that they stop before them:
 
 <!-- excerpt: main.go -->
 ```go
 	usersModule := users.New(db)
 	bus := outbox.New(db, cfg.Events)
+	queue := jobqueue.New(db, cfg.Jobs)
 	app.Use(
 		usersModule,
 		orders.New(db, usersModule, bus),
-		notifications.New(db),
+		notifications.New(db, queue),
 		// gosei:modules — `gosei gen module` adds new modules above this line
 	)
 
-	// The relay of events goes after the modules whose handlers it runs, so
-	// that it stops before them.
-	app.Use(bus)
+	// The relay of events and the workers of jobs go after the modules
+	// whose handlers they run, so that they stop before them.
+	app.Use(bus, queue)
 ```
 
 <!-- excerpt: config.go -->
@@ -590,12 +659,14 @@ type Config struct {
 	Web      web.Config
 	Database data.Config
 	Events   outbox.Config
+	Jobs     jobqueue.Config
 }
 ```
 
 A test of `orders` proves that an order becomes a notification, and that
 an order whose transaction rolls back does not. It runs the real outbox
-and waits with `Wait` until everything is delivered:
+and the real queue, and waits with their `Wait` until every event is
+delivered and every job done:
 
 <!-- file: internal/orders/internal/core/events_test.go -->
 ```go
@@ -611,6 +682,7 @@ import (
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/data"
 	"github.com/ifzenelse-team/gosei/data/datatest"
+	"github.com/ifzenelse-team/gosei/data/jobqueue"
 	"github.com/ifzenelse-team/gosei/data/outbox"
 	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/web"
@@ -627,26 +699,38 @@ type notification struct {
 	Name string `json:"name"`
 }
 
-// run starts the application with the outbox and returns the database,
-// the outbox and a client.
-func run(t *testing.T) (*data.DB, *outbox.Outbox, *webtest.Client) {
+// shop is the application of the tests, with the outbox and the queue.
+type shop struct {
+	db    *data.DB
+	bus   *outbox.Outbox
+	queue *jobqueue.Queue
+	c     *webtest.Client
+}
+
+func run(t *testing.T) shop {
 	t.Helper()
 	db := datatest.DB(t, migrations.Files())
 	bus := outbox.New(db, outbox.Config{})
+	queue := jobqueue.New(db, jobqueue.Config{})
 	people := users.New(db)
-	c := webtest.New(t, []gosei.Module{db, people, orders.New(db, people, bus), notifications.New(db), bus})
-	return db, bus, c
+	c := webtest.New(t, []gosei.Module{db, people, orders.New(db, people, bus), notifications.New(db, queue), bus, queue})
+	return shop{db, bus, queue, c}
 }
 
-func notified(t *testing.T, bus *outbox.Outbox, c *webtest.Client) []string {
+// notified waits until the events are delivered and the jobs they asked
+// for are done, and returns the notifications.
+func notified(t *testing.T, s shop) []string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := bus.Wait(ctx); err != nil {
+	if err := s.bus.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.queue.Wait(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var page web.Page[notification]
-	c.Get("/v1/notifications").RequireStatus(http.StatusOK).JSON(&page)
+	s.c.Get("/v1/notifications").RequireStatus(http.StatusOK).JSON(&page)
 	var names []string
 	for _, n := range page.Items {
 		names = append(names, n.Name)
@@ -655,10 +739,10 @@ func notified(t *testing.T, bus *outbox.Outbox, c *webtest.Client) []string {
 }
 
 func TestAPlacedOrderIsNotified(t *testing.T) {
-	_, bus, c := run(t)
+	s := run(t)
 	var order core.OrderResponse
-	c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated).JSON(&order)
-	if got := notified(t, bus, c); len(got) != 1 || got[0] != "order "+order.ID.String()+" placed: Lamp" {
+	s.c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated).JSON(&order)
+	if got := notified(t, s); len(got) != 1 || got[0] != "order "+order.ID.String()+" placed: Lamp" {
 		t.Fatalf("notifications: %q", got)
 	}
 }
@@ -671,10 +755,10 @@ func (a announce) OrderCreated(ctx context.Context, o *core.Order) error {
 }
 
 func TestARolledBackOrderIsNotNotified(t *testing.T) {
-	db, bus, c := run(t)
-	service := core.NewService(core.NewRepository(db), nil, db, announce{bus})
+	s := run(t)
+	service := core.NewService(core.NewRepository(s.db), nil, s.db, announce{s.bus})
 	refused := errors.New("payment refused")
-	err := db.Tx(context.Background(), func(ctx context.Context) error {
+	err := s.db.Tx(context.Background(), func(ctx context.Context) error {
 		if _, err := service.Create(ctx, "Chair"); err != nil {
 			return err
 		}
@@ -687,14 +771,16 @@ func TestARolledBackOrderIsNotNotified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := notified(t, bus, c); len(got) != 1 || got[0] != "order "+lamp.ID.String()+" placed: Lamp" {
+	if got := notified(t, s); len(got) != 1 || got[0] != "order "+lamp.ID.String()+" placed: Lamp" {
 		t.Fatalf("notifications: %q; want only the committed order", got)
 	}
 }
 ```
 
-`gosei modules` shows the new dependency, and `gosei events status` the
-deliveries of the running application; see [Events](events.md#failures-and-the-events-command).
+`gosei modules` shows the new dependency, `gosei events status` the
+deliveries of the running application and `gosei jobs status` its jobs; see
+[Events](events.md#failures-and-the-events-command) and
+[Jobs](jobs.md#the-jobs-command).
 
 ## The architecture check
 

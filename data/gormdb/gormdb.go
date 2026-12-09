@@ -172,8 +172,9 @@ func (g *DB) TxWith(ctx context.Context, opts *sql.TxOptions, fn func(ctx contex
 	if g.orm == nil {
 		panic(errNotStarted.Error())
 	}
-	return g.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		ctx := context.WithValue(ctx, txKey{g}, tx)
+	var after []func(context.Context)
+	err := g.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		ctx := context.WithValue(context.WithValue(ctx, txKey{g}, tx), afterKey{g}, &after)
 		// What writes on behalf of the caller through the data module — the
 		// outbox of events — writes in this transaction too.
 		ctx = g.data.WithTxExecutor(ctx, func(ctx context.Context, sql string, args ...any) error {
@@ -182,6 +183,30 @@ func (g *DB) TxWith(ctx context.Context, opts *sql.TxOptions, fn func(ctx contex
 		})
 		return fn(ctx)
 	}, opts)
+	if err != nil {
+		return err
+	}
+	for _, f := range after {
+		f(ctx)
+	}
+	return nil
+}
+
+// afterKey identifies the functions to run after the commit of the
+// transaction of one DB in a context.
+type afterKey struct{ db *DB }
+
+// AfterCommit runs fn once the transaction ctx carries is committed — at
+// the outermost Tx — and never if it is rolled back. Without a transaction
+// of Tx in ctx, it runs fn at once. The functions run in the order they
+// were given, in the goroutine that called Tx, with the context given to
+// the outermost Tx; Tx returns after them. See data.DB.AfterCommit.
+func (g *DB) AfterCommit(ctx context.Context, fn func(ctx context.Context)) {
+	if after, ok := ctx.Value(afterKey{g}).(*[]func(context.Context)); ok {
+		*after = append(*after, fn)
+		return
+	}
+	fn(ctx)
 }
 
 // InTx reports whether ctx carries a transaction of this module.

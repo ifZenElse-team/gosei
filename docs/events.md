@@ -14,7 +14,7 @@ holds the transactional outbox on PostgreSQL. [Modules and their
 boundaries](modules.md#reacting-to-another-module-events) builds a complete
 example with three modules.
 
-## Contract or event?
+## Contract, event or job?
 
 | | Call the contract | Publish an event |
 |---|---|---|
@@ -23,6 +23,12 @@ example with three modules.
 | A failure | fails the caller | is retried for the subscriber alone |
 | Transactions | the callee runs in the caller's request | every handler runs in its own transaction |
 | Dependency | caller → callee | subscriber → publisher |
+
+When the work is not a reaction of others but something that must be
+done — slow, limited, at a time, on a schedule — enqueue a
+[job](jobs.md) instead. The two compose: a handler that has slow work to
+do enqueues a job in its transaction, and a job publishes events in its
+own; [Jobs](jobs.md#event-or-job) compares them.
 
 ## Declaring an event
 

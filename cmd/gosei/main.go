@@ -11,7 +11,7 @@
 //	gosei dev                  run the project and restart it on changes
 //	gosei build                build the frontend and the binary
 //	gosei db up | down | …     manage the database of the project
-//	gosei openapi | routes | migrate | events | users
+//	gosei openapi | routes | migrate | events | jobs | users
 //	                           run a command of the project binary
 //
 // Install it with:
@@ -148,6 +148,7 @@ func newRoot(e env) *cobra.Command {
 		passThrough(e, "routes", "List the API operations of the project"),
 		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module])"),
 		passThrough(e, "events", "Inspect the deliveries of events and retry the failed ones (status, retry [subscriber])"),
+		passThrough(e, "jobs", "Inspect the queue of jobs, retry failed jobs, cancel waiting ones (status, retry [kind|id], cancel <id>)"),
 		passThrough(e, "users", "Administer the users of own accounts (create, list, disable, enable, set-password, set-roles)"),
 	)
 	return root

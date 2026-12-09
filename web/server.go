@@ -180,6 +180,9 @@ func (s *Server) Init(app *gosei.App) error {
 	if s.signInPage != "" && LocalPath(s.signInPage) != s.signInPage {
 		return fmt.Errorf("web: WithSignInPage(%q): the sign-in page must be a path of this site, like /sign-in", s.signInPage)
 	}
+	if cc := newCacheCollector(app, serviceLabels(name)); cc != nil {
+		s.metrics.registry.MustRegister(cc)
+	}
 
 	s.app = fiber.New(fiber.Config{
 		AppName:      name,
