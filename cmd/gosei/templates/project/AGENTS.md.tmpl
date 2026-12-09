@@ -488,6 +488,10 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   only when `null` means something. `omitempty` leaves out an empty slice
   as well as a nil one; where absent and empty differ, tag it `omitzero`
   (nil is left out, empty is `[]`).
+- An object that may be `null` says so in its struct, with the field
+  ``_ struct{} `nullable:"true"` `` (`http.md`, "An object that may be
+  null"); `nullable:"true"` on a member whose type is a struct stops the
+  start.
 - A query parameter the operation does not declare is refused (422 at
   `query.<name>`): add a `query` field for every parameter a client may
   send.

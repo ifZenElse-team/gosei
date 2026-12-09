@@ -123,11 +123,41 @@ routes (`r.Fiber()`), the probes, `/metrics` and the documentation take
 any query.
 
 A member that is a pointer to a struct (``Context *ContextRequest
-`json:"context,omitempty"` ``) is optional, and `null` is taken as absent.
-The document cannot say so: Huma supports `nullable:"true"` on scalars and
-lists only, and refuses it on an object at startup (`nullable is not
-supported for field …`). Leave the tag out and say it in the `doc` of the
-member (`doc:"… null is the same as absent"`).
+`json:"context,omitempty"` ``) is optional, and `null` is taken as absent;
+the document says it is an object.
+
+#### An object that may be null
+
+To say in the document that an object may be `null`, the struct says it,
+with a blank field:
+
+```go
+type ContextRequest struct {
+	_         struct{} `nullable:"true"`
+	Placement string   `json:"placement,omitempty" pattern:"^[a-z_]{1,64}$"`
+}
+
+type CreateSubmissionRequest struct {
+	Context *ContextRequest `json:"context,omitempty"` // absent or null: none
+	Origin  *ContextRequest `json:"origin"`            // required; null allowed
+}
+```
+
+The schema of the object is then `type: [object, "null"]`, and every
+member of that type refers to it: a client generated from the document
+gets `ContextRequest | null` (`openapi-typescript`:
+`components["schemas"]["…ContextRequest"] | null`). A request may send
+`null` for such a member whether it is required or not; a required one
+must still be present. An error inside the object is reported at its own
+location (`body.context.placement`). In a response, a nil pointer is sent
+as `null`. The rule is the type's, not the member's: a type that must not
+be `null` somewhere — a response that always has the object — is a type of
+its own.
+
+`nullable:"true"` on the member itself works on scalars and lists, not on
+an object: Huma cannot document it there, and the server does not start,
+naming the member, the type that declares it and the struct to put the
+blank field into.
 
 ### Lists
 

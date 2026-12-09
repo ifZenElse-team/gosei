@@ -187,6 +187,12 @@ minor version may change the API.
   came before it took its socket.
 - A client address forged in `X-Forwarded-For` or `X-Real-Ip` behind a
   proxy (see Upgrading).
+- `nullable:"true"` on a member whose type is a struct no longer makes
+  the application panic at start-up in Huma: the server does not start,
+  with an error naming the member, the type declaring it and the way that
+  works — the struct says it may be `null` with the field
+  ``_ struct{} `nullable:"true"` `` (`docs/http.md`, "An object that may be
+  null"), which the document shows as `type: [object, "null"]`.
 
 ## [v0.6.0] — 2026-12-09
 

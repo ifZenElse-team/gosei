@@ -257,7 +257,9 @@ func (s *Server) Init(app *gosei.App) error {
 				op.Tags = []string{tag}
 			}
 		})
-		p.Routes(&Router{api: group, fiber: guardedRouter{r: s.app, s: s}})
+		if err := s.routes(p, &Router{api: group, fiber: guardedRouter{r: s.app, s: s}}); err != nil {
+			return fmt.Errorf("module %q: %w", m.Name(), err)
+		}
 	}
 
 	// Last, so that it sees only what no route has answered.
@@ -267,6 +269,23 @@ func (s *Server) Init(app *gosei.App) error {
 		s.log.Info("web.frontend.not_built", "hint", "the frontend has no index.html and is not served")
 		s.app.Use(frontendNotBuilt)
 	}
+	return nil
+}
+
+// routes registers the routes of a module. A member that Huma cannot
+// document, found by schemaRegistry while an operation is registered, is
+// an error of the module rather than a panic.
+func (s *Server) routes(p RouteProvider, r *Router) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			e, ok := v.(*nullableObjectError)
+			if !ok {
+				panic(v)
+			}
+			err = e
+		}
+	}()
+	p.Routes(r)
 	return nil
 }
 
@@ -292,7 +311,7 @@ func (s *Server) collectAuthenticators(app *gosei.App) error {
 		}
 		sc := a.Scheme()
 		if err := sc.Validate(); err != nil {
-			return fmt.Errorf("web: module %q: %w", m.Name(), err)
+			return fmt.Errorf("module %q: %w", m.Name(), err)
 		}
 		if seen[sc.Name] {
 			return fmt.Errorf("web: two authenticators have the scheme %q; each way of signing in is registered once", sc.Name)
