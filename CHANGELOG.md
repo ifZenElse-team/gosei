@@ -27,13 +27,25 @@ minor version may change the API.
   the query layer, errors, paging, the guards, the router, their tests)
   get the marker that keeps them current from then on. The files v0.6.0
   wrote are recognised by their text; one the project changed is left
-  alone, with what gosei writes now next to it in `<name>.gosei` — move
+  alone — `gosei docs --offer` writes what gosei writes now next to it, in
+  `<name>.gosei` — move
   the project's change into a file of its own ([The framework's
   files](docs/frontend.md#the-frameworks-files)) and copy the `.gosei`
   over it to make it gosei's again. Add `gosei docs --check` to CI if it
   is not there.
 
 ### Changed
+
+- **`gosei docs` offers `<name>.gosei` only when it has something new**
+  ([CLI](docs/cli.md#gosei-docs)). For a file edited under its marker, the
+  side file is written while what gosei writes differs from what the
+  marker records it wrote; copying its marker line into the file settles
+  the offer. A file without a marker — a README of the project's own, or
+  one whose marker the project removed — gets none unless `gosei docs
+  --offer`. The side file is never rewritten with the same content, so
+  `gosei docs` run twice leaves the tree as it was; `gosei docs --check`
+  says per edited file whether gosei has something new for it. It stays
+  out of `.gitignore`: it shows that there is something to read.
 
 - **The features of a module are grouped by its entity** in a
   Feature-Sliced Design frontend: `gosei gen module orders` writes
@@ -175,7 +187,8 @@ minor version may change the API.
   router, and `shared/api/index.ts` of Feature-Sliced Design — end with
   the marker of the files of shipping in a `//` comment. `gosei docs` and
   `gosei add` refresh each one while it is unchanged and write a missing
-  one; an edited one is the project's and gets `<name>.gosei` next to it;
+  one; an edited one is the project's and gets `<name>.gosei` next to it
+  when what gosei writes for it changes;
   `gosei docs --check` fails on one behind. The versions of the libraries
   they are written for are compared with `package.json`, which is only
   read: an older one is reported with the `npm install` that takes it.

@@ -206,7 +206,9 @@ func TestTheFrameworkFilesOfTheFrontend(t *testing.T) {
 	write(t, filepath.Join(fe, "src/api/query.ts"), old)
 	// The project changed errors.ts, deleted paging.ts and asks an older
 	// TanStack Query.
-	edited := strings.Replace(errorsTS, "// What an error", "// Ours: what an error", 1)
+	// errors.ts as an earlier gosei wrote it, edited since.
+	edited := strings.Replace(string(stampSource([]byte(strings.Replace(withoutMarker(t, errorsTS), "// What an error", "// What an old error", 1)), kindApp)),
+		"// What an old error", "// Ours: what an old error", 1)
 	write(t, filepath.Join(fe, "src/api/errors.ts"), edited)
 	if err := os.Remove(filepath.Join(fe, "src/api/paging.ts")); err != nil {
 		t.Fatal(err)
@@ -336,14 +338,26 @@ func TestFrameworkFilesBeforeTheMarker(t *testing.T) {
 	if got := read(t, filepath.Join(fe, "src/app/router.ts")); withoutMarker(t, got) != router {
 		t.Errorf("router.ts differs from v0.6.0 by more than the marker:\n%s", got)
 	}
+	// The edited index.ts has no marker: it is the project's, offered
+	// nothing unless asked.
+	if read(t, filepath.Join(api, "index.ts")) != mine || exists(filepath.Join(api, "index.ts.gosei")) {
+		t.Error("the edited index.ts was not left alone, without index.ts.gosei")
+	}
+	if !strings.Contains(out.String(), "frontend/src/shared/api/index.ts · the project's (it has no marker), left alone; gosei docs --offer writes what gosei would next to it") {
+		t.Errorf("the output does not say what to do with index.ts:\n%s", out)
+	}
+	offered, offerOut := testEnv(root)
+	if err := run(ctx, []string{"docs", "--offer"}, offered); err != nil {
+		t.Fatalf("%v\n%s", err, offerOut)
+	}
 	if read(t, filepath.Join(api, "index.ts")) != mine || withoutMarker(t, read(t, filepath.Join(api, "index.ts.gosei"))) != before["index.ts"] {
-		t.Error("the edited index.ts was not left alone with index.ts.gosei next to it")
+		t.Error("--offer did not write index.ts.gosei next to the edited index.ts")
 	}
 	if read(t, filepath.Join(fe, "src/app/routes.ts")) != routes {
 		t.Error("routes.ts, the project's, was changed")
 	}
 	if !strings.Contains(out.String(), "✔ Updated frontend/src/shared/api/query.ts") ||
-		!strings.Contains(out.String(), "frontend/src/shared/api/index.ts · edited by hand") {
+		!strings.Contains(out.String(), "frontend/src/shared/api/index.ts · the project's") {
 		t.Errorf("the output:\n%s", out)
 	}
 	project, out = testEnv(root)

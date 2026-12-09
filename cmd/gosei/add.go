@@ -1544,7 +1544,7 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 		}
 	}
 	if len(keptFrontend) > 0 {
-		u.skipped(joinAnd(keptFrontend), "framework's files edited in the project, left as they are; gosei docs writes what gosei would next to each, in <name>.gosei")
+		u.skipped(joinAnd(keptFrontend), "framework's files edited in the project, left as they are; gosei docs writes what gosei would next to each that has its marker, in <name>.gosei (--offer: next to every one)")
 	}
 	if len(updated) > 0 {
 		u.done("Updated " + joinAnd(updated))

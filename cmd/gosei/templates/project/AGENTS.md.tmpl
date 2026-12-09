@@ -777,7 +777,7 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   `// gosei:generated` marker, and `gosei docs` (and `gosei add`) bring
   them to a new gosei while they are unchanged. Never edit them: an edited
   one is the project's and stops getting the framework's fixes (`gosei docs`
-  then writes the new text next to it, `<name>.gosei`). Other behaviour goes
+  writes gosei's new text next to it, `<name>.gosei`, when it changes). Other behaviour goes
   into a file of the project — a wrapper of `client` or of the options of
   `queryOptions`, the defaults of the query client set in the entry point,
   a helper in <% if .FSD %>`src/shared/lib/`<% else %>`src/lib/`<% end %>, `access` or `shell: false` in

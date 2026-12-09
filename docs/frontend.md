@@ -517,9 +517,11 @@ documents and the files of shipping ([CLI](cli.md#gosei-docs)); every
 behind. A framework's file the frontend lacks is written.
 
 **Do not edit them.** A file whose text no longer matches its marker is
-the application's: gosei leaves it alone and puts what it writes now next
-to it, in `<name>.gosei` (`query.ts.gosei`), to compare and take from —
-then delete that file. When the application needs other behaviour, put it
+the application's: gosei leaves it alone and, when what it writes for the
+file changes, puts the new text next to it, in `<name>.gosei`
+(`query.ts.gosei`), to compare and take from — then delete that file
+([CLI](cli.md#gosei-docs) has the rule; a file without its marker is
+offered nothing unless `gosei docs --offer`). When the application needs other behaviour, put it
 in a file of its own and leave the framework's file as it is:
 
 - another rule around every call (a header, a retry, a toast on an

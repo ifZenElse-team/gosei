@@ -18,8 +18,9 @@ a marker in a comment, and `gosei add` and `gosei docs` regenerate it for
 the new shape of the project while it is unchanged — a frontend added
 later gets its stage in the Dockerfile, gRPC its port, a new gosei moves
 the pinned images. Edit one when the project needs it to differ; from then
-on it is the project's, and `gosei docs` writes what gosei would next to
-it (`Dockerfile.gosei`) to compare. `gosei docs --check` in CI fails when
+on it is the project's, and when what gosei writes for it changes,
+`gosei docs` puts the new text next to it (`Dockerfile.gosei`) to compare
+([CLI](cli.md#gosei-docs)). `gosei docs --check` in CI fails when
 one gosei wrote is behind.
 
 ## The image

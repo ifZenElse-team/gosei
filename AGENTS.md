@@ -195,7 +195,11 @@ The repository holds several Go modules, tied together by `go.work`.
   and whitespace at the end forgiven; `format=1`, the whole text, is still
   read, and the files of shipping are written in it. `refreshDocs`
   regenerates a document only while its marker matches; an edited one, or
-  one without its marker, is the user's. The marker also records the kind
+  one without its marker, is the user's. `gosei docs` puts what it writes
+  next to such a file, in `<name>.gosei` (`offerDoc` in `docs.go`), only
+  when the file has a marker and what gosei writes differs from the hash
+  the marker records (`hasNews`) — or with `--offer` —, and never rewrites
+  a side file with the same content. The marker also records the kind
   of the project (`projectKind`), the one choice the code does not show;
   it only grows — a new field goes after `sha256`, a change to what the
   hash covers is a new format. **New text goes into
