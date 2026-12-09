@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/config"
 )
 
 // Config is the configuration of a Client. Embed it as a section of the
@@ -162,21 +163,40 @@ func New(name string, cfg Config) *Client {
 	return c
 }
 
-func parseBase(name, raw string) (*url.URL, error) {
-	if raw == "" {
-		return nil, nil
+// Validate implements config.Validator: config.Load reports an invalid
+// base URL with the name of its variable (NOTIFIER__BASE_URL), before the
+// application starts.
+func (c *Config) Validate() error {
+	if _, problem := checkBase(c.BaseURL); problem != "" {
+		return config.Invalid("BaseURL", problem)
 	}
-	u, err := url.Parse(raw)
-	// The value is not quoted: it may hold a password.
-	switch {
-	case err != nil:
-		return nil, fmt.Errorf("httpclient: the base URL of %q is not a URL; set BASE_URL of its configuration section to an absolute http or https URL", name)
-	case u.Scheme != "http" && u.Scheme != "https" || u.Host == "":
-		return nil, fmt.Errorf("httpclient: the base URL of %q (%s) is not an absolute http or https URL; set BASE_URL of its configuration section to one, e.g. http://notifier:8080", name, u.Redacted())
-	case u.RawQuery != "" || u.Fragment != "":
-		return nil, fmt.Errorf("httpclient: the base URL of %q (%s) has a query or a fragment; give the scheme, the host and at most a path", name, u.Redacted())
+	return nil
+}
+
+func parseBase(name, raw string) (*url.URL, error) {
+	u, problem := checkBase(raw)
+	if problem != "" {
+		return nil, fmt.Errorf("httpclient: the base URL of %q %s; set BASE_URL of its configuration section", name, problem)
 	}
 	return u, nil
+}
+
+// checkBase parses a base URL and says what is wrong with it. The value is
+// never quoted: it may hold a password.
+func checkBase(raw string) (*url.URL, string) {
+	if raw == "" {
+		return nil, ""
+	}
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil:
+		return nil, "is not a URL; give an absolute http or https URL, e.g. http://notifier:8080"
+	case u.Scheme != "http" && u.Scheme != "https" || u.Host == "":
+		return nil, fmt.Sprintf("(%s) is not an absolute http or https URL; give one, e.g. http://notifier:8080", u.Redacted())
+	case u.RawQuery != "" || u.Fragment != "":
+		return nil, fmt.Sprintf("(%s) has a query or a fragment; give the scheme, the host and at most a path", u.Redacted())
+	}
+	return u, ""
 }
 
 // Name implements gosei.Module: "httpclient.<name>".

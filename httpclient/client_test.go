@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/config"
 	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/goseitest"
 	"github.com/ifzenelse-team/gosei/httpclient"
@@ -301,6 +302,31 @@ func TestInvalidBaseURLFailsTheStartWithoutTheSecret(t *testing.T) {
 		if _, err := client.Get("/x"); err == nil || strings.Contains(err.Error(), "s3cr3t") {
 			t.Errorf("a request with an invalid base URL: %v", err)
 		}
+	}
+}
+
+func TestConfigNamesTheVariableAndCanBeRequired(t *testing.T) {
+	var cfg struct {
+		Notifier httpclient.Config `required:"BASE_URL"`
+	}
+	lookup := func(vars map[string]string) config.Option {
+		return config.WithLookup(func(k string) (string, bool) { v, ok := vars[k]; return v, ok })
+	}
+
+	err := config.Load(&cfg, config.WithFiles(), lookup(nil))
+	if err == nil || err.Error() != "NOTIFIER__BASE_URL is required" {
+		t.Errorf("without a base URL: %v", err)
+	}
+	err = config.Load(&cfg, config.WithFiles(), lookup(map[string]string{"NOTIFIER__BASE_URL": "http://user:s3cr3t@notifier:8080?x=1"}))
+	if err == nil || !strings.HasPrefix(err.Error(), "NOTIFIER__BASE_URL (") || !strings.Contains(err.Error(), "has a query") || strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("with a query: %v", err)
+	}
+	err = config.Load(&cfg, config.WithFiles(), lookup(map[string]string{"NOTIFIER__BASE_URL": "notaurl"}))
+	if err == nil || !strings.HasPrefix(err.Error(), "NOTIFIER__BASE_URL (notaurl) is not an absolute http or https URL") {
+		t.Errorf("not a URL: %v", err)
+	}
+	if err := config.Load(&cfg, config.WithFiles(), lookup(map[string]string{"NOTIFIER__BASE_URL": "http://notifier:8080"})); err != nil {
+		t.Errorf("a valid one: %v", err)
 	}
 }
 

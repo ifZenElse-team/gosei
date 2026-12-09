@@ -44,8 +44,27 @@ An embedded struct adds no segment. `config.WithPrefix("SHOP")` puts
 | `env:"NAME"` | use `NAME` for this segment instead of the derived one; `env:"-"` skips the field |
 | `default:"value"` | value when the variable is unset or empty |
 | `required:"true"` | loading fails when the variable is unset or empty |
+| `required:"KEY,…"` | on a section: its variables `KEY`, … are required too (below) |
 | `secret:"true"` | marks the value as sensitive (reported by `Describe`) |
 | `doc:"text"` | description (reported by `Describe`) |
+
+### Requiring a setting of the framework
+
+A section of the framework leaves optional what it can do without: the base
+URL of `httpclient.Config` (without it, every request carries an absolute
+URL), say. When the application needs it, it says so on the field of the
+section, with the variables of the section without their prefix:
+
+```go
+type Config struct {
+	App      gosei.Config
+	Notifier httpclient.Config `required:"BASE_URL"` // NOTIFIER__BASE_URL is required
+}
+```
+
+Loading then fails with `NOTIFIER__BASE_URL is required` when it is not
+set, and `Describe` reports it as required. A key the section does not
+read is an error of the program, reported at load time.
 
 ## Types
 
@@ -83,21 +102,32 @@ BILLING__TIMEOUT: invalid duration "10" (want e.g. 500ms, 10s, 5m)
 
 A section can check its own invariants by implementing `config.Validator`
 with a pointer receiver; nested sections are validated before the struct
-that contains them:
+that contains them. A section does not know the name of its variables — the
+application chooses the name of the field — so a problem about one field
+is `config.Invalid(field, message)`, with the Go name of the field, and
+`Load` reports it with the name of its variable:
 
 ```go
 func (b *Billing) Validate() error {
 	if b.Timeout > time.Minute {
-		return errors.New("BILLING__TIMEOUT must not exceed 1m")
+		return config.Invalid("Timeout", "must not exceed 1m") // BILLING__TIMEOUT must not exceed 1m
 	}
 	return nil
 }
 ```
 
+Several problems are returned with `errors.Join`; a problem about the
+section as a whole is any other error. The message never quotes a secret.
+
 A struct that embeds a section with a `Validate` — `data.Config` with
 settings of the application next to it — gets that method promoted; the
 check runs once and its problem is reported once. When the struct declares
 a `Validate` of its own, both run: the embedded section's and its own.
+
+A variable that is required and not set is a `*config.RequiredError`
+among the problems; `config.Missing(err)` lists those variables when they
+are all the problems there are, and returns nil otherwise. The application
+uses it to run the commands that need none of them (below).
 
 ## Describing the configuration
 
