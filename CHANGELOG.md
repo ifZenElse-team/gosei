@@ -227,6 +227,10 @@ command:
   service, answered with `web.Invalid` at `body.name` and the code
   `core.RuleBlank`, declared with `web.FieldCodes` — and stores a name
   without the spaces around it; its tests cover it on both transports.
+- The generated client: `formErrors` keeps per field the code of the rule
+  the backend gives (`errors.rules`), and `FieldCode<method, path>` is the
+  union of the rules an operation declares; a refusal that names members in
+  `errors[]` gives its detail and its members to their fields.
 - Uploads: `docs/http.md` "Uploads" (`huma.MultipartFormFiles`, the
   limits, errors at `body.<part>`) and `webtest.Client.Upload(path,
   values, files…)`.
