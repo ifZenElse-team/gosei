@@ -664,3 +664,20 @@ func TestTheWiringOfABrokerIsChecked(t *testing.T) {
 		})
 	}
 }
+
+// An application whose modules subscribe to nothing still wakes its relay
+// to the broker when a transaction commits a public event: it does not wait
+// for the poll.
+func TestTheRelayToTheBrokerIsWokenByTheCommit(t *testing.T) {
+	broker := events.NewMemoryBroker(events.BrokerConfig{})
+	_, box, _ := app(t, "orders", datatest.Config(t), outbox.Config{PollInterval: time.Hour}, []outbox.Option{outbox.WithBroker(broker, Created{})})
+	time.Sleep(200 * time.Millisecond) // the relay has looked, found nothing, and sleeps
+	if err := box.Publish(context.Background(), Created{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := box.Wait(ctx); err != nil {
+		t.Fatalf("the relay was not woken: %v", err)
+	}
+}

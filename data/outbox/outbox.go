@@ -305,13 +305,13 @@ func (o *Outbox) Start(context.Context) error {
 	o.stop, o.cancel = stop, cancel
 
 	o.running.Go(func() { o.clean(loops) })
-	if o.broker != nil {
-		o.startBroker(loops)
-	}
-	if len(o.names) == 0 {
+	if len(o.names) == 0 && len(o.toBroker) == 0 {
 		return nil // nothing to deliver
 	}
 	o.running.Go(func() { o.listen(loops) })
+	if o.broker != nil {
+		o.startBroker(loops)
+	}
 	for range o.cfg.Workers {
 		o.running.Go(func() { o.work(loops, handlers) })
 	}
