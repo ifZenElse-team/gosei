@@ -197,6 +197,9 @@ func (o *Outbox) prune(ctx context.Context) {
 			SELECT e.id FROM gosei_outbox_events e
 			WHERE e.published_at < now() - $1 * interval '1 millisecond'
 			AND NOT EXISTS (SELECT 1 FROM gosei_outbox_deliveries d WHERE d.event_id = e.id) LIMIT 1000)`,
+		`DELETE FROM gosei_outbox_unheard WHERE id IN (
+			SELECT id FROM gosei_outbox_unheard
+			WHERE published_at < now() - $1 * interval '1 millisecond' LIMIT 1000)`,
 	} {
 		for {
 			tag, err := o.db.Pool().Exec(ctx, sql, ms)

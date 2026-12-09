@@ -51,6 +51,7 @@ type Bus struct {
 
 	mu       sync.RWMutex
 	subs     map[string][]*Subscription // nil until Init
+	unheard  Unheard
 	stopped  bool
 	stopping chan struct{}
 	stopOnce sync.Once
@@ -126,7 +127,9 @@ func (b *Bus) Start(context.Context) error {
 var ErrStopped = errors.New("events: the publisher is stopped; the event was not published")
 
 // Publish queues one delivery of every event to every subscriber of it. It
-// waits while the queue is full, until ctx ends. The events are checked
+// waits while the queue is full, until ctx ends. The first event of a name
+// no module subscribes to is logged at WARN (events.unheard): it is
+// delivered to nobody. The events are checked
 // first: if one of them does not encode, none is published.
 func (b *Bus) Publish(ctx context.Context, events ...Event) error {
 	msgs := make([]Message, 0, len(events))
@@ -149,6 +152,9 @@ func (b *Bus) Publish(ctx context.Context, events ...Event) error {
 	for _, msg := range msgs {
 		subs := b.subs[msg.Name]
 		b.log.DebugContext(ctx, "events.published", "event", msg.Name, "event_id", msg.ID, "subscribers", len(subs))
+		if len(subs) == 0 {
+			b.unheard.Warn(ctx, b.log, msg.Name)
+		}
 		for _, sub := range subs {
 			select {
 			case b.queue <- busDelivery{sub: sub, msg: msg, ctx: ctx}:
@@ -223,4 +229,33 @@ func HandlerContext(base, from context.Context) context.Context {
 		ctx = logger.WithUserID(ctx, id)
 	}
 	return ctx
+}
+
+// Unheard remembers the events published while no module subscribed to
+// them, so that a publisher logs the first one of every name, once. The
+// zero value is ready for use, by several goroutines at once. The
+// publishers of this package and of the outbox use it; a module never
+// does.
+type Unheard struct {
+	mu   sync.Mutex
+	seen map[string]bool
+}
+
+// Warn logs at WARN, the first time for the name, that an event was
+// published while no module subscribes to it and it is not public: it is
+// delivered to nobody, now or later.
+func (u *Unheard) Warn(ctx context.Context, log *slog.Logger, name string) {
+	u.mu.Lock()
+	first := !u.seen[name]
+	if first {
+		if u.seen == nil {
+			u.seen = map[string]bool{}
+		}
+		u.seen[name] = true
+	}
+	u.mu.Unlock()
+	if first {
+		log.WarnContext(ctx, "events.unheard", "event", name,
+			"reason", "no module subscribes to it, so it is delivered to nobody, and a subscriber added later never gets it; logged once per event")
+	}
 }
