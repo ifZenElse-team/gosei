@@ -1,6 +1,7 @@
 package sign_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -178,6 +179,142 @@ func TestTypedTokens(t *testing.T) {
 	}
 }
 
+// id is what uuid.UUID is: a named [16]byte.
+type id [16]byte
+
+// click is the payload of a tracked link: two IDs and a small number.
+type click struct {
+	Mailing    id
+	Subscriber id
+	Link       uint16
+}
+
+func TestCompactTokens(t *testing.T) {
+	clock := cachetest.NewClock()
+	s := newSigner(t, sign.Config{Secret: secret}, sign.WithClock(clock.Now))
+	links := sign.Compact[click](s, "tracking.click")
+	v := click{Mailing: id{1, 2, 3}, Subscriber: id{15: 0xff}, Link: 513}
+	token, err := links.Issue(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := links.Verify(token); err != nil || got != v {
+		t.Fatalf("Verify = %+v, %v; want %+v", got, err, v)
+	}
+	// The layout is the fields in order, big-endian, nothing else: what a
+	// payload packed by hand is.
+	raw, _ := base64.RawURLEncoding.DecodeString(token)
+	want := append(append(append([]byte{}, v.Mailing[:]...), v.Subscriber[:]...), 2, 1)
+	if !bytes.Equal(raw[1:len(raw)-16], want) {
+		t.Errorf("the payload is %x; want %x", raw[1:len(raw)-16], want)
+	}
+	for name, c := range map[string]struct {
+		token string
+		want  int
+	}{
+		"one ID":            {must(sign.Compact[id](s, "p").Issue(id{1})), 44},
+		"two IDs":           {must(sign.Compact[[2]id](s, "p").Issue([2]id{})), 66},
+		"two IDs, a number": {token, 68},
+	} {
+		if len(c.token) != c.want {
+			t.Errorf("a token of %s is %d characters; want %d", name, len(c.token), c.want)
+		}
+	}
+
+	expiring := must(links.Issue(v, sign.ExpiresIn(time.Hour)))
+	if got, err := links.Verify(expiring); err != nil || got != v {
+		t.Fatalf("Verify of an expiring token = %+v, %v", got, err)
+	}
+	clock.Advance(time.Hour)
+	if _, err := links.Verify(expiring); !errors.Is(err, sign.ErrExpired) {
+		t.Errorf("Verify after the expiry = %v; want ErrExpired", err)
+	}
+	if _, err := sign.Compact[click](s, "tracking.open").Verify(token); !errors.Is(err, sign.ErrInvalid) {
+		t.Errorf("a compact token for another purpose = %v; want ErrInvalid", err)
+	}
+	// A payload of another size — T changed, or another T of the purpose —
+	// never decodes.
+	short := must(sign.Compact[[2]id](s, "tracking.click").Issue([2]id{}))
+	if got, err := links.Verify(short); !errors.Is(err, sign.ErrInvalid) || got != (click{}) {
+		t.Errorf("a payload of 32 bytes for a T of 34 = %+v, %v; want ErrInvalid", got, err)
+	}
+	if _, err := sign.Compact[id](s, "tracking.click").Verify(token); !errors.Is(err, sign.ErrInvalid) {
+		t.Errorf("a payload of 34 bytes for a T of 16 = %v; want ErrInvalid", err)
+	}
+	for i := range raw {
+		b := bytes.Clone(raw)
+		b[i] ^= 0x10
+		if _, err := links.Verify(base64.RawURLEncoding.EncodeToString(b)); !errors.Is(err, sign.ErrInvalid) {
+			t.Errorf("byte %d altered: %v; want ErrInvalid", i, err)
+		}
+	}
+}
+
+// TestTheEncodingIsBoundToTheToken: a token of one encoding never verifies
+// as another, even for one purpose and payloads of the same bytes.
+func TestTheEncodingIsBoundToTheToken(t *testing.T) {
+	s := newSigner(t, sign.Config{Secret: secret})
+	const purpose = "orders.download"
+	asJSON := sign.Of[string](s, purpose)
+	asBytes := sign.Compact[uint32](s, purpose)
+	// "ab" is the 4 bytes "ab" in JSON, a uint32 is 4 bytes.
+	fromJSON := must(asJSON.Issue("ab"))
+	fromRaw := s.Issue(purpose, []byte(`"ab"`))
+	fromRawExpiring := s.Issue(purpose, []byte(`"ab"`), sign.ExpiresIn(time.Hour))
+	if fromJSON != fromRaw {
+		t.Fatal("a token of Of is no longer the token of its JSON")
+	}
+	for name, token := range map[string]string{"of Of": fromJSON, "of Issue": fromRaw, "of Issue with an expiry": fromRawExpiring} {
+		if got, err := asBytes.Verify(token); !errors.Is(err, sign.ErrInvalid) {
+			t.Errorf("a token %s verifies as compact: %d, %v", name, got, err)
+		}
+	}
+	compact := must(asBytes.Issue(0x22616222)) // the bytes of `"ab"`
+	compactExpiring := must(asBytes.Issue(0x22616222, sign.ExpiresIn(time.Hour)))
+	for name, token := range map[string]string{"compact": compact, "compact with an expiry": compactExpiring} {
+		if got, err := asJSON.Verify(token); !errors.Is(err, sign.ErrInvalid) {
+			t.Errorf("a %s token verifies for Of: %q, %v", name, got, err)
+		}
+		if got, err := s.Verify(purpose, token); !errors.Is(err, sign.ErrInvalid) {
+			t.Errorf("a %s token verifies for Signer.Verify: %q, %v", name, got, err)
+		}
+	}
+	// The version byte moved from one encoding to the other, the MAC kept.
+	raw, _ := base64.RawURLEncoding.DecodeString(compact)
+	raw[0] = 1
+	if _, err := s.Verify(purpose, base64.RawURLEncoding.EncodeToString(raw)); !errors.Is(err, sign.ErrInvalid) {
+		t.Errorf("a compact token with the version of Issue = %v; want ErrInvalid", err)
+	}
+	raw, _ = base64.RawURLEncoding.DecodeString(fromRaw)
+	raw[0] = 3
+	if _, err := asBytes.Verify(base64.RawURLEncoding.EncodeToString(raw)); !errors.Is(err, sign.ErrInvalid) {
+		t.Errorf("a token of Issue with the version of Compact = %v; want ErrInvalid", err)
+	}
+}
+
+// TestTokensOfEarlierReleasesVerify: tokens made by the code before
+// Compact existed (Issue, and Of's JSON) keep verifying.
+func TestTokensOfEarlierReleasesVerify(t *testing.T) {
+	s := newSigner(t, sign.Config{Secret: secret})
+	links := sign.Of[ref](s, "newsletter.unsubscribe")
+	if got, err := links.Verify("AXsicyI6InMtMSIsIm0iOiJtLTEifbY5O0UqMDRpenp56J8R0_k"); err != nil || got != (ref{"s-1", "m-1"}) {
+		t.Errorf("a token of Of = %+v, %v", got, err)
+	}
+	if got, err := links.Verify("AoCumaQPeyJzIjoicy0xIn343WT7ANEk4p-k67jybBLE"); err != nil || got != (ref{Subscriber: "s-1"}) {
+		t.Errorf("a token of Of with an expiry in 2100 = %+v, %v", got, err)
+	}
+	if got, err := s.Verify("p", "AQECA7DkVmqC4Mjb4Y8gHXgx3sE"); err != nil || !bytes.Equal(got, []byte{1, 2, 3}) {
+		t.Errorf("a token of Issue = %v, %v", got, err)
+	}
+}
+
+func must(token string, err error) string {
+	if err != nil {
+		panic(err)
+	}
+	return token
+}
+
 func TestTheConfigurationIsChecked(t *testing.T) {
 	short := "too short"
 	err := (&sign.Config{Secret: short, PreviousSecrets: []string{secret, short}}).Validate()
@@ -242,12 +379,21 @@ func TestTheSecretIsMarkedSecret(t *testing.T) {
 func TestMistakesOfTheCodePanic(t *testing.T) {
 	s := newSigner(t, sign.Config{Secret: secret})
 	for name, fn := range map[string]func(){
-		"no purpose":        func() { s.Issue("", nil) },
-		"a long purpose":    func() { s.Issue(strings.Repeat("p", sign.MaxPurpose+1), nil) },
-		"a large payload":   func() { s.Issue("p", make([]byte, sign.MaxPayload+1)) },
-		"no purpose to Of":  func() { sign.Of[int](s, "") },
-		"a negative expiry": func() { sign.ExpiresIn(-time.Second) },
-		"verify no purpose": func() { _, _ = s.Verify("", "x") },
+		"no purpose":                     func() { s.Issue("", nil) },
+		"a long purpose":                 func() { s.Issue(strings.Repeat("p", sign.MaxPurpose+1), nil) },
+		"a large payload":                func() { s.Issue("p", make([]byte, sign.MaxPayload+1)) },
+		"no purpose to Of":               func() { sign.Of[int](s, "") },
+		"a negative expiry":              func() { sign.ExpiresIn(-time.Second) },
+		"verify no purpose":              func() { _, _ = s.Verify("", "x") },
+		"no purpose to Compact":          func() { sign.Compact[id](s, "") },
+		"Compact of int":                 func() { sign.Compact[int](s, "p") },
+		"Compact of a string":            func() { sign.Compact[string](s, "p") },
+		"Compact of a slice":             func() { sign.Compact[[]byte](s, "p") },
+		"Compact of a pointer":           func() { sign.Compact[*click](s, "p") },
+		"Compact of an interface":        func() { sign.Compact[any](s, "p") },
+		"Compact of a struct with int":   func() { sign.Compact[struct{ N int }](s, "p") },
+		"Compact of unexported fields":   func() { sign.Compact[struct{ n uint16 }](s, "p") },
+		"Compact of a payload too large": func() { sign.Compact[[sign.MaxPayload + 1]byte](s, "p") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -264,6 +410,7 @@ func FuzzVerifyNeverAcceptsWhatItDidNotIssue(f *testing.F) {
 	s := sign.New(sign.Config{Secret: secret})
 	f.Add(s.Issue("p", []byte("x")))
 	f.Add(s.Issue("p", []byte("x"), sign.ExpiresIn(time.Hour)))
+	f.Add(must(sign.Compact[click](s, "p").Issue(click{Link: 1})))
 	f.Add("")
 	f.Fuzz(func(t *testing.T, token string) {
 		payload, err := s.Verify("p", token)
@@ -272,6 +419,25 @@ func FuzzVerifyNeverAcceptsWhatItDidNotIssue(f *testing.F) {
 			// without an expiry).
 			raw, _ := base64.RawURLEncoding.DecodeString(token)
 			if len(raw) == 0 || raw[0] != 2 {
+				t.Fatalf("Verify accepted %q", token)
+			}
+		}
+	})
+}
+
+func FuzzCompactVerifyNeverAcceptsWhatItDidNotIssue(f *testing.F) {
+	s := sign.New(sign.Config{Secret: secret})
+	links := sign.Compact[click](s, "p")
+	f.Add(must(links.Issue(click{Link: 1})))
+	f.Add(must(links.Issue(click{Link: 1}, sign.ExpiresIn(time.Hour))))
+	f.Add(s.Issue("p", make([]byte, 34)))
+	f.Add(must(sign.Of[click](s, "p").Issue(click{})))
+	f.Add("")
+	f.Fuzz(func(t *testing.T, token string) {
+		v, err := links.Verify(token)
+		if err == nil && must(links.Issue(v)) != token {
+			raw, _ := base64.RawURLEncoding.DecodeString(token)
+			if len(raw) == 0 || raw[0] != 4 {
 				t.Fatalf("Verify accepted %q", token)
 			}
 		}
