@@ -53,7 +53,7 @@ func (throttled) Routes(r *web.Router) {
 		web.Public(), web.RateLimit(2, time.Minute, web.ByHeader("X-Client-Id")))
 	huma.Get(api, "/two", ok, func(op *huma.Operation) { op.OperationID = "limited-two" },
 		web.Public(), web.RateLimit(3, time.Minute, web.ByIP()), web.RateLimit(5, time.Hour, web.ByIP()))
-	huma.Post(api, "/subscribe", func(context.Context, *throttledSubscribe) (*okOutput, error) { return ok(nil, nil) },
+	huma.Post(api, "/subscribe", func(ctx context.Context, _ *throttledSubscribe) (*okOutput, error) { return ok(ctx, nil) },
 		func(op *huma.Operation) { op.OperationID = "limited-subscribe" },
 		web.Public(), web.RateLimit(2, time.Minute, web.ByIP()))
 	huma.Get(api, "/signed-in", ok, func(op *huma.Operation) { op.OperationID = "limited-signed-in" },
