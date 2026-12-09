@@ -63,8 +63,9 @@ request or response type in Go shows up in the frontend's type check;
 
 | Module | Import path | Depends on |
 |--------|-------------|------------|
-| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/cache`, `/jobs`, `/auth`, `/auth/gateway`, `/goseitest`, `/archtest`) | standard library only |
+| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/cache`, `/jobs`, `/problem`, `/auth`, `/auth/gateway`, `/goseitest`, `/archtest`) | standard library only |
 | web    | `github.com/ifzenelse-team/gosei/web` (+ `/web/webtest`) | Fiber v3, Huma v2, Prometheus client |
+| rpc    | `github.com/ifzenelse-team/gosei/rpc` (+ `/rpc/rpctest`) | grpc-go, protobuf, Prometheus client |
 | data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`, `/data/outbox`, `/data/jobqueue`) | pgx v5, goose v3 |
 | gormdb | `github.com/ifzenelse-team/gosei/data/gormdb` | GORM |
 | redis  | `github.com/ifzenelse-team/gosei/cache/redis` | go-redis v9 |
@@ -195,6 +196,29 @@ It is a standard `*http.Client` that forwards `X-Request-Id` and the W3C
 logs every call, has a total timeout, retries only what is safe and
 follows no redirect. `httpclienttest` is a fake of the service for tests.
 See [docs/httpclient.md](docs/httpclient.md).
+
+## gRPC
+
+An application can serve its modules over gRPC next to the HTTP API
+(`gosei new --grpc`, `gosei add grpc`), on a port of its own:
+
+```go
+app.Use(rpc.New(cfg.GRPC)) // GRPC__PORT, GRPC__REFLECTION, …
+
+// a module: its generated service over the same service layer as HTTP
+func (m *Module) Services(r *rpc.Registrar) {
+	ordersv1.RegisterOrderServiceServer(r, core.NewGRPCHandler(m.handler))
+}
+```
+
+The server has the guarantees of the HTTP one — request and trace IDs,
+an access log, metrics on `/metrics`, recovery — and one error model:
+`web.NotFound("order_not_found", …)` is `NOT_FOUND` with the errorCode in a
+`google.rpc.ErrorInfo`. The health service follows the readiness checks;
+reflection is a setting. Contracts live in `proto/` and are generated with
+buf (`gosei gen proto`); `rpc.NewClient` calls another service with the IDs
+forwarded, and `rpctest` runs a server or fakes one in tests. See
+[docs/grpc.md](docs/grpc.md).
 
 ## Cache
 
@@ -385,6 +409,7 @@ See [docs/data.md](docs/data.md).
 - [x] Module boundaries: a contract and a closed part per module, an architecture check
 - [x] Events between modules: an in-process bus and a transactional outbox
 - [x] Calls to other services: an HTTP client that forwards the request and trace IDs
+- [x] gRPC next to the HTTP API: a server for the services of modules, a client, buf generation
 - [x] Cache: in memory or on Redis, a typed view per module, load-through
 - [x] Background jobs: delays, limits, schedules, an in-memory runner and a durable queue
 - [x] `auth`: identity, access declared at the operation, gateway headers, own accounts with sessions

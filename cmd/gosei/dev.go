@@ -447,6 +447,13 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string, l list
 	if api != "" && l.docs {
 		where = append(where, [3]string{"API docs", api + "/docs", "try the operations from the browser"})
 	}
+	if l.grpc != "" {
+		hint := "gosei grpc-methods lists the methods"
+		if l.reflection {
+			hint = "grpcurl -plaintext " + l.grpc + " list"
+		}
+		where = append(where, [3]string{"gRPC", l.grpc, hint})
+	}
 	if l.db != "" {
 		hint := ""
 		if exists(filepath.Join(dir, composeFile)) {
@@ -456,6 +463,9 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string, l list
 	}
 
 	next := []string{"gosei gen module <name>  # add a module: routes, handlers, service, tests", "gosei routes  # list the API operations"}
+	if state.grpc {
+		next = append(next, "gosei grpc-methods  # list the gRPC methods")
+	}
 	if state.db != dbNone {
 		next = append(next, "gosei migrate status  # the migrations and their state")
 		if state.migrations {

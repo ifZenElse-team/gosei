@@ -105,7 +105,7 @@ func TestAddOffersWhatTheProjectLacks(t *testing.T) {
 	for args, want := range map[string]string{
 		"add frontend react": "already has a frontend (Svelte, in frontend/)",
 		"add db gorm":        "already has a database (PostgreSQL · pgx)",
-		"add cache":          `cannot add "cache": want frontend, db or auth`,
+		"add cache":          `cannot add "cache": want frontend, db, auth or grpc`,
 		"add auth session":   "already signs users in (Gateway headers)",
 	} {
 		e, _ = r.env(root)

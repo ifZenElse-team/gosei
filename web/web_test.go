@@ -158,12 +158,12 @@ func TestEveryErrorIsAProblem(t *testing.T) {
 
 func TestErrorCode(t *testing.T) {
 	for want, err := range map[string]error{
-		"":               nil,
-		"email_taken":    web.Conflict("email_taken", "x"),
-		"forbidden":      web.Forbidden("", "x"),
-		"unauthorized":   huma.Error401Unauthorized("x"),
-		"bad_request":    web.BadRequest("", "x"),
-		"internal_error": errors.New("boom"),
+		"":                nil,
+		"email_taken":     web.Conflict("email_taken", "x"),
+		"forbidden":       web.Forbidden("", "x"),
+		"unauthenticated": huma.Error401Unauthorized("x"),
+		"bad_request":     web.BadRequest("", "x"),
+		"internal_error":  errors.New("boom"),
 	} {
 		if got := web.ErrorCode(err); got != want {
 			t.Errorf("ErrorCode(%v) = %q, want %q", err, got, want)

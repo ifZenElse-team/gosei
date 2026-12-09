@@ -30,6 +30,8 @@ type newOptions struct {
 	Auth        string // how users sign in: none, gateway or session
 	Frontend    string // frontend: none, react, vue, svelte, astro or templates
 	FSD         bool   // lay a single-page frontend out by Feature-Sliced Design
+	GRPC        bool   // serve gRPC next to the HTTP API
+	GRPCPort    int    // gRPC port for local development
 	Git         bool   // run "git init"
 
 	Local     string // path to a gosei checkout to use instead of the published module
@@ -56,6 +58,7 @@ nothing is asked: the flags and their defaults are used as they are.`,
   gosei new shop --db pgx --frontend react --yes
   gosei new shop --frontend vue --fsd --yes   # Feature-Sliced Design layout
   gosei new shop --db pgx --auth session --frontend react --yes   # own accounts
+  gosei new shop --db pgx --grpc --yes        # gRPC next to the HTTP API
   gosei init . --module example.com/acme/shop --first-module orders --yes`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -82,6 +85,8 @@ nothing is asked: the flags and their defaults are used as they are.`,
 	f.StringVar(&o.Auth, "auth", authNone, "authentication: none; gateway (the identity from the headers of a trusted gateway); or session (own accounts: e-mail, password, a session cookie; needs --db)")
 	f.StringVar(&o.Frontend, "frontend", feNone, "frontend: none; react, vue or svelte (a Vite application in frontend/); astro (a static site in frontend/); or templates (pages rendered by the application with Go templates and htmx)")
 	f.BoolVar(&o.FSD, "fsd", false, "lay the frontend (react, vue or svelte) out by Feature-Sliced Design — layers app, pages, features, entities, shared — instead of one App component")
+	f.BoolVar(&o.GRPC, "grpc", false, "serve gRPC next to the HTTP API: the gRPC server, buf.yaml, and the first module with its gRPC contract (needs buf)")
+	f.IntVar(&o.GRPCPort, "grpc-port", 9090, "gRPC port for local development")
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
 	f.BoolVar(&o.Git, "git", true, "initialize a git repository, with a first commit when git has user.name and user.email")
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
@@ -144,7 +149,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	step := 0
 	title := func(text, suggestion string) string {
 		step++
-		total := 8
+		total := 9
 		if o.DB != dbNone {
 			total++
 		}
@@ -306,7 +311,22 @@ func askOptions(o *newOptions, e env, u *ui) error {
 		o.FSD = false
 	}
 
-	// 8. An example to start from.
+	// 8. gRPC.
+	err = ask(e, huh.NewSelect[bool]().
+		Title(title("gRPC", "")).
+		Description("A gRPC server next to the HTTP API, for calls from other services: typed\ncontracts in proto/, code generated with buf, the same errors and IDs as HTTP.").
+		Filtering(false).
+		Options(
+			huh.NewOption("No — the HTTP API only", false),
+			huh.NewOption("Yes — gRPC next to the HTTP API", true),
+		).
+		Value(&o.GRPC))
+	if err != nil {
+		return err
+	}
+	u.answered("gRPC", yesNo(o.GRPC))
+
+	// 9. An example to start from.
 	err = ask(e, huh.NewInput().
 		Title(title("First module", o.FirstModule)).
 		Description("A working example of a module — routes, handlers, a service, tests —\nin internal/<name>. Leave empty to start without one.").
@@ -323,7 +343,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	o.FirstModule = strings.TrimSpace(o.FirstModule)
 	u.answered("First module", o.FirstModule)
 
-	// 9. The HTTP port.
+	// 10. The HTTP port.
 	port := strconv.Itoa(o.Port)
 	err = ask(e, huh.NewInput().
 		Title(title("HTTP port", port)).
@@ -336,7 +356,7 @@ func askOptions(o *newOptions, e env, u *ui) error {
 	o.Port, _ = strconv.Atoi(strings.TrimSpace(port))
 	u.answered("HTTP port", strconv.Itoa(o.Port))
 
-	// 10. Git.
+	// 11. Git.
 	err = ask(e, huh.NewConfirm().
 		Title(title("Initialize a git repository?", "")).
 		Description("With a first commit of the generated project, when git knows your user.name and user.email.").
@@ -435,6 +455,18 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 			return fmt.Errorf("--db-port: %w", err)
 		}
 	}
+	if o.GRPC {
+		if err := validatePort(strconv.Itoa(o.GRPCPort)); err != nil {
+			return fmt.Errorf("--grpc-port: %w", err)
+		}
+		if o.GRPCPort == o.Port {
+			return fmt.Errorf("--grpc-port: the HTTP API listens on %d already; the gRPC server needs a port of its own", o.Port)
+		}
+		// The first module serves gRPC, and its code is generated with buf.
+		if o.FirstModule != "" && !e.has("buf") {
+			return errBufMissing
+		}
+	}
 	if o.FirstModule != "" {
 		if err := validateModuleName(o.FirstModule); err != nil {
 			return err
@@ -486,6 +518,21 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	}
 	remember(e, target)
 
+	if o.GRPC && o.FirstModule != "" {
+		// The first module imports its generated code: the tools that
+		// generate it are resolved first, then the code is generated, then
+		// the dependencies are complete.
+		err = u.step("Generating the gRPC code", "Generated the gRPC code · proto/"+o.FirstModule+"/v1", func() (string, error) {
+			if err := prepareGRPCTools(ctx, project, o); err != nil {
+				return "", err
+			}
+			return "", bufGenerate(ctx, project, "")
+		})
+		if err != nil {
+			return failed(fmt.Errorf("%w\nthe project is written; fix the problem and run \"gosei gen proto\" and \"go mod tidy\" in %s", err, o.Dir))
+		}
+	}
+
 	if o.NoTidy {
 		u.skipped("Dependencies", "--no-tidy; run \"go mod tidy\" in the project")
 	} else {
@@ -534,9 +581,14 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		facts = append(facts, [2]string{"Site", fmt.Sprintf("http://127.0.0.1:%d  (Go templates + htmx, in internal/*/templates)", o.Port)})
 	}
 	facts = append(facts, authFacts(o.Auth)...)
-	u.outro(app+" is ready", commands, append(facts, [][2]string{
+	facts = append(facts, [][2]string{
 		{"API", fmt.Sprintf("http://127.0.0.1:%d", o.Port)},
 		{"API docs", fmt.Sprintf("http://127.0.0.1:%d/docs", o.Port)},
+	}...)
+	if o.GRPC {
+		facts = append(facts, [2]string{"gRPC", fmt.Sprintf("127.0.0.1:%d  (contracts in proto/, gosei gen proto)", o.GRPCPort)})
+	}
+	u.outro(app+" is ready", commands, append(facts, [][2]string{
 		{"Add a module", "gosei gen module <name>"},
 		{"For AI agents", "AGENTS.md"},
 	}...))
@@ -550,7 +602,7 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		App: app, Module: o.Module, Port: o.Port,
 		DB: o.DB, DBPort: o.DBPort, DBName: databaseName(app), ComposeName: newComposeProject(app),
 		Frontend: o.Frontend, FrontendName: frontendLabel(o.Frontend), FSD: o.FSD, FirstModule: o.FirstModule,
-		Auth:              o.Auth,
+		Auth: o.Auth, GRPC: o.GRPC, GRPCPort: o.GRPCPort,
 		ProjectMigrations: o.DB != dbNone,
 		ModuleContracts:   true,
 		Events:            true,
@@ -565,6 +617,12 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 			data.DemoInMemory = o.DB == dbNone
 		}
 		if err := renderFrontend(target, data); err != nil {
+			return "", err
+		}
+	}
+	if o.GRPC {
+		// buf.yaml and buf.gen.yaml: the contracts and their generation.
+		if err := render("templates/grpc", target, data); err != nil {
 			return "", err
 		}
 	}
@@ -594,7 +652,7 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		_ = os.Symlink("AGENTS.md", filepath.Join(target, alias))
 	}
 	if o.FirstModule != "" {
-		if _, err := generateModule(project, o.FirstModule, "", o.DB); err != nil {
+		if _, err := generateModule(project, o.FirstModule, "", o.DB, o.GRPC); err != nil {
 			return "", err
 		}
 	}
@@ -621,6 +679,16 @@ func frontendSummary(frontend string, fsd bool) string {
 
 // resolveDependencies fills in go.mod and go.sum of the project.
 func resolveDependencies(ctx context.Context, project env, o newOptions) error {
+	if err := requireFramework(ctx, project, o); err != nil {
+		return err
+	}
+	return goTool(ctx, project, "mod", "tidy")
+}
+
+// requireFramework points go.mod of the project at the framework: at the
+// checkout of --local, or at the version of a released CLI; and, with
+// gRPC, at the tools that generate the gRPC code.
+func requireFramework(ctx context.Context, project env, o newOptions) error {
 	if o.Local != "" {
 		local, err := filepath.Abs(o.Local)
 		if err != nil {
@@ -634,10 +702,11 @@ func resolveDependencies(ctx context.Context, project env, o newOptions) error {
 			"-replace="+dataPath+"="+filepath.Join(local, "data"),
 			"-replace="+gormPath+"="+filepath.Join(local, "data", "gormdb"),
 			"-replace="+sessionPath+"="+filepath.Join(local, "auth", "session"),
+			"-replace="+rpcPath+"="+filepath.Join(local, "rpc"),
 		); err != nil {
 			return err
 		}
-	} else if pins := frameworkPins(version(), o.DB, o.Auth); len(pins) > 0 {
+	} else if pins := frameworkPins(version(), o.DB, o.Auth, o.GRPC); len(pins) > 0 {
 		// A released CLI creates projects on the framework version it was
 		// built for, instead of whatever the module proxy calls latest.
 		//
@@ -653,7 +722,10 @@ func resolveDependencies(ctx context.Context, project env, o newOptions) error {
 			return err
 		}
 	}
-	return goTool(ctx, project, "mod", "tidy")
+	if o.GRPC {
+		return requireGRPCTools(ctx, project)
+	}
+	return nil
 }
 
 // devSummary says what "gosei dev" does for a project with these options.
@@ -709,10 +781,11 @@ func databaseName(app string) string {
 var releaseVersion = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
 // frameworkPins lists the framework modules a project with the given
-// storage uses, each at the version of the CLI: all gosei modules are
+// storage, way of signing in, and with gRPC or without, uses, each at the
+// version of the CLI: all gosei modules are
 // released together under one version. A development build of the CLI has
 // no release version and pins nothing.
-func frameworkPins(cliVersion, db, auth string) []string {
+func frameworkPins(cliVersion, db, auth string, withGRPC bool) []string {
 	if !releaseVersion.MatchString(cliVersion) {
 		return nil
 	}
@@ -725,6 +798,9 @@ func frameworkPins(cliVersion, db, auth string) []string {
 	}
 	if auth == authSession {
 		modules = append(modules, sessionPath)
+	}
+	if withGRPC {
+		modules = append(modules, rpcPath)
 	}
 	pins := make([]string, len(modules))
 	for i, m := range modules {

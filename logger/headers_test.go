@@ -48,3 +48,19 @@ func TestTraceparentRoundTrips(t *testing.T) {
 		t.Fatalf("a trace ID that is not a W3C one gives no traceparent, got %q", v)
 	}
 }
+
+func TestValidRequestID(t *testing.T) {
+	for id, want := range map[string]bool{
+		"req-0001":               true,
+		"A_b-1234":               true,
+		"short":                  false,
+		strings.Repeat("a", 129): false,
+		"has space 1":            false,
+		"new\nline1":             false,
+		"ünïcode1":               false,
+	} {
+		if got := logger.ValidRequestID(id); got != want {
+			t.Errorf("ValidRequestID(%q) = %v, want %v", id, got, want)
+		}
+	}
+}

@@ -12,7 +12,8 @@ import (
 )
 
 // listening is where the application says it is, read from its own log:
-// the address of web.listening and the database of db.connected. It is
+// the address of web.listening, the address of grpc.listening and the
+// database of db.connected. It is
 // right by construction — whatever the configuration of the application
 // calls its sections — because it is what the application did, not what a
 // file suggests it would do.
@@ -20,6 +21,12 @@ type listening struct {
 	api  string // http://host:port, "" when the application has not said
 	docs bool   // the API documentation is served under api + "/docs"
 	db   string // host:port/name, "" when the application has not connected
+	// grpc is the host:port of the gRPC server, "" when the application
+	// has none or has not said yet; reflection tells that it serves
+	// reflection. The gRPC server is started before the HTTP server, so
+	// it has said by the time the HTTP server does.
+	grpc       string
+	reflection bool
 }
 
 // appLog holds back the output of the application until it has logged
@@ -105,18 +112,32 @@ func (l *appLog) scan(out io.Writer, p []byte) bool {
 					l.seen.db += "/" + attrs["database"]
 				}
 			}
+		case "grpc.listening":
+			if addr, ok := openable(attrs["address"]); ok {
+				l.seen.grpc = addr
+				l.seen.reflection = attrs["reflection"] == "true"
+			}
 		case "web.listening":
-			if host, port, err := net.SplitHostPort(attrs["address"]); err == nil {
-				if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
-					// 0.0.0.0 and :: are not addresses to open.
-					host = "127.0.0.1"
-				}
-				l.seen.api = "http://" + net.JoinHostPort(host, port)
+			if addr, ok := openable(attrs["address"]); ok {
+				l.seen.api = "http://" + addr
 				l.seen.docs = attrs["docs"] == "true"
 				found = true
 			}
 		}
 	}
+}
+
+// openable is the address a server logged as one to connect to: 0.0.0.0
+// and :: are not addresses to open, so they become 127.0.0.1.
+func openable(address string) (string, bool) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return "", false
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port), true
 }
 
 // release writes what was held back and lets the rest of the output pass,

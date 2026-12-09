@@ -4,15 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/validation"
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/ifzenelse-team/gosei/auth"
 	"github.com/ifzenelse-team/gosei/logger"
+	"github.com/ifzenelse-team/gosei/problem"
 )
 
 // ProblemContentType is the media type of every error response (RFC 9457).
@@ -38,8 +37,15 @@ type Problem struct {
 // handler:
 //
 //	return nil, web.Error(http.StatusConflict, "email_taken", "this email is already registered")
+//
+// It is problem.New as a *Problem: the error model is the one of the core
+// package problem, which the gRPC server answers too; the constructors here
+// return a *Problem, the type an application of the web module expects
+// (errors.As, webtest's Problem), and the HTTP server answers the errors of
+// package problem exactly like them.
 func Error(status int, code, detail string) error {
-	return newProblem(status, code, detail)
+	d, _ := problem.From(problem.New(status, code, detail))
+	return problemOf(d)
 }
 
 // BadRequest is Error with status 400.
@@ -58,8 +64,9 @@ func NotFound(code, detail string) error { return Error(http.StatusNotFound, cod
 func Conflict(code, detail string) error { return Error(http.StatusConflict, code, detail) }
 
 // CodeInvalidArgument is the errorCode of invalid input: of a request that
-// fails the validation of its tags, and of Invalid.
-const CodeInvalidArgument = "invalid_argument"
+// fails the validation of its tags, and of Invalid. It is
+// problem.CodeInvalidArgument.
+const CodeInvalidArgument = problem.CodeInvalidArgument
 
 // Invalid returns the error of invalid input that the application finds in
 // its own code — a rule the tags of the input cannot express. It is
@@ -96,15 +103,18 @@ func FieldError(location, message string, value any) *huma.ErrorDetail {
 const validationFailed = "validation failed"
 
 // ErrorCode returns the machine-readable code err is (or would be) reported
-// with: the code of a Problem, otherwise the one derived from its HTTP
+// with: the code of an error that carries problem details — a Problem, or
+// an error of package problem —, otherwise the one derived from its HTTP
 // status. An error that carries no status is an internal error.
 func ErrorCode(err error) string {
 	if err == nil {
 		return ""
 	}
-	var p *Problem
-	if errors.As(err, &p) && p.Code != "" {
-		return p.Code
+	if d, ok := problem.From(err); ok {
+		if d.Code != "" {
+			return d.Code
+		}
+		return codeForStatus(d.Status)
 	}
 	var se huma.StatusError
 	if errors.As(err, &se) {
@@ -154,6 +164,16 @@ func newProblem(status int, code, detail string, errs ...error) *Problem {
 func init() {
 	huma.DefaultArrayNullable = false
 	huma.NewError = func(status int, msg string, errs ...error) huma.StatusError {
+		// An operation that returns an error Huma does not know as one with
+		// a status has it wrapped here as a 500. An error of package
+		// problem carries its own status, and is answered with it.
+		if status >= http.StatusInternalServerError {
+			for _, err := range errs {
+				if d, ok := problem.From(err); ok {
+					return problemOf(d)
+				}
+			}
+		}
 		p := newProblem(status, "", msg, errs...)
 		if status == http.StatusUnprocessableEntity {
 			for i, d := range p.Errors {
@@ -231,9 +251,6 @@ func missingMember(msg string) (string, bool) {
 // the request id and the default code, and keeps the internals of server
 // errors out of the response.
 func (s *Server) finishProblem(ctx huma.Context, _ string, v any) (any, error) {
-	if refusal, ok := v.(*auth.Error); ok {
-		v = newProblem(refusal.GetStatus(), refusal.Code(), refusal.Error())
-	}
 	p, ok := v.(*Problem)
 	if !ok {
 		return v, nil
@@ -289,17 +306,20 @@ func problemFor(err error) *Problem {
 	var (
 		fe         *fiber.Error
 		given      *Problem
-		refusal    *auth.Error
+		carrier    problem.Carrier
 		withStatus huma.StatusError
 	)
 	switch {
-	case errors.As(err, &refusal):
-		// No identity, or not the role: from a check of access, an
-		// authenticator, or auth.Require in a handler.
-		status, code, detail = refusal.GetStatus(), refusal.Code(), refusal.Error()
 	case errors.As(err, &given):
 		// A plain handler returned web.NotFound(…), web.Invalid(…) and the
 		// like.
+		status, code = given.Status, given.Code
+		if status < http.StatusInternalServerError {
+			detail, details = given.Detail, given.Errors
+		}
+	case errors.As(err, &carrier):
+		// An error of package problem: problem.NotFound(…) and the like.
+		given = problemOf(carrier.ProblemDetails())
 		status, code = given.Status, given.Code
 		if status < http.StatusInternalServerError {
 			detail, details = given.Detail, given.Errors
@@ -331,37 +351,6 @@ func problemFor(err error) *Problem {
 // browser, when the server has views: it receives the *Problem.
 const ErrorPage = "error"
 
-func codeForStatus(status int) string {
-	switch status {
-	case http.StatusBadRequest:
-		return "bad_request"
-	case http.StatusUnauthorized:
-		return "unauthorized"
-	case http.StatusForbidden:
-		return "forbidden"
-	case http.StatusNotFound:
-		return "not_found"
-	case http.StatusMethodNotAllowed:
-		return "method_not_allowed"
-	case http.StatusConflict:
-		return "conflict"
-	case http.StatusGone:
-		return "gone"
-	case http.StatusRequestEntityTooLarge:
-		return "payload_too_large"
-	case http.StatusUnsupportedMediaType:
-		return "unsupported_media_type"
-	case http.StatusUnprocessableEntity:
-		return "invalid_argument"
-	case http.StatusTooManyRequests:
-		return "too_many_requests"
-	case http.StatusServiceUnavailable:
-		return "unavailable"
-	case statusClientClosedRequest:
-		return "client_closed_request"
-	}
-	if status >= http.StatusInternalServerError {
-		return "internal_error"
-	}
-	return "http_" + strconv.Itoa(status)
-}
+// codeForStatus is the errorCode derived from a status: the table of the
+// core, problem.CodeFor, which the gRPC server uses too.
+func codeForStatus(status int) string { return problem.CodeFor(status) }

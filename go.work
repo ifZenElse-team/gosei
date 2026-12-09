@@ -8,5 +8,6 @@ use (
 	./data
 	./data/gormdb
 	./integration
+	./rpc
 	./web
 )

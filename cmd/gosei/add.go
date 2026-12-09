@@ -21,6 +21,7 @@ const (
 	addFrontend = "frontend"
 	addDatabase = "db"
 	addAuth     = "auth"
+	addGRPC     = "grpc"
 )
 
 type addOptions struct {
@@ -33,6 +34,7 @@ type addOptions struct {
 	fsdSet bool
 
 	DBPort    int
+	GRPCPort  int
 	Local     string
 	NoTidy    bool
 	NoInstall bool
@@ -41,8 +43,8 @@ type addOptions struct {
 func newAddCommand(e env) *cobra.Command {
 	o := addOptions{}
 	cmd := &cobra.Command{
-		Use:   "add [frontend|db|auth] [variant]",
-		Short: "Add a frontend, a database or authentication to the project",
+		Use:   "add [frontend|db|auth|grpc] [variant]",
+		Short: "Add a frontend, a database, authentication or gRPC to the project",
 		Long: `Add to an existing project what it was created without.
 
 Without arguments the command looks at the project, says what it has and
@@ -53,6 +55,7 @@ offers what it lacks. With arguments it adds one thing directly:
   gosei add db pgx             pgx or gorm
   gosei add auth session       gateway (headers of a trusted gateway) or
                                session (own accounts; needs a database)
+  gosei add grpc               a gRPC server next to the HTTP API
 
 Existing code is extended, never rewritten: the frontend or the database is
 wired into main.go and config.go, and the modules of the project stay as
@@ -62,7 +65,8 @@ recognised, the command leaves it alone and prints what to add by hand.`,
   gosei add frontend           # ask which framework
   gosei add frontend svelte
   gosei add db gorm --db-port 5433
-  gosei add auth gateway`,
+  gosei add auth gateway
+  gosei add grpc --grpc-port 9091`,
 		Args: cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -77,6 +81,7 @@ recognised, the command leaves it alone and prints what to add by hand.`,
 	}
 	f := cmd.Flags()
 	f.IntVar(&o.DBPort, "db-port", 5432, "PostgreSQL port for local development")
+	f.IntVar(&o.GRPCPort, "grpc-port", defaultGRPCPort, "gRPC port for local development")
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
 	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
@@ -95,6 +100,8 @@ type projectState struct {
 	auth     string // none, gateway or session
 	port     int    // HTTP port of local development
 	dbPort   int
+	grpc     bool // the project serves gRPC
+	grpcPort int
 	// migrations tells that the project keeps its migrations in
 	// migrations/ at the root rather than in its modules.
 	migrations bool
@@ -132,6 +139,8 @@ func inspectProject(dir string) (projectState, error) {
 		auth:       projectAuth(dir),
 		port:       number("WEB__PORT", 8080),
 		dbPort:     number("DATABASE__PORT", 5432),
+		grpc:       projectGRPC(dir),
+		grpcPort:   number("GRPC__PORT", defaultGRPCPort),
 	}, nil
 }
 
@@ -168,6 +177,7 @@ func (p projectState) data() templateData {
 		Frontend: frontend, FrontendName: frontendLabel(frontend), FSD: p.fsd && usesVite(frontend),
 		Auth:              p.auth,
 		ProjectMigrations: p.db != dbNone && p.migrations,
+		GRPC:              p.grpc, GRPCPort: p.grpcPort,
 		// Which documents a project has is told by refreshDocs.
 		ModuleContracts: true,
 		Events:          true,
@@ -237,6 +247,19 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 			}
 			return fmt.Errorf("the project already has a frontend (%s, in %s/)", name, frontendDir)
 		}
+	case addGRPC:
+		if state.grpc {
+			return errors.New("the project already serves gRPC (rpc.New in main.go)")
+		}
+		if o.Variant != "" {
+			return fmt.Errorf("gosei add grpc takes no variant, got %q: modules get gRPC services with \"gosei gen module <name> --grpc\"", o.Variant)
+		}
+		if o.FSD {
+			return errors.New("--fsd lays out a frontend; gRPC has no layout")
+		}
+		u.answered("gRPC", "yes")
+		fmt.Fprintln(u.out)
+		return addGRPCTo(ctx, e, u, state, o)
 	case addDatabase, "database":
 		o.Kind = addDatabase
 		if state.db != dbNone {
@@ -247,7 +270,7 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 			return fmt.Errorf("the project already signs users in (%s); a second way is wired by hand, see docs/auth.md", authLabel(state.auth))
 		}
 	default:
-		return fmt.Errorf("cannot add %q: want frontend, db or auth", o.Kind)
+		return fmt.Errorf("cannot add %q: want frontend, db, auth or grpc", o.Kind)
 	}
 
 	if o.Kind == addAuth {
@@ -712,7 +735,7 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		quiet := e
 		quiet.stdout, quiet.stderr = &output, &output
 		err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
-			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: o.Variant})
+			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: o.Variant, Auth: state.auth, GRPC: state.grpc})
 		})
 		if err != nil {
 			return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
@@ -889,7 +912,7 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 			quiet := e
 			quiet.stdout, quiet.stderr = &output, &output
 			err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
-				return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: authSession})
+				return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: authSession, GRPC: state.grpc})
 			})
 			if err != nil {
 				return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))

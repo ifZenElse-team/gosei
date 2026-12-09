@@ -172,6 +172,35 @@ func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
 	check(got, []string{"has not logged web.listening", "In another terminal"}, []string{"API            ", "127.0.0.1", "8080"})
 }
 
+// The gRPC server logs its address before the HTTP server does, and the
+// banner names it, with how to look at it.
+func TestDevBannerNamesTheGRPCServer(t *testing.T) {
+	dir := t.TempDir()
+	e, out := testEnv(dir)
+	u := newUI(e)
+	log := newAppLog(func(l listening) {
+		devBanner(u, dir, projectState{app: "shop", db: dbNone, frontend: feNone, grpc: true}, "", l)
+	})
+	stdout := log.writer(out)
+	_, _ = stdout.Write([]byte(`{"time":"2026-12-03T10:00:00.000+01:00","level":"INFO","msg":"grpc.listening","address":"0.0.0.0:19090","reflection":true}` + "\n"))
+	_, _ = stdout.Write([]byte(`{"time":"2026-12-03T10:00:00.001+01:00","level":"INFO","msg":"web.listening","address":"127.0.0.1:18090","docs":false}` + "\n"))
+	for _, want := range []string{"API            http://127.0.0.1:18090", "gRPC           127.0.0.1:19090", "grpcurl -plaintext 127.0.0.1:19090 list", "gosei grpc-methods"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the banner lacks %q:\n%s", want, out)
+		}
+	}
+
+	// Without reflection, the methods are listed by the application.
+	e, out = testEnv(dir)
+	log = newAppLog(func(l listening) { devBanner(newUI(e), dir, projectState{app: "shop", grpc: true}, "", l) })
+	stdout = log.writer(out)
+	_, _ = stdout.Write([]byte("time=2026-12-03T10:00:00.000+01:00 level=INFO msg=grpc.listening service=shop address=127.0.0.1:19091 reflection=false\n"))
+	_, _ = stdout.Write([]byte("time=2026-12-03T10:00:00.001+01:00 level=INFO msg=web.listening service=shop address=127.0.0.1:18091 docs=false\n"))
+	if !strings.Contains(out.String(), "gRPC           127.0.0.1:19091") || !strings.Contains(out.String(), "gosei grpc-methods lists the methods") {
+		t.Errorf("the banner:\n%s", out)
+	}
+}
+
 // The banner names the addresses the application logged, not those of
 // .env: here the environment gave the application other ports.
 func TestDevBannerTakesTheAddressesFromTheApplicationLog(t *testing.T) {

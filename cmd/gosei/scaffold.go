@@ -29,6 +29,7 @@ const (
 	dataPath = corePath + "/data"
 	gormPath = dataPath + "/gormdb"
 	viewPath = webPath + "/view"
+	rpcPath  = corePath + "/rpc"
 	// The ways of signing in (see docs/auth.md).
 	gatewayPath = corePath + "/auth/gateway"
 	sessionPath = corePath + "/auth/session"
@@ -118,6 +119,12 @@ type templateData struct {
 	// template is behind it, so a project without authentication renders
 	// as before.
 	Auth string
+
+	// GRPC tells that the project serves gRPC next to its HTTP API: the
+	// rpc server in main.go, its section in config.go and .env, buf.yaml.
+	GRPC bool
+	// GRPCPort is the gRPC port for local development.
+	GRPCPort int
 }
 
 // HasAuth tells the templates that the project signs users in, one way or
@@ -144,7 +151,7 @@ func newGenCommand(e env) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	entity, db := "", ""
+	entity, db, withGRPC := "", "", false
 	module := &cobra.Command{
 		Use:   "module <name>",
 		Short: "Add a module in internal/<name> and register it in main.go",
@@ -155,9 +162,16 @@ the module for the frontend and regenerates the API types the calls are
 checked against (schema.d.ts). In the flat layout the calls are
 frontend/src/api/<name>.ts; in a frontend laid out by Feature-Sliced Design
 they are an entity slice, frontend/src/entities/<entity>/ (api/<name>.ts and
-the public API index.ts).`,
+the public API index.ts).
+
+With --grpc, in a project that serves gRPC ("gosei add grpc"), the module
+also serves its operations over gRPC: its contract in
+proto/<name>/v1/<name>.proto, the handler that calls the same service in
+internal/<name>/internal/core/grpc.go, and the generated code, written by
+"gosei gen proto", which needs buf.`,
 		Example: `  gosei gen module orders
-  gosei gen module people --entity Person`,
+  gosei gen module people --entity Person
+  gosei gen module orders --grpc`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if db == "" {
@@ -166,7 +180,12 @@ the public API index.ts).`,
 			if err := validateDB(db); err != nil {
 				return err
 			}
-			migration, err := generateModule(e, args[0], entity, db)
+			if withGRPC {
+				if err := grpcModuleReady(e); err != nil {
+					return err
+				}
+			}
+			migration, err := generateModule(e, args[0], entity, db, withGRPC)
 			if err != nil {
 				return err
 			}
@@ -174,13 +193,20 @@ the public API index.ts).`,
 			if migration != "" {
 				fmt.Fprintf(e.stdout, "Created %s, the migration of its table.\n", migration)
 			}
+			if withGRPC {
+				fmt.Fprintf(e.stdout, "Created proto/%s/v1/%s.proto, its gRPC contract, and the handler that serves it.\n", args[0], args[0])
+				if err := genProto(cmd.Context(), e, newUI(e), false); err != nil {
+					return fmt.Errorf("the module is written, but its gRPC code is not generated: %w", err)
+				}
+			}
 			moduleForFrontend(cmd.Context(), e, newUI(e), args[0], entityName(args[0], entity))
 			return nil
 		},
 	}
 	module.Flags().StringVar(&entity, "entity", "", "`name` of the main type of the module (default: the singular of the module name)")
 	module.Flags().StringVar(&db, "db", "", "storage of the module: none, pgx or gorm (default: what the project uses)")
-	gen.AddCommand(module, newGenMigrationCommand(e), newGenAPICommand(e))
+	module.Flags().BoolVar(&withGRPC, "grpc", false, "serve the module over gRPC too: a .proto mirroring its operations and the handler over the same service (needs a project that serves gRPC, and buf)")
+	gen.AddCommand(module, newGenMigrationCommand(e), newGenAPICommand(e), newGenProtoCommand(e))
 	return gen
 }
 
@@ -559,7 +585,7 @@ func constructorArg(db string) string {
 // migration of its table: in migrations/ of the project, whose path it
 // returns, or — in a project whose modules carry their own migrations —
 // in internal/<name>/migrations/.
-func generateModule(e env, name, entity, db string) (string, error) {
+func generateModule(e env, name, entity, db string, withGRPC bool) (string, error) {
 	if err := validateModuleName(name); err != nil {
 		return "", err
 	}
@@ -578,6 +604,9 @@ func generateModule(e env, name, entity, db string) (string, error) {
 	target := filepath.Join(e.dir, "internal", name)
 	if _, err := os.Stat(target); err == nil {
 		return "", fmt.Errorf("internal/%s already exists", name)
+	}
+	if withGRPC && exists(filepath.Join(e.dir, "proto", name)) {
+		return "", fmt.Errorf("proto/%s already exists", name)
 	}
 	project := false
 	if db != dbNone {
@@ -604,6 +633,14 @@ func generateModule(e env, name, entity, db string) (string, error) {
 	}
 	if err := render("templates/module", target, data); err != nil {
 		return "", err
+	}
+	if withGRPC {
+		// The contract at the root of the project, where the clients of
+		// other applications import its code from, and the handler next
+		// to handler.go.
+		if err := render("templates/grpcmodule", e.dir, data); err != nil {
+			return "", err
+		}
 	}
 	var migration string
 	if project && db != dbNone {

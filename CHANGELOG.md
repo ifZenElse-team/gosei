@@ -66,6 +66,41 @@ likely to hit:
 
 ### Added
 
+- gRPC next to the HTTP API, in the new module
+  `github.com/ifzenelse-team/gosei/rpc` (package `rpc`): `rpc.New(cfg)`
+  serves the services of modules implementing `rpc.ServiceProvider` on a
+  port of its own (`GRPC__PORT`, message size limits, keep-alive
+  enforcement), with the interceptors of the HTTP server in its order —
+  request and trace IDs from `x-request-id`/`traceparent`, the access log
+  `grpc.request.completed`, metrics on the `/metrics` of the web server,
+  recovery — and graceful stop within the shutdown timeout. Errors of
+  `web` (and of `problem`) are answered by a fixed table (`rpc.CodeFor`)
+  with the errorCode in a `google.rpc.ErrorInfo`, field errors in a
+  `BadRequest` and the request ID in a `RequestInfo`; unknown errors are
+  `INTERNAL` without their text. The standard health service follows the
+  `gosei.HealthChecker`s; reflection behind `GRPC__REFLECTION`; the
+  command `grpc-methods`. `rpc.NewClient(name, cfg)` calls another
+  service: TLS unless `INSECURE`, the IDs forwarded, a default deadline,
+  a record per call, no retries; `rpc.Problem(err)` turns its status back
+  into the error model. `rpctest.New` runs an application with the server
+  in a test; `rpctest.NewFake` is a scripted fake of a remote service.
+- Package `problem` in the core: the one error model of both transports —
+  `problem.Details`, `problem.Carrier` (which `*web.Problem` implements),
+  the constructors (`problem.NotFound`, `problem.Invalid`, …) and the table
+  of the codes derived from a status (`problem.CodeFor`). The HTTP server
+  answers an error of package `problem` like the error of `web` with the
+  same status — from an operation and from a plain route, in the
+  response, the access log, the metrics and `web.ErrorCode` — instead of
+  as a 500. The constructors of `web` are unchanged for applications.
+  `logger.ValidRequestID`.
+- `gosei new --grpc` (a step of the wizard, default no; `--grpc-port`),
+  `gosei add grpc`, `gosei gen module <name> --grpc` (a `.proto` of the
+  module's operations in `proto/<name>/v1` and a handler over the same
+  service), `gosei gen proto [--check]` (buf, with the plugins as tools
+  of the project's `go.mod`), `gosei grpc-methods`; `gosei dev` names the
+  gRPC address in its banner. The `AGENTS.md` of a project lists
+  `grpc.md`, and has the rules for gRPC in a project that serves it.
+
 - Background jobs (`jobs`, core): a job is a value type with a stable
   `JobName()`, declared by the module that executes it; the module
   implements `jobs.Worker` and registers a typed handler with `jobs.On`

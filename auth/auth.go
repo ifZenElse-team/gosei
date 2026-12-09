@@ -34,6 +34,7 @@ import (
 	"strings"
 
 	"github.com/ifzenelse-team/gosei/logger"
+	"github.com/ifzenelse-team/gosei/problem"
 )
 
 // Identity is who sends a request.
@@ -114,9 +115,11 @@ func RequireRole(ctx context.Context, roles ...string) (Identity, error) {
 	return id, nil
 }
 
-// Error is a refusal for want of an identity or of a role. The server
-// answers it as a problem with its status and code, wherever it is
-// returned: from an operation, a plain route or an authenticator.
+// Error is a refusal for want of an identity or of a role. It carries
+// problem details (problem.Carrier), so every transport answers it alike,
+// wherever it is returned — from an operation, a plain route, a gRPC
+// method or an authenticator: HTTP with 401/403 and its errorCode, gRPC
+// with Unauthenticated/PermissionDenied and the errorCode as the reason.
 type Error struct {
 	status int
 	code   string
@@ -134,7 +137,8 @@ var (
 	ErrForbidden = &Error{status: http.StatusForbidden, code: CodeForbidden, detail: "you are not allowed to do this"}
 )
 
-// The errorCodes of the refusals.
+// The errorCodes of the refusals. CodeUnauthenticated is also the code
+// every 401 derives (problem.CodeFor).
 const (
 	CodeUnauthenticated = "unauthenticated"
 	CodeForbidden       = "forbidden"
@@ -158,10 +162,13 @@ func (e *Error) Error() string { return e.detail }
 // Code is the errorCode of the refusal: "unauthenticated" or "forbidden".
 func (e *Error) Code() string { return e.code }
 
-// GetStatus is the HTTP status of the refusal, 401 or 403. Its name is the
-// one Huma looks for, so an operation returning the error is answered with
-// the status.
-func (e *Error) GetStatus() int { return e.status }
+// Status is the HTTP status of the refusal: 401 or 403.
+func (e *Error) Status() int { return e.status }
+
+// ProblemDetails implements problem.Carrier.
+func (e *Error) ProblemDetails() problem.Details {
+	return problem.Details{Status: e.status, Code: e.code, Detail: e.detail}
+}
 
 // Is makes every refusal with the same code match its sentinel.
 func (e *Error) Is(target error) bool {

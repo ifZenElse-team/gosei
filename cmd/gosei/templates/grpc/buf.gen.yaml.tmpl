@@ -1,0 +1,17 @@
+# The Go code of the contracts in proto/, written next to each .proto file
+# and committed. "gosei gen proto" runs "buf generate" with this file;
+# "gosei gen proto --check" fails when the committed code is stale.
+#
+# The plugins are tools of the Go module of the project (the "tool" lines
+# of go.mod), run with "go tool": their versions are pinned in go.mod and
+# go.sum — protoc-gen-go is always the version of the protobuf runtime the
+# project builds with —, nothing but buf needs installing, and generation
+# works offline once the modules are in the Go module cache.
+version: v2
+plugins:
+  - local: ["go", "tool", "protoc-gen-go"]
+    out: proto
+    opt: paths=source_relative
+  - local: ["go", "tool", "protoc-gen-go-grpc"]
+    out: proto
+    opt: paths=source_relative

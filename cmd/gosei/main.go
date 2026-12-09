@@ -3,7 +3,9 @@
 //	gosei new [dir]            create a project, asking what to set up
 //	gosei gen module <name>    add a module to the project
 //	gosei gen migration <name> add the next SQL migration to migrations/
-//	gosei add [frontend|db]    add a frontend or a database to the project
+//	gosei add [frontend|db|grpc]
+//	                           add a frontend, a database or gRPC to the project
+//	gosei gen proto [--check]  generate the Go code of the gRPC contracts
 //	gosei modules [--check]    the modules, their dependencies and tables;
 //	                           the check of the boundaries between them
 //	gosei list                 the projects created on this machine
@@ -11,7 +13,7 @@
 //	gosei dev                  run the project and restart it on changes
 //	gosei build                build the frontend and the binary
 //	gosei db up | down | …     manage the database of the project
-//	gosei openapi | routes | migrate | events | jobs | users
+//	gosei openapi | routes | grpc-methods | migrate | events | jobs | users
 //	                           run a command of the project binary
 //
 // Install it with:
@@ -146,6 +148,7 @@ func newRoot(e env) *cobra.Command {
 		newDBCommand(e),
 		passThrough(e, "openapi", "Print the OpenAPI document of the project (-o file, -json)"),
 		passThrough(e, "routes", "List the API operations of the project"),
+		passThrough(e, "grpc-methods", "List the gRPC methods of the project"),
 		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module])"),
 		passThrough(e, "events", "Inspect the deliveries of events and retry the failed ones (status, retry [subscriber])"),
 		passThrough(e, "jobs", "Inspect the queue of jobs, retry failed jobs, cancel waiting ones (status, retry [kind|id], cancel <id>)"),

@@ -114,9 +114,9 @@ func TestNewOffersToDeleteTheDatabaseOfAnEarlierProject(t *testing.T) {
 		e = withHome(t, e)
 		e.interactive, e.accessible = true, true
 		// The wizard: directory, module, database (pgx), its port,
-		// authentication, frontend, first module, HTTP port, git, create;
-		// then the question about the earlier database.
-		e.stdin = &lines{rest: []string{"shop", "", "2", "", "", "", "", "", "n", "", "y"}}
+		// authentication, frontend, gRPC, first module, HTTP port, git,
+		// create; then the question about the earlier database.
+		e.stdin = &lines{rest: []string{"shop", "", "2", "", "", "", "", "", "", "n", "", "y"}}
 		if err := run(ctx, []string{"new", "--no-tidy"}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
@@ -134,7 +134,7 @@ func TestNewOffersToDeleteTheDatabaseOfAnEarlierProject(t *testing.T) {
 		e, out := r.env(t.TempDir())
 		e = withHome(t, e)
 		e.interactive, e.accessible = true, true
-		e.stdin = &lines{rest: []string{"shop", "", "2", "", "", "", "", "", "n", "", "n"}}
+		e.stdin = &lines{rest: []string{"shop", "", "2", "", "", "", "", "", "", "n", "", "n"}}
 		if err := run(ctx, []string{"new", "--no-tidy"}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}

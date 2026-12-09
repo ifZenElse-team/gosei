@@ -20,6 +20,10 @@ when the code changes:
 <%- end %>
 - **the API** at http://127.0.0.1:<%.Port%><% if .Pages %>/v1/…<% end %>, its documentation at
   http://127.0.0.1:<%.Port%>/docs;
+<%- if .GRPC %>
+- **the gRPC server** at 127.0.0.1:<%.GRPCPort%>, serving the gRPC services of the
+  modules, with reflection for `grpcurl`;
+<%- end %>
 <%- if .JSFrontend %>
 - **the frontend** (<%.FrontendName%>, in `frontend/`) at <%.DevServerURL%>, with the
   API proxied to it; whenever the application is rebuilt, the TypeScript
@@ -98,6 +102,11 @@ gosei add                 # add<% if eq .DB "none" %> a database<% end %><% if a
 go test ./...             # run the tests
 gosei routes              # list the API operations
 gosei openapi             # print the OpenAPI document
+<%- if .GRPC %>
+gosei gen module orders --grpc   # a module that serves gRPC too
+gosei gen proto           # regenerate the Go code of the contracts in proto/
+gosei grpc-methods        # list the gRPC methods
+<%- end %>
 <%- if ne .DB "none" %>
 <%- if .ProjectMigrations %>
 gosei gen migration add_status_to_orders   # the next SQL migration in migrations/
@@ -140,6 +149,10 @@ internal/<name>  one module per directory
 <%- end %>
 <%- if .Pages %>
 internal/site    the shell of the site: layout, start page, static files
+<%- end %>
+<%- if .GRPC %>
+proto/           the gRPC contracts, proto/<module>/v1/<module>.proto, with
+                 their generated code (gosei gen proto; buf.yaml, buf.gen.yaml)
 <%- end %>
 <%- if .FSD %>
 frontend/        the single-page application (<%.FrontendName%>, Vite, TypeScript),
