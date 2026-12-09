@@ -898,8 +898,8 @@ Asked to stop — SIGTERM, Ctrl-C — the server
 
 The drain delay is taken from the shutdown timeout and must be shorter: the
 server refuses to start otherwise. It is `0s` by default — locally nothing
-routes by readiness; behind a load balancer set it to a few seconds
-(`5s` in the manifests of [Deployment](deployment.md#shutdown)).
+routes by readiness; behind a load balancer set it to a few seconds, such
+as `5s` ([Deployment](deployment.md#shutdown)).
 
 ## Serving a frontend
 

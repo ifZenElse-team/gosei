@@ -32,9 +32,8 @@ Svelte; an Astro site; or pages rendered by the application with Go
 templates and htmx) and for React, Vue and Svelte its layout (flat, or
 [Feature-Sliced Design](https://feature-sliced.design) checked by its
 linter Steiger), gRPC, for a service with a database a broker of events
-(NATS), an example module, the HTTP port, a pipeline of CI (GitHub
-Actions or GitLab CI), manifests for Kubernetes, a git repository. Every
-project gets a Dockerfile.
+(NATS), an example module, the HTTP port, a git repository. Every project
+gets a Dockerfile.
 Flags set the suggested answers; `--yes` skips the questions;
 `gosei new --choices` lists them all. An AI agent asked to create an
 application settles the stack with the person first:
@@ -446,7 +445,7 @@ See [docs/data.md](docs/data.md).
 - [x] Rate limits, signed requests (webhooks) and signed tokens (links in e-mail)
 - [x] Events between services: a broker interface, NATS JetStream, an inbox
 - [ ] OpenID Connect sign-in
-- [x] Deployment: a Dockerfile in every project, a pipeline of CI, Kubernetes manifests; draining on shutdown
+- [x] Deployment: a Dockerfile in every project; draining on shutdown
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
 - [x] Server-rendered pages: Go templates and htmx
 - [x] JavaScript frontends: API types and a typed client generated from OpenAPI
@@ -461,8 +460,9 @@ migrations, the time zones embedded — on distroless, as a user without
 privileges, with a read-only root filesystem. `gosei build --image` builds
 it. `/healthz` and `/readyz` are the probes; on SIGTERM the server drains
 (`/readyz` answers 503 for `WEB__DRAIN_DELAY`), finishes the requests in
-flight and exits with 0. `--ci github|gitlab` adds the pipeline,
-`--deploy k8s` plain manifests. See [docs/deployment.md](docs/deployment.md).
+flight and exits with 0. Pipelines and manifests of a deployment are the
+work of whoever operates the service; gosei writes none. See
+[docs/deployment.md](docs/deployment.md).
 
 ## Development
 
