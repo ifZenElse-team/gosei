@@ -329,7 +329,7 @@ func (s *Service) Pause(ctx context.Context, id uuid.UUID) error {
   `orm.Tx` with GORM), so the campaign and its group change together or
   not at all — one transaction where a module owns the group, even when
   the jobs are another module's (see [a state change across two
-  modules](modules.md)). Without a transaction it is committed at once.
+  modules](modules.md#a-state-change-across-two-modules)). Without a transaction it is committed at once.
 - **Idempotent and cheap.** Each method changes the row of the group, not
   the rows of its jobs: it costs the same for ten jobs and for a million
   (measured below). Calling one twice is calling it once.
@@ -711,7 +711,10 @@ changing. A transaction that moves jobs of a group to a final state — the
 record of outcomes, the background cancellation of the waiting jobs of a
 cancelled group, `jobs cancel` — or seals it then takes an advisory lock of
 the group and, in a statement of its own, enqueues the end when the group
-is sealed and has no job pending or running. Of two transactions that
+is sealed and has no job pending or running. (A transaction that finishes
+jobs of a group it finds not yet sealed only locks the row of the group
+`FOR SHARE`, which a seal waits for: the jobs of a fan-out still being
+enqueued are recorded without waiting for each other.) Of two transactions that
 finish the last two jobs, the second sees the first's outcome, the first
 sees the second's job running; so one of them, the last, ends the group.
 
@@ -1008,7 +1011,7 @@ is cheaper cancelled; its rows then leave the queue's index.
 
 ### What bounds it
 
-What bounds it: a worker takes a new job only after the last one
+A worker takes a new job only after the last one
 finished, and every round costs two round trips to the database — the
 claim and the record of the outcome, each shared by all the jobs that
 are claimed or finish at the same moment. With trivial jobs, more

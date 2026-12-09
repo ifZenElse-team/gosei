@@ -37,11 +37,26 @@ import (
 // finish the last two jobs, the second sees the first; the first sees the
 // second's job still running. So, without failures, a group ends once each
 // time it becomes done.
+//
+// A transaction that finishes jobs first locks the rows of their groups
+// FOR SHARE, skipping a row being changed, and takes the advisory lock of
+// every group except those it found not sealed: a seal, which updates the
+// row, then waits for it, and sees its jobs final when it checks. So the
+// jobs of a group that is not sealed yet — a fan-out still enqueueing —
+// are recorded without waiting for each other.
 
-// lockGroups takes the lock of the groups of the jobs $1 that are final.
-const lockGroups = `SELECT pg_advisory_xact_lock(hashtextextended('gosei_jobs_groups:' || k, 0))
-FROM (SELECT DISTINCT group_key AS k FROM gosei_jobs
-	WHERE id = ANY($1) AND group_key IS NOT NULL AND state IN ('done', 'failed', 'cancelled') ORDER BY 1) AS g`
+// lockGroups locks the rows of the groups of the jobs $1 that are final
+// FOR SHARE and takes the advisory lock of those it did not find unsealed.
+const lockGroups = `WITH touched AS (
+	SELECT DISTINCT group_key FROM gosei_jobs
+	WHERE id = ANY($1) AND group_key IS NOT NULL AND state IN ('done', 'failed', 'cancelled')
+), open AS (
+	SELECT group_key FROM gosei_jobs_groups
+	WHERE group_key IN (SELECT group_key FROM touched) AND sealed_at IS NULL
+	FOR SHARE SKIP LOCKED
+)
+SELECT pg_advisory_xact_lock(hashtextextended('gosei_jobs_groups:' || k, 0))
+FROM (SELECT group_key AS k FROM touched WHERE group_key NOT IN (SELECT group_key FROM open) ORDER BY 1) AS g`
 
 // lockGroup takes the lock of the group $1.
 const lockGroup = `SELECT pg_advisory_xact_lock(hashtextextended('gosei_jobs_groups:' || $1::text, 0))`
@@ -57,7 +72,10 @@ func endGroups(source string) string {
 	FROM gosei_jobs_groups g
 	WHERE g.group_key IN (` + source + `) AND g.sealed_at IS NOT NULL
 		AND split_part(g.group_key, ':', 1) = ANY($2::text[])
-		AND NOT EXISTS (SELECT 1 FROM gosei_jobs j WHERE j.group_key = g.group_key AND j.state IN ('pending', 'running'))
+		-- Asked group by group (a scalar subquery, which the planner does
+		-- not turn into an anti-join over every waiting job of the table).
+		AND (SELECT count(*) FROM (SELECT 1 FROM gosei_jobs j
+			WHERE j.group_key = g.group_key AND j.state IN ('pending', 'running') LIMIT 1) AS waiting) = 0
 ), job AS (
 	INSERT INTO gosei_jobs (uid, kind, payload, run_at, scheduled_at, enqueued_at)
 	SELECT gen_random_uuid(), e.kind || ':done',

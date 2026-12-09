@@ -474,8 +474,8 @@ func (q *Queue) Wait(ctx context.Context) error {
 			(SELECT count(*) FROM gosei_jobs j WHERE kind = ANY($1)
 				AND (state = 'running' OR (state = 'pending' AND (
 					((run_at <= $2 OR run_at <= enqueued_at OR attempts > 0)
-						AND NOT EXISTS (SELECT 1 FROM gosei_jobs_groups g WHERE g.group_key = j.group_key AND g.state = 'paused'))
-					OR EXISTS (SELECT 1 FROM gosei_jobs_groups g WHERE g.group_key = j.group_key AND g.state = 'cancelled'))))),
+						AND (group_key IS NULL OR group_key NOT IN (SELECT group_key FROM gosei_jobs_groups WHERE state = 'paused')))
+					OR group_key IN (SELECT group_key FROM gosei_jobs_groups WHERE state = 'cancelled'))))),
 			(SELECT count(*) FROM gosei_jobs_schedules WHERE (name = ANY($3) OR (dynamic AND kind = ANY($1))) AND next_tick <= $2)`,
 			q.names, now, q.scheduled).Scan(&busy, &due)
 		if err != nil {
