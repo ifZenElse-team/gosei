@@ -108,6 +108,38 @@ gosei gen api --check     # in CI: fail when schema.d.ts is out of date
 Commit `schema.d.ts` with the change of the API. A change that breaks the
 frontend then fails `npm run check` in `frontend/`.
 <% end %>
+## Ship
+<% if .Docker %>
+```sh
+gosei build --image       # the image <%.App%>:latest, from the Dockerfile
+```
+
+- `Dockerfile`, `.dockerignore` — the image: one static binary<% if .JSFrontend %>, the
+  frontend built into it,<% end %> on distroless, run as user <%.RuntimeUser%> with a read-only
+  root filesystem; it builds against the released gosei that `go.mod`
+  requires.
+<%- else %>
+The project has no Dockerfile: `gosei add docker` writes it.
+<%- end %>
+<%- if .GitHub %>
+- `.github/workflows/ci.yml` — GitHub Actions: the checks of a change<% if .Docker %>, then
+  the image, pushed only when the variable `PUSH_IMAGE` is `true`<% end %>.
+<%- else if .GitLab %>
+- `.gitlab-ci.yml` — GitLab CI: the checks of a change<% if .Docker %>, then the image,
+  pushed only when the variable `PUSH_IMAGE` is `true`<% end %>.
+<%- else %>
+- No CI: `gosei add ci github` (or `gitlab`) writes a pipeline.
+<%- end %>
+<%- if .K8s %>
+- `deploy/k8s/` — manifests for Kubernetes: `kubectl apply -k deploy/k8s`,
+  once the image in `kustomization.yaml` is yours and the Secret exists
+  (`secret.example.yaml` lists its keys).
+<%- end %>
+
+The configuration comes from the environment (`gosei env` lists it, the
+secrets marked); see `deployment.md` of the gosei guide before the first
+deployment.
+
 ## Work on it
 
 ```sh

@@ -151,6 +151,22 @@ type templateData struct {
 	// Broker is the broker of events between services: none or nats. It
 	// is never stored: projectBroker reads it from main.go.
 	Broker string
+
+	// What the project has for shipping it (ship.go), read from its files,
+	// never stored: Docker its Dockerfile, CI the pipeline of its CI (none,
+	// github or gitlab), Deploy its manifests (none or k8s).
+	Docker bool
+	CI     string
+	Deploy string
+	// GoVersion is the Go version of go.mod, major.minor: the Go image of
+	// the Dockerfile.
+	GoVersion string
+	// Redis tells that the project uses the cache store on Redis, which its
+	// CI starts a server for.
+	Redis bool
+	// ProjectDir is the directory of the project, where the manifests read
+	// .env.example from; "" where nothing reads it.
+	ProjectDir string
 }
 
 // NATS tells the templates that events between services go through NATS
@@ -953,11 +969,10 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 		if rel == "gitignore" || rel == "env.example" {
 			rel = "." + rel
 		}
-		// Files starting with a dot are not embedded, so templates spell
-		// the dot out: dot_gitkeep is .gitkeep.
-		if base := path.Base(rel); strings.HasPrefix(base, "dot_") {
-			rel = path.Join(path.Dir(rel), "."+strings.TrimPrefix(base, "dot_"))
-		}
+		// Files and directories starting with a dot are not embedded, so
+		// templates spell the dot out: dot_gitkeep is .gitkeep, dot_github/
+		// is .github/.
+		rel = outputName(rel)
 		rel = strings.ReplaceAll(rel, "NAME", data.Name)
 		// The slices of an entity in a frontend laid out by Feature-Sliced
 		// Design: entities/SLICE/ui/ENTITYList.tsx is
@@ -988,6 +1003,10 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 		// "gosei add" recognise them later (stamp.go).
 		if dir == "templates/project" && docsWithStamp[rel] {
 			content = stamp(content, data.Kind)
+		}
+		// So do the files of shipping, in a comment of their own syntax.
+		if strings.HasPrefix(dir, "templates/ship/") {
+			content = stampComment(content, data.Kind)
 		}
 		return emit(rel, content)
 	})

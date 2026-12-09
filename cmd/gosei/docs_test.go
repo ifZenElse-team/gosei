@@ -29,7 +29,8 @@ func TestDocsRefreshesWhatGoseiWrote(t *testing.T) {
 		err := run(ctx, append([]string{"docs"}, args...), project)
 		return out.String(), err
 	}
-	if out, err := docs("--check"); err != nil || strings.Count(out, "is up to date") != 2 {
+	// The documents and the files of the image, which every project has.
+	if out, err := docs("--check"); err != nil || strings.Count(out, "is up to date") != 4 || !strings.Contains(out, "Dockerfile is up to date") {
 		t.Fatalf("a fresh project: %v\n%s", err, out)
 	}
 

@@ -1,0 +1,162 @@
+# The CI of <%.App%>: what AGENTS.md says a change must pass<% if .Docker %>, then the
+# image. The image is pushed to the GitHub container registry only when the
+# repository variable PUSH_IMAGE is "true" (Settings → Secrets and
+# variables → Actions → Variables), and only from main; never by default.<% else %>.<% end %>
+#
+# The actions are pinned by major version; to update one, take the latest
+# release of its repository (github.com/actions/checkout, …).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the run before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+<%- if or (ne .DB "none") .Redis %>
+    services:
+<%- if ne .DB "none" %>
+      postgres:
+        image: <%.PostgresImage%>
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+<%- end %>
+<%- if .Redis %>
+      redis:
+        image: <%.RedisImage%>
+        ports:
+          - 6379:6379
+<%- end %>
+<%- end %>
+<%- if or (ne .DB "none") .Redis .NATS %>
+    env:
+<%- if ne .DB "none" %>
+      # The database tests create throwaway databases there; without it they
+      # are skipped, and a green run would have tested nothing.
+      GOSEI_TEST_DATABASE_URL: postgres://test:test@localhost:5432/test?sslmode=disable
+<%- end %>
+<%- if .Redis %>
+      GOSEI_TEST_REDIS_ADDRESS: localhost:6379
+<%- end %>
+<%- if .NATS %>
+      GOSEI_TEST_NATS_URL: nats://localhost:4222
+<%- end %>
+<%- end %>
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+<%- if .JSFrontend %>
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "<%.NodeVersion%>"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+<%- end %>
+<%- if .NATS %>
+      # A service container takes no arguments, and JetStream needs -js.
+      - name: NATS with JetStream
+        run: docker run --detach --name nats --publish 4222:4222 <%.NATSImage%> -js
+<%- end %>
+      # The gosei of the framework version go.mod requires: the generated
+      # files are checked against what that version writes.
+      - name: gosei
+        run: go install "github.com/ifzenelse-team/gosei/cmd/gosei@$(go list -m -f '{{.Version}}' github.com/ifzenelse-team/gosei)"
+<%- if .GRPC %>
+      - name: buf
+        run: go install github.com/bufbuild/buf/cmd/buf@<%.BufVersion%>
+<%- end %>
+      - name: Formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "Not gofmt-ed:"; echo "$unformatted"; exit 1; fi
+      - run: go vet ./...
+      - name: Tests<% if .ModuleContracts %> (the architecture test among them)<% end %>
+        run: go test -race ./...
+      - name: .env.example matches the Config struct
+        run: gosei env --check
+      - name: README.md and AGENTS.md are what gosei writes
+        run: gosei docs --check
+<%- if .GRPC %>
+      - name: The code of the gRPC contracts is current
+        run: gosei gen proto --check
+<%- end %>
+<%- if .JSFrontend %>
+      - name: Frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: The API types of the frontend are those of the backend
+        run: gosei gen api --check
+      - name: Frontend type check
+        working-directory: frontend
+        run: npm run check
+<%- if .Skeleton %>
+      - name: Frontend tests
+        working-directory: frontend
+        run: npm test
+<%- end %>
+<%- if .FSD %>
+      - name: Frontend layers (Steiger)
+        working-directory: frontend
+        run: npm run lint:fsd
+<%- end %>
+<%- end %>
+<%- if .Docker %>
+
+  # The image, built from the Dockerfile<% if .JSFrontend %> (the frontend is built in it)<% end %>.
+  image:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # to push, when PUSH_IMAGE is "true"
+    env:
+      PUSH: ${{ vars.PUSH_IMAGE == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: env.PUSH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The name of the image in lower case, as the registry wants it; tagged
+      # with the commit, and latest on main.
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=sha,format=long
+            type=raw,value=latest,enable={{is_default_branch}}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: ${{ env.PUSH == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: REVISION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+<%- end %>

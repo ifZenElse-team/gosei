@@ -58,11 +58,12 @@ func TestChoicesListEveryStepAndFlag(t *testing.T) {
 	title := regexp.MustCompile(`(?m)^(.+?)(?: \[[^\]]*\])?  \((\d+)/(\d+)\)\s*$`)
 	for kind, answers := range map[string][]string{
 		// kind, dir, module, PostgreSQL, port, own accounts, React,
-		// layout, gRPC yes, port, first module, HTTP port, git, create
-		kindApp: {"1", "shop", "", "2", "", "3", "2", "", "2", "", "", "", "n", ""},
+		// layout, gRPC yes, port, first module, HTTP port, GitHub Actions,
+		// Kubernetes, git, create
+		kindApp: {"1", "shop", "", "2", "", "3", "2", "", "2", "", "", "", "2", "2", "n", ""},
 		// kind, dir, module, PostgreSQL, port, auth, gRPC yes, port,
-		// NATS, first module, HTTP port, git, create
-		kindService: {"2", "orders", "", "2", "", "", "2", "", "2", "", "", "n", ""},
+		// NATS, first module, HTTP port, GitLab CI, Kubernetes, git, create
+		kindService: {"2", "orders", "", "2", "", "", "2", "", "2", "", "", "3", "2", "n", ""},
 	} {
 		we, wout := wizardEnv(t.TempDir(), answers...)
 		o := defaultNewOptions()
@@ -301,6 +302,7 @@ func TestWizardOfAService(t *testing.T) {
 		"2", "", // gRPC, its port
 		"2",    // the broker: NATS, offered with a database
 		"", "", // first module, HTTP port
+		"", "", // CI, deployment: none
 		"n", "", // git, create
 	)
 	o := defaultNewOptions()
@@ -313,10 +315,10 @@ func TestWizardOfAService(t *testing.T) {
 	for _, shown := range []string{
 		// The kind is asked before it is known: the count is that of an
 		// application until the answer.
-		"Kind of project [Application]  (1/10)", "Project directory  (2/9)", "Database [None]  (4/9)", "PostgreSQL port", "(5/11)",
-		"Authentication [Gateway headers]  (6/11)", "gRPC [No]  (7/11)", "gRPC port", "(8/12)", "Broker [None]  (9/12)",
+		"Kind of project [Application]  (1/12)", "Project directory  (2/11)", "Database [None]  (4/11)", "PostgreSQL port", "(5/13)",
+		"Authentication [Gateway headers]  (6/13)", "gRPC [No]  (7/13)", "gRPC port", "(8/14)", "Broker [None]  (9/14)",
 		"1. None — events stay inside the service", "2. NATS JetStream — events to and from other services",
-		"(10/12)", "Initialize a git repository?  (12/12)",
+		"(10/14)", "CI [None]  (12/14)", "Deployment [None]  (13/14)", "Initialize a git repository?  (14/14)",
 		"✔ Kind           Microservice", "✔ Authentication Gateway headers", "✔ Broker         NATS JetStream",
 	} {
 		if !strings.Contains(out.String(), shown) {
@@ -328,12 +330,12 @@ func TestWizardOfAService(t *testing.T) {
 	}
 
 	// Without a database there is no broker to offer.
-	e, out = wizardEnv(dir, "2", "orders", "", "1", "", "", "", "", "n", "")
+	e, out = wizardEnv(dir, "2", "orders", "", "1", "", "", "", "", "", "", "n", "")
 	o = defaultNewOptions()
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if strings.Contains(out.String(), "Broker") || o.Broker != brokerNone || !strings.Contains(out.String(), "(9/9)") {
+	if strings.Contains(out.String(), "Broker") || o.Broker != brokerNone || !strings.Contains(out.String(), "(11/11)") {
 		t.Errorf("got %+v\n%s", o, out)
 	}
 
@@ -341,8 +343,8 @@ func TestWizardOfAService(t *testing.T) {
 	// frontend is asked, the broker — no longer asked — is dropped, the
 	// answers given stay.
 	e, out = wizardEnv(dir,
-		"2", "svc", "", "2", "", "", "", "2", "", "", "n", "2", // a service with NATS; change
-		"1", "", "", "", "", "", "3", "", "", "", "", "", "", // an application with Vue, flat; create
+		"2", "svc", "", "2", "", "", "", "2", "", "", "", "", "n", "2", // a service with NATS; change
+		"1", "", "", "", "", "", "3", "", "", "", "", "", "", "", "", // an application with Vue, flat; create
 	)
 	o = defaultNewOptions()
 	if err := wizard(&o, e, newUI(e)); err != nil {
@@ -353,7 +355,7 @@ func TestWizardOfAService(t *testing.T) {
 	}
 
 	// A flag the kind does not ask about is kept, not asked.
-	e, out = wizardEnv(dir, "", "svc", "", "", "", "", "", "", "", "n", "")
+	e, out = wizardEnv(dir, "", "svc", "", "", "", "", "", "", "", "", "", "n", "")
 	o = defaultNewOptions()
 	o.Kind, o.Frontend = kindService, feReact
 	o.give("frontend")

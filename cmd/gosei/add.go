@@ -23,6 +23,9 @@ const (
 	addAuth     = "auth"
 	addGRPC     = "grpc"
 	addBroker   = "broker"
+	addDocker   = "docker"
+	addCI       = "ci"
+	addDeploy   = "deploy"
 )
 
 type addOptions struct {
@@ -44,8 +47,8 @@ type addOptions struct {
 func newAddCommand(e env) *cobra.Command {
 	o := addOptions{}
 	cmd := &cobra.Command{
-		Use:   "add [frontend|db|auth|grpc|broker] [variant]",
-		Short: "Add a frontend, a database, authentication, gRPC or a broker to the project",
+		Use:   "add [frontend|db|auth|grpc|broker|docker|ci|deploy] [variant]",
+		Short: "Add a frontend, a database, authentication, gRPC, a broker, or what ships the project",
 		Long: `Add to an existing project what it was created without.
 
 Without arguments the command looks at the project, says what it has and
@@ -60,6 +63,9 @@ offers what it lacks. With arguments it adds one thing directly:
   gosei add broker nats        events between services through NATS
                                JetStream, relayed by the outbox (needs a
                                database)
+  gosei add docker             the Dockerfile and .dockerignore of the image
+  gosei add ci github          the pipeline of a CI: github or gitlab
+  gosei add deploy k8s         manifests for Kubernetes in deploy/k8s
 
 Existing code is extended, never rewritten: the frontend or the database is
 wired into main.go and config.go, and the modules of the project stay as
@@ -71,7 +77,10 @@ recognised, the command leaves it alone and prints what to add by hand.`,
   gosei add db gorm --db-port 5433
   gosei add auth gateway
   gosei add grpc --grpc-port 9091
-  gosei add broker nats`,
+  gosei add broker nats
+  gosei add docker
+  gosei add ci gitlab
+  gosei add deploy k8s`,
 		Args: cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -115,6 +124,11 @@ type projectState struct {
 	// migrations tells that the project keeps its migrations in
 	// migrations/ at the root rather than in its modules.
 	migrations bool
+	// What it has for shipping (ship.go): a Dockerfile, the pipeline of a
+	// CI, manifests.
+	docker bool
+	ci     string
+	deploy string
 }
 
 func inspectProject(dir string) (projectState, error) {
@@ -156,6 +170,9 @@ func inspectProject(dir string) (projectState, error) {
 		// architecture_test.go is written only into projects whose modules
 		// have a contract.
 		contracts: exists(filepath.Join(dir, "architecture_test.go")),
+		docker:    exists(filepath.Join(dir, dockerfile)),
+		ci:        projectCI(dir),
+		deploy:    projectDeploy(dir),
 	}, nil
 }
 
@@ -201,6 +218,10 @@ func (p projectState) data() templateData {
 		// Events is the shape of documents before the marker; refreshDocs
 		// tells which ones a project without the marker has.
 		Events: true,
+		Docker: p.docker, CI: p.ci, Deploy: p.deploy,
+		GoVersion:  goDirective(p.dir),
+		Redis:      requiresModule(p.dir, corePath+"/cache/redis"),
+		ProjectDir: p.dir,
 	}
 }
 
@@ -306,8 +327,13 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 		if o.FSD {
 			return errors.New("--fsd lays out a frontend; a broker has no layout")
 		}
+	case addDocker, addCI, addDeploy:
+		if o.FSD {
+			return fmt.Errorf("--fsd lays out a frontend; %s has no layout", o.Kind)
+		}
+		return addShipTo(e, u, state, o)
 	default:
-		return fmt.Errorf("cannot add %q: want frontend, db, auth, grpc or broker", o.Kind)
+		return fmt.Errorf("cannot add %q: want frontend, db, auth, grpc, broker, docker, ci or deploy", o.Kind)
 	}
 
 	if o.Kind == addBroker {
@@ -1481,32 +1507,64 @@ func appendSection(dir, name, present, from string, data templateData) error {
 // state of the project before the change. Either way it is written anew
 // from the current templates, with a marker.
 func refreshDocs(dir string, u *ui, before, after templateData) {
-	var updated, kept []string
-	for _, name := range projectDocs {
+	var updated, updatedShip, kept, keptShip []string
+	for _, name := range keptFiles(dir) {
 		d := examineDoc(dir, name, before, after)
 		switch d.state {
 		case docMissing, docCurrent:
 			continue
 		case docEdited:
+			if isShipFile(name) {
+				keptShip = append(keptShip, name)
+			} else {
+				kept = append(kept, name)
+			}
+			continue
+		}
+		if writeFile(filepath.Join(dir, filepath.FromSlash(name)), d.fresh) != nil {
 			kept = append(kept, name)
 			continue
 		}
-		if os.WriteFile(filepath.Join(dir, name), d.fresh, 0o644) != nil {
-			kept = append(kept, name)
-			continue
+		if isShipFile(name) {
+			updatedShip = append(updatedShip, name)
+		} else {
+			updated = append(updated, name)
 		}
-		updated = append(updated, name)
 	}
 	if len(updated) > 0 {
-		u.done("Updated " + strings.Join(updated, " and "))
+		u.done("Updated " + joinAnd(updated))
+	}
+	if len(updatedShip) > 0 {
+		u.done("Updated " + joinAnd(updatedShip) + " for it")
 	}
 	if len(kept) > 0 {
-		u.skipped(strings.Join(kept, " and "), "edited by hand, left as it is; describe the change there yourself")
+		u.skipped(joinAnd(kept), "edited by hand, left as it is; describe the change there yourself")
 	}
+	if len(keptShip) > 0 {
+		u.skipped(joinAnd(keptShip), "edited by hand, left as it is; it may need the change too (gosei docs writes what gosei would, next to it)")
+	}
+}
+
+// joinAnd joins names as a sentence does: "a, b and c".
+func joinAnd(names []string) string {
+	if len(names) <= 1 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // projectDocs are the documents of a project the generator keeps current.
 var projectDocs = []string{"README.md", "AGENTS.md"}
+
+// keptFiles are the files of the project at dir the generator keeps
+// current: its documents, and the files of shipping it has.
+func keptFiles(dir string) []string {
+	return append(append([]string{}, projectDocs...), shipFilesIn(dir)...)
+}
+
+// isShipFile reports whether name is one of the generated files of
+// shipping (ship.go).
+func isShipFile(name string) bool { return shipFiles()[name] != "" }
 
 // docState is what a document of a project is to the generator.
 type docState int
@@ -1531,13 +1589,22 @@ type doc struct {
 // renderings before the marker, is the generator's; any other is the
 // user's.
 func examineDoc(dir, name string, before, after templateData) doc {
-	current, err := os.ReadFile(filepath.Join(dir, name))
+	current, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 	if err != nil {
 		return doc{state: docMissing}
 	}
 	fresh := after
 	generated := false
-	if s := readStamp(current); s.found {
+	templateDir := "templates/project"
+	if ship := shipFiles()[name]; ship != "" {
+		// A file of shipping has had its marker from the start.
+		templateDir = ship
+		s := readStamp(current)
+		generated = s.intact
+		if s.found {
+			fresh.Kind = s.kind
+		}
+	} else if s := readStamp(current); s.found {
 		generated = s.intact
 		fresh.Kind = s.kind
 	} else {
@@ -1549,7 +1616,7 @@ func examineDoc(dir, name string, before, after templateData) doc {
 			fresh.ModuleContracts = contracts
 		}
 	}
-	content, err := renderFile("templates/project", name, fresh)
+	content, err := renderFile(templateDir, name, fresh)
 	if err != nil {
 		return doc{state: docEdited}
 	}

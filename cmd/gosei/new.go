@@ -36,6 +36,8 @@ type newOptions struct {
 	GRPC     bool   // serve gRPC next to the HTTP API
 	GRPCPort int    // gRPC port for local development
 	Broker   string // broker of events between services: none or nats
+	CI       string // the pipeline of a CI: none, github or gitlab
+	Deploy   string // manifests of a deployment: none or k8s
 	Git      bool   // run "git init"
 
 	Local     string // path to a gosei checkout to use instead of the published module
@@ -77,7 +79,7 @@ func (o *newOptions) kind() string {
 func defaultNewOptions() newOptions {
 	return newOptions{
 		FirstModule: "hello", Port: 8080, DB: dbNone, DBPort: 5432, Frontend: feNone,
-		GRPCPort: defaultGRPCPort, Broker: brokerNone, Git: true,
+		GRPCPort: defaultGRPCPort, Broker: brokerNone, CI: ciNone, Deploy: deployNone, Git: true,
 	}
 }
 
@@ -446,6 +448,12 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	if err := validateFSD(o.Frontend, o.FSD); err != nil {
 		return err
 	}
+	if err := validateCI(o.CI); err != nil {
+		return err
+	}
+	if err := validateDeploy(o.Deploy); err != nil {
+		return err
+	}
 	if o.DB != dbNone {
 		if err := validatePort(strconv.Itoa(o.DBPort)); err != nil {
 			return fmt.Errorf("--db-port: %w", err)
@@ -592,6 +600,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		facts = append(facts, [2]string{"Broker", "NATS JetStream at BROKER__NATS__URLS (.env); list the public events in main.go (outbox.WithBroker)"})
 	}
 	u.outro(app+" is ready", commands, append(facts, [][2]string{
+		{"Image", "gosei build --image  (Dockerfile" + shipSummary(o) + ")"},
 		{"Add a module", "gosei gen module <name>"},
 		{"For AI agents", "AGENTS.md"},
 	}...))
@@ -609,6 +618,10 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		Kind: o.Kind, Broker: o.Broker,
 		ProjectMigrations: o.DB != dbNone,
 		ModuleContracts:   true,
+		// Every project gets the Dockerfile; the CI and the manifests are
+		// choices.
+		Docker: true, CI: o.CI, Deploy: o.Deploy,
+		GoVersion: defaultGoVersion, ProjectDir: target,
 	}
 	if err := render("templates/project", target, data); err != nil {
 		return "", err
@@ -641,6 +654,11 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		if err := render("templates/site", target, data); err != nil {
 			return "", err
 		}
+	}
+	// Shipping: the image, and the CI and the manifests chosen. They read
+	// .env.example, written above.
+	if err := renderShip(target, data); err != nil {
+		return "", err
 	}
 	// The module file is written by hand: "go mod tidy" completes it.
 	gomod := "module " + o.Module + "\n\ngo 1.27\n"

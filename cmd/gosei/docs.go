@@ -48,7 +48,7 @@ func refreshProjectDocs(e env, u *ui, check bool) error {
 	data := state.data()
 	u.intro("docs of " + state.app)
 	var behind []string
-	for _, name := range projectDocs {
+	for _, name := range keptFiles(e.dir) {
 		d := examineDoc(e.dir, name, data, data)
 		switch d.state {
 		case docMissing:
@@ -61,7 +61,7 @@ func refreshProjectDocs(e env, u *ui, check bool) error {
 				u.skipped(name, "behind what gosei writes now; run: gosei docs")
 				continue
 			}
-			if err := os.WriteFile(filepath.Join(e.dir, name), d.fresh, 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(e.dir, filepath.FromSlash(name)), d.fresh, 0o644); err != nil {
 				return err
 			}
 			u.done("Updated " + name)
@@ -71,7 +71,7 @@ func refreshProjectDocs(e env, u *ui, check bool) error {
 				continue
 			}
 			next := name + ".gosei"
-			if err := os.WriteFile(filepath.Join(e.dir, next), d.fresh, 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(e.dir, filepath.FromSlash(next)), d.fresh, 0o644); err != nil {
 				return err
 			}
 			u.skipped(name, fmt.Sprintf("edited by hand: the project's, left alone; what gosei writes now is in %s — compare (git diff --no-index %s %s), take what you want, delete %s", next, name, next, next))
@@ -92,7 +92,7 @@ func docsBehind(dir string) []string {
 	}
 	data := state.data()
 	var behind []string
-	for _, name := range projectDocs {
+	for _, name := range keptFiles(dir) {
 		if examineDoc(dir, name, data, data).state == docBehind {
 			behind = append(behind, name)
 		}

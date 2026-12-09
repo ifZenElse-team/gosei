@@ -1,0 +1,22 @@
+# The settings of <%.App%> that are not secret, from .env.example (written by
+# gosei env --write from the Config struct). A setting gosei knows the value
+# of for a deployment is set; the others are listed commented out, with
+# their default or empty: set what this deployment needs. A setting not
+# set takes its default. The secrets are in the Secret (secret.example.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: <%.App%>
+  labels:
+    app.kubernetes.io/name: <%.App%>
+data:
+<%- range .ConfigMap %>
+<%- if .Doc %>
+  # <% .Doc %>
+<%- end %>
+<%- if .Active %>
+  <% .Name %>: <% $.YAMLString .Value %><% if .Note %> # <% .Note %><% end %>
+<%- else %>
+  # <% .Name %>: <% $.YAMLString .Value %>
+<%- end %>
+<%- end %>

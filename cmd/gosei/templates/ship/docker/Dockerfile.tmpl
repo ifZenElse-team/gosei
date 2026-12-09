@@ -1,0 +1,74 @@
+# The image of <%.App%>: one static binary<% if .JSFrontend %> with the frontend embedded<% end %>, run
+# as a user without privileges on distroless, which has no shell. It writes
+# nothing at run time, so the root filesystem may be read-only.
+#
+#   gosei build --image [tag]          # docker build --tag <%.App%>:latest .
+#
+# It builds against the gosei that go.mod requires, downloaded like any
+# module. A go.mod that replaces a module with a directory — a project made
+# with "gosei new --local" — does not build here: the directory is outside
+# the build context ("gosei build --image" says so before building).
+#
+# BuildKit, which Docker uses by default, reads it (the mounts of RUN).
+# The base images are pinned; "gosei docs" moves them to what the current
+# gosei writes while this file is unchanged. A registry mirror, or a digest
+# pin, is a build argument:
+#   docker build --build-arg GO_IMAGE=mirror.gcr.io/library/<%.GoImage%> .
+ARG GO_IMAGE=<%.GoImage%>
+<%- if .JSFrontend %>
+ARG NODE_IMAGE=<%.NodeImage%>
+<%- end %>
+ARG RUNTIME_IMAGE=<%.RuntimeImage%>
+<% if .JSFrontend %>
+# The frontend, built as "gosei build" builds it — the dependencies its lock
+# file names, then its build script — into internal/frontend/dist.
+FROM ${NODE_IMAGE} AS frontend
+WORKDIR /src/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY frontend/ ./
+RUN npm run build
+<% end %>
+FROM ${GO_IMAGE} AS build
+WORKDIR /src
+# A module proxy of your own, and private modules: GOPRIVATE, with the
+# credentials as a secret — never an argument, which stays in the history
+# of the image:
+#   docker build --secret id=netrc,src=$HOME/.netrc --build-arg GOPRIVATE=gitlab.com/acme/* .
+ARG GOPROXY
+ARG GOPRIVATE
+# The modules first: this layer is built again only when go.mod or go.sum
+# change.
+COPY go.mod go.sum ./
+RUN --mount=type=secret,id=netrc,target=/root/.netrc \
+    --mount=type=cache,target=/go/pkg/mod \
+    go mod download
+COPY . .
+<%- if .JSFrontend %>
+COPY --from=frontend /src/internal/frontend/dist ./internal/frontend/dist
+<%- end %>
+# Static, and carrying the time zones of the schedules of jobs (timetzdata),
+# like the binary of "gosei build".
+RUN --mount=type=secret,id=netrc,target=/root/.netrc \
+    --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -tags timetzdata -ldflags="-s -w" -o /out/<%.App%> .
+
+FROM ${RUNTIME_IMAGE}
+ARG REVISION=""
+LABEL org.opencontainers.image.title="<%.App%>" \
+      org.opencontainers.image.revision="${REVISION}"
+COPY --from=build /out/<%.App%> /app/<%.App%>
+WORKDIR /app
+# nonroot, by number: Kubernetes checks runAsNonRoot only against a number.
+USER <%.RuntimeUser%>:<%.RuntimeUser%>
+# The settings come from the environment (gosei env lists them); the image
+# sets only the name, which every instance shares. No .env is copied in.
+ENV APP__NAME=<%.App%>
+# The defaults of WEB__PORT<% if .GRPC %> and GRPC__PORT<% end %>.
+EXPOSE <%.HTTPPort%><% if .GRPC %> <%.GRPCPortInImage%><% end %>
+# The binary asks its own /healthz: there is no curl here. Orchestrators
+# use the probes (/healthz, /readyz) instead.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["/app/<%.App%>", "health"]
+ENTRYPOINT ["/app/<%.App%>"]
