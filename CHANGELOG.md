@@ -161,6 +161,13 @@ command:
   `migrate`), the name of an application with a broker (`APP__NAME`) — so
   `routes`, `openapi` and `gosei gen api` run without them. Serving
   without them still fails, at the start.
+- The `Validate` of an application's section now runs also when required
+  variables are missing, and its problems are reported with them. One
+  that refused an empty value ("the URL is required unless …") therefore
+  refuses the commands too, which ran while only required variables were
+  missing: say "required" with the `required` tag and keep `Validate` for
+  the shape of what is given
+  ([Configuration](docs/configuration.md#where-a-setting-is-checked)).
 - The problems of the framework's sections name the variable of the
   application's section (`ORDERS__CA_FILE`, `CACHE__ADDRESS` of whatever
   the section is called) and give the example of the variable; they
