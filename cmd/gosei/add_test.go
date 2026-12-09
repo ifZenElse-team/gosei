@@ -42,7 +42,7 @@ func TestAddOffersWhatTheProjectLacks(t *testing.T) {
 	// Without a terminal: say what there is, and how to ask for the rest.
 	e, out := r.env(root)
 	err := run(ctx, []string{"add"}, e)
-	if err == nil || !strings.Contains(err.Error(), `"gosei add frontend react|vue|svelte|astro|templates" or "gosei add db pgx|gorm"`) {
+	if err == nil || !strings.Contains(err.Error(), `"gosei add frontend react|vue|svelte|astro|templates" or "gosei add db pgx|gorm" or "gosei add auth gateway|session"`) {
 		t.Fatalf("got %v", err)
 	}
 	for _, want := range []string{"add to shop", "· Database       none", "· Frontend       none"} {
@@ -66,25 +66,37 @@ func TestAddOffersWhatTheProjectLacks(t *testing.T) {
 	}
 	has(t, root, "main.go", "db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))")
 
-	// Now only the frontend is missing: the first question is not asked.
+	// Now the frontend and authentication are missing.
 	e, out = r.env(root)
 	e.interactive, e.accessible = true, true
-	e.stdin = &lines{rest: []string{"3", "1"}} // Svelte, flat
+	e.stdin = &lines{rest: []string{"1", "3", "1"}} // a frontend; Svelte, flat
 	if err := run(ctx, []string{"add", "--no-install"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if strings.Contains(out.String(), "What to add?") || !strings.Contains(out.String(), "· Database       PostgreSQL · pgx") || !strings.Contains(out.String(), "✔ Frontend       Svelte") ||
+	if !strings.Contains(out.String(), "Authentication — gateway headers or own accounts") || strings.Contains(out.String(), "A database — PostgreSQL") || !strings.Contains(out.String(), "· Database       PostgreSQL · pgx") || !strings.Contains(out.String(), "✔ Frontend       Svelte") ||
 		!strings.Contains(out.String(), "Frontend layout") || !strings.Contains(out.String(), "✔ Layout         Flat") {
 		t.Errorf("got:\n%s", out)
 	}
 	has(t, root, "frontend/package.json", "svelte")
+
+	// Only authentication is missing: the first question is not asked, and
+	// own accounts are offered, as there is a database.
+	e, out = r.env(root)
+	e.interactive, e.accessible = true, true
+	e.stdin = &lines{rest: []string{"1"}} // gateway headers
+	if err := run(ctx, []string{"add", "--no-tidy"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if strings.Contains(out.String(), "What to add?") || !strings.Contains(out.String(), "2. Own accounts · sessions") || !strings.Contains(out.String(), "✔ Authentication Gateway headers") {
+		t.Errorf("got:\n%s", out)
+	}
 
 	// Nothing left.
 	e, out = r.env(root)
 	if err := run(ctx, []string{"add"}, e); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "there is nothing to add") || !strings.Contains(out.String(), "· Frontend       Svelte") {
+	if !strings.Contains(out.String(), "there is nothing to add") || !strings.Contains(out.String(), "· Frontend       Svelte") || !strings.Contains(out.String(), "· Authentication Gateway headers") {
 		t.Errorf("got:\n%s", out)
 	}
 
@@ -93,7 +105,8 @@ func TestAddOffersWhatTheProjectLacks(t *testing.T) {
 	for args, want := range map[string]string{
 		"add frontend react": "already has a frontend (Svelte, in frontend/)",
 		"add db gorm":        "already has a database (PostgreSQL · pgx)",
-		"add cache":          `cannot add "cache": want frontend, db or grpc`,
+		"add cache":          `cannot add "cache": want frontend, db, auth or grpc`,
+		"add auth session":   "already signs users in (Gateway headers)",
 	} {
 		e, _ = r.env(root)
 		if err := run(ctx, strings.Fields(args), e); err == nil || !strings.Contains(err.Error(), want) {

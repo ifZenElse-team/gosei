@@ -311,13 +311,30 @@ func TestNewProjectWithGRPCPassesItsTests(t *testing.T) {
 	// Every storage: the generated gRPC tests run against each repository,
 	// in parallel with each other and with the other parallel tests.
 	t.Parallel()
-	for _, db := range []string{dbNone, dbPgx, dbGorm} {
-		t.Run(db, func(t *testing.T) {
+	// And with each way of signing in: the gRPC services of the modules
+	// declare their access, and their tests act as a user.
+	for _, tc := range []struct{ db, auth string }{{dbNone, ""}, {dbPgx, ""}, {dbGorm, ""}, {dbPgx, authSession}, {dbNone, authGateway}} {
+		db := tc.db
+		name := db
+		if tc.auth != "" {
+			name += "/auth=" + tc.auth
+		}
+		// Every module of a project with authentication has one gRPC test
+		// more: the refusal of an anonymous call.
+		perModule := 4
+		if tc.auth != "" {
+			perModule = 5
+		}
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			e, out := testEnv(dir)
 			ctx := context.Background()
-			if err := run(ctx, []string{"new", "shop", "--db", db, "--grpc", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
+			args := []string{"new", "shop", "--db", db, "--grpc", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}
+			if tc.auth != "" {
+				args = append(args, "--auth", tc.auth)
+			}
+			if err := run(ctx, args, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			root := filepath.Join(dir, "shop")
@@ -349,14 +366,18 @@ func TestNewProjectWithGRPCPassesItsTests(t *testing.T) {
 					t.Errorf("the tests of the generated project did not all run:\n%s", result)
 				}
 			}
-			check(4)
+			check(perModule)
 
 			if err := run(ctx, []string{"gen", "module", "orders", "--grpc"}, project); err != nil {
 				t.Fatal(err)
 			}
-			check(8)
-			if methods := tool("go", "run", ".", "grpc-methods"); !strings.Contains(methods, "/orders.v1.OrderService/Delete") || !strings.Contains(methods, "/hello.v1.HelloService/Update") {
+			check(2 * perModule)
+			methods := tool("go", "run", ".", "grpc-methods")
+			if !strings.Contains(methods, "/orders.v1.OrderService/Delete") || !strings.Contains(methods, "/hello.v1.HelloService/Update") {
 				t.Errorf("grpc-methods:\n%s", methods)
+			}
+			if tc.auth != "" && (!strings.Contains(methods, "signed-in") || strings.Contains(methods, "OrderService/Delete  unary  orders  public")) {
+				t.Errorf("grpc-methods does not show the access:\n%s", methods)
 			}
 		})
 	}

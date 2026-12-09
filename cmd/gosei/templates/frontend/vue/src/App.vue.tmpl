@@ -6,6 +6,9 @@ import { type <%.Entity%>, create<%.Entity%>, latest<%.Entity%>s } from './api/<
 <%- else %>
 import { type Readiness, readiness } from './api/client.ts'
 <%- end %>
+<%- if .AuthSession %>
+import Account from './Account.vue'
+<%- end %>
 import goseiLogo from './assets/gosei.svg'
 import vueLogo from './assets/vue.svg'
 
@@ -77,6 +80,10 @@ onUnmounted(() => clearInterval(timer))
       <h1><span>gosei</span> + Vue</h1>
       <p class="lead">Edit <code>frontend/src/App.vue</code> and save: the page updates in place.</p>
     </header>
+<%- if .AuthSession %>
+
+    <Account />
+<%- end %>
 
     <section class="card">
       <h2>Backend</h2>

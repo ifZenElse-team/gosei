@@ -90,7 +90,12 @@ an error that says which.
 The handler gets a context of its own, not the one of the request that
 enqueued the job. It carries:
 
-- the request, trace and user IDs of whoever enqueued, for the logs;
+- the request, trace and user IDs of whoever enqueued, for the logs. The
+  handler runs as the system: its context has **no identity**
+  (`auth.From` is empty), even when a signed-in user enqueued the job — a
+  scheduled tick has nobody behind it at all. A handler that must act for
+  a user takes the user ID from the arguments of the job, and checks what
+  that user may do itself (see [Authentication](auth.md#the-model));
 - `jobs.InfoFrom(ctx)`: the job ID, the kind, the attempt (1, 2, …), the
   group, when the job was due (`RunAt` — for a schedule, the tick) and
   when it was enqueued;

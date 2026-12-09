@@ -63,12 +63,13 @@ request or response type in Go shows up in the frontend's type check;
 
 | Module | Import path | Depends on |
 |--------|-------------|------------|
-| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/cache`, `/jobs`, `/problem`, `/goseitest`, `/archtest`) | standard library only |
+| core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/cache`, `/jobs`, `/problem`, `/auth`, `/auth/gateway`, `/goseitest`, `/archtest`) | standard library only |
 | web    | `github.com/ifzenelse-team/gosei/web` (+ `/web/webtest`) | Fiber v3, Huma v2, Prometheus client |
 | rpc    | `github.com/ifzenelse-team/gosei/rpc` (+ `/rpc/rpctest`) | grpc-go, protobuf, Prometheus client |
 | data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`, `/data/outbox`, `/data/jobqueue`) | pgx v5, goose v3 |
 | gormdb | `github.com/ifzenelse-team/gosei/data/gormdb` | GORM |
 | redis  | `github.com/ifzenelse-team/gosei/cache/redis` | go-redis v9 |
+| session | `github.com/ifzenelse-team/gosei/auth/session` | core, web, data; `golang.org/x/crypto` (argon2id) |
 | CLI    | `github.com/ifzenelse-team/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
 Every module requires Go 1.27 or newer. The CLI only generates and runs
@@ -265,6 +266,31 @@ instances, every tick of a schedule once — so handlers are idempotent.
 `go run . jobs status | retry | cancel` shows and manages the queue. See
 [docs/jobs.md](docs/jobs.md).
 
+## Authentication and access
+
+Every operation and page declares who may call it, where it is
+registered; the framework establishes who the caller is and checks it
+before the handler:
+
+```go
+huma.Delete(api, "/{id}", m.handler.Delete, func(op *huma.Operation) { … }, web.Role("admin"))
+r.Fiber().Get("/orders", web.SignedIn(), m.handler.Page)
+
+id, err := auth.Require(ctx) // in a service: who is calling
+```
+
+Refusals are problems (401 `unauthenticated`, 403 `forbidden`) declared in
+the OpenAPI document with the security of each operation. An operation
+that declares nothing requires a signed-in user as soon as the application
+signs anybody in. Users sign in through the headers of a trusted gateway
+(`gateway.New`) or with own accounts — e-mail and password, server-side
+sessions in a cookie, CSRF protection, a limit on failed sign-ins
+(`session.New`, `gosei users create … --role admin`). Tests act as a user
+with `webtest.Auth()` and `c.As(id, roles…)`. The gRPC server takes the
+identity from the same authenticators and checks the access each method
+declares (`r.With(rpc.SignedIn(), rpc.Method("Get", rpc.Public()))`). See
+[docs/auth.md](docs/auth.md).
+
 ## Configuration
 
 `config.Load` fills a typed struct from the environment. Variable names follow
@@ -387,10 +413,9 @@ See [docs/data.md](docs/data.md).
 - [x] Calls to other services: an HTTP client that forwards the request and trace IDs
 - [x] gRPC next to the HTTP API: a server for the services of modules, a client, buf generation
 - [x] Cache: in memory or on Redis, a typed view per module, load-through
-- [ ] `auth`, a message broker adapter, background jobs
-
 - [x] Background jobs: delays, limits, schedules, an in-memory runner and a durable queue
-- [ ] `auth`, a message broker adapter
+- [x] `auth`: identity, access declared at the operation, gateway headers, own accounts with sessions
+- [ ] OpenID Connect sign-in, a message broker adapter
 - [ ] Deployment: Dockerfile, CI and Helm scaffolding
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
 - [x] Server-rendered pages: Go templates and htmx

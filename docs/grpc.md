@@ -299,7 +299,7 @@ answers them in one error model:
 | What the handler returns | gRPC code | message | details |
 |---|---|---|---|
 | `web.BadRequest` (400) | `INVALID_ARGUMENT` | the detail | `ErrorInfo` |
-| `web.Unauthorized` (401) | `UNAUTHENTICATED` | the detail | `ErrorInfo` |
+| `web.Unauthorized` (401), `auth.ErrUnauthenticated` | `UNAUTHENTICATED` | the detail | `ErrorInfo` |
 | `web.Forbidden` (403) | `PERMISSION_DENIED` | the detail | `ErrorInfo` |
 | `web.NotFound` (404), 410 | `NOT_FOUND` | the detail | `ErrorInfo` |
 | 405, 501 | `UNIMPLEMENTED` | the detail | `ErrorInfo` |
@@ -393,15 +393,78 @@ the same order, for unary calls and for every kind of stream:
    server they are counted and not served.
 4. **Recovery.** A panic in a handler is logged (`grpc.panic.recovered`,
    with the stack), counted, and answered `INTERNAL`; the server goes on.
+5. **Identity and access** (see [Access](#access)): the identity of the
+   call from the authenticators of the application, and the access of its
+   method checked before the handler.
 
-Identity and access checks go after these: `rpc.WithUnaryInterceptors` and
-`rpc.WithStreamInterceptors` add interceptors that run after the built-in
-chain, see the IDs in the context, and have their errors answered in the
-error model (`web.Unauthorized` is `UNAUTHENTICATED`), logged and counted.
+`rpc.WithUnaryInterceptors` and `rpc.WithStreamInterceptors` add
+interceptors that run after the built-in chain, see the IDs and the
+identity in the context, and have their errors answered in the error model
+(`web.Unauthorized` is `UNAUTHENTICATED`), logged and counted.
 
 ```go
 app.Use(rpc.New(cfg.GRPC, rpc.WithUnaryInterceptors(tenantFromMetadata)))
 ```
+
+### Access
+
+A gRPC method declares who may call it, as an HTTP operation does, where
+its service is registered: `Registrar.With` takes the access of the
+service — `rpc.Public()`, `rpc.SignedIn()` or `rpc.Role("admin", …)` (any
+of the roles) — and `rpc.Method` the methods that differ from it, by their
+name in the `.proto`:
+
+```go
+func (m *Module) Services(r *rpc.Registrar) {
+	ordersv1.RegisterOrderServiceServer(r.With(rpc.SignedIn(),
+		rpc.Method("Get", rpc.Public()),
+		rpc.Method("Delete", rpc.Role("admin")),
+	), m.grpc)
+}
+```
+
+A method of a service registered without `With` gets the **secure
+default** of HTTP: it requires a signed-in caller as soon as the
+application has an authenticator, and is public in one without. A method
+named in `rpc.Method` that the service does not have fails the start of
+the application. `gosei grpc-methods` prints the access of every method.
+
+The identity is established by the **same authenticators** as the HTTP
+requests (`auth.Resolve`), from the metadata of the call — a header is a
+metadata key, lower-cased — and the address of its peer: the gateway's
+`x-user-id` and `x-user-roles` arrive as metadata and are trusted under
+the same conditions as over HTTP; the session cookie of own accounts does
+not apply to gRPC, and its authenticator finds none — with own accounts
+alone, a method for signed-in callers cannot be called; register the
+gateway too, or declare the method public. The handler reads the identity
+with `auth.From(ctx)`, as everywhere. A refusal is `UNAUTHENTICATED` with
+the reason `unauthenticated`, or `PERMISSION_DENIED` with `forbidden`, in
+the `ErrorInfo`; a credential an authenticator refuses (a malformed
+`x-user-id`) is `UNAUTHENTICATED` on every method; an authenticator that
+cannot decide is `INTERNAL`, never anonymity. The health service and
+reflection are never checked. There is no protection against cross-site
+requests: it concerns cookies, which gRPC calls do not carry.
+
+**Calls to another service carry no identity.** The client of this package
+forwards the request ID and the trace, never the identity of the caller:
+the gateway headers are trusted only from the gateway, and a service
+forwarding them would ask the next one to trust every service of the
+network as a gateway. When another service needs to know the user, pass the
+user ID in the request message, as data the other service decides about;
+when it must be called *as* the user, it has to sit behind the gateway as
+well.
+
+Tests call as a user with the authenticator of tests (package `authtest`,
+the one of `webtest`):
+
+```go
+c := rpctest.New(t, []gosei.Module{rpctest.Auth(), orders.New()})
+client := ordersv1.NewOrderServiceClient(c.ConnAs(userID, "admin")) // every call as the user
+_, err := ordersv1.NewOrderServiceClient(c.Conn).List(t.Context(), req)  // anonymous: UNAUTHENTICATED
+_, err = client.Delete(c.As(t.Context(), otherID), req)                  // one call as another user
+```
+
+See [Authentication](auth.md).
 
 ### Health and reflection
 
@@ -591,8 +654,6 @@ deadlines. The fake answers unary calls.
 
 - gRPC and HTTP on one port (see [Setting it up](#setting-it-up)).
 - grpc-gateway, transcoding of gRPC to JSON, gRPC-Web and Connect.
-- Authentication: the place for it is `rpc.WithUnaryInterceptors` and
-  `rpc.WithStreamInterceptors`.
 - TLS on the server, load balancing beyond what grpc-go does with a target,
   xDS, OpenTelemetry.
 - Helpers for streams beyond the interceptors, which handle every kind of

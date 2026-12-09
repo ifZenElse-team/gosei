@@ -6,6 +6,9 @@
 <%- else %>
   import { type Readiness, readiness } from './api/client'
 <%- end %>
+<%- if .AuthSession %>
+  import Account from './Account.svelte'
+<%- end %>
   import goseiLogo from './assets/gosei.svg'
   import svelteLogo from './assets/svelte.svg'
 
@@ -79,6 +82,10 @@
     <h1><span>gosei</span> + Svelte</h1>
     <p class="lead">Edit <code>frontend/src/App.svelte</code> and save: the page updates in place.</p>
   </header>
+<%- if .AuthSession %>
+
+  <Account />
+<%- end %>
 
   <section class="card">
     <h2>Backend</h2>

@@ -233,6 +233,12 @@ about HTTP, and nothing else:
 
 - `schema.d.ts` — generated; **never edit it**. It starts with a comment
   that says so and names the command that writes it.
+- `session.ts` — in a project with own accounts: `me()`, `signIn()`,
+  `signOut()`. The session is a cookie the browser sends with every call of
+  the client (same origin); a 401 is an `ApiError` whose
+  `problem.errorCode` is `unauthenticated`. The start page has an account
+  block (`src/Account.*`, or the slice `features/sign-in`) with the
+  sign-in form. See [Authentication](auth.md#frontend).
 - `client.ts` — what the document cannot give: `client`, the `openapi-fetch`
   client for the paths of the document; `unwrap`, which turns a call into
   its data or throws `ApiError`; `ApiError`, carrying the `Problem` the

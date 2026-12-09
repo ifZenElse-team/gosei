@@ -17,12 +17,13 @@ The repository holds several Go modules, tied together by `go.work`.
 
 | Directory | Go module | Depends on |
 |-----------|-----------|-----------|
-| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `cache/`, `jobs/`, `problem/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
+| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `cache/`, `jobs/`, `problem/`, `auth/`, `auth/gateway/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
 | `web/` (+ `web/webtest`, `web/view`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
 | `rpc/` (+ `rpc/rpctest`) | `…/gosei/rpc` | grpc-go, protobuf, Prometheus client (tests: `web`) |
 | `data/` (+ `data/datatest`, `data/outbox`, `data/jobqueue`) | `…/gosei/data` | pgx v5, goose v3 |
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
 | `cache/redis/` | `…/gosei/cache/redis` | go-redis v9 |
+| `auth/session/` | `…/gosei/auth/session` | core, web, data; `golang.org/x/crypto` (argon2id) |
 | `integration/` | `…/gosei/integration`, tests only, never released | all of the above |
 | `cmd/gosei/` | `…/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
@@ -187,6 +188,57 @@ The repository holds several Go modules, tied together by `go.work`.
   repository together (web, data and the cache stores). It is in
   `go.work` and `MODULES`, not in `DIRS` of the release script: it is
   never released.
+- `auth/` (core) is the identity of a request and `auth.Authenticator`;
+  `web/access.go` enforces the access of operations and plain routes
+  (`web.Public`, `SignedIn`, `Role`), documents it in OpenAPI and refuses
+  cross-site requests where a cookie authenticates; `auth/gateway` (core)
+  and `auth/session` (its own Go module) are the two ways of signing in.
+  `docs/auth.md` is their guide. Every route a module registers goes
+  through `guardedRouter` (`web.Router.Fiber()`), every operation through
+  `operationGuard` in the Huma adapter, before its input is read. This is
+  security-sensitive code; the rules a change must keep, each with its
+  test (`web/access_test.go`, `web/gateway_test.go`,
+  `auth/gateway/gateway_test.go`, `auth/session/*_test.go`):
+  - an operation or route that declares no access requires a signed-in
+    user as soon as the application has an authenticator, and nothing
+    changes without one (`TestAccessOfOperations`,
+    `TestWithoutAuthenticatorsNothingChanges`);
+  - access is checked before the input is validated
+    (`TestAccessIsCheckedBeforeTheInput`); the probes never reach the
+    authenticators; the frontend, `/static` and the docs are public;
+  - an authenticator's refusal or failure is never anonymity; two users in
+    one request are refused (`TestAuthenticatorsInOrder`);
+  - the gateway does not start without trusted networks or a secret, and
+    refuses identity headers from anywhere else;
+  - only the SHA-256 of a session ID or a token is stored; no password,
+    hash, session ID or token reaches a response, a log record, an error or
+    an event (`TestNoSecretLeaves`); sign-in answers alike, with the same
+    work, for an unknown user, a wrong password and a disabled user;
+  - the session cookie is `Secure` with the `__Host-` prefix except with
+    `AUTH__LOCAL_HTTP` on a plain-HTTP request to localhost
+    (`TestCookieAttributes`); unsafe cross-site requests are refused where
+    a cookie authenticates, not where a header does;
+  - a lockout never exceeds `AUTH__MAX_LOCKOUT` (`TestTheWaitGrowsAndEnds`);
+  - the gRPC server (`rpc/auth.go`) resolves the identity with the same
+    authenticators and the same rules, enforces the access declared per
+    method (`Registrar.With`, `rpc.Method`) with the same default, and never
+    checks health or reflection (`rpc/auth_test.go`); `auth.Error` is a
+    `problem.Carrier`, so both transports answer it from one place.
+  `auth/authtest` (core) is the authenticator of tests behind
+  `webtest.Auth` and `rpctest.Auth`.
+  The session module owns `gosei_auth_*` through its own migrations
+  (`data.BaseMigrator`: applied before the project's, so a project table may
+  refer to `gosei_auth_users (id)`); a change to them is a new migration
+  there. `archtest` allows exactly that reference (rule
+  `framework-table`). In the templates, everything authentication adds is
+  behind `.HasAuth`, `.AuthGateway` or `.AuthSession`, so a project
+  without it renders as before; `projectAuth` reads the way of signing in
+  from `main.go`, it is never stored. The `schema.d.ts.tmpl` of a project
+  with own accounts spells out the operations of `/v1/auth` (the defines
+  `authPaths`, `authOperations`), placed before or after the first module
+  by the order of their paths: a change to an operation or a type of
+  `auth/session` changes that template (the end-to-end test with
+  `auth=session` fails on any difference).
 - `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
   by gosei v0.4.0. Never regenerate them with the current CLI: they are the
   proof that projects of the old layout keep working.
@@ -401,7 +453,7 @@ Go module proxy keeps a published version forever.
 2. After it is merged, on an up-to-date `main`:
    `scripts/release.sh tag vX.Y.Z` creates and pushes one tag per module —
    `vX.Y.Z`, `web/vX.Y.Z`, `rpc/vX.Y.Z`, `data/vX.Y.Z`, `data/gormdb/vX.Y.Z`,
-   `cache/redis/vX.Y.Z`, `cmd/gosei/vX.Y.Z`. It refuses to run off
+   `cache/redis/vX.Y.Z`, `auth/session/vX.Y.Z`, `cmd/gosei/vX.Y.Z`. It refuses to run off
    `main`, on a dirty tree, or when a module still requires another at a
    different version. After pushing, it asks the module proxy for every module at the new version
    and waits until each is served: a version the proxy has never been asked

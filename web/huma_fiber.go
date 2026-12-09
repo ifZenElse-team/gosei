@@ -8,9 +8,10 @@ package web
 // together: importing it for v3 makes every application depend on the
 // deprecated Fiber v2 as well.
 //
-// One change of behaviour: path parameters are percent-decoded
+// Two changes of behaviour: path parameters are percent-decoded
 // (decodedParams), as Huma's adapters for net/http do; upstream hands them
-// over encoded.
+// over encoded. And the access of an operation is checked (guard) before
+// Huma reads its input.
 //
 // Copyright 2020 Daniel G. Taylor
 //
@@ -54,13 +55,15 @@ import (
 )
 
 // newHumaAPI creates the Huma API on top of the Fiber application.
-func newHumaAPI(app *fiber.App, config huma.Config) huma.API {
-	return huma.NewAPI(config, &fiberAdapter{tester: app, router: app})
+// guard returns the check of an operation's access, or nil for none.
+func newHumaAPI(app *fiber.App, config huma.Config, guard func(*huma.Operation) func(fiber.Ctx) error) huma.API {
+	return huma.NewAPI(config, &fiberAdapter{tester: app, router: app, guard: guard})
 }
 
 type fiberAdapter struct {
 	tester requestTester
 	router router
+	guard  func(*huma.Operation) func(fiber.Ctx) error
 }
 
 type fiberWrapper struct {
@@ -251,7 +254,16 @@ func (a *fiberAdapter) Handle(op *huma.Operation, handler func(huma.Context)) {
 	path := op.Path
 	path = strings.ReplaceAll(path, "{", ":")
 	path = strings.ReplaceAll(path, "}", "")
+	var check func(fiber.Ctx) error
+	if a.guard != nil {
+		check = a.guard(op)
+	}
 	a.router.Add([]string{op.Method}, path, func(c fiber.Ctx) error {
+		if check != nil {
+			if err := check(c); err != nil {
+				return err
+			}
+		}
 		params, err := decodedParams(c)
 		if err != nil {
 			return err

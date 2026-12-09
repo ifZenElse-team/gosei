@@ -242,3 +242,32 @@ func formatted(src []byte) ([]byte, error) {
 	}
 	return out, nil
 }
+
+// addAfterUse inserts statements right after the first statement that
+// registers the variable name as a module: after "app.Use(db)".
+func addAfterUse(src []byte, name, statements string) ([]byte, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", src, 0)
+	if err != nil {
+		return nil, err
+	}
+	var stmt *ast.ExprStmt
+	ast.Inspect(file, func(n ast.Node) bool {
+		e, ok := n.(*ast.ExprStmt)
+		if !ok || stmt != nil {
+			return stmt == nil
+		}
+		c, ok := e.X.(*ast.CallExpr)
+		if !ok || !isSelector(c.Fun, "app", "Use") || len(c.Args) != 1 {
+			return true
+		}
+		if id, ok := c.Args[0].(*ast.Ident); ok && id.Name == name {
+			stmt = e
+		}
+		return stmt == nil
+	})
+	if stmt == nil {
+		return nil, fmt.Errorf("no app.Use(%s)", name)
+	}
+	return splice(src, fset.Position(stmt.End()).Offset, "\n"+statements), nil
+}

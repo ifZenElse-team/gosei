@@ -309,7 +309,7 @@ func (d *devAPITypes) refresh(ctx context.Context, binary string) {
 // reservedAPIFiles are the names in src/api/ of the flat layout a module's
 // calls cannot take. In the Feature-Sliced Design layout the calls are a
 // slice of their own, away from the client.
-var reservedAPIFiles = map[string]bool{"client": true, "schema": true}
+var reservedAPIFiles = map[string]bool{"client": true, "schema": true, "session": true}
 
 // writeModuleAPI writes the calls of a module, typed by schema.d.ts, into
 // the frontend of the project at dir, and returns where, relative to the
@@ -379,7 +379,7 @@ func writeFile(file string, content []byte) error {
 
 // apiSchema is one schema of the document of a new project.
 type apiSchema struct {
-	Kind string // ErrorDetail, Problem, create, response, update or page
+	Kind string // ErrorDetail, Problem, create, response, update, page, or a schema of own accounts
 	Name string
 }
 
@@ -415,6 +415,13 @@ func (d templateData) APISchemas() []apiSchema {
 			apiSchema{"update", d.APIUpdate()},
 			apiSchema{"page", d.APIPage()},
 		)
+	}
+	if d.AuthSession() {
+		// The schemas of the operations of own accounts (/v1/auth).
+		for _, name := range []string{"PageSessionUser", "Session", "SessionChangePasswordRequest", "SessionCreateUserRequest",
+			"SessionMe", "SessionSetPasswordRequest", "SessionSignInRequest", "SessionUpdateUserRequest", "SessionUser"} {
+			schemas = append(schemas, apiSchema{name, name})
+		}
 	}
 	sort.Slice(schemas, func(i, j int) bool { return schemas[i].Name < schemas[j].Name })
 	return schemas

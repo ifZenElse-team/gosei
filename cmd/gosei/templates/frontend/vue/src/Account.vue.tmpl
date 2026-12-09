@@ -1,0 +1,59 @@
+<script setup lang="ts">
+// Who is signed in, with a form to sign in or a button to sign out. After
+// either the page reloads, so that everything on it asks the backend again
+// as the new user.
+import { onMounted, ref } from 'vue'
+<%- if .FSD %>
+import { type Me, describeError, me, signIn, signOut } from '@/shared/api'
+<%- else %>
+import { describeError } from './api/client.ts'
+import { type Me, me, signIn, signOut } from './api/session.ts'
+<%- end %>
+
+const user = ref<Me | null | undefined>(undefined)
+const email = ref('')
+const password = ref('')
+const error = ref('')
+
+onMounted(async () => {
+  try {
+    user.value = await me()
+  } catch (e) {
+    error.value = describeError(e)
+  }
+})
+
+async function submit() {
+  try {
+    await signIn(email.value, password.value)
+    location.reload()
+  } catch (e) {
+    error.value = describeError(e)
+  }
+}
+
+async function leave() {
+  try {
+    await signOut()
+    location.reload()
+  } catch (e) {
+    error.value = describeError(e)
+  }
+}
+</script>
+
+<template>
+  <section class="card">
+    <h2>Account</h2>
+    <p v-if="user">
+      Signed in as <strong>{{ user.email || user.id }}</strong>
+      <button type="button" @click="leave">Sign out</button>
+    </p>
+    <form v-else-if="user === null" @submit.prevent="submit">
+      <input v-model="email" type="email" placeholder="E-mail" aria-label="E-mail" autocomplete="username" />
+      <input v-model="password" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" />
+      <button type="submit">Sign in</button>
+    </form>
+    <p v-if="error" class="error">{{ error }}</p>
+  </section>
+</template>

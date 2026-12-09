@@ -10,6 +10,13 @@
 // The application is run for real: modules go through Init and Start, the
 // server listens on a free local port, and everything is shut down when the
 // test ends.
+//
+// A test acts as a user without signing in: add Auth() to the modules and
+// send the requests with As.
+//
+//	c := webtest.New(t, []gosei.Module{webtest.Auth(), orders.New()})
+//	c.Get("/v1/orders").RequireUnauthenticated()
+//	c.As(userID, "admin").Get("/v1/orders").RequireStatus(http.StatusOK)
 package webtest
 
 import (
@@ -18,18 +25,23 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"testing"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/auth"
+	"github.com/ifzenelse-team/gosei/auth/authtest"
 	"github.com/ifzenelse-team/gosei/goseitest"
 	"github.com/ifzenelse-team/gosei/web"
 )
 
-// Client sends requests to the application under test.
+// Client sends requests to the application under test. It keeps the
+// cookies the application sets, like a browser, and follows redirects.
 type Client struct {
 	t       testing.TB
 	baseURL string
 	header  http.Header
+	http    *http.Client
 
 	// Server is the server module of the application under test.
 	Server *web.Server
@@ -45,19 +57,64 @@ func New(t testing.TB, modules []gosei.Module, opts ...web.Option) *Client {
 	server := web.New(web.Config{Host: "127.0.0.1"}, opts...)
 	app := goseitest.New()
 	app.Use(modules...).Use(server)
-	goseitest.Run(t, app)
+	return Run(t, app, server)
+}
 
+// Run runs an application assembled by the test — with a logger of its
+// own, say — whose server is server, listening on a local port (Host
+// "127.0.0.1" and Port 0 in its web.Config), and returns a client for it.
+// The application is stopped when the test ends.
+func Run(t testing.TB, app *gosei.App, server *web.Server) *Client {
+	t.Helper()
+	goseitest.Run(t, app)
 	return &Client{
 		t:       t,
 		baseURL: "http://" + server.Addr(),
 		header:  http.Header{},
+		http:    &http.Client{Jar: newJar()},
 		Server:  server,
 		App:     app,
 	}
 }
 
+func newJar() http.CookieJar {
+	jar, _ := cookiejar.New(nil) // never fails without options
+	return jar
+}
+
+// NewBrowser returns a copy of the client with a cookie jar of its own and
+// empty: another browser, signed in as nobody. Copies made by With, As and
+// WithoutRedirects share the jar of their client.
+func (c *Client) NewBrowser() *Client {
+	clone := *c
+	hc := *c.http
+	hc.Jar = newJar()
+	clone.http = &hc
+	return &clone
+}
+
+// WithoutRedirects returns a copy of the client that does not follow
+// redirects: a response with status 3xx is returned as it is.
+func (c *Client) WithoutRedirects() *Client {
+	clone := *c
+	hc := *c.http
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	clone.http = &hc
+	return &clone
+}
+
+// Cookies returns the cookies the client would send to path.
+func (c *Client) Cookies(path string) []*http.Cookie {
+	c.t.Helper()
+	req, err := http.NewRequest(http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		c.t.Fatalf("webtest: %v", err)
+	}
+	return c.http.Jar.Cookies(req.URL)
+}
+
 // With returns a copy of the client that sends the header with every
-// request.
+// request. With "Host" it sets the host the request names.
 func (c *Client) With(header, value string) *Client {
 	clone := *c
 	clone.header = c.header.Clone()
@@ -114,8 +171,11 @@ func (c *Client) Do(method, path string, body any) *Response {
 	for key, values := range c.header {
 		req.Header[key] = values
 	}
+	if host := c.header.Get("Host"); host != "" {
+		req.Host = host
+	}
 
-	res, err := http.DefaultClient.Do(req)
+	res, err := c.http.Do(req)
 	if err != nil {
 		c.t.Fatalf("webtest: %s %s: %v", method, path, err)
 	}
@@ -161,4 +221,80 @@ func (r *Response) Problem() web.Problem {
 	var p web.Problem
 	r.JSON(&p)
 	return p
+}
+
+// RequireProblem fails the test unless the response is a problem with the
+// status and the errorCode. It returns the problem.
+func (r *Response) RequireProblem(status int, code string) web.Problem {
+	r.t.Helper()
+	r.RequireStatus(status)
+	p := r.Problem()
+	if p.Code != code {
+		r.t.Fatalf("%s: errorCode %q, want %q; body: %s", r.request, p.Code, code, r.Body)
+	}
+	return p
+}
+
+// RequireUnauthenticated fails the test unless the request was refused for
+// want of an identity: 401 "unauthenticated".
+func (r *Response) RequireUnauthenticated() web.Problem {
+	r.t.Helper()
+	return r.RequireProblem(http.StatusUnauthorized, auth.CodeUnauthenticated)
+}
+
+// RequireForbidden fails the test unless the request was refused for want
+// of a role: 403 "forbidden".
+func (r *Response) RequireForbidden() web.Problem {
+	r.t.Helper()
+	return r.RequireProblem(http.StatusForbidden, auth.CodeForbidden)
+}
+
+// --- acting as a user ----------------------------------------------------
+
+// TestScheme is the name of the scheme of Auth: the Method of the
+// identities it establishes.
+const TestScheme = authtest.Scheme
+
+// Authenticator is the authenticator of tests (package authtest).
+type Authenticator = authtest.Authenticator
+
+// Auth returns the authenticator of tests. Add it to the modules of the
+// application under test to use As:
+//
+//	c := webtest.New(t, []gosei.Module{webtest.Auth(), orders.New()})
+//
+// Like any authenticator, it makes the operations that declare no access
+// require a signed-in user, as in the application with its real way of
+// signing in. Its key is random, so it signs nobody in where it is
+// registered by mistake.
+func Auth() *Authenticator { return authtest.New() }
+
+// As returns a copy of the client whose requests come from the user with
+// the ID and the roles, without signing in. The application must have
+// Auth() among its modules; As fails the test otherwise.
+func (c *Client) As(userID string, roles ...string) *Client {
+	c.t.Helper()
+	var a *Authenticator
+	for _, m := range c.App.Modules() {
+		if v, ok := m.(*Authenticator); ok {
+			a = v
+		}
+	}
+	if a == nil {
+		c.t.Fatalf("webtest: As needs the authenticator of tests: add webtest.Auth() to the modules of webtest.New")
+	}
+	value, err := a.Value(userID, roles...)
+	if err != nil {
+		c.t.Fatalf("webtest: As(%q): %v", userID, err)
+	}
+	return c.With(authtest.Header, value)
+}
+
+// Anonymous returns a copy of the client whose requests carry no user of
+// As.
+func (c *Client) Anonymous() *Client {
+	clone := *c
+	clone.header = c.header.Clone()
+	clone.header.Del(authtest.Header)
+	return &clone
 }

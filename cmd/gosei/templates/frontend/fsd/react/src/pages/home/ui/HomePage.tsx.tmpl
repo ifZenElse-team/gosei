@@ -1,3 +1,6 @@
+<%- if .AuthSession %>
+import { Account } from '@/features/sign-in'
+<%- end %>
 import { BackendStatus } from './BackendStatus'
 <%- if .FirstModule %>
 import { Demo } from './Demo'
@@ -26,6 +29,10 @@ export function HomePage() {
           Edit <code>frontend/src/pages/home/ui/HomePage.tsx</code> and save: the page updates in place.
         </p>
       </header>
+<%- if .AuthSession %>
+
+      <Account />
+<%- end %>
 
       <BackendStatus />
 <%- if .FirstModule %>

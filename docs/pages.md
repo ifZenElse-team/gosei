@@ -218,9 +218,19 @@ Other htmx attributes used by the generated pages: `hx-get` with
 `hx-trigger="load"` (the start page loads the panel of every module),
 `hx-trigger="every 5s"` (the status block refreshes itself).
 
-**Forms are not protected against cross-site request forgery**: there are no
-sessions yet, so there is nothing to forge. When authentication with
-cookies is added, every form needs a CSRF token.
+**Cross-site request forgery.** Where a cookie signs users in (own
+accounts), every form that posts is protected without a token: an unsafe
+request another site makes the browser send is refused with 403
+`cross_site_request`, by its `Sec-Fetch-Site` and `Origin` headers. A
+request that changes something is a form with `method="post"`, never a
+link. See [Authentication](auth.md#cross-site-requests-csrf).
+
+**Access.** A page declares who may open it, like an operation:
+`r.Fiber().Get("/orders", web.SignedIn(), m.handler.Page)`. With
+`web.WithSignInPage`, a browser refused a page for signed-in users is sent
+to the sign-in page, and comes back after signing in; own accounts serve
+that page (`session.WithPages`, the template `sign-in` of the site). See
+[Authentication](auth.md#pages).
 
 ## Static files
 
