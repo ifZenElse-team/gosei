@@ -63,9 +63,11 @@ jobs:
 <%- end %>
     steps:
       - uses: actions/checkout@v7
+      # The latest patch release of the Go of go.mod: a patch release is a
+      # security fix, which go-version-file would not take.
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: "<%.GoVersion%>.x"
 <%- if .JSFrontend %>
       - uses: actions/setup-node@v7
         with:

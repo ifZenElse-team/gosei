@@ -51,7 +51,7 @@ func TestNewWritesTheFilesOfShipping(t *testing.T) {
 		"COPY frontend/package.json frontend/package-lock.json ./", "RUN --mount=type=cache,target=/root/.npm npm ci",
 		"COPY --from=frontend /src/internal/frontend/dist ./internal/frontend/dist", "EXPOSE 8080 9090")
 	has(t, root, ".dockerignore", "frontend/node_modules", "internal/frontend/dist/*")
-	has(t, root, githubWorkflow, "actions/checkout@v7", "actions/setup-go@v7", "actions/setup-node@v7", "image: postgres:18",
+	has(t, root, githubWorkflow, "actions/checkout@v7", "actions/setup-go@v7", `go-version: "1.27.x"`, "actions/setup-node@v7", "image: postgres:18",
 		"GOSEI_TEST_DATABASE_URL: postgres://test:test@localhost:5432/test?sslmode=disable",
 		`go install "github.com/ifzenelse-team/gosei/cmd/gosei@$(go list -m -f '{{.Version}}' github.com/ifzenelse-team/gosei)"`,
 		"go install github.com/bufbuild/buf/cmd/buf@"+bufVersion, "gosei gen proto --check", "gosei gen api --check",
