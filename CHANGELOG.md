@@ -14,9 +14,11 @@ where it shows. Read it whole before moving: the first list changes what
 clients of the API see.
 
 **Moving the project.** Until the release, build on a commit of `main`:
-`go get` every gosei module the project requires at the commit, then
-`go mod tidy` ([CLI](docs/cli.md#gosei-new), "An unreleased framework") —
-a pseudo-version per module, no `replace`, so the project builds anywhere.
+`gosei pin <commit>` requires every gosei module the project requires at
+that commit and tidies — it also drops the `replace`s and placeholder
+versions of a project created with `--local` ([CLI](docs/cli.md#gosei-pin),
+"An unreleased framework") — a pseudo-version per module, no `replace`, so
+the project builds anywhere.
 A `replace` to a directory only works where that directory exists. The
 `README.md` and `AGENTS.md` of the project are refreshed by the next
 `gosei add` only while they are still what gosei wrote (see the marker,
@@ -112,6 +114,23 @@ public. Once a way of signing in is registered (`gateway.New`,
   `text` column where a handler stores the job ID.
 - A hand-written `jobs.Enqueuer` (a fake in a test) implements
   `EnqueueMany`; a hand-written `cache.Store` implements `GetMany`.
+- **A project already on a commit of `main` with jobs** (they came after
+  v0.5.0): a group is a kind and a key. `jobs.Group(key)` is
+  `jobs.Group(kind, key)` — `jobs.Group("campaigns.mailing", id.String())`
+  where it was `jobs.Group("campaign:" + id)`; `Tracker.Progress(ctx,
+  group)` is `Progress(ctx, kind, key)`; `jobs.Info.Group` and
+  `jobstest.Call.Options.Group` are a `jobs.GroupID` (`.String()` gives
+  `"campaigns.mailing:42"`). A hand-written `jobs.Tracker` takes the kind
+  and the key. Rows enqueued before keep their old key, which has no kind:
+  their jobs run, their progress is read under the old string only by
+  `jobs status`. Then delete what the application built for what groups
+  now do: a state row read by every job to pause (`PauseGroup` in the
+  transaction of the change), a counter of finished jobs and its event
+  (`SealGroup` and `jobs.OnGroupDone`), a chain of `jobs.At` for a
+  schedule a user chooses (`jobs.Scheduler`) — see [Jobs](docs/jobs.md#groups).
+- A frontend that copied the skeleton and reads `meta.invalidates` as a
+  string: it is a list of modules now (`mutationOptions(…, { invalidates:
+  [...] })`).
 - The constructors `web.Error`, `web.BadRequest`, … and `problem.New`, …
   take field errors after the detail: a function value of their old type
   (`func(code, detail string) error`) needs a wrapper.
@@ -140,11 +159,12 @@ command:
 **At run time**:
 
 - The outbox and the durable queue of jobs bring new migrations of their
-  own (`gosei_outbox_unheard`; the `uid` of a job and
-  `gosei_jobs_groups`), applied at startup like their others and
-  compatible with instances of v0.5.0 still running — except that a
-  worker of v0.5.0 deletes finished jobs without counting them in the
-  progress of their group.
+  own (`gosei_outbox_unheard`; the `uid` of a job, `gosei_jobs_groups`
+  with the state of a group, dynamic schedules in
+  `gosei_jobs_schedules`), applied at startup like their others and
+  compatible with instances of an earlier version still running — except
+  that such a worker deletes finished jobs without counting them in the
+  progress of their group, and ignores a pause of a group.
 - An event published while no module subscribes to it, and not public, is
   logged `events.unheard` at WARN once per instance and event: subscribe
   to it, make it public, or stop publishing it.
@@ -205,6 +225,80 @@ command:
   checkout.
 
 ### Added
+
+- **Groups of jobs are steered while they run.** `jobs.Groups` —
+  `PauseGroup`, `ResumeGroup`, `CancelGroup`, `SealGroup` (each
+  `(ctx, kind, key)`) — implemented by the in-memory runner and the
+  durable queue, in the transaction of the caller with the queue. They act
+  on waiting jobs and never on a running one: a running job of a paused
+  group that fails waits for its retry with the others, of a cancelled
+  group it is cancelled instead of retried; jobs enqueued into a paused
+  group wait, into a cancelled one are stored cancelled. Each changes the
+  row of the group only (measured on 100 000 jobs: 5 – 30 ms); once a
+  pause is committed no job of the group is claimed. `jobs.Counts` gains
+  `Paused` and `Final()`; the totals stay right through a pause, a resume,
+  a cancellation and the retention. `jobs pause|resume|cancel --group
+  <kind>:<key>`, and `jobs status` lists the groups that have not ended,
+  with their state and whether they are sealed. The claim and the record
+  of outcomes lock the row of the group (`FOR SHARE`): `BenchmarkThroughput`,
+  whose 50 000 trivial jobs are all in one group, runs about a third
+  slower ([Jobs](docs/jobs.md#throughput)).
+- **The end of a group**: `jobs.OnGroupDone(r, kind, handler)` registers
+  the job that runs when a group of the kind is sealed and every job of it
+  is final, with the final counts (`jobs.GroupDone`). It is enqueued in
+  the transaction that made the group done and runs at least once; once
+  per time the group becomes done (a `jobs retry` or a late job opens it
+  again). `jobstest.RunGroupDone` runs it in a test.
+- **Schedules that are data**: `jobs.Scheduler` — `Schedule(ctx, name,
+  spec, zone, job)`, `Unschedule`, `Scheduled` — with the guarantees of
+  `jobs.Every` (one enqueue per tick across instances, the latest missed
+  tick once, the rules of the clocks), in the transaction of the caller
+  with the queue, named in the namespace of the module of the job
+  (`newsletters.issue-<id>`), listed by `jobs status` as dynamic.
+- `jobstest.Recorder` is a `jobs.Groups` and a `jobs.Scheduler` too
+  (`GroupState`, `Schedules`); `jobstest.RunGroupTests` and
+  `RunScheduleTests` are the behaviour every implementation has.
+- `web.InvalidAll(errs)` and `problem.InvalidAll(fields)` report the field
+  errors of a slice as `Invalid` does, and return nil for an empty one,
+  like `errors.Join`.
+- `gosei gen module <name> --pipeline`: a module that is work in the
+  background, with no CRUD — one typed job (`<name>.process`) with an
+  idempotent handler, the table of its items and its migration, a
+  repository on the project's storage, `Submit`/`Item` in `api.go`, and
+  tests through the queue's `Wait` and `jobstest`. It is registered with
+  the `queue` of `main.go`; without one, the command prints the lines to
+  add.
+- `gosei pin <version|commit|branch>`: requires every gosei module of the
+  project at one release or commit, drops the `replace`s and placeholder
+  versions of `--local`, and tidies. It changes nothing on an unknown
+  reference, offline, or on a `replace` it did not write.
+- Frontend skeleton: `postQueryOptions` — the query of a POST operation
+  that changes nothing (a preview, a lookup by a token), typed by
+  `schema.d.ts`, with the body in its key.
+- Frontend skeleton: `mutationOptions(method, path, { invalidates: [...] })`
+  refetches the queries of other modules too; `meta.invalidates` is a
+  list, and `belongsTo` takes one module or several.
+- Frontend skeleton: `shell: false` in `routes.ts` draws a page without
+  the shell (a public page opened from a mail); its `access` still
+  applies.
+- Frontend skeleton: `mayDo(user, access)` in `access.ts` — whether the
+  user may use a button that needs the access.
+- Frontend skeleton: `style.css` styles `textarea` and `select` like
+  inputs and marks the classes the components use.
+- docs: `docs/frontend.md` "Recipes" — a page outside the shell, the
+  classes of the skeleton, a 409 of one field, refreshing another module,
+  a POST that only reads, buttons for some roles, long texts, a form in
+  steps, a live preview with debounce; `docs/modules.md` "A state change
+  across two modules" (the idempotent contract call first, then the own
+  transaction; one transaction when the caller owns the group of jobs);
+  `docs/events.md` "What a handler needs of the request" (declared as a
+  header of the operation, carried in the event); `docs/data.md`: GORM
+  sets `UpdatedAt` only on the struct given to `Model` — answer an update
+  with the row read back, as the generated repository does;
+  `docs/cache.md`: `GetOrLoadMany` caches a value the load returns, zero
+  included, and a key it leaves out only with `WithNotFound`; `docs/jobs.md`:
+  `jobs.Rate` counts claims, so handler start times bunch slightly, and a
+  test counts them with a `jobstest.Clock`.
 
 - `sessiontest.User(t, app, roles…)` (in `auth/session`): a real user of
   the accounts of the application under test, for a test that acts as a
@@ -603,6 +697,20 @@ command:
   cache holds of a changed row.
 
 ### Changed
+
+- **`jobs.Group(key)` is `jobs.Group(kind, key)`**: the kind of groups,
+  named like a job with the module first, is the namespace of the keys;
+  `Tracker.Progress` takes the kind and the key; `jobs.Info.Group` and
+  `jobs.Options.Group` are a `jobs.GroupID`. Enqueue refuses an invalid
+  group.
+- The durable queue's `Wait` waits for a job that was due when it was
+  enqueued even when another instance enqueued it a moment after Wait read
+  its clock (the end of a group, enqueued by the last outcome).
+- `gosei remove <name>` no longer counts a project of which nothing is
+  left; with a shared name it lists the projects by path with what is left
+  of each, and deletes nothing. `gosei list` names such a project by its
+  path. A project whose directory is gone stays listed while Docker does
+  not answer.
 
 - `jobs.Info.ID` is a string, a UUID (`jobs.NewID`), like the ID of an
   event; the durable queue stores it in a new column `uid` (a migration of

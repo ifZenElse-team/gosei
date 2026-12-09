@@ -1072,6 +1072,9 @@ gosei jobs status             # the jobs of every kind, the schedules, the faile
 gosei jobs retry              # run the failed jobs again
 gosei jobs retry campaigns.send    # … those of one kind; or give the ID of one job
 gosei jobs cancel <id>        # cancel a job that waits; its ID is a UUID
+gosei jobs pause --group campaigns.mailing:42   # keep the waiting jobs of a group from starting
+gosei jobs resume --group campaigns.mailing:42  # … let them start again
+gosei jobs cancel --group campaigns.mailing:42  # cancel the waiting jobs of a group for good
 gosei users create you@example.com --role admin   # own accounts: the password is printed once
 echo "$PASSWORD" | gosei users set-password ann@example.com --password-stdin
 ```

@@ -709,14 +709,16 @@ a pause, which updates the row, waits for the claims that hold it — they
 are short — and a claim skips a group whose row a pause or a seal is
 changing. A transaction that moves jobs of a group to a final state — the
 record of outcomes, the background cancellation of the waiting jobs of a
-cancelled group, `jobs cancel` — or seals it then takes an advisory lock of
+cancelled group, `jobs cancel` — locks the row of the group `FOR SHARE`;
+unless it found the group not sealed, it then takes an advisory lock of
 the group and, in a statement of its own, enqueues the end when the group
-is sealed and has no job pending or running. (A transaction that finishes
-jobs of a group it finds not yet sealed only locks the row of the group
-`FOR SHARE`, which a seal waits for: the jobs of a fan-out still being
-enqueued are recorded without waiting for each other.) Of two transactions that
+is sealed and has no job pending or running: of two transactions that
 finish the last two jobs, the second sees the first's outcome, the first
-sees the second's job running; so one of them, the last, ends the group.
+sees the second's job running. A seal, which updates the row, waits for
+the transactions that found the group not sealed, then takes the advisory
+lock and checks the same way. So the jobs of a group whose fan-out is
+still being enqueued are recorded without waiting for each other, and
+without failures a group ends once each time it becomes done.
 
 **Schedules.** Every schedule has a row in `gosei_jobs_schedules` with its
 next tick not yet enqueued; a dynamic one also holds its job. The scheduler
@@ -963,24 +965,35 @@ so that it does not wait for the real backoff.
 ## Throughput
 
 Measured with `go test -run '^$' -bench Throughput -benchtime 1x
-./jobqueue/` in `data/`: 50 000 trivial jobs, enqueued in transactions of
-1 000, then drained by 1 or 4 instances in one process, with 10 or 100
-workers each. The machine was an Apple M5 laptop with PostgreSQL 18 in
-Docker on the same machine — and other work running at the same time, so
-the numbers spread widely between runs; the table gives the range of
-three runs.
+./jobqueue/` in `data/`: 50 000 trivial jobs, all in one group, enqueued
+in transactions of 1 000, then drained by 1 or 4 instances in one process,
+with 10 or 100 workers each. The machine was an Apple M5 laptop with
+PostgreSQL 18 in Docker on the same machine, with a load average of 5 – 11
+from other work; three runs, alternating with the queue as it was before
+groups could be steered (the second column), on the same server.
 
-| Instances × workers | Jobs run per second |
-|---|---|
-| 1 × 10 (the default) | 5 400 – 7 900 |
-| 4 × 10 | 1 800 – 7 400 |
-| 1 × 100 | 3 800 – 16 000 |
-| 4 × 100 | 10 600 – 46 000 |
+| Instances × workers | Jobs run per second | Before groups were steered |
+|---|---|---|
+| 1 × 10 (the default) | 5 400 – 7 800 | 4 500 – 12 100 |
+| 4 × 10 | 13 600 – 16 200 | 19 100 – 23 700 |
+| 1 × 100 | 28 100 – 37 500 | 21 200 – 50 600 |
+| 4 × 100 | 33 600 – 34 900 | 50 300 – 68 900 |
 
-Enqueueing ran at 900 – 4 900 jobs a second with `Enqueue` — one
-statement, one round trip, per job. `EnqueueMany` in batches of 1 000
-(`BenchmarkEnqueueMany`) ran at 20 000 – 126 000 jobs a second, in a
-session where `Enqueue` ran at 11 000: about ten times as fast.
+The difference — a third less, give or take the noise — is the price of
+a pause that holds and of an end that is enqueued once: every claim locks
+the row of the group of the jobs it takes (`FOR SHARE`), so that a pause
+waits for the claims under way, and every record of outcomes locks it too,
+so that a seal waits for the outcomes being recorded. All the jobs of the
+benchmark are in one group, so every claim and every record of every
+instance meets on that one row. Jobs of many groups, or of none, do not;
+with real handlers — milliseconds to seconds each — the handlers decide
+long before the queue does.
+
+Enqueueing ran at 7 600 – 8 700 jobs a second with `Enqueue` — one
+statement, one round trip, per job (9 200 – 10 000 before groups were
+steered: a job of a group also makes sure its group has a row).
+`EnqueueMany` in batches of 1 000 (`BenchmarkEnqueueMany`) ran at 125 000
+jobs a second, before and after: about fifteen times as fast.
 
 ### Steering a large group
 
