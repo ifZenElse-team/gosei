@@ -32,7 +32,8 @@ are stopped.
 | `WEB__DOCS` | `false` | serve `/docs`, `/openapi.yaml`, `/openapi.json` |
 
 Options: `web.WithTitle`, `web.WithVersion`, `web.WithServers` (OpenAPI
-metadata) and `web.WithMiddleware`.
+metadata), `web.WithMiddleware`, and `web.WithClock` (the clock of rate
+limits and signed requests, for tests).
 
 ## Routes
 
@@ -481,6 +482,202 @@ user in an application with an authenticator, and is public in one
 without. `web.Unauthorized` and `web.Forbidden` stay for refusals of the
 application's own (`auth.RequireRole` in a service is answered the same
 way as a declaration). See [Authentication and access](auth.md).
+
+### Rate limits
+
+A public endpoint — a form, a sign-up, a link in an e-mail, a webhook —
+declares how often a client may call it, next to its access:
+
+```go
+huma.Post(api, "/subscribe", m.handler.Subscribe, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "newsletter-subscribe", "Subscribe to the newsletter"
+}, web.Public(), web.RateLimit(10, time.Minute, web.ByIP()))
+
+r.Fiber().Post("/contact", web.Public(), web.RateLimit(5, time.Hour, web.ByIP()), m.handler.Contact)
+```
+
+`web.RateLimit(n, per, key)` serves at most `n` requests per window of the
+length `per` (a second or more) to each client, as the key tells clients
+apart:
+
+| Key | Counts the requests of |
+|-----|------------------------|
+| `web.ByIP()` | each client address — the peer, or behind a proxy the address it reports (see [Client address](#client-address)) |
+| `web.ByUser()` | each signed-in user; a caller without an identity by its address |
+| `web.ByHeader("X-Client-Id")` | each value of the header; a request without it by its address. A client chooses a header's value: count by one only where something else checks it |
+
+- **Several limits** on one operation all hold — a burst and a day:
+  `web.RateLimit(10, time.Second, web.ByIP()), web.RateLimit(1000,
+  24*time.Hour, web.ByIP())`. A limit among the handlers of a `Group` of
+  plain routes applies to each route of the group, counted per route.
+- **The answer** to a request over a limit is 429 with errorCode
+  `rate_limited` and `Retry-After`, the seconds until its window ends.
+- **The algorithm is a fixed window.** Time is cut into windows of the
+  length `per`, aligned on the Unix epoch (a limit per minute counts from
+  `:00` to `:59`), and a request counts in the window it arrives in. The
+  guarantee: **in each window, at most `n` requests of a client are
+  served.** Across the edge of two windows a client may get up to `2n` in
+  less than `per` — `n` at the end of one, `n` at the start of the next;
+  choose `n` with that in mind. A refused request counts too, so a client
+  that keeps sending stays refused until its window ends, and no longer.
+- **Order.** The limit is checked before the access, the signature and the
+  input: a request over it costs no verification of a signature, no
+  decoding and no validation of its body. (The identity `ByUser` needs is
+  established for every request before.)
+- **Where it is counted.** In the cache store of the application (see
+  [Cache](cache.md#counting)): with the Redis store, every instance shares
+  the count — `n` is for the whole application; with the in-memory store,
+  or without a cache store, each instance counts on its own and `n` is per
+  instance. An application with a limit and no cache store says so once at
+  start (`web.ratelimit.local`, warn).
+- **When the store fails**, the API stays up: each instance counts in its
+  own memory until the store works again — the limit holds per instance
+  (fail open). The failure is logged and counted like any failure of the
+  cache (`cache.unavailable`, `cache_errors_total{namespace="ratelimit"}`).
+- **Where it shows.** In the OpenAPI document — the 429 response with its
+  `Retry-After` header, and the extension `x-gosei-rate-limits`
+  (`[{"limit": 10, "perSeconds": 60, "by": "ip"}]`) — and in the `LIMIT`
+  column of `gosei routes` (`10/1m(ip)`).
+
+In a test, move the clock of the server instead of sleeping:
+
+```go
+clock := cachetest.NewClock()
+server := web.New(web.Config{Host: "127.0.0.1"}, web.WithClock(clock.Now))
+app := goseitest.New()
+app.Use(newsletter.New(), server)
+c := webtest.Run(t, app, server)
+for range 10 {
+	c.Post("/v1/newsletter/subscribe", body).RequireStatus(http.StatusAccepted)
+}
+c.Post("/v1/newsletter/subscribe", body).RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
+clock.Advance(time.Minute)
+c.Post("/v1/newsletter/subscribe", body).RequireStatus(http.StatusAccepted)
+```
+
+### Signed requests: webhooks
+
+A request from another system that proves a shared secret — the webhook of
+a payment or mail provider, a call of a partner — is declared
+`web.Signed(verifier)`. It is the access of the operation, like
+`web.Public()`: no user is needed, `gosei routes` lists it as `signed`, and
+the signature is checked before anything else of the request is read —
+before its body is decoded and validated, so an unsigned request gets 401
+`invalid_signature`, never a 422 telling it what the body should be.
+
+The scheme of gosei is `web.HMAC`. The sender puts the time of signing and
+an HMAC-SHA256 of the time and the body under the secret into one header:
+
+```
+Webhook-Signature: t=1767225600,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+```
+
+`t` is Unix seconds, `v1` the hex of `HMAC-SHA256(secret, t + "." + body)`;
+`web.HMAC.Sign(at, body)` computes the header, for a sender written in Go
+and for tests. A request is accepted when `t` is within `Tolerance` (5
+minutes by default) of the time of the server and a `v1` matches under
+`Secret` or one of `PreviousSecrets`, compared in constant time. Several
+`v1` are accepted, so a sender rotating its secret signs with both.
+`Header` names another header (`X-Billing-Signature`). The server refuses
+to start while a signed operation has no secret (or one shorter than 16
+characters): a missing setting never opens a webhook; the commands of the
+binary run without it.
+
+A replay of a captured request is refused once its time is outside the
+tolerance; **within it, the same request is accepted again** — and a
+provider retries on its own. Take each event once by its ID: a unique key
+on the provider's event ID in the table the handler writes.
+
+A webhook end to end — the module `billing` takes the events of a payment
+provider, stores each once and processes it in a job:
+
+```go
+// internal/billing/api.go
+type Config struct {
+	WebhookSecret string `required:"true" secret:"true" doc:"secret shared with the payment provider: it signs every request of the webhook (HMAC-SHA256); at least 16 characters"`
+}
+
+// internal/billing/internal/core/dto.go
+type Event struct {
+	ID   string `json:"id" minLength:"1" doc:"The ID of the event at the provider"`
+	Type string `json:"type" enum:"payment.succeeded,payment.failed"`
+}
+
+type WebhookInput struct {
+	Body    Event  // decoded and validated after the signature was checked
+	RawBody []byte // the same bytes as they came, for an audit or a second check
+}
+
+type WebhookOutput struct {
+	Status int
+}
+
+// internal/billing/internal/core/handler.go
+func (h *Handler) Webhook(ctx context.Context, in *WebhookInput) (*WebhookOutput, error) {
+	// Stored with its job in one transaction; ON CONFLICT (provider_id) DO
+	// NOTHING takes a retry or a replay once.
+	if err := h.service.Take(ctx, in.Body.ID, in.Body.Type, in.RawBody); err != nil {
+		return nil, mapErr(err)
+	}
+	return &WebhookOutput{Status: http.StatusAccepted}, nil
+}
+
+// internal/billing/module.go
+func (m *Module) Routes(r *web.Router) {
+	api := r.Group("/v1/billing")
+	huma.Post(api, "/webhook", m.handler.Webhook, func(op *huma.Operation) {
+		op.OperationID, op.Summary = "billing-webhook", "Take an event of the payment provider (signed)"
+		op.DefaultStatus = http.StatusAccepted
+	}, web.Signed(web.HMAC{Secret: m.cfg.WebhookSecret}), web.RateLimit(600, time.Minute, web.ByIP()))
+}
+```
+
+and its test:
+
+```go
+hook := web.HMAC{Secret: "a secret of the tests, 16+"}
+c := webtest.New(t, []gosei.Module{billing.New(billing.Config{WebhookSecret: hook.Secret}, db)})
+event := map[string]string{"id": "evt_1", "type": "payment.succeeded"}
+c.SignedWith(hook).Post("/v1/billing/webhook", event).RequireStatus(http.StatusAccepted)
+c.Post("/v1/billing/webhook", event).RequireProblem(http.StatusUnauthorized, web.CodeInvalidSignature)
+```
+
+`c.SignedWith(h)` signs every request of the client at the time it is sent;
+a test of a late signature sends its own header:
+`c.With(web.DefaultSignatureHeader, hook.Sign(time.Now().Add(-time.Hour), body))`.
+
+**The scheme of a provider** is a `web.VerifierFunc`: it gets the method,
+the URI, the headers, the raw body and the time of the server
+(`web.SignedRequest`) and returns nil or what is wrong (logged as
+`web.signature.refused`, never sent to the client). GitHub's, for one:
+
+```go
+web.Signed(web.VerifierFunc(func(r *web.SignedRequest) error {
+	mac := hmac.New(sha256.New, []byte(m.cfg.WebhookSecret))
+	mac.Write(r.Body())
+	want := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(r.Header("X-Hub-Signature-256")), []byte(want)) {
+		return errors.New("the signature does not match")
+	}
+	return nil
+}))
+```
+
+Compare with `hmac.Equal`, never with `==`, and check a time window when
+the scheme has one. The OpenAPI document gives a signed operation the 401
+`invalid_signature` and the extension `x-gosei-signature` (the scheme of an
+`HMAC`; a `VerifierFunc` is "a scheme of the application").
+
+**The raw body.** `RawBody []byte` next to `Body` holds the bytes Huma
+decoded `Body` from — what a signature is computed over (a
+`Content-Encoding` decoded). Never tag `RawBody` with a JSON content type
+(`contentType:"application/json"`): Huma would validate every JSON body
+against the schema of `RawBody`, a binary string, and answer 422 to every
+request; the server refuses such an operation at start. `RawBody` alone,
+untagged, takes any body.
+
+Signed tokens of the application itself — the link to unsubscribe in an
+e-mail, a confirmation — are another tool: [Signed tokens](sign.md).
 
 ## Pagination
 
