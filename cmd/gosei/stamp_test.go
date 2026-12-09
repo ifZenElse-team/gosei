@@ -80,6 +80,13 @@ func TestGeneratedDocumentsAreRecognisedByTheirMarker(t *testing.T) {
 				t.Errorf("%s does not show the regenerated AGENTS.md", alias)
 			}
 		}
+
+		// A broker, added to the service, goes into the stack too.
+		e, out = r.env(root)
+		if err := run(ctx, []string{"add", "broker", "nats", "--no-tidy"}, e); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		has(t, root, "AGENTS.md", "| Broker | NATS JetStream (`events/nats`), fed by the outbox |", "**Announce an event to other services**")
 	})
 
 	t.Run("line endings and the end of the file", func(t *testing.T) {

@@ -344,6 +344,73 @@ func TestWizardOfAService(t *testing.T) {
 	}
 }
 
+func TestAddBroker(t *testing.T) {
+	ctx := context.Background()
+
+	// A broker needs the outbox, which needs a database.
+	root, r := plainProject(t, "--kind", "service")
+	e, out := r.env(root)
+	if err := run(ctx, []string{"add", "broker", "nats"}, e); err == nil || !strings.Contains(err.Error(), `run "gosei add db pgx" (or gorm) first`) {
+		t.Errorf("without a database: %v\n%s", err, out)
+	}
+	// Without a terminal the variant is said, not chosen.
+	root, r = plainProject(t, "--kind", "service", "--db", "gorm")
+	e, out = r.env(root)
+	if err := run(ctx, []string{"add", "broker"}, e); err == nil || !strings.Contains(err.Error(), "say which one: gosei add broker nats") {
+		t.Errorf("without a variant: %v\n%s", err, out)
+	}
+	// "gosei add" offers it to a service with a database.
+	e, out = r.env(root)
+	if err := run(ctx, []string{"add"}, e); err == nil || !strings.Contains(err.Error(), `"gosei add broker nats"`) {
+		t.Errorf("what a service lacks: %v\n%s", err, out)
+	}
+
+	e, out = r.env(root)
+	if err := run(ctx, []string{"add", "broker", "nats", "--local", "/checkout"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"✔ Wrote the settings in .env", "✔ Wired it into main.go and config.go", "✔ Resolved dependencies", "✔ Updated README.md and AGENTS.md", "✔ The broker is added"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+	// What gosei new writes for a service created with the broker.
+	has(t, root, "main.go", "\torm := gormdb.New(db)\n\tapp.Use(orm)\n\n\t// Events between services.", "broker := nats.New(cfg.Broker)",
+		"box := outbox.New(db, cfg.Events, outbox.WithBroker(broker))", "\t)\n\n\t// The relay of events goes after the modules")
+	has(t, root, "config.go", "Events   outbox.Config", "Broker   nats.Config")
+	has(t, root, ".env.example", "BROKER__NATS__URLS=nats://127.0.0.1:4222")
+	has(t, root, ".env", "BROKER__NATS__URLS=nats://127.0.0.1:4222")
+	if !slices.ContainsFunc(r.calls, func(c string) bool {
+		return strings.Contains(c, "-replace=github.com/ifzenelse-team/gosei/events/nats=/checkout/events/nats")
+	}) {
+		t.Errorf("events/nats is not pointed at the checkout:\n%s", strings.Join(r.calls, "\n"))
+	}
+	e, _ = r.env(root)
+	if err := run(ctx, []string{"add", "broker", "nats"}, e); err == nil || !strings.Contains(err.Error(), "already has a broker (NATS JetStream)") {
+		t.Errorf("a second broker: %v", err)
+	}
+
+	// A project with an outbox of its own: the lines to add are printed,
+	// and nothing is changed.
+	root, r = plainProject(t, "--kind", "service", "--db", "pgx")
+	mainFile := filepath.Join(root, "main.go")
+	withOutbox := strings.Replace(read(t, mainFile), "\tapp.Use(db)\n", "\tapp.Use(db)\n\tbus := outbox.New(db, cfg.Events)\n\tapp.Use(bus)\n", 1)
+	withOutbox = strings.Replace(withOutbox, "\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/data/outbox\"\n", 1)
+	write(t, mainFile, withOutbox)
+	config := read(t, filepath.Join(root, "config.go"))
+	e, out = r.env(root)
+	if err := run(ctx, []string{"add", "broker", "nats", "--no-tidy"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out.String(), "main.go creates an outbox already; give it the broker: outbox.WithBroker(broker)") ||
+		!strings.Contains(out.String(), "broker := nats.New(cfg.Broker)") {
+		t.Errorf("the lines to add by hand are not printed:\n%s", out)
+	}
+	if read(t, mainFile) != withOutbox || read(t, filepath.Join(root, "config.go")) != config {
+		t.Error("main.go and config.go must be changed together or not at all")
+	}
+}
+
 // serviceWiringTest is written into a generated service. It proves that a
 // public event reaches the broker through the outbox — with
 // events.NewMemoryBroker in place of NATS — and that the application of
