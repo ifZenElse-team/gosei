@@ -176,7 +176,11 @@ func (o *Outbox) relayToBroker(ctx context.Context) {
 				return
 			}
 			failures++
-			o.state.failed(ctx, err)
+			if be, ok := errors.AsType[*brokerError](err); ok {
+				o.state.failed(ctx, be.err)
+			} else {
+				o.log.WarnContext(ctx, "events.relay.failed", "err", err) // the database
+			}
 			relay.Sleep(ctx, min(o.cfg.backoff(failures), o.cfg.PollInterval))
 			continue
 		case n > 0:
@@ -265,10 +269,17 @@ func (o *Outbox) relayBatch(ctx context.Context) (n int, busy bool, err error) {
 		return 0, false, wrap("mark the events relayed", err)
 	}
 	if failure != nil {
-		return len(done), false, fmt.Errorf("outbox: publish to the broker: %w", failure)
+		return len(done), false, &brokerError{failure}
 	}
 	return len(done), false, nil
 }
+
+// brokerError is a failure of the broker, not of the database: it is
+// logged as the broker being unavailable.
+type brokerError struct{ err error }
+
+func (e *brokerError) Error() string { return "outbox: publish to the broker: " + e.err.Error() }
+func (e *brokerError) Unwrap() error { return e.err }
 
 func (o *Outbox) publishToBroker(ctx context.Context, m outgoing) error {
 	env := events.NewEnvelope(events.Message{ID: m.eventID, Name: m.event, Payload: m.payload, PublishedAt: m.publishedAt},
