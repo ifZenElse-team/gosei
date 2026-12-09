@@ -15,6 +15,7 @@ import (
 func newBuildCommand(e env) *cobra.Command {
 	output := ""
 	image := false
+	var buildArgs []string
 	cmd := &cobra.Command{
 		Use:   "build [--image [tag]]",
 		Short: "Build the project into one binary, or into its image",
@@ -33,7 +34,8 @@ with a directory, a frontend without its package-lock.json.`,
 		Example: `  gosei build                 # bin/<project>
   gosei build -o shop
   gosei build --image         # the image <project>:latest
-  gosei build --image registry.example.com/shop:1.4.0`,
+  gosei build --image registry.example.com/shop:1.4.0
+  gosei build --image --build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.27-alpine3.25`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if image {
@@ -44,16 +46,20 @@ with a directory, a frontend without its package-lock.json.`,
 				if len(args) == 1 {
 					tag = args[0]
 				}
-				return buildImage(cmd.Context(), e, newUI(e), tag)
+				return buildImage(cmd.Context(), e, newUI(e), tag, buildArgs)
 			}
 			if len(args) > 0 {
 				return fmt.Errorf("gosei build takes no argument but the tag of --image, got %q", args[0])
+			}
+			if len(buildArgs) > 0 {
+				return errors.New("--build-arg goes with --image")
 			}
 			return build(cmd.Context(), e, newUI(e), output)
 		},
 	}
 	cmd.Flags().StringVarP(&output, "output", "o", "", "where to write the binary (default: bin/<project>)")
 	cmd.Flags().BoolVar(&image, "image", false, "build the image of the project from its Dockerfile, tagged with the argument (default: <project>:latest)")
+	cmd.Flags().StringArrayVar(&buildArgs, "build-arg", nil, "with --image: a build argument of the Dockerfile, `NAME=value` (GO_IMAGE=… for a mirror, GOPROXY=…); repeatable")
 	return cmd
 }
 

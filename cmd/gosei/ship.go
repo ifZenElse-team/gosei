@@ -452,8 +452,9 @@ func imageProblems(dir string) []string {
 }
 
 // buildImage is "gosei build --image": docker build of the project's
-// Dockerfile, tagged, with the commit as a label when git knows it.
-func buildImage(ctx context.Context, e env, u *ui, tag string) error {
+// Dockerfile, tagged, with the commit as a label when git knows it and the
+// build arguments given.
+func buildImage(ctx context.Context, e env, u *ui, tag string, buildArgs []string) error {
 	modulePath, err := projectModulePath(e.dir)
 	if err != nil {
 		return err
@@ -477,6 +478,12 @@ func buildImage(ctx context.Context, e env, u *ui, tag string) error {
 	var rev bytes.Buffer
 	if e.has("git") && e.exec(ctx, command{dir: e.dir, name: "git", args: []string{"rev-parse", "HEAD"}, stdout: &rev, stderr: &bytes.Buffer{}}) == nil && strings.TrimSpace(rev.String()) != "" {
 		args = append(args, "--build-arg", "REVISION="+strings.TrimSpace(rev.String()))
+	}
+	for _, a := range buildArgs {
+		if name, _, ok := strings.Cut(a, "="); !ok || name == "" {
+			return fmt.Errorf("--build-arg takes NAME=value, got %q", a)
+		}
+		args = append(args, "--build-arg", a)
 	}
 	args = append(args, ".")
 	err = u.step("Building the image", "Built the image "+tag, func() (string, error) {

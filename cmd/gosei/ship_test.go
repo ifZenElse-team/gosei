@@ -231,6 +231,13 @@ func TestBuildImage(t *testing.T) {
 	}
 	r.ran(t, "git rev-parse HEAD", "docker build --tag registry.example.com/shop:1.0 --build-arg REVISION=abc123 .")
 
+	r = &recorder{}
+	e, _ = r.env(root)
+	if err := run(ctx, []string{"build", "--image", "--build-arg", "GO_IMAGE=mirror.example.com/golang:1.27", "--build-arg", "GOPROXY=https://proxy.example.com"}, e); err != nil {
+		t.Fatal(err)
+	}
+	r.ran(t, "git rev-parse HEAD", "docker build --tag shop:latest --build-arg GO_IMAGE=mirror.example.com/golang:1.27 --build-arg GOPROXY=https://proxy.example.com .")
+
 	// A project of --local replaces the framework with a directory.
 	gomod := read(t, filepath.Join(root, "go.mod"))
 	write(t, filepath.Join(root, "go.mod"), gomod+"\nreplace github.com/ifzenelse-team/gosei => /src/gosei\n\nreplace (\n\tgithub.com/ifzenelse-team/gosei/web => ../gosei/web\n\texample.com/fork => example.com/fork v1.2.3\n)\n")
@@ -251,8 +258,10 @@ func TestBuildImage(t *testing.T) {
 	write(t, filepath.Join(root, "go.mod"), gomod)
 
 	for args, want := range map[string]string{
-		"build --image -o x": "takes no --output",
-		"build shop:1":       "takes no argument but the tag of --image",
+		"build --image -o x":             "takes no --output",
+		"build shop:1":                   "takes no argument but the tag of --image",
+		"build --build-arg A=b":          "--build-arg goes with --image",
+		"build --image --build-arg nope": "--build-arg takes NAME=value",
 	} {
 		e, _ = (&recorder{}).env(root)
 		if err := run(ctx, strings.Fields(args), e); err == nil || !strings.Contains(err.Error(), want) {
