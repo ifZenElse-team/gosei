@@ -195,14 +195,41 @@ fails at subscriber 150 000 would start again from the first. Split it:
 1. the request marks the campaign as started and enqueues one job,
    `campaigns.prepare`, in the same transaction;
 2. `campaigns.prepare` enqueues one `campaigns.send` per batch of, say,
-   500 subscribers, all with `jobs.Group("campaign-42")`, in one
-   transaction (`jobs.Unique` per batch makes a retry of the preparation
+   500 subscribers, all with `jobs.Group("campaign-42")`, with one
+   `EnqueueMany` (`jobs.Unique` per batch makes a retry of the preparation
    harmless);
 3. each `campaigns.send` sends its batch, under the rate limit of the
    provider, and is retried alone when it fails.
 
-Enqueueing one job is one statement; enqueueing many in one transaction
-costs one round trip each (see the numbers below).
+`EnqueueMany` enqueues many jobs as `Enqueue` would each, with options per
+job, in the order given — **one statement**, in the transaction the
+context carries, all of them or none:
+
+```go
+func (s *Service) Prepare(ctx context.Context, p Prepare) error {
+	batches, err := s.repo.Batches(ctx, p.Campaign, 500)
+	if err != nil {
+		return err
+	}
+	group := fmt.Sprint("campaign-", p.Campaign)
+	items := make([]jobs.Item, 0, len(batches))
+	for i := range batches {
+		items = append(items, jobs.Item{
+			Job:     Send{Campaign: p.Campaign, Batch: i},
+			Options: []jobs.Option{jobs.Group(group), jobs.Unique(fmt.Sprintf("%s-%d", group, i))},
+		})
+	}
+	return s.queue.EnqueueMany(ctx, items)
+}
+```
+
+- It fails, enqueueing nothing, when one of the jobs would fail
+  `Enqueue`; the error names the item (`item 3: …`).
+- A `jobs.Unique` key holds as with `Enqueue`: of the items that share
+  one, and against the jobs kept in the table, the first is enqueued.
+- With the durable queue it is one round trip whatever the number of jobs,
+  where `Enqueue` in a loop is one per job (see the numbers below). The
+  in-memory runner queues them under one lock.
 
 ### Progress
 
@@ -623,8 +650,10 @@ three runs.
 | 1 × 100 | 3 800 – 16 000 |
 | 4 × 100 | 10 600 – 46 000 |
 
-Enqueueing ran at 900 – 4 900 jobs a second: one statement, one round
-trip, per job.
+Enqueueing ran at 900 – 4 900 jobs a second with `Enqueue` — one
+statement, one round trip, per job. `EnqueueMany` in batches of 1 000
+(`BenchmarkEnqueueMany`) ran at 20 000 – 126 000 jobs a second, in a
+session where `Enqueue` ran at 11 000: about ten times as fast.
 
 What bounds it: a worker takes a new job only after the last one
 finished, and every round costs two round trips to the database — the

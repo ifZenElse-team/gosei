@@ -221,14 +221,49 @@ func (q *Queue) lease(k *jobs.Kind) time.Duration { return 2 * q.timeout(k) }
 const (
 	notifyChannel = "gosei_jobs"
 
-	insertJob = `WITH job AS (
+	// insertJobs stores jobs given as arrays, in their order (the IDs of
+	// the rows, the order of the queue, follow it). Of the rows that share
+	// a uniqueness key of one kind, with each other or with a row kept in
+	// the table, the first is stored.
+	insertJobs = `WITH job AS (
 	INSERT INTO gosei_jobs (uid, kind, payload, run_at, scheduled_at, unique_key, group_key, request_id, trace_id, user_id, enqueued_at)
-	VALUES ($10::uuid, $1, $2::jsonb, $3, $3, NULLIF($4, ''), NULLIF($5, ''), $6, $7, $8, $9)
+	SELECT j.uid::uuid, j.kind, j.payload::jsonb, j.run_at, j.run_at, NULLIF(j.unique_key, ''), NULLIF(j.group_key, ''), $7, $8, $9, $10
+	FROM unnest($1::text[], $2::text[], $3::text[], $4::timestamptz[], $5::text[], $6::text[])
+		WITH ORDINALITY AS j(uid, kind, payload, run_at, unique_key, group_key, n)
+	ORDER BY j.n
 	ON CONFLICT (kind, unique_key) WHERE unique_key IS NOT NULL DO NOTHING
 	RETURNING 1
 )
-SELECT pg_notify('` + notifyChannel + `', '') FROM job`
+SELECT pg_notify('` + notifyChannel + `', '') FROM (SELECT 1 FROM job LIMIT 1) AS stored`
 )
+
+// jobRows are jobs to store, as the arrays of insertJobs.
+type jobRows struct {
+	ids, kinds, payloads, uniques, groups []string
+	runAts                                []time.Time
+}
+
+func (r *jobRows) add(kind string, payload []byte, runAt time.Time, unique, group string) string {
+	id := jobs.NewID()
+	r.ids, r.kinds, r.payloads = append(r.ids, id), append(r.kinds, kind), append(r.payloads, string(payload))
+	r.runAts, r.uniques, r.groups = append(r.runAts, runAt), append(r.uniques, unique), append(r.groups, group)
+	return id
+}
+
+// args are the arguments of insertJobs, with the correlation IDs of ctx.
+func (r *jobRows) args(ctx context.Context, now time.Time) []any {
+	return []any{r.ids, r.kinds, r.payloads, r.runAts, r.uniques, r.groups,
+		logger.RequestID(ctx), logger.TraceID(ctx), logger.UserID(ctx), now}
+}
+
+// insert stores the rows in the transaction ctx carries, or at once.
+func (q *Queue) insert(ctx context.Context, r *jobRows, now time.Time) error {
+	if exec, ok := q.db.TxExecutor(ctx); ok {
+		return exec(ctx, insertJobs, r.args(ctx, now)...)
+	}
+	_, err := q.db.Pool().Exec(ctx, insertJobs, r.args(ctx, now)...)
+	return err
+}
 
 // Enqueue stores the job in the transaction ctx carries — of db.Tx or of
 // gormdb's Tx — so that it is committed or rolled back with the change of
@@ -250,17 +285,43 @@ func (q *Queue) Enqueue(ctx context.Context, job jobs.Job, opts ...jobs.Option) 
 	o := jobs.NewOptions(opts...)
 	now := q.clock.Now()
 	runAt := o.RunAt(now)
-	id := jobs.NewID()
-	args := []any{kind, string(payload), runAt, o.Unique, o.Group, logger.RequestID(ctx), logger.TraceID(ctx), logger.UserID(ctx), now, id}
-	if exec, ok := q.db.TxExecutor(ctx); ok {
-		err = exec(ctx, insertJob, args...)
-	} else {
-		_, err = q.db.Pool().Exec(ctx, insertJob, args...)
-	}
-	if err != nil {
+	var r jobRows
+	id := r.add(kind, payload, runAt, o.Unique, o.Group)
+	if err := q.insert(ctx, &r, now); err != nil {
 		return wrap("store the job "+kind, err)
 	}
 	q.log.DebugContext(ctx, "jobs.enqueued", "kind", kind, "job_id", id, "run_at", runAt, "group", o.Group, "unique", o.Unique)
+	return nil
+}
+
+// EnqueueMany stores the jobs, as Enqueue would each, with one statement in
+// the transaction ctx carries — or, without one, in a statement of its
+// own: all of them or none. It fails, storing nothing, when one of them is
+// invalid or of a kind no module handles.
+func (q *Queue) EnqueueMany(ctx context.Context, items []jobs.Item) error {
+	if q.kinds == nil {
+		return errors.New("jobqueue: the queue is not part of the application; register it with app.Use")
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	now := q.clock.Now()
+	var r jobRows
+	for i, it := range items {
+		kind, payload, err := jobs.Encode(it.Job)
+		if err != nil {
+			return fmt.Errorf("jobqueue: item %d: %w", i, err)
+		}
+		if q.kinds[kind] == nil {
+			return fmt.Errorf("jobqueue: item %d: no module handles %q; register a handler with jobs.On in the module that executes it", i, kind)
+		}
+		o := jobs.NewOptions(it.Options...)
+		r.add(kind, payload, o.RunAt(now), o.Unique, o.Group)
+	}
+	if err := q.insert(ctx, &r, now); err != nil {
+		return wrap(fmt.Sprintf("store %d jobs", len(items)), err)
+	}
+	q.log.DebugContext(ctx, "jobs.enqueued", "jobs", len(items))
 	return nil
 }
 

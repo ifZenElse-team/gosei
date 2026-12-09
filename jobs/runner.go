@@ -230,6 +230,42 @@ func (r *Runner) Enqueue(ctx context.Context, job Job, opts ...Option) error {
 	return nil
 }
 
+// EnqueueMany queues the jobs, as Enqueue would each, or none of them when
+// one is invalid or of a kind no module handles.
+func (r *Runner) EnqueueMany(ctx context.Context, items []Item) error {
+	type encoded struct {
+		kind    string
+		payload []byte
+		o       Options
+	}
+	all := make([]encoded, len(items))
+	for i, it := range items {
+		kind, payload, err := Encode(it.Job)
+		if err != nil {
+			return fmt.Errorf("jobs: item %d: %w", i, err)
+		}
+		all[i] = encoded{kind, payload, NewOptions(it.Options...)}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.kinds == nil {
+		return errors.New("jobs: the runner is not part of the application; register it with app.Use")
+	}
+	if r.stopped {
+		return ErrStopped
+	}
+	for i, e := range all {
+		if r.kinds[e.kind] == nil {
+			return fmt.Errorf("jobs: item %d: no module handles %q; register a handler with jobs.On in the module that executes it", i, e.kind)
+		}
+	}
+	r.prune(r.clock.Now())
+	for _, e := range all {
+		r.enqueue(ctx, e.kind, e.payload, e.o)
+	}
+	return nil
+}
+
 // enqueue adds a job; r.mu is held.
 func (r *Runner) enqueue(ctx context.Context, kind string, payload []byte, o Options) {
 	if o.Unique != "" {

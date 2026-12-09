@@ -351,7 +351,8 @@ clock.Advance(11 * time.Minute) // past the time to live
 
 - **A module that enqueues**: pass a `jobstest.Recorder` as its
   `jobs.Enqueuer` and assert with `jobstest.Enqueued[campaigns.Send](rec)`,
-  or `rec.Calls()` for the options (`Unique`, `Group`, `At`, `After`).
+  or `rec.Calls()` for the options (`Unique`, `Group`, `At`, `After`);
+  `EnqueueMany` records every item as a call of its own.
 - **A handler**: `jobstest.Run(ctx, module, job)` runs the handler the
   module registered, synchronously, through JSON, with a `jobs.Info` in
   the context; `jobstest.RunWith` runs one job again with the same

@@ -28,7 +28,8 @@ import (
 	"github.com/ifzenelse-team/gosei/jobs"
 )
 
-// Call is one job given to a Recorder, with the options of its Enqueue.
+// Call is one job given to a Recorder, with the options of its Enqueue (or
+// of its item of EnqueueMany).
 type Call struct {
 	Job     jobs.Job
 	Options jobs.Options
@@ -58,6 +59,22 @@ func (r *Recorder) Enqueue(_ context.Context, job jobs.Job, opts ...jobs.Option)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls = append(r.calls, Call{Job: job, Options: jobs.NewOptions(opts...)})
+	return nil
+}
+
+// EnqueueMany records the jobs, in order, as many calls, unless one of
+// them is invalid: then it records none.
+func (r *Recorder) EnqueueMany(_ context.Context, items []jobs.Item) error {
+	calls := make([]Call, len(items))
+	for i, it := range items {
+		if _, _, err := jobs.Encode(it.Job); err != nil {
+			return fmt.Errorf("item %d: %w", i, err)
+		}
+		calls[i] = Call{Job: it.Job, Options: jobs.NewOptions(it.Options...)}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, calls...)
 	return nil
 }
 

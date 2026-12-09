@@ -74,8 +74,30 @@ type Job interface {
 // or is of a kind no module of the application handles. A job with the
 // Unique key of a job that is still kept is not enqueued again, and that
 // is not an error.
+//
+// EnqueueMany enqueues many jobs at once — the hundred batches of a
+// campaign, the chunks of an import — as Enqueue would each, in the order
+// given: one statement of the durable queue, in the transaction ctx
+// carries. It enqueues all of them or, when one would fail Enqueue, none.
+// Of the items that share a Unique key of one kind, the first is enqueued.
 type Enqueuer interface {
 	Enqueue(ctx context.Context, job Job, opts ...Option) error
+	EnqueueMany(ctx context.Context, items []Item) error
+}
+
+// Item is one job of EnqueueMany, with the options of its own:
+//
+//	items := make([]jobs.Item, 0, len(batches))
+//	for i := range batches {
+//		items = append(items, jobs.Item{
+//			Job:     campaigns.Send{Campaign: id, Batch: i},
+//			Options: []jobs.Option{jobs.Group(group), jobs.Unique(fmt.Sprintf("%s-%d", group, i))},
+//		})
+//	}
+//	err := queue.EnqueueMany(ctx, items)
+type Item struct {
+	Job     Job
+	Options []Option
 }
 
 // Tracker reports the progress of a group of jobs: those enqueued with the
