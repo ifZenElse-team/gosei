@@ -127,18 +127,18 @@ func TestMissingMemberIsReportedAtItsLocation(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		body string
-		want []huma.ErrorDetail
+		want []web.ErrorDetail
 	}{
-		{"top level", `{}`, []huma.ErrorDetail{
+		{"top level", `{}`, []web.ErrorDetail{
 			{Location: "body.slug", Message: "expected required property slug to be present"},
 		}},
-		{"nested", `{"slug":"a","fields":[{"key":"k"},{}]}`, []huma.ErrorDetail{
+		{"nested", `{"slug":"a","fields":[{"key":"k"},{}]}`, []web.ErrorDetail{
 			{Location: "body.fields[1].key", Message: "expected required property key to be present"},
 		}},
-		{"dependent", `{"slug":"a","min":1}`, []huma.ErrorDetail{
+		{"dependent", `{"slug":"a","min":1}`, []web.ErrorDetail{
 			{Location: "body.max", Message: "expected property max to be present when min is present"},
 		}},
-		{"next to a wrong value", `{"slug":"toolong","fields":[{"key":""},{}]}`, []huma.ErrorDetail{
+		{"next to a wrong value", `{"slug":"toolong","fields":[{"key":""},{}]}`, []web.ErrorDetail{
 			{Location: "body.fields[0].key", Message: "expected length >= 1", Value: ""},
 			{Location: "body.fields[1].key", Message: "expected required property key to be present"},
 			{Location: "body.slug", Message: "expected length <= 5", Value: "toolong"},
@@ -147,7 +147,7 @@ func TestMissingMemberIsReportedAtItsLocation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			res := c.Post("/v1/forms/tagged", tc.body).RequireStatus(http.StatusUnprocessableEntity)
 			p := res.Problem()
-			var got []huma.ErrorDetail
+			var got []web.ErrorDetail
 			for _, d := range p.Errors {
 				got = append(got, *d)
 			}

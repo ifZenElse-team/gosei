@@ -60,3 +60,18 @@ func TestCodeFor(t *testing.T) {
 		}
 	}
 }
+
+func TestARefusalNamesTheMembersItIsAbout(t *testing.T) {
+	err := problem.Conflict("form_unknown", "a form is not live",
+		problem.FieldError("body.forms[2]", "the form is not live", "f-1").WithCode("form_not_live"))
+	d, ok := problem.From(err)
+	if !ok || d.Status != 409 || d.Code != "form_unknown" || len(d.Fields) != 1 {
+		t.Fatalf("%+v", d)
+	}
+	if f := d.Fields[0]; f.Location != "body.forms[2]" || f.Code != "form_not_live" || f.Value != "f-1" {
+		t.Fatalf("field: %+v", f)
+	}
+	if d, _ := problem.From(problem.NotFound("x", "y")); d.Fields != nil {
+		t.Fatalf("no fields given: %+v", d.Fields)
+	}
+}

@@ -116,7 +116,8 @@ const internalMessage = "internal error"
 //     package problem) is answered with the code of its HTTP status
 //     (CodeFor), its detail as the message (none for a server error), an
 //     ErrorInfo with the errorCode as the reason and domain as the domain,
-//     a BadRequest with one violation per field error, and a RequestInfo
+//     a BadRequest with one violation per field error (its location as the
+//     field, its code as the reason) at any status below 500, and a RequestInfo
 //     with the request ID.
 //   - context.Canceled and context.DeadlineExceeded are CANCELLED and
 //     DEADLINE_EXCEEDED.
@@ -157,6 +158,7 @@ func StatusOf(err error, domain, requestID string) *status.Status {
 			br.FieldViolations = append(br.FieldViolations, &errdetails.BadRequest_FieldViolation{
 				Field:       f.Location,
 				Description: f.Message,
+				Reason:      f.Code,
 			})
 		}
 		details = append(details, br)
@@ -201,7 +203,7 @@ func Problem(err error) (problem.Details, bool) {
 			}
 		case *errdetails.BadRequest:
 			for _, f := range v.GetFieldViolations() {
-				d.Fields = append(d.Fields, problem.Field{Location: f.GetField(), Message: f.GetDescription()})
+				d.Fields = append(d.Fields, problem.Field{Location: f.GetField(), Message: f.GetDescription(), Code: f.GetReason()})
 			}
 		}
 	}

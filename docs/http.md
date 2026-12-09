@@ -182,6 +182,10 @@ web.Conflict(code, detail)      // 409
 web.Invalid(fieldErrors…)       // 422 invalid_argument, see below
 ```
 
+Each of them but `web.Invalid` takes field errors after the detail, for a
+refusal about particular members of the request (below, [A refusal about
+a member](#a-refusal-about-a-member)).
+
 What the client gets in each case:
 
 | Situation | Status | `errorCode` |
@@ -189,6 +193,7 @@ What the client gets in each case:
 | `web.Error` and friends | as given | as given; derived from the status when empty |
 | request fails validation | 422 | `invalid_argument`, with `errors[]` naming each field |
 | `web.Invalid` | 422 | `invalid_argument`, with `errors[]` as given |
+| `web.Conflict` and friends with field errors | as given | as given, with `errors[]` as given |
 | malformed JSON body | 400 | `bad_request` |
 | unknown route / wrong method | 404 / 405 | `not_found` / `method_not_allowed` |
 | any other error returned by a handler | 500 | `internal_error` |
@@ -241,9 +246,6 @@ a 500. The gRPC server answers both: `web.NotFound("order_not_found", …)` is
 `INVALID_ARGUMENT` with a `google.rpc.BadRequest` of the field errors; the
 table is in [gRPC](grpc.md#errors).
 
-Note: importing `web` sets Huma's package-level `huma.NewError` hook, so
-that validation errors and the error schema in the OpenAPI document use this
-shape. The hook is stateless, but it is process-wide.
 Note: importing `web` sets two package-level settings of Huma: the
 `huma.NewError` hook, so that validation errors and the error schema in the
 OpenAPI document use this shape, and `huma.DefaultArrayNullable = false`
@@ -295,12 +297,57 @@ When the service is the one that finds the problem, it returns an error of
 its own and `mapErr` turns it into `web.Invalid`, like any other error of
 the service.
 
+**A code per rule.** Where one member can break several rules — a key
+malformed or used twice, an answer missing or out of its bounds — a client
+that reacts per rule needs more than the location. Give the entry the
+stable code of its rule with `WithCode` (lower snake_case), and declare the
+codes of the operation with `web.FieldCodes` (below):
+
+```go
+return nil, web.Invalid(web.FieldError("body.fields[2].key", "is used twice", key).WithCode("duplicate_key"))
+```
+
+```json
+"errors": [{"message": "is used twice", "location": "body.fields[2].key", "value": "email", "code": "duplicate_key"}]
+```
+
+A failed tag has no code; a client tells its errors apart by location. The
+message stays for people, never for branching.
+
 **Which code.** Invalid input — a value, a missing member, a combination
 of members of the request — is always 422 `invalid_argument` with
 `errors[]` saying where. A refusal of a valid request because of the state
 of things — the order is already paid, the update changes nothing — has a
 code of its own and a status other than 422, usually 409:
 `web.Conflict("no_changes", "the update changes nothing")`.
+
+### A refusal about a member
+
+A refusal of a valid request may concern one member of it — one
+subscription of a list names a form that is not live. The refusal keeps
+its own status and code, and names the member in `errors[]`, with the code
+of the rule when there are several:
+
+```go
+return nil, web.Conflict("form_unknown", "a subscription names a form that is not live",
+	web.FieldError(fmt.Sprintf("body.subscriptions[%d].formId", i), "the form is not live", id).WithCode("form_not_live"))
+```
+
+```json
+{
+  "status": 409,
+  "detail": "a subscription names a form that is not live",
+  "errors": [{"message": "the form is not live", "location": "body.subscriptions[2].formId", "value": "…", "code": "form_not_live"}],
+  "errorCode": "form_unknown"
+}
+```
+
+`errors[]` may come with any status below 500, always with the same
+shape; a client reads the location from it, never from `detail`. The
+errors of package `problem` take field errors the same way
+(`problem.Conflict(code, detail, problem.FieldError(…).WithCode(…))`), and
+the gRPC server sends them as the violations of a `google.rpc.BadRequest`
+at any status, the code as their `reason`.
 
 ### Declaring the codes of an operation
 
@@ -358,6 +405,29 @@ module keeps its codes as constants in `internal/core/handler.go`
 status (`forbidden`). `web.ErrorCodes` panics, when the operation is
 registered, on a status that is not 4xx or 5xx, on a code that is not
 lower snake_case, and on 422 with a code other than `invalid_argument`.
+
+`web.FieldCodes(status, codes…)` declares the codes of the field errors
+(`errors[].code`) the operation answers with at a status, next to its
+`ErrorCodes`:
+
+```go
+huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "forms-create", "Create"
+},
+	web.FieldCodes(http.StatusUnprocessableEntity, core.RuleDuplicateKey, core.RuleOptionsRequired),
+	web.ErrorCodes(http.StatusConflict, core.CodeFormUnknown),
+	web.FieldCodes(http.StatusConflict, core.RuleFormNotLive),
+)
+```
+
+The response of the status then restricts `errors[].code` to them —
+`errors: {type: array, items: {properties: {code: {enum: […]}}}}` next to
+the enum of `errorCode` — and a generated client gets a union of the rules
+as it gets one of the codes. A status other than 422 needs its
+`ErrorCodes` too; `web.FieldCodes` panics without them, on a status that
+is not 4xx or 5xx, on no codes and on a code that is not lower
+snake_case. Keep the codes of rules as constants next to `mapErr`, like
+the codes of errors.
 
 ### Declaring who may call an operation
 

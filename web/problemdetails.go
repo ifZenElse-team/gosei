@@ -9,7 +9,7 @@ func (p *Problem) ProblemDetails() problem.Details {
 	d := problem.Details{Status: p.Status, Code: p.Code, Detail: p.Detail}
 	for _, e := range p.Errors {
 		if e != nil {
-			d.Fields = append(d.Fields, problem.Field{Location: e.Location, Message: e.Message, Value: e.Value})
+			d.Fields = append(d.Fields, problem.Field{Location: e.Location, Message: e.Message, Value: e.Value, Code: e.Code})
 		}
 	}
 	return d
@@ -21,7 +21,7 @@ func (p *Problem) ProblemDetails() problem.Details {
 func problemOf(d problem.Details) *Problem {
 	p := newProblem(d.Status, d.Code, d.Detail)
 	for _, f := range d.Fields {
-		p.Errors = append(p.Errors, FieldError(f.Location, f.Message, f.Value))
+		p.Errors = append(p.Errors, FieldError(f.Location, f.Message, f.Value).WithCode(f.Code))
 	}
 	return p
 }

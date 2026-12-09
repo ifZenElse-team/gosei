@@ -188,6 +188,12 @@ func TestErrorsAreAnsweredInTheErrorModel(t *testing.T) {
 		{"server error", web.Error(http.StatusInternalServerError, "db_down", "dial tcp 10.0.0.5: password=s3cret"), codes.Internal, "db_down", "internal error", nil},
 		{"core problem", fmt.Errorf("get: %w", problem.NotFound("item_not_found", "no such item")), codes.NotFound, "item_not_found", "no such item", nil},
 		{"core invalid", problem.Invalid(problem.FieldError("id", "must be positive", -1)), codes.InvalidArgument, "invalid_argument", "validation failed", []string{"id: must be positive"}},
+		{"coded field", web.Invalid(web.FieldError("keys[2]", "is used twice", "a").WithCode("duplicate_key")),
+			codes.InvalidArgument, "invalid_argument", "validation failed", []string{"keys[2]: is used twice [duplicate_key]"}},
+		{"conflict about a member", web.Conflict("form_unknown", "a form is not live", web.FieldError("forms[1]", "not live", "f").WithCode("form_not_live")),
+			codes.FailedPrecondition, "form_unknown", "a form is not live", []string{"forms[1]: not live [form_not_live]"}},
+		{"core conflict about a member", problem.Conflict("form_unknown", "gone", problem.FieldError("forms[0]", "gone", "f")),
+			codes.FailedPrecondition, "form_unknown", "gone", []string{"forms[0]: gone"}},
 		{"unknown", errors.New("pq: password=s3cret is wrong"), codes.Internal, "internal_error", "internal error", nil},
 		{"status", status.Error(codes.Aborted, "try again"), codes.Aborted, "", "try again", nil},
 	} {
@@ -207,7 +213,11 @@ func TestErrorsAreAnsweredInTheErrorModel(t *testing.T) {
 						reason, domain = d.GetReason(), d.GetDomain()
 					case *errdetails.BadRequest:
 						for _, v := range d.GetFieldViolations() {
-							fields = append(fields, v.GetField()+": "+v.GetDescription())
+							field := v.GetField() + ": " + v.GetDescription()
+							if v.GetReason() != "" {
+								field += " [" + v.GetReason() + "]"
+							}
+							fields = append(fields, field)
 						}
 					case *errdetails.RequestInfo:
 						requestID = d.GetRequestId()

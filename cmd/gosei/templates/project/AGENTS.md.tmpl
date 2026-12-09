@@ -362,6 +362,14 @@ internal/frontend  embeds the built frontend (dist/) into the Go binary
   `invalid_argument` with `errors[]`, the same answer as a failed tag.
   Never give invalid input a code of your own; a code of your own is for
   refusing a valid request (`web.Conflict("no_changes", …)`).
+- When one member can break several rules, give each field error the
+  stable code of its rule — `web.FieldError(…).WithCode("duplicate_key")`
+  — and declare the codes where the operation is registered:
+  `web.FieldCodes(http.StatusUnprocessableEntity, core.RuleDuplicateKey)`.
+  Clients branch on `errors[].code`, never on the message.
+- A refusal about one member of the request (one entry of a list) names
+  it with field errors: `web.Conflict(code, detail, web.FieldError(location,
+  message, value))`. Never put a location into `detail`.
 - Declare the codes an operation answers with where it is registered:
   `web.ErrorCodes(http.StatusNotFound, core.CodeNotFound)` after the
   function that sets its ID. Keep each code as a constant next to
