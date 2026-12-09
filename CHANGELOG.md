@@ -39,6 +39,13 @@ minor version may change the API.
   has the alias `docker`, which a prefixed image needs
   ([Deployment](docs/deployment.md#ci)). Unchanged files get it with
   `gosei docs`.
+- `gosei env --check` names every difference of `.env.example` in one
+  run, each with its variable: a refused value, a variable missing or read
+  by no field, a description or a default that changed, a line `--write`
+  writes otherwise, a variable out of its place or written twice
+  ([Configuration](docs/configuration.md#envexample)). It named the
+  unknown variables first and, once they were gone, said "out of date"
+  without naming the missing ones.
 
 ### Added
 
@@ -64,13 +71,6 @@ minor version may change the API.
   the runner, the queue and `jobstest.Recorder` implement; a fake of
   `jobs.Scheduler` of an application's own needs it too
   ([Jobs](docs/jobs.md#schedules-that-are-data)).
-- `gosei env --check` names every difference of `.env.example` in one
-  run, each with its variable: a refused value, a variable missing or read
-  by no field, a description or a default that changed, a line `--write`
-  writes otherwise, a variable out of its place or written twice
-  ([Configuration](docs/configuration.md#envexample)). It named the
-  unknown variables first and, once they were gone, said "out of date"
-  without naming the missing ones.
 - **The project's own section in `README.md` and `AGENTS.md`**: both end
   with a region, between `<!-- gosei:project … -->` and
   `<!-- /gosei:project -->`, that the marker does not cover. What the
