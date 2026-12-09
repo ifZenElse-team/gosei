@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/config"
 )
 
 // Config is the configuration of a Client. Embed it as a section of the
@@ -68,9 +69,27 @@ const (
 
 // HeaderIdempotencyKey is the header that makes a request of any method
 // safe to retry: the remote service promises to apply a request with the
-// same key once. Inside an event handler, the ID of the delivery is the key
-// (events.DeliveryFrom(ctx).ID).
+// same key once. The key names one effect: inside an event handler that
+// makes one call, the ID of the delivery (events.DeliveryFrom(ctx).ID);
+// one that makes several, the ID of the delivery and what tells the calls
+// apart (d.ID + ":" + recipient).
 const HeaderIdempotencyKey = "Idempotency-Key"
+
+type idempotentKey struct{}
+
+// Idempotent returns a context that makes the requests sent with it safe
+// to retry whatever their method, as HeaderIdempotencyKey does: for a
+// service that takes its idempotency key elsewhere — a member of the body,
+// say — and promises to apply a request with the same key once. It works
+// for the requests of code that only takes a context, a third-party SDK on
+// Client.Client included.
+//
+//	ctx = httpclient.Idempotent(ctx)
+//	req, _ := httpclient.NewJSONRequest(ctx, http.MethodPost, "/notifications/send",
+//		sendRequest{IdempotencyKey: d.ID + ":" + recipient, …})
+func Idempotent(ctx context.Context) context.Context {
+	return context.WithValue(ctx, idempotentKey{}, true)
+}
 
 // Limits of the connections of a Client.
 const (
@@ -144,21 +163,40 @@ func New(name string, cfg Config) *Client {
 	return c
 }
 
-func parseBase(name, raw string) (*url.URL, error) {
-	if raw == "" {
-		return nil, nil
+// Validate implements config.Validator: config.Load reports an invalid
+// base URL with the name of its variable (NOTIFIER__BASE_URL), before the
+// application starts.
+func (c *Config) Validate() error {
+	if _, problem := checkBase(c.BaseURL); problem != "" {
+		return config.Invalid("BaseURL", problem)
 	}
-	u, err := url.Parse(raw)
-	// The value is not quoted: it may hold a password.
-	switch {
-	case err != nil:
-		return nil, fmt.Errorf("httpclient: the base URL of %q is not a URL; set BASE_URL of its configuration section to an absolute http or https URL", name)
-	case u.Scheme != "http" && u.Scheme != "https" || u.Host == "":
-		return nil, fmt.Errorf("httpclient: the base URL of %q (%s) is not an absolute http or https URL; set BASE_URL of its configuration section to one, e.g. http://notifier:8080", name, u.Redacted())
-	case u.RawQuery != "" || u.Fragment != "":
-		return nil, fmt.Errorf("httpclient: the base URL of %q (%s) has a query or a fragment; give the scheme, the host and at most a path", name, u.Redacted())
+	return nil
+}
+
+func parseBase(name, raw string) (*url.URL, error) {
+	u, problem := checkBase(raw)
+	if problem != "" {
+		return nil, fmt.Errorf("httpclient: the base URL of %q %s; set BASE_URL of its configuration section", name, problem)
 	}
 	return u, nil
+}
+
+// checkBase parses a base URL and says what is wrong with it. The value is
+// never quoted: it may hold a password.
+func checkBase(raw string) (*url.URL, string) {
+	if raw == "" {
+		return nil, ""
+	}
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil:
+		return nil, "is not a URL; give an absolute http or https URL, e.g. http://notifier:8080"
+	case u.Scheme != "http" && u.Scheme != "https" || u.Host == "":
+		return nil, fmt.Sprintf("(%s) is not an absolute http or https URL; give one, e.g. http://notifier:8080", u.Redacted())
+	case u.RawQuery != "" || u.Fragment != "":
+		return nil, fmt.Sprintf("(%s) has a query or a fragment; give the scheme, the host and at most a path", u.Redacted())
+	}
+	return u, ""
 }
 
 // Name implements gosei.Module: "httpclient.<name>".

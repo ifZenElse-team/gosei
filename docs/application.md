@@ -6,10 +6,21 @@ standard library only.
 ## Application
 
 ```go
-app := gosei.New(cfg.App)   // cfg.App is a gosei.Config
+var cfg Config
+err := config.Load(&cfg)
+app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err)) // cfg.App is a gosei.Config
 app.Use(moduleA, moduleB)
 app.Main()
 ```
+
+`gosei.WithConfig` hands the application its configuration and the error of
+loading it. A configuration that does not load does not serve: `Main`
+prints `configuration:` and every problem, each naming its variable, and
+exits with status 1. The commands below still run when the only problems
+are required variables that are not set — printing the routes needs no
+base URL of another service —, after a warning `config.incomplete` that
+names them; any other problem (a value that does not parse, a failed
+`Validate`) refuses them too. See [Configuration](configuration.md).
 
 `gosei.Config` is the part of the configuration the core needs:
 
@@ -141,6 +152,7 @@ The application binary can do more than serve:
 ```
 shop                 run the application (same as "shop serve")
 shop help            list the commands
+shop env             list the configuration variables; --write, --check: .env.example
 shop openapi         print the OpenAPI document      (from the web module)
 shop routes          list the API operations         (from the web module)
 shop migrate status  list the database migrations    (from the data module)
@@ -159,11 +171,86 @@ func (m *Module) Commands() []gosei.Command {
 }
 ```
 
+`env` is built in (with `gosei.WithConfig`): it describes the configuration
+from the `Config` struct and keeps `.env.example` in step with it
+([Configuration](configuration.md#envexample)). It runs before `Init`, also
+with a configuration that does not load.
+
 A command runs **after the `Init` phase and without the `Start` phase**:
 modules are wired, nothing is connected. A command that needs a resource
 acquires it itself. While a command runs, the application log goes to the
 standard error, so the standard output carries only the result and can be
 piped: `shop openapi > api.yaml`.
+
+## Development data
+
+The data a developer wants in a fresh database — a few lists, a user to
+sign in as — is the application's: only it knows what makes sense and
+what "already there" means. gosei gives it no hook of its own; the place
+is a module of the application, `internal/devdata`, that creates the data
+when it starts, through the contracts of the other modules — never by
+writing their tables:
+
+```go
+// internal/devdata/module.go
+package devdata
+
+// Config turns the data on: DEVDATA__SEED=true in .env, nowhere else.
+type Config struct {
+	Seed bool `default:"false" doc:"development only: create the example data at startup"`
+}
+
+// Lists is what devdata needs of the lists module.
+type Lists interface {
+	ListByName(ctx context.Context, name string) (lists.List, bool, error)
+	CreateList(ctx context.Context, name string) (lists.List, error)
+}
+
+type Module struct {
+	cfg   Config
+	lists Lists
+}
+
+func New(cfg Config, l Lists) *Module { return &Module{cfg: cfg, lists: l} }
+
+func (m *Module) Name() string { return "devdata" }
+
+// Start creates what is missing: a second start changes nothing.
+func (m *Module) Start(ctx context.Context) error {
+	if !m.cfg.Seed {
+		return nil
+	}
+	for _, name := range []string{"Newsletter", "Product updates"} {
+		if _, found, err := m.lists.ListByName(ctx, name); err != nil || found {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := m.lists.CreateList(ctx, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+```
+
+```go
+// main.go, after the modules it fills
+app.Use(devdata.New(cfg.DevData, listsModule))
+```
+
+- **Off unless asked.** It runs only with `DEVDATA__SEED=true`, which only
+  the `.env` of a developer sets: never key it on `APP__ENV`, whose default
+  is `local` — a deployment that forgets it would be seeded.
+- **Idempotent by contract**: it creates what is missing and leaves the
+  rest, so it runs at every start of `gosei dev`, and after
+  `gosei db reset --yes` the next start fills the empty database.
+- **At `Start`, after the modules it fills** (registration order), so their
+  storage — the pool, GORM — is up; a command of the binary runs without
+  `Start` and would find nothing connected.
+- A user to sign in as is created the same way, through the accounts
+  module (`UserByEmail`, then `CreateUser`), with a password from `.env`.
 
 ## Logging
 

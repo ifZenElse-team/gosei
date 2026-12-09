@@ -390,6 +390,54 @@ commits its change and publishes an event in the same transaction; the
 other reacts in a transaction of its own (next section). The check does not
 look at transactions; this rule is for you and your reviewers.
 
+### Filtering by a relation another module owns
+
+"The subscribers in list X" crosses a boundary: the subscribers are
+`subscribers`', the membership is `lists`' (`lists_members`, with a key to
+`subscribers`, because `lists` depends on `subscribers`). `subscribers`
+may not read `lists_members`, and may not depend on `lists` — that would
+be a cycle. Two shapes, by who serves the page:
+
+- **The owner of the relation serves the joined list.** `lists` pages its
+  own table and asks `subscribers` for the rows of that page in one call
+  of its contract — never one call per row:
+
+  ```go
+  // internal/subscribers/api.go
+  func (m *Module) Subscribers(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]Subscriber, error)
+
+  // internal/lists/internal/core/service.go
+  members, total, err := s.repo.Members(ctx, listID, limit, offset) // lists_members, newest first
+  people, err := s.subscribers.Subscribers(ctx, memberIDs(members))  // one call for the page
+  ```
+
+  The page, its order and its total are `lists`'. A member whose
+  subscriber is gone is left out or shown as such — the contract says
+  which.
+- **The owner of the rows filters by an ID set.** When the filter combines
+  with the other module's own filters, order and paging — "active
+  subscribers of list X, by e-mail address" — `subscribers` takes the IDs
+  as a filter, and whoever composes the two (`lists`, or a module above
+  both) gets them from the owner of the relation:
+
+  ```go
+  ids, err := s.lists.MemberIDs(ctx, listID)                      // lists' contract
+  page, err := s.subscribers.Find(ctx, subscribers.Filter{IDs: ids, Status: "active"}, q)
+  ```
+
+  This is right while the set is small — hundreds, a few thousand IDs in
+  one `= ANY($1)`. Its limits are real: the set is read whole on every
+  page, and it may change between the two calls.
+
+Past those limits, the relation belongs where it is filtered: keep a copy
+of it in the module that filters — `subscribers_lists`, filled by a
+handler of `lists`' events (`lists.member_added`, `lists.member_removed`)
+— and filter on that table in one query. The copy is eventually
+consistent, and it is the subscriber's own table, so its queries may join
+it freely. Never read the other module's table instead: that is the
+coupling the boundary exists to prevent, and the architecture check
+reports it.
+
 ## Reacting to another module: events
 
 A call through the contract is for when a module needs an answer now. When
@@ -482,8 +530,12 @@ func NewService(repo Repository, users Users, tx Transactor, events Events) *Ser
 ```go
 // Create stores a new order and announces it, in one transaction.
 func (s *Service) Create(ctx context.Context, name string) (*Order, error) {
+	name, err := cleanName(name)
+	if err != nil {
+		return nil, err
+	}
 	item := &Order{Name: name}
-	err := s.tx.Tx(ctx, func(ctx context.Context) error {
+	err = s.tx.Tx(ctx, func(ctx context.Context) error {
 		if err := s.repo.Create(ctx, item); err != nil {
 			return err
 		}
@@ -698,7 +750,6 @@ package core_test
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -708,7 +759,6 @@ import (
 	"github.com/ifzenelse-team/gosei/data/datatest"
 	"github.com/ifzenelse-team/gosei/data/jobqueue"
 	"github.com/ifzenelse-team/gosei/data/outbox"
-	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/web"
 	"github.com/ifzenelse-team/gosei/web/webtest"
 
@@ -771,37 +821,31 @@ func TestAPlacedOrderIsNotified(t *testing.T) {
 	}
 }
 
-// announce maps what the service announces to the event, as the module does.
-type announce struct{ events events.Publisher }
-
-func (a announce) OrderCreated(ctx context.Context, o *core.Order) error {
-	return a.events.Publish(ctx, orders.Created{ID: o.ID, Name: o.Name})
-}
-
 func TestARolledBackOrderIsNotNotified(t *testing.T) {
 	s := run(t)
-	service := core.NewService(core.NewRepository(s.db), nil, s.db, announce{s.bus})
-	refused := errors.New("payment refused")
-	err := s.db.Tx(context.Background(), func(ctx context.Context) error {
-		if _, err := service.Create(ctx, "Chair"); err != nil {
-			return err
-		}
-		return refused // after the order and its event were written
-	})
-	if !errors.Is(err, refused) {
-		t.Fatal(err)
-	}
-	lamp, err := service.Create(context.Background(), "Lamp")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The commit of the next transaction that writes to orders fails —
+	// after the module stored the chair and published its event.
+	datatest.FailNextCommit(t, s.db, "orders")
+	s.c.Post("/v1/orders", map[string]any{"name": "Chair"}).RequireStatus(http.StatusInternalServerError)
+
+	var lamp core.OrderResponse
+	s.c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated).JSON(&lamp)
 	if got := notified(t, s); len(got) != 1 || got[0] != "order "+lamp.ID.String()+" placed: Lamp" {
 		t.Fatalf("notifications: %q; want only the committed order", got)
 	}
 }
 ```
 
-`gosei modules` shows the new dependency, `gosei events status` the
+The second test runs the module as `main.go` assembles it, its real
+adapter of events included: `datatest.FailNextCommit` makes the database
+refuse the commit of the next transaction that writes to `orders`, after
+the order and its event were written in it, so the request fails with 500
+and nothing of it may be delivered. A test that rolls back a transaction
+of its own around the service would have to build the service, and copy
+the adapter, by hand.
+
+`gosei modules` shows the new dependency and why — which module publishes
+`orders.created` and which subscribes to it —, `gosei events status` the
 deliveries of the running application and `gosei jobs status` its jobs; see
 [Events](events.md#failures-and-the-events-command) and
 [Jobs](jobs.md#the-jobs-command).
@@ -877,18 +921,22 @@ and let orders handle it in its own code.
 | `directive` | an `archtest:allow` without a reason |
 
 `gosei modules` prints what the check sees — each module, its shape, what
-it depends on, the tables it owns — and `gosei modules --check` lists the
-violations and fails when there is any:
+it depends on, the tables it owns, and the events it publishes (with who
+receives each), subscribes to and the jobs it executes — and
+`gosei modules --check` lists the violations and fails when there is any:
 
 ```
 $ gosei modules
 notifications  (contract in api.go, the rest closed in internal/)
   depends on  orders
   tables      notifications
+  subscribes  orders.created (from orders)
+  jobs        notifications.notify
 
 orders  (contract in api.go, the rest closed in internal/)
   depends on  users
   tables      orders
+  publishes   orders.created → notifications
 
 users  (contract in api.go, the rest closed in internal/)
   depends on  —
@@ -896,6 +944,11 @@ users  (contract in api.go, the rest closed in internal/)
 
 No violations of the module boundaries.
 ```
+
+An event of a contract that no module subscribes to, and that `main.go`
+does not make public, is shown as `→ no subscriber` and is a note of
+`--check` (not a violation): the outbox stores nothing for it, so it is
+delivered to nobody, then or later ([Events](events.md#subscribing)).
 
 `gosei modules --json` prints the same as data. The analysis is the Go
 package `github.com/ifzenelse-team/gosei/archtest` (`archtest.Describe`

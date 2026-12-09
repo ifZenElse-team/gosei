@@ -289,6 +289,11 @@ boundaries](modules.md#data) explains the rules and why.
 Rules for writing them:
 
 - **Never edit a migration that has been applied anywhere.** Add a new one.
+  Your own development database does not count. The migration
+  `gosei gen module` writes for a new module is a placeholder (a name);
+  until it has been applied anywhere shared, shape the table in it rather
+  than in a second migration, and recreate the development database:
+  `gosei db reset --yes`, then `gosei dev` applies the migrations again.
 - Keep a migration compatible with the previous version of the code: during
   a rolling deploy both run against the same schema. Add a column first,
   start using it in the next release, drop the old one in the release after.
@@ -641,7 +646,10 @@ type Transactor interface {
 ```
 
 Both `*data.DB` and `*gormdb.DB` satisfy it, and a test can pass a fake
-that just calls `fn`.
+that just calls `fn`. A service that also deletes what a cache holds once
+the change is committed adds `AfterCommit(ctx context.Context, fn
+func(ctx context.Context))`, which both have too
+([Cache](cache.md#a-module-that-caches)).
 
 ## The outbox of events
 
@@ -688,9 +696,10 @@ the database starts (`data.Migrator`, recorded in
 
 | Table | Rows |
 |-------|------|
-| `gosei_jobs` | one per job: kind, JSON payload, state (`pending`, `running`, `done`, `failed`, `cancelled`), attempts, when it is due or its lease runs out, when it was first due, the uniqueness and group keys, the request, trace and user IDs of whoever enqueued it, the last error |
+| `gosei_jobs` | one per job: its ID (a UUID), kind, JSON payload, state (`pending`, `running`, `done`, `failed`, `cancelled`), attempts, when it is due or its lease runs out, when it was first due, the uniqueness and group keys, the request, trace and user IDs of whoever enqueued it, the last error |
 | `gosei_jobs_limits` | one per kind with a concurrency or rate limit: the lock the instances take to apply it, and the claim times a rate limit still counts |
 | `gosei_jobs_schedules` | one per schedule: its cron expression and zone, its next tick not yet enqueued, its last tick |
+| `gosei_jobs_groups` | one per group of jobs of which the retention deleted finished jobs: how many were done and cancelled, for the progress of the group; kept until deleted |
 
 They belong to the framework: the architecture test of a project does not
 see them, and no module queries them. Read the progress of a group with

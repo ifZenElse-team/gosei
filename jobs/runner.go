@@ -92,7 +92,8 @@ type Runner struct {
 	jobs      map[int64]*entry
 	unique    map[string]int64 // kind + "\x00" + key → job ID
 	groups    map[string]map[int64]bool
-	finished  []*entry // in the order they finished
+	forgotten map[string]Counts // per group, the finished jobs the retention forgot
+	finished  []*entry          // in the order they finished
 	nextID    int64
 	running   int
 	started   bool
@@ -127,7 +128,8 @@ const (
 )
 
 type entry struct {
-	id          int64
+	id          int64  // the order of enqueueing
+	uid         string // the ID handlers see
 	kind        string
 	payload     []byte
 	state       string
@@ -152,9 +154,11 @@ func NewRunner(cfg RunnerConfig, opts ...RunnerOption) *Runner {
 		jobs:   map[int64]*entry{},
 		unique: map[string]int64{},
 		groups: map[string]map[int64]bool{},
-		wake:   make(chan struct{}, 1),
-		base:   base,
-		cancel: cancel,
+
+		forgotten: map[string]Counts{},
+		wake:      make(chan struct{}, 1),
+		base:      base,
+		cancel:    cancel,
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -229,6 +233,42 @@ func (r *Runner) Enqueue(ctx context.Context, job Job, opts ...Option) error {
 	return nil
 }
 
+// EnqueueMany queues the jobs, as Enqueue would each, or none of them when
+// one is invalid or of a kind no module handles.
+func (r *Runner) EnqueueMany(ctx context.Context, items []Item) error {
+	type encoded struct {
+		kind    string
+		payload []byte
+		o       Options
+	}
+	all := make([]encoded, len(items))
+	for i, it := range items {
+		kind, payload, err := Encode(it.Job)
+		if err != nil {
+			return fmt.Errorf("jobs: item %d: %w", i, err)
+		}
+		all[i] = encoded{kind, payload, NewOptions(it.Options...)}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.kinds == nil {
+		return errors.New("jobs: the runner is not part of the application; register it with app.Use")
+	}
+	if r.stopped {
+		return ErrStopped
+	}
+	for i, e := range all {
+		if r.kinds[e.kind] == nil {
+			return fmt.Errorf("jobs: item %d: no module handles %q; register a handler with jobs.On in the module that executes it", i, e.kind)
+		}
+	}
+	r.prune(r.clock.Now())
+	for _, e := range all {
+		r.enqueue(ctx, e.kind, e.payload, e.o)
+	}
+	return nil
+}
+
 // enqueue adds a job; r.mu is held.
 func (r *Runner) enqueue(ctx context.Context, kind string, payload []byte, o Options) {
 	if o.Unique != "" {
@@ -240,7 +280,7 @@ func (r *Runner) enqueue(ctx context.Context, kind string, payload []byte, o Opt
 	now := r.clock.Now()
 	r.nextID++
 	e := &entry{
-		id: r.nextID, kind: kind, payload: payload, state: statePending,
+		id: r.nextID, uid: NewID(), kind: kind, payload: payload, state: statePending,
 		runAt: o.RunAt(now), enqueuedAt: now, unique: o.Unique, group: o.Group,
 		ctx: handlerContext(context.Background(), ctx),
 	}
@@ -256,7 +296,7 @@ func (r *Runner) enqueue(ctx context.Context, kind string, payload []byte, o Opt
 		r.groups[e.group][e.id] = true
 	}
 	heap.Push(&r.kinds[kind].queue, e)
-	r.log.DebugContext(ctx, "jobs.enqueued", "kind", kind, "job_id", e.id, "run_at", e.runAt)
+	r.log.DebugContext(ctx, "jobs.enqueued", "kind", kind, "job_id", e.uid, "run_at", e.runAt)
 	r.signal()
 }
 
@@ -406,6 +446,13 @@ func (r *Runner) prune(now time.Time) {
 			if len(r.groups[e.group]) == 0 {
 				delete(r.groups, e.group)
 			}
+			c := r.forgotten[e.group]
+			if e.state == stateCancelled {
+				c.Cancelled++
+			} else {
+				c.Done++
+			}
+			r.forgotten[e.group] = c
 		}
 	}
 	r.finished = r.finished[i:]
@@ -421,8 +468,8 @@ func (r *Runner) execute(k *runnerKind, e *entry) {
 		maxAttempts = k.MaxAttempts
 	}
 	ctx, cancel := context.WithTimeout(handlerContext(r.base, e.ctx), timeout)
-	info := Info{ID: e.id, Kind: e.kind, Attempt: e.attempts, Group: e.group, RunAt: e.scheduledAt, EnqueuedAt: e.enqueuedAt}
-	attrs := []any{"kind", e.kind, "job_id", e.id, "attempt", e.attempts}
+	info := Info{ID: e.uid, Kind: e.kind, Attempt: e.attempts, Group: e.group, RunAt: e.scheduledAt, EnqueuedAt: e.enqueuedAt}
+	attrs := []any{"kind", e.kind, "job_id", e.uid, "attempt", e.attempts}
 	started := time.Now()
 	err := k.Run(ctx, info, e.payload)
 	cancel()
@@ -449,13 +496,13 @@ func (r *Runner) execute(k *runnerKind, e *entry) {
 	}
 }
 
-// Progress counts the jobs of a group by state. Finished jobs are counted
-// until the retention forgets them.
+// Progress counts the jobs of a group by state, the finished ones the
+// retention forgot included, for as long as the process runs.
 func (r *Runner) Progress(_ context.Context, group string) (Counts, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.prune(r.clock.Now())
-	var c Counts
+	c := r.forgotten[group]
 	for id := range r.groups[group] {
 		e := r.jobs[id]
 		switch {

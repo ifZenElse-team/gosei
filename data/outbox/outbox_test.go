@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -189,6 +190,64 @@ func TestEventWithoutSubscribersIsNotStored(t *testing.T) {
 	if n := count(t, db, "SELECT count(*) FROM gosei_outbox_events"); n != 0 {
 		t.Errorf("%d events stored", n)
 	}
+}
+
+// An event nobody subscribes to is delivered to nobody: it is not stored,
+// but that it was published is — with the transaction, so a rolled-back
+// one is not counted —, "events status" counts it, and the first one is
+// logged at WARN, once.
+func TestAnEventNobodySubscribesToIsCountedAndLoggedOnce(t *testing.T) {
+	var out syncBuffer
+	db := data.New(datatest.Config(t))
+	box := outbox.New(db, fast)
+	app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(logger.New(logger.Config{Output: &out, Format: logger.FormatText})))
+	app.Use(db, &subscriber{"mail", newLog().handle}, box)
+	goseitest.Run(t, app)
+
+	ctx := context.Background()
+	for range 2 {
+		if err := box.Publish(ctx, Cancelled{ID: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := db.Tx(ctx, func(ctx context.Context) error {
+		if err := box.Publish(ctx, Cancelled{ID: 2}, Created{ID: 2}); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("rolled back")
+	})
+	if err == nil {
+		t.Fatal("the transaction was not rolled back")
+	}
+	if n := count(t, db, "SELECT count(*) FROM gosei_outbox_events"); n != 0 {
+		t.Errorf("%d events stored", n)
+	}
+	log := out.String()
+	if strings.Count(log, "events.unheard") != 1 || !strings.Contains(log, "level=WARN msg=events.unheard event=orders.cancelled") {
+		t.Errorf("want one warning about orders.cancelled:\n%s", log)
+	}
+	status, err := command(t, box, "status")
+	if err != nil || !strings.Contains(status, "Published while no module subscribed to them") || !regexp.MustCompile(`\norders\.cancelled +2 +20`).MatchString(status) {
+		t.Errorf("events status: %v\n%s", err, status)
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for the goroutines of a logger.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func TestPublishRefusesAnInvalidEvent(t *testing.T) {
@@ -387,7 +446,7 @@ func TestDeliveredEventsAreDeletedAfterTheRetention(t *testing.T) {
 			}
 			return nil
 		}})
-	if err := box.Publish(context.Background(), Created{ID: 1}, Created{ID: 2}); err != nil {
+	if err := box.Publish(context.Background(), Created{ID: 1}, Created{ID: 2}, Cancelled{ID: 3}); err != nil {
 		t.Fatal(err)
 	}
 	wait(t, box)
@@ -397,11 +456,12 @@ func TestDeliveredEventsAreDeletedAfterTheRetention(t *testing.T) {
 	for {
 		deliveries := count(t, db, "SELECT count(*) FROM gosei_outbox_deliveries")
 		evs := count(t, db, "SELECT count(*) FROM gosei_outbox_events")
-		if deliveries == 1 && evs == 1 {
+		unheard := count(t, db, "SELECT count(*) FROM gosei_outbox_unheard")
+		if deliveries == 1 && evs == 1 && unheard == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("after the retention: %d deliveries, %d events; want the failed one and its event", deliveries, evs)
+			t.Fatalf("after the retention: %d deliveries, %d events, %d events published to nobody; want the failed one and its event", deliveries, evs, unheard)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

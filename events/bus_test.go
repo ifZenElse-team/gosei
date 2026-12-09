@@ -178,11 +178,45 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-func TestBusEventWithoutSubscribersIsNotAnError(t *testing.T) {
-	bus := runBus(t, events.BusConfig{})
-	if err := bus.Publish(context.Background(), Created{ID: 1}); err != nil {
-		t.Fatalf("an event nobody subscribes to: %v", err)
+// An event nobody subscribes to is not an error, but it is delivered to
+// nobody: the first one of every name is logged at WARN, once.
+func TestBusEventWithoutSubscribersIsNotAnErrorAndIsLoggedOnce(t *testing.T) {
+	var out syncBuffer
+	bus := events.NewBus(events.BusConfig{})
+	app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(logger.New(logger.Config{Output: &out, Format: logger.FormatText})))
+	app.Use(&subscriber{"billing", func(s *events.Subscriptions) { events.On(s, newReceived[Cancelled]().handle) }}, bus)
+	goseitest.Run(t, app)
+
+	for range 3 {
+		if err := bus.Publish(context.Background(), Created{ID: 1}); err != nil {
+			t.Fatalf("an event nobody subscribes to: %v", err)
+		}
 	}
+	if err := bus.Publish(context.Background(), Cancelled{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	log := out.String()
+	if strings.Count(log, "events.unheard") != 1 || !strings.Contains(log, "level=WARN msg=events.unheard event=orders.created") {
+		t.Errorf("want one warning about orders.created and none about the subscribed orders.cancelled:\n%s", log)
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for the goroutines of a logger.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func TestBusRejectsADuplicateSubscriptionAtStartup(t *testing.T) {

@@ -1,4 +1,13 @@
 -- +goose Up
+<%- if .IntoProjectMigrations %>
+-- The table of the module <%.Name%>, as gosei gen module made it. Until this
+-- migration has been applied anywhere but your own development database,
+-- shape the table here instead of adding a migration that reshapes it:
+-- edit this file, then "gosei db reset --yes" (it deletes the development
+-- database with its data) and "gosei dev" apply it again. Once it is
+-- applied anywhere shared — a branch others run, staging, production —
+-- never edit it: add a migration (gosei gen migration).
+<%- end %>
 CREATE TABLE <%.Name%> (
     id         uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     name       text        NOT NULL,

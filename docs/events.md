@@ -87,7 +87,33 @@ shows it. The publisher never names its subscribers.
 - A module subscribes to an event at most once. A second `On` for the same
   event, an `On` with a pointer type, or two modules with the same name
   fail the start of the application with an error that says which.
-- An event without subscribers is not an error: it is simply not delivered.
+- An event without subscribers is not an error, but it is delivered to
+  nobody — not to a subscriber added later either. The publisher logs the
+  first one of each name at WARN (`events.unheard`), and the outbox counts
+  them for `events status`, so that publishing into nothing does not go
+  unnoticed. `gosei modules` shows, from the sources, who publishes and who
+  subscribes to every event of the contracts, and names an event nobody
+  receives:
+
+  ```
+  $ gosei modules
+  notifications  (contract in api.go, the rest closed in internal/)
+    depends on  orders
+    tables      notifications
+    subscribes  orders.created (from orders)
+    jobs        notifications.notify
+
+  orders  (contract in api.go, the rest closed in internal/)
+    depends on  —
+    tables      orders
+    publishes   orders.cancelled → no subscriber; orders.created → notifications
+  ```
+
+  It reads the conventions of this page: an event in the `api.go` of a
+  module is published by it; a module with `Subscribe` subscribes to the
+  events its functions take as a handler does (`func(ctx, E) error`); an
+  event a module declares and handles itself is one of another service; an
+  event listed in `outbox.WithBroker` in `main.go` goes to the broker.
 
 ## Publishing
 
@@ -311,9 +337,14 @@ A handler calls another service through [the framework's
 client](httpclient.md), like a request does. The context of the handler
 carries the request and trace IDs of the publisher, and the call forwards
 them, so the logs of the other service join the request that published the
-event. Send the event ID as the idempotency key: the other service applies
-a delivery that comes twice once, and the key lets the client retry the
-`POST` when the service is briefly unavailable.
+event. Send an idempotency key: the other service applies a delivery that
+comes twice once, and the key lets the client retry the `POST` when the
+service is briefly unavailable. A key names one effect: the event ID for a
+handler that makes one call, the event ID and what tells the calls apart
+(`d.ID + ":" + recipient`) for one that makes several — with one key for
+all, the service would take the second call for the first one again. A
+service that takes its key in the body is called with
+`httpclient.Idempotent(ctx)` ([Retries](httpclient.md#what-every-call-gets)).
 
 ```go
 func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
@@ -361,15 +392,25 @@ other failure.
 
 The deliveries of an event are written when it is published, for the
 subscribers of the publishing instance. A subscriber added later gets only
-the events published after an instance with it published them; during a
+the events published after an instance with it published them. **What a
+module published before its first subscriber is deployed is never
+delivered to it**: when a subscriber comes after the publisher — the usual
+order of work —, say so at its rollout (a submission made before the
+notifications ship is never notified), and backfill from the publisher's
+own data if it matters; during a
 rolling deployment, events published by an instance of the old version do
 not reach a subscriber that only the new version has. A delivery whose
 subscriber is not in the application — removed, or only in another
 version — is left alone: no relay of this application claims it, and
 `events status` lists it.
 
+An event no subscriber of the instance takes, and not public, is not
+stored: only its name and time go into `gosei_outbox_unheard`, in the
+transaction of the publisher, for `events status`.
+
 Delivered rows are deleted after `EVENTS__RETENTION`, together with the
-events left without deliveries. Failed deliveries are kept until they are
+events left without deliveries and the record of events published to
+nobody. Failed deliveries are kept until they are
 retried and delivered.
 
 ### What is not guaranteed
@@ -393,12 +434,14 @@ subscriber and the attempt, never the payload:
 | Record | Level | |
 |---|---|---|
 | `events.published` | debug | an event was stored, with the number of subscribers |
+| `events.unheard` | warn | an event was published that no module subscribes to; once per event name and instance |
 | `events.delivered` | info | a handler succeeded, with its duration |
 | `events.retry` | warn | a handler failed and will be retried, with the error and the wait |
 | `events.parked` | error | a handler failed for the last time; the delivery waits for `events retry` |
 | `events.relay.failed` | warn | the relay could not reach the database; it tries again |
 
-The bus logs `events.published`, `events.delivered` and `events.failed`.
+The bus logs `events.published`, `events.unheard`, `events.delivered` and
+`events.failed`.
 
 The application binary has the `events` command, and `gosei events` runs it
 in the project:
@@ -407,6 +450,11 @@ in the project:
 $ gosei events status
 SUBSCRIBER                    PENDING  RETRYING  FAILED  DELIVERED
 notifications:orders.created  0        0         1       1
+
+Published while no module subscribed to them, so delivered to nobody (within EVENTS__RETENTION, 168h0m0s):
+EVENT             PUBLISHED  LAST
+orders.cancelled  12         2026-12-09 10:41:07
+A subscriber added later gets only the events published after it is deployed.
 
 Deliveries with errors, newest first:
 EVENT ID                              EVENT           SUBSCRIBER                    STATE   ATTEMPTS  NEXT ATTEMPT  LAST ERROR
@@ -426,6 +474,10 @@ re-queued 1 failed delivery of notifications
   limits it to the subscriptions of one module,
   `gosei events retry notifications:orders.created` to one subscription.
   Fix the cause first.
+- An event published while no module subscribed to it, and not public, is
+  counted by name, with the time of the last one — rolled-back
+  publications are not counted. Subscribe to it, make it public, or stop
+  publishing it.
 - A delivery to a subscriber the application no longer has is listed as
   `(not subscribed in this application)`. If the subscription was removed
   for good, delete its deliveries:
@@ -491,3 +543,22 @@ if err := bus.Wait(ctx); err != nil {
 pending: each is delivered or parked. A test of failures sets
 `outbox.Config{MaxAttempts: 2, MinBackoff: time.Millisecond}` so that it
 does not wait for the real backoff.
+
+**Nothing on a rollback**: that an event published in a transaction that
+rolls back is never delivered is proven with the module as `main.go`
+assembles it. `datatest.FailNextCommit` makes the database refuse the
+commit of the next transaction that writes to a table — after the module
+stored its row and published its event:
+
+```go
+datatest.FailNextCommit(t, db, "orders")
+c.Post("/v1/orders", map[string]any{"name": "Chair"}).RequireStatus(http.StatusInternalServerError)
+c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated)
+if err := bus.Wait(ctx); err != nil {
+	t.Fatal(err)
+}
+// notifications saw the lamp only
+```
+
+[Modules and their boundaries](modules.md#reacting-to-another-module-events)
+has the whole test.

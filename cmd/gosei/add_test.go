@@ -281,7 +281,7 @@ func TestAddLeavesReworkedFilesAlone(t *testing.T) {
 	// For the database: a variable named db already taken.
 	root, r = plainProject(t)
 	main = read(t, filepath.Join(root, "main.go"))
-	taken := strings.Replace(main, "app := gosei.New(cfg.App)", "app := gosei.New(cfg.App)\n\tdb := 1\n\t_ = db", 1)
+	taken := strings.Replace(main, "app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))", "app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))\n\tdb := 1\n\t_ = db", 1)
 	write(t, filepath.Join(root, "main.go"), taken)
 	config := read(t, filepath.Join(root, "config.go"))
 	e, out = r.env(root)

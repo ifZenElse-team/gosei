@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ApiError } from './client'
 import { errorCode, fieldOf, formErrors, userMessage } from './errors'
 
-const invalid = (...errors: { location?: string; message?: string }[]) =>
+const invalid = (...errors: { location?: string; message?: string; code?: string }[]) =>
   new ApiError({ type: 'about:blank', title: 'Unprocessable Entity', status: 422, detail: 'validation failed', errorCode: 'invalid_argument', errors })
 
 describe('fieldOf', () => {
@@ -22,7 +22,7 @@ describe('fieldOf', () => {
 describe('formErrors', () => {
   it('puts each error under its field and keeps the first message of a field', () => {
     const errors = formErrors(invalid({ location: 'body.name', message: 'expected length >= 1' }, { location: 'body.name', message: 'second' }), ['name'])
-    expect(errors).toEqual({ fields: { name: 'expected length >= 1' }, message: '', code: 'invalid_argument' })
+    expect(errors).toEqual({ fields: { name: 'expected length >= 1' }, rules: {}, message: '', code: 'invalid_argument' })
   })
 
   it('gives a nested location to the closest field of the form', () => {
@@ -38,13 +38,28 @@ describe('formErrors', () => {
 
   it('takes an error without field errors as the message', () => {
     const conflict = new ApiError({ type: 'about:blank', title: 'Conflict', status: 409, detail: 'the update changes nothing', errorCode: 'no_changes' })
-    expect(formErrors(conflict, ['name'])).toEqual({ fields: {}, message: 'the update changes nothing', code: 'no_changes' })
-    expect(formErrors(new Error('boom'), ['name'])).toEqual({ fields: {}, message: 'boom', code: '' })
+    expect(formErrors(conflict, ['name'])).toEqual({ fields: {}, rules: {}, message: 'the update changes nothing', code: 'no_changes' })
+    expect(formErrors(new Error('boom'), ['name'])).toEqual({ fields: {}, rules: {}, message: 'boom', code: '' })
   })
 
   it('is empty without an error', () => {
-    expect(formErrors(null, ['name'])).toEqual({ fields: {}, message: '', code: '' })
-    expect(formErrors(undefined, ['name'])).toEqual({ fields: {}, message: '', code: '' })
+    expect(formErrors(null, ['name'])).toEqual({ fields: {}, rules: {}, message: '', code: '' })
+    expect(formErrors(undefined, ['name'])).toEqual({ fields: {}, rules: {}, message: '', code: '' })
+  })
+
+  it('keeps the code of the rule a field breaks', () => {
+    const errors = formErrors(invalid({ location: 'body.name', message: 'must not be blank', code: 'blank' }, { location: 'body.note', message: 'too long' }), ['name', 'note'])
+    expect(errors.fields).toEqual({ name: 'must not be blank', note: 'too long' })
+    expect(errors.rules).toEqual({ name: 'blank' })
+  })
+
+  it('says what a refusal about a member is, and where', () => {
+    const conflict = new ApiError({
+      type: 'about:blank', title: 'Conflict', status: 409, detail: 'a form is not live', errorCode: 'form_unknown',
+      errors: [{ location: 'body.forms[1]', message: 'the form is not live', code: 'form_not_live' }],
+    })
+    const errors = formErrors(conflict, ['forms'])
+    expect(errors).toEqual({ fields: { forms: 'the form is not live' }, rules: { forms: 'form_not_live' }, message: 'a form is not live', code: 'form_unknown' })
   })
 })
 

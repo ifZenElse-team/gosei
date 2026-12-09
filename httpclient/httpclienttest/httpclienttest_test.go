@@ -2,6 +2,7 @@ package httpclienttest_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -72,6 +73,46 @@ func TestScriptedAnswersAndRecordedRequests(t *testing.T) {
 	remote.On("POST /notifications/{slug}", httpclienttest.Status(http.StatusTeapot))
 	if status, _ := call(t, client, http.MethodPost, "/notifications/welcome", "{}"); status != http.StatusTeapot {
 		t.Errorf("after scripting again: %d", status)
+	}
+}
+
+func TestAnswersByRequest(t *testing.T) {
+	remote := httpclienttest.New(t)
+	seen := map[string]bool{}
+	remote.OnFunc("POST /send/{slug}", func(r httpclienttest.Request) httpclienttest.Response {
+		var body struct{ Key string }
+		_ = json.Unmarshal(r.Body, &body)
+		if seen[body.Key] {
+			return httpclienttest.Status(http.StatusConflict)
+		}
+		seen[body.Key] = true
+		return httpclienttest.JSON(http.StatusAccepted, map[string]string{"slug": r.PathValue("slug")})
+	})
+	client := httpclient.New("notifier", httpclient.Config{BaseURL: remote.URL, MaxAttempts: 1})
+
+	// The answers depend on the request, in whatever order the calls come.
+	for _, c := range []struct {
+		key    string
+		status int
+		body   string
+	}{
+		{"b", http.StatusAccepted, `{"slug":"welcome"}`},
+		{"a", http.StatusAccepted, `{"slug":"welcome"}`},
+		{"b", http.StatusConflict, ""},
+		{"a", http.StatusConflict, ""},
+	} {
+		if status, body := call(t, client, http.MethodPost, "/send/welcome", `{"key":"`+c.key+`"}`); status != c.status || body != c.body {
+			t.Errorf("key %s: %d %s, want %d %s", c.key, status, body, c.status, c.body)
+		}
+	}
+	if n := len(remote.Requests()); n != 4 {
+		t.Errorf("%d requests recorded, want 4", n)
+	}
+
+	// Scripting the pattern with On replaces the function.
+	remote.On("POST /send/{slug}", httpclienttest.Status(http.StatusTeapot))
+	if status, _ := call(t, client, http.MethodPost, "/send/welcome", `{"key":"c"}`); status != http.StatusTeapot {
+		t.Errorf("after On: %d", status)
 	}
 }
 

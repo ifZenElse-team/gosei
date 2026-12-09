@@ -320,8 +320,11 @@ answers them in one error model:
   the name of the application as its `domain`. A client branches on the
   reason, as a frontend branches on `errorCode`.
 - **`BadRequest`** (`google.rpc.BadRequest`) has one field violation per
-  field error of `web.Invalid`: `field` is its location, `description` its
-  message.
+  field error — of `web.Invalid`, or of a refusal about a member such as
+  `web.Conflict(code, detail, web.FieldError(…))`, at any status below 500:
+  `field` is its location, `description` its message, `reason` the code
+  of its rule (`WithCode`), when it has one. `rpc.Problem` reads them back
+  into `Fields`, the code included.
 - **`RequestInfo`** (`google.rpc.RequestInfo`) carries the request ID.
 - The text of an error that is not a problem, and the detail of a server
   error, stay in the log; the client gets `internal error`.

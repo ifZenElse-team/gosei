@@ -1,0 +1,101 @@
+Events and jobs: orders publishes three events — one subscribed to, one
+public, one nobody receives; notifications subscribes to one of them and
+to an event of another service, and executes a job; reports has a
+function shaped like a handler but no method Subscribe.
+
+-- go.mod --
+module example.com/shop
+-- main.go --
+package main
+
+import (
+	"example.com/shop/internal/orders"
+	"github.com/ifzenelse-team/gosei/data/outbox"
+)
+
+func main() {
+	_ = outbox.WithBroker(nil, orders.Shipped{})
+}
+-- internal/orders/module.go --
+package orders
+
+type Module struct{}
+
+func (m *Module) Name() string { return "orders" }
+-- internal/orders/api.go --
+package orders
+
+import "context"
+
+type Created struct{ ID string }
+
+func (Created) EventName() string { return "orders.created" }
+
+type Cancelled struct{ ID string }
+
+func (Cancelled) EventName() string { return "orders.cancelled" }
+
+type Shipped struct{ ID string }
+
+func (Shipped) EventName() string { return "orders.shipped" }
+
+// announce is the publisher's own code: not a subscription.
+func announce(ctx context.Context, e Cancelled) error { return nil }
+-- internal/orders/internal/core/core.go --
+package core
+-- internal/notifications/module.go --
+package notifications
+
+import (
+	"context"
+
+	"example.com/shop/internal/notifications/internal/core"
+	"example.com/shop/internal/orders"
+)
+
+type Module struct{ s *core.Service }
+
+func (m *Module) Name() string { return "notifications" }
+
+func (m *Module) Subscribe(s any) {
+	_ = func(ctx context.Context, e orders.Created) error { return m.s.OrderCreated(ctx, e) }
+}
+-- internal/notifications/internal/core/service.go --
+package core
+
+import (
+	"context"
+
+	ord "example.com/shop/internal/orders"
+)
+
+type Service struct{}
+
+func (s *Service) OrderCreated(ctx context.Context, e ord.Created) error { return nil }
+
+// PaymentSettled is published by the payments service.
+type PaymentSettled struct{ ID string }
+
+func (PaymentSettled) EventName() string { return "payments.settled" }
+
+func (s *Service) Settled(ctx context.Context, e PaymentSettled) error { return nil }
+
+type Notify struct{ Text string }
+
+func (Notify) JobName() string { return "notifications.notify" }
+
+func (s *Service) Notify(ctx context.Context, j Notify) error { return nil }
+-- internal/reports/module.go --
+package reports
+
+import (
+	"context"
+
+	"example.com/shop/internal/orders"
+)
+
+type Module struct{}
+
+func (m *Module) Name() string { return "reports" }
+
+func (m *Module) count(ctx context.Context, e orders.Cancelled) error { return nil }

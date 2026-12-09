@@ -27,6 +27,17 @@ func readFiles(paths []string) (map[string]string, error) {
 	return values, nil
 }
 
+// ReadDotenv parses the contents of a .env file, the way Load reads one,
+// into its variables and their values. A variable set to nothing is there
+// with an empty value; a commented-out one is not. Errors name the line.
+func ReadDotenv(data []byte) (map[string]string, error) {
+	values := map[string]string{}
+	if err := parseDotenv(string(data), values); err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
 // parseDotenv understands the common subset of the .env format:
 //
 //	# comment

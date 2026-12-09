@@ -1,0 +1,18 @@
+package core_test
+
+import (
+	"testing"
+
+	"github.com/ifzenelse-team/gosei/goseitest"
+
+	"<%.Module%>/internal/<%.Name%>"
+)
+
+// The module is assembled by its New, as main.go does, and starts and
+// stops in an application. Test its handlers with eventstest and
+// jobstest, and its calls of other services against httpclienttest.
+func TestTheModuleStarts(t *testing.T) {
+	app := goseitest.New()
+	app.Use(<%.Name%>.New())
+	goseitest.Run(t, app)
+}

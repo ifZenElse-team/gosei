@@ -9,7 +9,9 @@
 //
 // The application is run for real: modules go through Init and Start, the
 // server listens on a free local port, and everything is shut down when the
-// test ends.
+// test ends. Its log is kept in memory: a failing test prints it, and a
+// request answered with an unexpected 5xx shows its own records in the
+// failure (see goseitest).
 //
 // A test acts as a user without signing in: add Auth() to the modules and
 // send the requests with As.
@@ -23,9 +25,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
+	"net/textproto"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ifzenelse-team/gosei"
@@ -161,6 +169,60 @@ func (c *Client) Do(method, path string, body any) *Response {
 		reader, contentType = bytes.NewReader(data), "application/json"
 	}
 
+	return c.send(method, path, reader, contentType)
+}
+
+// File is a file of the multipart form Upload sends: the part (Field), its
+// file name, its media type and its content.
+type File struct {
+	Field       string
+	Name        string
+	ContentType string
+	Content     []byte
+}
+
+// Upload sends a POST request with a multipart/form-data body, as a browser
+// sends a form with files: the values, then the files, each a part of its
+// own.
+//
+//	c.Upload("/v1/imports", map[string]string{"list": id},
+//		webtest.File{Field: "file", Name: "people.csv", ContentType: "text/csv", Content: data})
+func (c *Client) Upload(path string, values map[string]string, files ...File) *Response {
+	c.t.Helper()
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		if err := w.WriteField(name, values[name]); err != nil {
+			c.t.Fatalf("webtest: write the form: %v", err)
+		}
+	}
+	for _, f := range files {
+		h := textproto.MIMEHeader{}
+		h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, escapeQuotes(f.Field), escapeQuotes(f.Name)))
+		if f.ContentType != "" {
+			h.Set("Content-Type", f.ContentType)
+		}
+		part, err := w.CreatePart(h)
+		if err == nil {
+			_, err = part.Write(f.Content)
+		}
+		if err != nil {
+			c.t.Fatalf("webtest: write the form: %v", err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		c.t.Fatalf("webtest: write the form: %v", err)
+	}
+	return c.send(http.MethodPost, path, &body, w.FormDataContentType())
+}
+
+var quoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"")
+
+func escapeQuotes(s string) string { return quoteEscaper.Replace(s) }
+
+// send sends a request with the body and its content type.
+func (c *Client) send(method, path string, reader io.Reader, contentType string) *Response {
+	c.t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), method, c.baseURL+path, reader)
 	if err != nil {
 		c.t.Fatalf("webtest: %v", err)
@@ -184,12 +246,13 @@ func (c *Client) Do(method, path string, body any) *Response {
 	if err != nil {
 		c.t.Fatalf("webtest: %s %s: read response: %v", method, path, err)
 	}
-	return &Response{t: c.t, request: method + " " + path, Status: res.StatusCode, Header: res.Header, Body: data}
+	return &Response{t: c.t, app: c.App, request: method + " " + path, Status: res.StatusCode, Header: res.Header, Body: data}
 }
 
 // Response is a received response with its body read.
 type Response struct {
 	t       testing.TB
+	app     *gosei.App
 	request string
 
 	Status int
@@ -199,12 +262,29 @@ type Response struct {
 
 // RequireStatus fails the test unless the response has the given status.
 // It returns the response for chaining.
+//
+// When the response is an unexpected 5xx, the failure also shows what the
+// application logged for the request — the error behind it — as long as
+// the application keeps its log for tests (New does; see goseitest.Logs).
 func (r *Response) RequireStatus(status int) *Response {
 	r.t.Helper()
 	if r.Status != status {
-		r.t.Fatalf("%s: status %d, want %d; body: %s", r.request, r.Status, status, r.Body)
+		r.fatalf("%s: status %d, want %d; body: %s", r.request, r.Status, status, r.Body)
 	}
 	return r
+}
+
+// fatalf fails the test, adding the log of the request to the message of a
+// 5xx.
+func (r *Response) fatalf(format string, args ...any) {
+	r.t.Helper()
+	msg := fmt.Sprintf(format, args...)
+	if id := r.Header.Get(web.HeaderRequestID); r.Status >= http.StatusInternalServerError && id != "" && r.app != nil {
+		if lines := goseitest.Logs(r.app, id); len(lines) > 0 {
+			msg += "\nthe application logged for this request:\n\t" + strings.Join(lines, "\n\t")
+		}
+	}
+	r.t.Fatal(msg)
 }
 
 // JSON decodes the body into v and fails the test if it is not valid JSON.
@@ -230,7 +310,7 @@ func (r *Response) RequireProblem(status int, code string) web.Problem {
 	r.RequireStatus(status)
 	p := r.Problem()
 	if p.Code != code {
-		r.t.Fatalf("%s: errorCode %q, want %q; body: %s", r.request, p.Code, code, r.Body)
+		r.fatalf("%s: errorCode %q, want %q; body: %s", r.request, p.Code, code, r.Body)
 	}
 	return p
 }

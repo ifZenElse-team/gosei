@@ -37,7 +37,7 @@
 // WithBroker.
 //
 // The tables (gosei_outbox_events, gosei_outbox_deliveries,
-// gosei_outbox_rejected) belong to the framework: the module ships their
+// gosei_outbox_rejected, gosei_outbox_unheard) belong to the framework: the module ships their
 // migrations (data.Migrator), applied when the database starts.
 package outbox
 
@@ -135,7 +135,8 @@ type Outbox struct {
 	app         string                            // the application name: source and consumer group
 	state       *brokerState
 
-	wake *relay.Signal
+	wake    *relay.Signal
+	unheard events.Unheard
 
 	mu      sync.Mutex
 	stop    context.CancelFunc // ends the loops of the relay
@@ -221,6 +222,8 @@ INSERT INTO gosei_outbox_deliveries (event_id, subscriber)
 SELECT $1::uuid, s FROM jsonb_array_elements_text($7::jsonb) AS s`
 
 	notify = `SELECT pg_notify('` + notifyChannel + `', '')`
+
+	insertUnheard = `INSERT INTO gosei_outbox_unheard (name) VALUES ($1)`
 )
 
 // Publish stores the events, one delivery for every subscriber of each —
@@ -228,8 +231,11 @@ SELECT $1::uuid, s FROM jsonb_array_elements_text($7::jsonb) AS s`
 // the transaction ctx carries — of db.Tx or of gormdb's Tx — so that they
 // are committed or rolled back with the change of the publisher. Without a
 // transaction in ctx it stores them in a transaction of its own. An event
-// nobody subscribes to is not stored. The relays are woken when the
-// transaction commits.
+// nobody subscribes to — no module, and not public — is not stored: only
+// that it was published is recorded, in the same transaction, for "events
+// status", and the first one of each name is logged at WARN
+// (events.unheard), so that publishing into nothing does not go unnoticed.
+// The relays are woken when the transaction commits.
 //
 // Publish must not be called inside the transaction of another module: a
 // module publishes its own facts, in its own transaction.
@@ -241,7 +247,10 @@ func (o *Outbox) Publish(ctx context.Context, evs ...events.Event) error {
 		msg  events.Message
 		subs []byte
 	}
-	var rows []row
+	var (
+		rows    []row
+		unheard []string
+	)
 	for _, e := range evs {
 		msg, err := events.NewMessage(e)
 		if err != nil {
@@ -256,12 +265,14 @@ func (o *Outbox) Publish(ctx context.Context, evs ...events.Event) error {
 		}
 		o.log.DebugContext(ctx, "events.published", "event", msg.Name, "event_id", msg.ID, "subscribers", len(names))
 		if len(names) == 0 {
+			o.unheard.Warn(ctx, o.log, msg.Name)
+			unheard = append(unheard, msg.Name)
 			continue
 		}
 		subs, _ := json.Marshal(names)
 		rows = append(rows, row{msg, subs})
 	}
-	if len(rows) == 0 {
+	if len(rows)+len(unheard) == 0 {
 		return nil
 	}
 	write := func(ctx context.Context, exec data.Executor) error {
@@ -270,6 +281,14 @@ func (o *Outbox) Publish(ctx context.Context, evs ...events.Event) error {
 				logger.RequestID(ctx), logger.TraceID(ctx), logger.UserID(ctx), string(r.subs)); err != nil {
 				return wrap("store the event "+r.msg.Name, err)
 			}
+		}
+		for _, name := range unheard {
+			if err := exec(ctx, insertUnheard, name); err != nil {
+				return wrap("count the event "+name+", which no module subscribes to", err)
+			}
+		}
+		if len(rows) == 0 {
+			return nil
 		}
 		// Delivered to the listeners when the transaction commits.
 		return wrap("notify the relays", exec(ctx, notify))

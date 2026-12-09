@@ -15,6 +15,7 @@
 package httpclienttest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,6 +36,18 @@ type Request struct {
 	Query  string
 	Header http.Header
 	Body   []byte
+
+	pattern *http.Request // the request as the pattern of OnFunc matched it
+}
+
+// PathValue returns the value of the wildcard name of the pattern the
+// request matched ("slug" of "POST /notifications/{slug}"), in the
+// function of OnFunc; "" elsewhere.
+func (r Request) PathValue(name string) string {
+	if r.pattern == nil {
+		return ""
+	}
+	return r.pattern.PathValue(name)
 }
 
 // JSON decodes the body of the request into v and fails the test when it
@@ -86,9 +99,10 @@ type Server struct {
 }
 
 type script struct {
-	responses []Response
-	next      int
+	answer func(Request) Response
 }
+
+type requestKey struct{}
 
 // New starts a fake remote service that is closed when the test ends.
 // Until On scripts a route, it answers every request 404.
@@ -113,22 +127,63 @@ func (s *Server) Config() httpclient.Config {
 // a pattern again replaces its answers. A request no pattern matches is
 // answered 404 (405 for a known path with another method) and recorded
 // all the same.
+//
+// When the answer depends on the request rather than on the order of the
+// calls, use OnFunc.
 func (s *Server) On(pattern string, responses ...Response) {
 	if len(responses) == 0 {
 		responses = []Response{{}}
 	}
+	next := 0
+	// The function runs under the lock of the server: next needs no
+	// lock of its own.
+	s.handle(pattern, func(Request) Response {
+		res := responses[min(next, len(responses)-1)]
+		next++
+		return res
+	})
+}
+
+// OnFunc answers the requests matching pattern with what answer returns
+// for each — the fake of a service with state: 409 for an idempotency key
+// it has seen, an answer per address. answer is called for one request at
+// a time, so it may keep state without a lock of its own; it must not
+// call the methods of the server, nor fail the test (it runs on the
+// goroutine of the server: return an answer the module under test fails
+// on instead). Scripting a pattern again, with On or
+// OnFunc, replaces its answers.
+//
+//	seen := map[string]bool{}
+//	notifier.OnFunc("POST /notifications/send/{slug}", func(r httpclienttest.Request) httpclienttest.Response {
+//		var body struct{ IdempotencyKey string }
+//		_ = json.Unmarshal(r.Body, &body)
+//		if seen[body.IdempotencyKey] {
+//			return httpclienttest.Status(http.StatusConflict)
+//		}
+//		seen[body.IdempotencyKey] = true
+//		return httpclienttest.JSON(http.StatusAccepted, map[string]string{"slug": r.PathValue("slug")})
+//	})
+func (s *Server) OnFunc(pattern string, answer func(Request) Response) {
+	if answer == nil {
+		panic("httpclienttest: OnFunc needs a function that answers")
+	}
+	s.handle(pattern, answer)
+}
+
+func (s *Server) handle(pattern string, answer func(Request) Response) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if sc, ok := s.scripts[pattern]; ok {
-		sc.responses, sc.next = responses, 0
+		sc.answer = answer
 		return
 	}
-	sc := &script{responses: responses}
+	sc := &script{answer: answer}
 	s.scripts[pattern] = sc
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		req := r.Context().Value(requestKey{}).(Request)
+		req.pattern = r
 		s.mu.Lock()
-		res := sc.responses[min(sc.next, len(sc.responses)-1)]
-		sc.next++
+		res := sc.answer(req)
 		s.mu.Unlock()
 		if res.Delay > 0 {
 			select {
@@ -181,17 +236,18 @@ func (s *Server) Wait(t testing.TB, n int) []Request {
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
-	s.mu.Lock()
-	s.requests = append(s.requests, Request{
+	req := Request{
 		Method: r.Method,
 		Path:   r.URL.Path,
 		Query:  r.URL.RawQuery,
 		Header: r.Header.Clone(),
 		Body:   body,
-	})
+	}
+	s.mu.Lock()
+	s.requests = append(s.requests, req)
 	close(s.changed)
 	s.changed = make(chan struct{})
 	mux := s.mux
 	s.mu.Unlock()
-	mux.ServeHTTP(w, r)
+	mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestKey{}, req)))
 }

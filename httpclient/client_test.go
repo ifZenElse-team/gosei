@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/config"
 	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/goseitest"
 	"github.com/ifzenelse-team/gosei/httpclient"
@@ -304,6 +305,31 @@ func TestInvalidBaseURLFailsTheStartWithoutTheSecret(t *testing.T) {
 	}
 }
 
+func TestConfigNamesTheVariableAndCanBeRequired(t *testing.T) {
+	var cfg struct {
+		Notifier httpclient.Config `required:"BASE_URL"`
+	}
+	lookup := func(vars map[string]string) config.Option {
+		return config.WithLookup(func(k string) (string, bool) { v, ok := vars[k]; return v, ok })
+	}
+
+	err := config.Load(&cfg, config.WithFiles(), lookup(nil))
+	if err == nil || err.Error() != "NOTIFIER__BASE_URL is required" {
+		t.Errorf("without a base URL: %v", err)
+	}
+	err = config.Load(&cfg, config.WithFiles(), lookup(map[string]string{"NOTIFIER__BASE_URL": "http://user:s3cr3t@notifier:8080?x=1"}))
+	if err == nil || !strings.HasPrefix(err.Error(), "NOTIFIER__BASE_URL (") || !strings.Contains(err.Error(), "has a query") || strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("with a query: %v", err)
+	}
+	err = config.Load(&cfg, config.WithFiles(), lookup(map[string]string{"NOTIFIER__BASE_URL": "notaurl"}))
+	if err == nil || !strings.HasPrefix(err.Error(), "NOTIFIER__BASE_URL (notaurl) is not an absolute http or https URL") {
+		t.Errorf("not a URL: %v", err)
+	}
+	if err := config.Load(&cfg, config.WithFiles(), lookup(map[string]string{"NOTIFIER__BASE_URL": "http://notifier:8080"})); err != nil {
+		t.Errorf("a valid one: %v", err)
+	}
+}
+
 func TestNewPanicsWithoutAName(t *testing.T) {
 	defer func() {
 		if recover() == nil {
@@ -571,6 +597,58 @@ func TestRequestThatCouldNotBeSentIsRetriedWhateverItsMethod(t *testing.T) {
 	}
 	if recs[0]["level"] != "WARN" || recs[2]["level"] != "ERROR" || recs[2]["attempt"] != float64(3) {
 		t.Errorf("retried attempts are warnings, the last one an error: %v", recs)
+	}
+}
+
+func TestFailedCallNamesTheURLItWentTo(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	client := httpclient.New("notifier", httpclient.Config{BaseURL: "http://" + addr + "/api", MaxAttempts: 1})
+	req, _ := httpclient.NewJSONRequest(context.Background(), http.MethodPost, "/notifications/send?x=1", map[string]int{"n": 1})
+	_, err = client.Do(req)
+	if err == nil {
+		t.Fatal("a call to a closed port succeeded")
+	}
+	if want := "http://" + addr + "/api/notifications/send"; !strings.Contains(err.Error(), want) {
+		t.Errorf("the error %q does not name %s", err, want)
+	}
+	var op *net.OpError
+	if !errors.As(err, &op) {
+		t.Errorf("the error %q no longer unwraps to the *net.OpError", err)
+	}
+}
+
+func TestIdempotentContextMakesAnyRequestSafeToRetry(t *testing.T) {
+	remote := httpclienttest.New(t)
+	remote.On("POST /notifications/send", httpclienttest.Status(http.StatusServiceUnavailable), httpclienttest.Status(http.StatusAccepted))
+	client := httpclient.New("notifier", remote.Config())
+
+	// The service takes its idempotency key in the body.
+	ctx := httpclient.Idempotent(context.Background())
+	req, _ := httpclient.NewJSONRequest(ctx, http.MethodPost, "/notifications/send", map[string]string{"idempotencyKey": "k-1"})
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusAccepted || len(remote.Requests()) != 2 {
+		t.Errorf("status %d after %d requests, want 202 after 2", res.StatusCode, len(remote.Requests()))
+	}
+	if h := remote.Requests()[0].Header.Get(httpclient.HeaderIdempotencyKey); h != "" {
+		t.Errorf("the client added %s: %q", httpclient.HeaderIdempotencyKey, h)
+	}
+
+	// A broken connection too.
+	srv, count := flaky(t)
+	client = httpclient.New("remote", httpclient.Config{BaseURL: srv.URL})
+	req, _ = httpclient.NewJSONRequest(ctx, http.MethodPost, "/", map[string]int{"n": 1})
+	if res, err := client.Do(req); err != nil || res.StatusCode != http.StatusOK || count() != 2 {
+		t.Errorf("an idempotent POST whose connection broke: %v after %d requests, want 200 after 2", err, count())
 	}
 }
 

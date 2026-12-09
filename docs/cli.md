@@ -13,7 +13,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei gen migration <name>` | add the next SQL migration to `migrations/` |
 | `gosei gen api [--check]` | generate the TypeScript types of the API for the frontend |
 | `gosei add [frontend\|db\|auth\|grpc\|broker]` | add a frontend, a database, authentication, gRPC or a broker to a project created without one |
-| `gosei modules [--check]` | the modules, what each depends on, their tables; the check of their boundaries |
+| `gosei modules [--check]` | the modules, what each depends on, their tables, the events each publishes and subscribes to, its jobs; the check of their boundaries |
 | `gosei list` | the projects created on this machine |
 | `gosei remove <name>` | delete a project and its development database |
 | `gosei dev` | run the project — database, application, frontend — and restart on changes |
@@ -21,6 +21,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei db …` | manage the development database |
 | `gosei routes` | list the API operations |
 | `gosei openapi` | print the OpenAPI document |
+| `gosei env [--write\|--check]` | the configuration variables; write or check `.env.example` from them |
 | `gosei migrate …` | apply or inspect database migrations |
 | `gosei users …` | administer the users of own accounts |
 | `gosei completion <shell>` | print a shell completion script |
@@ -159,7 +160,7 @@ shows in the output:
 | `--git` | `true` | run `git init` and commit the generated project as `Initial commit` (skipped inside a repository, or without git; see below) |
 | `--no-install` | | do not install the dependencies of the frontend |
 | `--no-tidy` | | do not run `go mod tidy` |
-| `--local dir` | `$GOSEI_LOCAL` | use a gosei checkout instead of the published modules |
+| `--local dir` | `$GOSEI_LOCAL` | point the gosei modules the project uses at a checkout (`replace`), for work on gosei itself; see below |
 | `--yes`, `-y` | | ask nothing |
 | `--explicit` | | refuse to default a stack choice: fail, naming them, when one that applies is not given as a flag |
 | `--choices` | | print every choice and create nothing; with `--json`, as JSON |
@@ -331,8 +332,34 @@ A released CLI creates the project on the framework version it was built
 for: `gosei` v0.3.0 requires every gosei module at v0.3.0. To move a project
 to a newer framework, `go get` the modules it uses at the new version.
 
+**An unreleased framework.** To build a project on a commit of gosei's
+`main` that is not released yet, `go get` each gosei module the project
+requires at that commit; Go resolves a pseudo-version per module, with no
+`replace`:
+
+```sh
+c=3ab08bc   # the commit
+for m in $(go list -m all | grep '^github.com/ifzenelse-team/gosei' | cut -d' ' -f1); do
+	go get "$m@$c"
+done
+go mod tidy
+```
+
+The project then builds anywhere, like on a release; move it to the
+release later with the same loop and the version. `--local dir` is for
+working on gosei itself: it points the modules the project uses at the
+checkout with `replace` directives — a project that cannot be built
+without that directory. Go requires a module replaced by a directory at
+some version: a module without a release is written as
+`v0.0.0-00010101000000-000000000000`, which only the `replace` resolves.
+`gosei add` points what it adds at the checkout too. Before publishing such
+a project, drop the replaces (`go mod edit -dropreplace=…`) and pin a
+commit as above.
+
 `.env` is a working copy of `.env.example`, so the project runs right away;
-it is in `.gitignore`.
+it is in `.gitignore`. `.env.example` is what `gosei env --write` writes
+from the `Config` struct: every variable with its description, the values
+for local development set ([Configuration](configuration.md#envexample)).
 
 ### A database of its own
 
@@ -395,6 +422,7 @@ gosei gen module people --entity Person
 gosei gen module cache --db none
 gosei gen module audits --no-page   # no page in the frontend
 gosei gen module orders --grpc
+gosei gen module notifications --bare
 ```
 
 Creates `internal/<name>` — `module.go` with `New` and the routes for list,
@@ -504,6 +532,14 @@ Created internal/payments and registered the module in main.go.
   ✔ Added the page to the routes and the navigation · frontend/src/app/routes.ts
   ✔ Generated the API types · frontend/src/shared/api/schema.d.ts · 2.1s
 ```
+
+**A module without storage and routes** — one that reacts to the events of
+other modules, executes jobs or calls another service — is
+`gosei gen module <name> --bare`: `module.go` (`New`, `Name`, and in
+comments how to add `Subscribe` and `Jobs`), `api.go`, a service in
+`internal/core/service.go` and a test that the module starts, registered
+in `main.go`. No table, no migration, no routes, nothing in the frontend.
+It takes no `--db`, `--entity` or `--grpc`.
 
 ## gosei gen migration
 
@@ -739,15 +775,22 @@ asks the person which variant they want.
 ## gosei modules
 
 ```sh
-gosei modules            # each module: its shape, what it depends on, its tables
+gosei modules            # each module: its shape, what it depends on, its tables, events, jobs
 gosei modules --check    # the violations of the module boundaries; fails on any
 gosei modules --json     # the description as data
 ```
 
 ```
+notifications  (contract in api.go, the rest closed in internal/)
+  depends on  orders
+  tables      notifications
+  subscribes  orders.created (from orders)
+  jobs        notifications.notify
+
 orders  (contract in api.go, the rest closed in internal/)
   depends on  users
   tables      orders, orders_lines
+  publishes   orders.cancelled → no subscriber; orders.created → notifications
 
 users  (contract in api.go, the rest closed in internal/)
   depends on  —
@@ -757,7 +800,14 @@ No violations of the module boundaries.
 ```
 
 A module depends on another when it imports its root package; it owns the
-tables named after it. `--check` lists every violation with its file and
+tables named after it. The lines of events and jobs appear for a module
+that has any: an event declared in its `api.go` is one it publishes, with
+who receives it — the subscribing modules, the broker (listed in
+`outbox.WithBroker`), or no subscriber, which `--check` also notes —; the
+events it subscribes to, with their publisher or "another service"; the
+kinds of jobs it declares and so executes. They are read from the sources
+by the conventions of [Events](events.md); what actually ran is in
+`gosei events status`. `--check` lists every violation with its file and
 line, the rule and what to do, and exits with an error when there is any —
 the same check as the project's `architecture_test.go`. [Modules and their
 boundaries](modules.md) explains the rules.
@@ -905,10 +955,14 @@ application starts.
 
 ## Commands of the application
 
-`gosei routes`, `gosei openapi`, `gosei grpc-methods`, `gosei migrate`,
-`gosei events`, `gosei jobs` and `gosei users` run the corresponding
-command of the application binary in the project directory — `gosei routes`
-is `go run . routes`. See [HTTP](http.md#openapi), [Data](data.md#migrations),
+`gosei routes`, `gosei openapi`, `gosei env`, `gosei grpc-methods`,
+`gosei migrate`, `gosei events`, `gosei jobs` and `gosei users` run the
+corresponding command of the application binary in the project directory —
+`gosei routes` is `go run . routes`. They run with a configuration that
+misses required variables, after a warning naming them; only serving needs
+them ([Application](application.md#application)). `gosei env --check` fails
+when `.env.example` is not what `gosei env --write` writes from the
+`Config` struct: run it in CI ([Configuration](configuration.md#envexample)). See [HTTP](http.md#openapi), [Data](data.md#migrations),
 [Events](events.md#failures-and-the-events-command),
 [Jobs](jobs.md#the-jobs-command) and
 [Authentication](auth.md#users-and-the-first-administrator). `gosei events`
@@ -928,6 +982,7 @@ gosei migrate status
 gosei migrate down            # the last migration of the project
 gosei migrate down billing    # the last migration of a module that ships its own
 gosei events status           # the deliveries of events, per subscriber, and the failed ones;
+                              # the events published to nobody (no subscriber);
                               # with a broker, the events published and received
 gosei events retry            # deliver the failed deliveries again
 gosei events retry notifications   # … those of one module
@@ -935,7 +990,7 @@ gosei events retry broker     # … the events the broker rejected
 gosei jobs status             # the jobs of every kind, the schedules, the failed jobs
 gosei jobs retry              # run the failed jobs again
 gosei jobs retry campaigns.send    # … those of one kind; or give the ID of one job
-gosei jobs cancel 120501      # cancel a job that waits
+gosei jobs cancel <id>        # cancel a job that waits; its ID is a UUID
 gosei users create you@example.com --role admin   # own accounts: the password is printed once
 echo "$PASSWORD" | gosei users set-password ann@example.com --password-stdin
 ```

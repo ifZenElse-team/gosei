@@ -239,6 +239,31 @@ func (s *Store) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	return v, true, nil
 }
 
+// GetMany implements cache.Store: one MGET.
+func (s *Store) GetMany(ctx context.Context, keys []string) (map[string][]byte, error) {
+	if s.cfgErr != nil {
+		return nil, s.cfgErr
+	}
+	values := make(map[string][]byte, len(keys))
+	if len(keys) == 0 {
+		return values, nil
+	}
+	full := make([]string, len(keys))
+	for i, k := range keys {
+		full[i] = s.prefix + k
+	}
+	got, err := s.client.MGet(ctx, full...).Result()
+	if err != nil {
+		return nil, fmt.Errorf("cache/redis: MGET: %w", err)
+	}
+	for i, v := range got {
+		if str, ok := v.(string); ok {
+			values[keys[i]] = []byte(str)
+		}
+	}
+	return values, nil
+}
+
 // Set implements cache.Store. A time to live that is not positive is
 // refused: Redis would keep the value forever.
 func (s *Store) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {

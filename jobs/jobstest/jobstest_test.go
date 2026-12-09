@@ -3,6 +3,7 @@ package jobstest_test
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +57,7 @@ func TestRecorderRecordsWhatWasEnqueued(t *testing.T) {
 	}
 }
 
-type campaigns struct{ seen map[int64]int }
+type campaigns struct{ seen map[string]int }
 
 func (m *campaigns) Name() string { return "campaigns" }
 func (m *campaigns) Jobs(r *jobs.Registry) {
@@ -74,7 +75,7 @@ func (m *campaigns) Jobs(r *jobs.Registry) {
 }
 
 func TestRunRunsTheHandlerSynchronously(t *testing.T) {
-	m := &campaigns{seen: map[int64]int{}}
+	m := &campaigns{seen: map[string]int{}}
 	ctx := context.Background()
 	if err := jobstest.Run(ctx, m, Send{Campaign: 42}); err != nil {
 		t.Fatal(err)
@@ -90,12 +91,17 @@ func TestRunRunsTheHandlerSynchronously(t *testing.T) {
 		t.Errorf("a job the module does not handle: %v", err)
 	}
 	for attempt := 1; attempt <= 2; attempt++ {
-		if err := jobstest.RunWith(ctx, m, Send{Campaign: 7}, jobs.Info{ID: 99, Attempt: attempt}); err != nil {
+		if err := jobstest.RunWith(ctx, m, Send{Campaign: 7}, jobs.Info{ID: "4f6c2a8e-55d1-4c1e-9b7a-3d2f1e0a9c88", Attempt: attempt}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if m.seen[99] != 2 || m.seen[1] != 1 {
-		t.Errorf("seen %v", m.seen)
+	if len(m.seen) != 2 || m.seen["4f6c2a8e-55d1-4c1e-9b7a-3d2f1e0a9c88"] != 2 {
+		t.Errorf("seen %v; want the job of Run once under an ID of its own, the one of RunWith twice", m.seen)
+	}
+	for id := range m.seen {
+		if !uuid.MatchString(id) {
+			t.Errorf("Run gave the ID %q; want a UUID", id)
+		}
 	}
 }
 
@@ -135,3 +141,5 @@ func TestClockMovesOnlyWhenTold(t *testing.T) {
 	}()
 	c.Set(t0)
 }
+
+var uuid = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)

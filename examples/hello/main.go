@@ -6,9 +6,7 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-	"os"
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
@@ -58,12 +56,8 @@ func (t *ticker) Stop(ctx context.Context) error {
 
 func main() {
 	var cfg Config
-	if err := config.Load(&cfg); err != nil {
-		fmt.Fprintf(os.Stderr, "config:\n%v\n", err)
-		os.Exit(1)
-	}
-
-	app := gosei.New(cfg.App)
+	err := config.Load(&cfg)
+	app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))
 	app.Use(&ticker{log: app.Logger(), interval: cfg.Ticker.Interval})
 	app.Main()
 }

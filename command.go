@@ -42,9 +42,12 @@ func isServe(args []string) bool {
 //
 //	(no arguments), serve   run the application, like Run
 //	help, -h, --help        list the commands
+//	env [--write|--check]   describe the configuration (with WithConfig)
 //	<name> [args]           run a command provided by a module
 //
-// Commands run after the Init phase and without the Start phase. While a
+// Commands run after the Init phase and without the Start phase; with a
+// configuration given by WithConfig, also when it only misses required
+// variables, which serving does not allow (see WithConfig). While a
 // command runs, the application log goes to the standard error, so that the
 // standard output carries only the result of the command.
 func (a *App) Execute(ctx context.Context, args []string) error {
@@ -56,6 +59,14 @@ func (a *App) Execute(ctx context.Context, args []string) error {
 	if a.logOut != nil {
 		a.logOut.set(a.stderr)
 	}
+	// env describes the configuration: it needs no module and works with
+	// a configuration that does not load.
+	if args[0] == EnvCommand && a.config != nil {
+		return a.envCommand(args[1:])
+	}
+	if err := a.checkConfig(false); err != nil {
+		return err
+	}
 	if _, err := a.initialize(); err != nil {
 		return err
 	}
@@ -66,7 +77,7 @@ func (a *App) Execute(ctx context.Context, args []string) error {
 			if c.Name == "" || c.Run == nil {
 				return fmt.Errorf("gosei: module %q provides a command without a name or Run", p.(Module).Name())
 			}
-			if _, dup := commands[c.Name]; dup || c.Name == ServeCommand || c.Name == "help" {
+			if _, dup := commands[c.Name]; dup || c.Name == ServeCommand || c.Name == "help" || c.Name == EnvCommand && a.config != nil {
 				return fmt.Errorf("gosei: command %q is provided twice", c.Name)
 			}
 			commands[c.Name] = c
@@ -97,6 +108,9 @@ func (a *App) usage(commands map[string]Command) {
 	fmt.Fprintf(a.stdout, "Usage: %s [command]\n\nCommands:\n", a.cfg.Name)
 	w := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(w, "  %s\trun the application (default)\n", ServeCommand)
+	if a.config != nil {
+		fmt.Fprintf(w, "  %s\tlist the configuration variables; --write or --check %s\n", EnvCommand, envExampleFile)
+	}
 	for _, name := range names {
 		fmt.Fprintf(w, "  %s\t%s\n", name, commands[name].Summary)
 	}

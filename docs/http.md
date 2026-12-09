@@ -114,9 +114,17 @@ operation does not declare is refused, as invalid input (422
 `invalid_argument`): an unknown member of the body, and a query parameter
 it has no `query` field for — `?pagesize=5` (for `pageSize`) or `?limit=0`
 is reported at `query.pagesize`, `query.limit` with the message `unknown
-query parameter`, rather than silently answered with the first page. Plain
+query parameter` and the value sent (`"5"`, `"0"`; none for `?limit`),
+rather than silently answered with the first page. Plain
 routes (`r.Fiber()`), the probes, `/metrics` and the documentation take
 any query.
+
+A member that is a pointer to a struct (``Context *ContextRequest
+`json:"context,omitempty"` ``) is optional, and `null` is taken as absent.
+The document cannot say so: Huma supports `nullable:"true"` on scalars and
+lists only, and refuses it on an object at startup (`nullable is not
+supported for field …`). Leave the tag out and say it in the `doc` of the
+member (`doc:"… null is the same as absent"`).
 
 ### Lists
 
@@ -182,6 +190,10 @@ web.Conflict(code, detail)      // 409
 web.Invalid(fieldErrors…)       // 422 invalid_argument, see below
 ```
 
+Each of them but `web.Invalid` takes field errors after the detail, for a
+refusal about particular members of the request (below, [A refusal about
+a member](#a-refusal-about-a-member)).
+
 What the client gets in each case:
 
 | Situation | Status | `errorCode` |
@@ -189,6 +201,7 @@ What the client gets in each case:
 | `web.Error` and friends | as given | as given; derived from the status when empty |
 | request fails validation | 422 | `invalid_argument`, with `errors[]` naming each field |
 | `web.Invalid` | 422 | `invalid_argument`, with `errors[]` as given |
+| `web.Conflict` and friends with field errors | as given | as given, with `errors[]` as given |
 | malformed JSON body | 400 | `bad_request` |
 | unknown route / wrong method | 404 / 405 | `not_found` / `method_not_allowed` |
 | any other error returned by a handler | 500 | `internal_error` |
@@ -241,9 +254,6 @@ a 500. The gRPC server answers both: `web.NotFound("order_not_found", …)` is
 `INVALID_ARGUMENT` with a `google.rpc.BadRequest` of the field errors; the
 table is in [gRPC](grpc.md#errors).
 
-Note: importing `web` sets Huma's package-level `huma.NewError` hook, so
-that validation errors and the error schema in the OpenAPI document use this
-shape. The hook is stateless, but it is process-wide.
 Note: importing `web` sets two package-level settings of Huma: the
 `huma.NewError` hook, so that validation errors and the error schema in the
 OpenAPI document use this shape, and `huma.DefaultArrayNullable = false`
@@ -295,12 +305,57 @@ When the service is the one that finds the problem, it returns an error of
 its own and `mapErr` turns it into `web.Invalid`, like any other error of
 the service.
 
+**A code per rule.** Where one member can break several rules — a key
+malformed or used twice, an answer missing or out of its bounds — a client
+that reacts per rule needs more than the location. Give the entry the
+stable code of its rule with `WithCode` (lower snake_case), and declare the
+codes of the operation with `web.FieldCodes` (below):
+
+```go
+return nil, web.Invalid(web.FieldError("body.fields[2].key", "is used twice", key).WithCode("duplicate_key"))
+```
+
+```json
+"errors": [{"message": "is used twice", "location": "body.fields[2].key", "value": "email", "code": "duplicate_key"}]
+```
+
+A failed tag has no code; a client tells its errors apart by location. The
+message stays for people, never for branching.
+
 **Which code.** Invalid input — a value, a missing member, a combination
 of members of the request — is always 422 `invalid_argument` with
 `errors[]` saying where. A refusal of a valid request because of the state
 of things — the order is already paid, the update changes nothing — has a
 code of its own and a status other than 422, usually 409:
 `web.Conflict("no_changes", "the update changes nothing")`.
+
+### A refusal about a member
+
+A refusal of a valid request may concern one member of it — one
+subscription of a list names a form that is not live. The refusal keeps
+its own status and code, and names the member in `errors[]`, with the code
+of the rule when there are several:
+
+```go
+return nil, web.Conflict("form_unknown", "a subscription names a form that is not live",
+	web.FieldError(fmt.Sprintf("body.subscriptions[%d].formId", i), "the form is not live", id).WithCode("form_not_live"))
+```
+
+```json
+{
+  "status": 409,
+  "detail": "a subscription names a form that is not live",
+  "errors": [{"message": "the form is not live", "location": "body.subscriptions[2].formId", "value": "…", "code": "form_not_live"}],
+  "errorCode": "form_unknown"
+}
+```
+
+`errors[]` may come with any status below 500, always with the same
+shape; a client reads the location from it, never from `detail`. The
+errors of package `problem` take field errors the same way
+(`problem.Conflict(code, detail, problem.FieldError(…).WithCode(…))`), and
+the gRPC server sends them as the violations of a `google.rpc.BadRequest`
+at any status, the code as their `reason`.
 
 ### Declaring the codes of an operation
 
@@ -358,6 +413,29 @@ module keeps its codes as constants in `internal/core/handler.go`
 status (`forbidden`). `web.ErrorCodes` panics, when the operation is
 registered, on a status that is not 4xx or 5xx, on a code that is not
 lower snake_case, and on 422 with a code other than `invalid_argument`.
+
+`web.FieldCodes(status, codes…)` declares the codes of the field errors
+(`errors[].code`) the operation answers with at a status, next to its
+`ErrorCodes`:
+
+```go
+huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "forms-create", "Create"
+},
+	web.FieldCodes(http.StatusUnprocessableEntity, core.RuleDuplicateKey, core.RuleOptionsRequired),
+	web.ErrorCodes(http.StatusConflict, core.CodeFormUnknown),
+	web.FieldCodes(http.StatusConflict, core.RuleFormNotLive),
+)
+```
+
+The response of the status then restricts `errors[].code` to them —
+`errors: {type: array, items: {properties: {code: {enum: […]}}}}` next to
+the enum of `errorCode` — and a generated client gets a union of the rules
+as it gets one of the codes. A status other than 422 needs its
+`ErrorCodes` too; `web.FieldCodes` panics without them, on a status that
+is not 4xx or 5xx, on no codes and on a code that is not lower
+snake_case. Keep the codes of rules as constants next to `mapErr`, like
+the codes of errors.
 
 ### Declaring who may call an operation
 
@@ -525,6 +603,70 @@ handlers render pages with `c.Render`, and errors are shown to a browser as
 a page while programs keep getting the problem. The engine and everything
 around it — templates owned by modules, the layout, htmx fragments, static
 files — are in [Server-rendered pages](pages.md).
+
+## Uploads
+
+A file comes in a `multipart/form-data` body, as a browser sends a form
+with a file. The operation declares the parts in a struct and takes it as
+`RawBody huma.MultipartFormFiles[T]`:
+
+```go
+// internal/imports/internal/core/dto.go
+type ImportForm struct {
+	File   huma.FormFile `form:"file" contentType:"text/csv" required:"true" doc:"The CSV file of the subscribers"`
+	ListID string        `form:"listId" required:"false" doc:"The list to import into"`
+}
+
+type ImportInput struct {
+	RawBody huma.MultipartFormFiles[ImportForm]
+}
+```
+
+```go
+// module.go
+huma.Post(api, "", m.handler.Import, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "imports-create", "Import a CSV file"
+	op.MaxBodyBytes = 8 << 20 // at most WEB__BODY_LIMIT
+}, web.SignedIn(), web.FieldCodes(http.StatusUnprocessableEntity, core.RuleNotAnEmail))
+```
+
+The handler reads the file as an `io.Reader` — `huma.FormFile` embeds a
+`multipart.File` — with its `Filename`, `ContentType` and `Size`:
+
+```go
+func (h *Handler) Import(ctx context.Context, in *ImportInput) (*ImportOutput, error) {
+	form := in.RawBody.Data()
+	rows := csv.NewReader(form.File)
+	…
+	// a rule the file breaks is invalid input at the part:
+	return nil, web.Invalid(web.FieldError("body.file", fmt.Sprintf("line %d is not an e-mail address", line), nil).WithCode(core.RuleNotAnEmail))
+}
+```
+
+- **Parts.** A `huma.FormFile` is one file, `[]huma.FormFile` several in
+  one part; `contentType` lists the media types accepted
+  (`"text/csv,text/plain"`), any by default. A value part is a string or a
+  number with a `form` tag; every part is required unless it says
+  `required:"false"`.
+- **Limits.** The whole body is read before the handler runs and must fit
+  `WEB__BODY_LIMIT` (4 MiB by default): raise it for larger files.
+  `op.MaxBodyBytes` lowers the limit for one operation, never raises it. A
+  body over the limit is 413 `payload_too_large`.
+- **Errors** are field errors at `body.<part>`, 422 `invalid_argument`,
+  like every invalid input: a missing file or value, a file of a media
+  type not accepted, two files where one is expected — and the rules of
+  the application, reported with `web.Invalid` at the same location.
+- **The document** describes the body as `multipart/form-data` with the
+  file as `type: string, format: binary` and its accepted media types in
+  `encoding`.
+
+A test sends the form with `webtest`'s `Upload`:
+
+```go
+c.Upload("/v1/imports", map[string]string{"listId": id},
+	webtest.File{Field: "file", Name: "people.csv", ContentType: "text/csv", Content: []byte("a@example.com\n")}).
+	RequireStatus(http.StatusOK)
+```
 
 ## Path parameters
 

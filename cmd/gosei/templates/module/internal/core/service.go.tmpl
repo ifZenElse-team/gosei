@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +15,9 @@ var (
 	ErrNotFound = errors.New("<%.Name%>: <%.EntityWords%> not found")
 	// ErrNoChanges is returned for an update that gives nothing to change.
 	ErrNoChanges = errors.New("<%.Name%>: the update changes nothing")
+	// ErrBlankName is returned for a name of spaces only: a rule of the
+	// service, which the tags of the API cannot express.
+	ErrBlankName = errors.New("<%.Name%>: the name is blank")
 )
 
 // <%.Entity%> is the domain model of the module.
@@ -74,8 +78,13 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (*<%.Entity%>, error) {
 	return s.repo.Get(ctx, id)
 }
 
-// Create stores a new <%.EntityWords%>.
+// Create stores a new <%.EntityWords%>. The name is stored without the spaces
+// around it; ErrBlankName when nothing else is left.
 func (s *Service) Create(ctx context.Context, name string) (*<%.Entity%>, error) {
+	name, err := cleanName(name)
+	if err != nil {
+		return nil, err
+	}
 	item := &<%.Entity%>{Name: name}
 	if err := s.repo.Create(ctx, item); err != nil {
 		return nil, err
@@ -89,7 +98,24 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, changes Changes) (*<
 	if changes.empty() {
 		return nil, ErrNoChanges
 	}
+	if changes.Name != nil {
+		name, err := cleanName(*changes.Name)
+		if err != nil {
+			return nil, err
+		}
+		changes.Name = &name
+	}
 	return s.repo.Update(ctx, id, changes)
+}
+
+// cleanName returns the name without the spaces around it, or ErrBlankName
+// when nothing else is left.
+func cleanName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", ErrBlankName
+	}
+	return name, nil
 }
 
 // Delete deletes the <%.EntityWords%> with the given id, or returns ErrNotFound.

@@ -74,6 +74,55 @@ func ErrorCodes(status int, codes ...string) func(*huma.Operation) {
 	}
 }
 
+// fieldCodesKey is the key of Operation.Metadata under which FieldCodes
+// records what it declares.
+const fieldCodesKey = "gosei.fieldCodes"
+
+// FieldCodes declares the codes the field errors of an operation carry at
+// one status — errors[].code, set with ErrorDetail.WithCode — next to its
+// ErrorCodes:
+//
+//	huma.Post(api, "/", m.handler.Create, func(op *huma.Operation) {
+//		op.OperationID, op.Summary = "forms-create", "Create one"
+//	},
+//		web.FieldCodes(http.StatusUnprocessableEntity, "duplicate_key", "options_required"),
+//		web.ErrorCodes(http.StatusConflict, "form_unknown"),
+//		web.FieldCodes(http.StatusConflict, "form_not_live"))
+//
+// The Problem of that status in the OpenAPI document then restricts the
+// code of its errors[] to the declared ones — an enum, which a generated
+// client turns into a union of string literals, so that it reacts per rule
+// ("this key is used twice") without reading the message. A field error
+// without a code (a failed tag) stays allowed. A status other than 422
+// must have its errorCodes declared with ErrorCodes. FieldCodes panics,
+// when the operation is registered, on a status that is not 4xx or 5xx,
+// on no codes, and on a code that is not lower snake_case.
+func FieldCodes(status int, codes ...string) func(*huma.Operation) {
+	if status < 400 || status > 599 {
+		panic(fmt.Sprintf("web.FieldCodes: status %d is not an error status (4xx or 5xx)", status))
+	}
+	if len(codes) == 0 {
+		panic(fmt.Sprintf("web.FieldCodes(%d): give the codes of the field errors", status))
+	}
+	for _, code := range codes {
+		if !codePattern.MatchString(code) {
+			panic(fmt.Sprintf("web.FieldCodes: field error code %q must be lower snake_case, like duplicate_key", code))
+		}
+	}
+	return func(op *huma.Operation) {
+		declared, _ := op.Metadata[fieldCodesKey].(map[int][]string)
+		next := maps.Clone(declared)
+		if next == nil {
+			next = map[int][]string{}
+		}
+		next[status] = append(slices.Clone(next[status]), codes...)
+		if op.Metadata == nil {
+			op.Metadata = map[string]any{}
+		}
+		op.Metadata[fieldCodesKey] = next
+	}
+}
+
 // documentErrors gives an operation, as it is added to the document, a
 // response per status it can answer with a known errorCode: the statuses
 // declared with ErrorCodes and those of the framework — the refusals of its
@@ -92,20 +141,34 @@ func (s *Server) documentErrors(doc *huma.OpenAPI, op *huma.Operation) {
 	}
 	codes[http.StatusInternalServerError] = append(codes[http.StatusInternalServerError], codeForStatus(http.StatusInternalServerError))
 
+	fieldCodes, _ := op.Metadata[fieldCodesKey].(map[int][]string)
+	for status := range fieldCodes {
+		if len(codes[status]) == 0 {
+			panic(fmt.Sprintf("web.FieldCodes(%d) of operation %q: declare the errorCodes of %d with web.ErrorCodes too", status, op.OperationID, status))
+		}
+	}
+
 	problem := doc.Components.Schemas.Schema(reflect.TypeFor[Problem](), true, "Problem")
 	if op.Responses == nil {
 		op.Responses = map[string]*huma.Response{}
 	}
 	for status, cs := range codes {
-		slices.Sort(cs)
-		enum := make([]any, 0, len(cs))
-		for _, c := range slices.Compact(cs) {
-			enum = append(enum, c)
-		}
 		key := strconv.Itoa(status)
 		description := http.StatusText(status)
 		if r := op.Responses[key]; r != nil && r.Description != "" {
 			description = r.Description
+		}
+		properties := map[string]*huma.Schema{
+			"errorCode": {Type: huma.TypeString, Enum: enumOf(cs)},
+		}
+		if fc := fieldCodes[status]; len(fc) > 0 {
+			properties["errors"] = &huma.Schema{
+				Type: huma.TypeArray,
+				Items: &huma.Schema{
+					Type:       huma.TypeObject,
+					Properties: map[string]*huma.Schema{"code": {Type: huma.TypeString, Enum: enumOf(fc)}},
+				},
+			}
 		}
 		op.Responses[key] = &huma.Response{
 			Description: description,
@@ -113,11 +176,9 @@ func (s *Server) documentErrors(doc *huma.OpenAPI, op *huma.Operation) {
 				ProblemContentType: {Schema: &huma.Schema{AllOf: []*huma.Schema{
 					problem,
 					{
-						Type:     huma.TypeObject,
-						Required: []string{"errorCode"},
-						Properties: map[string]*huma.Schema{
-							"errorCode": {Type: huma.TypeString, Enum: enum},
-						},
+						Type:       huma.TypeObject,
+						Required:   []string{"errorCode"},
+						Properties: properties,
 					},
 				}}},
 			},
@@ -129,4 +190,15 @@ func (s *Server) documentErrors(doc *huma.OpenAPI, op *huma.Operation) {
 			Content:     map[string]*huma.MediaType{ProblemContentType: {Schema: problem}},
 		}
 	}
+}
+
+// enumOf is the enum of a schema of codes: sorted, each once.
+func enumOf(codes []string) []any {
+	codes = slices.Clone(codes)
+	slices.Sort(codes)
+	enum := make([]any, 0, len(codes))
+	for _, c := range slices.Compact(codes) {
+		enum = append(enum, c)
+	}
+	return enum
 }

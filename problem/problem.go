@@ -37,16 +37,28 @@ type Details struct {
 	// Detail is the human-readable explanation. A transport does not send
 	// the detail of a server error (5xx): it may hold internals.
 	Detail string
-	// Fields are the errors of single fields of invalid input.
+	// Fields are the errors of single fields: of invalid input (422),
+	// or the members a refusal of another status is about — the one entry
+	// of a list that conflicts, say.
 	Fields []Field
 }
 
-// Field is one error of invalid input: where (Location), what is wrong
-// (Message) and the value found there (nil for none).
+// Field is one error of a single field: where (Location), what is wrong
+// (Message), the value found there (nil for none) and, optionally, the
+// stable code of the rule it breaks (Code, lower snake_case), for a client
+// to tell apart two rules about one member without reading the message.
 type Field struct {
 	Location string
 	Message  string
 	Value    any
+	Code     string
+}
+
+// WithCode returns the field error with the stable code of the rule it
+// breaks.
+func (f Field) WithCode(code string) Field {
+	f.Code = code
+	return f
 }
 
 // Carrier is implemented by errors that carry problem details: *web.Problem
@@ -69,26 +81,42 @@ func From(err error) (Details, bool) {
 // CodeInvalidArgument is the errorCode of invalid input (see Invalid).
 const CodeInvalidArgument = "invalid_argument"
 
-// New returns an error with the given HTTP status, errorCode and detail.
-func New(status int, code, detail string) error {
-	return &problemError{d: Details{Status: status, Code: code, Detail: detail}}
+// New returns an error with the given HTTP status, errorCode and detail,
+// and the field errors the refusal is about, if any: the members of the
+// request it concerns, in the order given.
+func New(status int, code, detail string, fields ...Field) error {
+	return &problemError{d: Details{Status: status, Code: code, Detail: detail, Fields: fields}}
 }
 
 // BadRequest is New with status 400.
-func BadRequest(code, detail string) error { return New(http.StatusBadRequest, code, detail) }
+func BadRequest(code, detail string, fields ...Field) error {
+	return New(http.StatusBadRequest, code, detail, fields...)
+}
 
 // Unauthorized is New with status 401.
-func Unauthorized(code, detail string) error { return New(http.StatusUnauthorized, code, detail) }
+func Unauthorized(code, detail string, fields ...Field) error {
+	return New(http.StatusUnauthorized, code, detail, fields...)
+}
 
 // Forbidden is New with status 403.
-func Forbidden(code, detail string) error { return New(http.StatusForbidden, code, detail) }
+func Forbidden(code, detail string, fields ...Field) error {
+	return New(http.StatusForbidden, code, detail, fields...)
+}
 
 // NotFound is New with status 404.
-func NotFound(code, detail string) error { return New(http.StatusNotFound, code, detail) }
+func NotFound(code, detail string, fields ...Field) error {
+	return New(http.StatusNotFound, code, detail, fields...)
+}
 
 // Conflict is New with status 409: a valid request refused because of the
-// current state.
-func Conflict(code, detail string) error { return New(http.StatusConflict, code, detail) }
+// current state. The field errors say which members of the request it is
+// about:
+//
+//	problem.Conflict("form_unknown", "a form is not live",
+//		problem.FieldError("body.subscriptions[2].formId", "the form is not live", id))
+func Conflict(code, detail string, fields ...Field) error {
+	return New(http.StatusConflict, code, detail, fields...)
+}
 
 // Invalid returns the error of invalid input: status 422, errorCode
 // "invalid_argument", detail "validation failed" and the field errors in
@@ -102,7 +130,8 @@ func Invalid(first Field, more ...Field) error {
 	}}
 }
 
-// FieldError is one field error for Invalid.
+// FieldError is one field error, for Invalid and the refusals above; give
+// it the code of its rule with WithCode.
 func FieldError(location, message string, value any) Field {
 	return Field{Location: location, Message: message, Value: value}
 }

@@ -79,6 +79,21 @@
 // query. A method TableName returning a constant names the table of a GORM
 // model. Queries built at run time are not seen.
 //
+// # Events and jobs
+//
+// Describe also lists who publishes, subscribes to and executes what
+// (Event, Module.Publishes, Subscribes, External, Jobs), read from the
+// sources by the conventions of docs/events.md: an event — a type with a
+// method EventName returning a constant — declared in the root package of
+// a module is published by that module; a module with a method Subscribe
+// subscribes to the events its functions take the way a handler does,
+// func(ctx, E) error, and an event it declares and handles itself is one
+// of another service; main.go makes an event public by listing a value of
+// it in outbox.WithBroker; a job kind (JobName) is executed by the module
+// that declares it. None of it is a violation: an event published with no
+// subscriber, and not public, is a note, because the outbox stores nothing
+// for it.
+//
 // # Escape hatch
 //
 // A comment "archtest:allow <reason>" — "// archtest:allow …" in Go,
@@ -142,6 +157,7 @@ type Project struct {
 	Tables     []Table     `json:"tables"`
 	Violations []Violation `json:"violations"`
 	Notes      []Note      `json:"notes"`
+	Events     []Event     `json:"events"` // the events the modules declare in their contracts, by name
 }
 
 // Module is one module of the project.
@@ -151,6 +167,11 @@ type Module struct {
 	Shape     Shape    `json:"shape"`     // closed or flat
 	DependsOn []string `json:"dependsOn"` // modules whose root package it imports, sorted
 	Tables    []string `json:"tables"`    // the tables it owns, sorted
+
+	Publishes  []string `json:"publishes"`  // the events declared in its contract, sorted
+	Subscribes []string `json:"subscribes"` // the events of other modules it handles, sorted
+	External   []string `json:"external"`   // the events of other services it handles (events.OnExternal), sorted
+	Jobs       []string `json:"jobs"`       // the kinds of the jobs it declares, and so executes, sorted
 }
 
 // Table is a table the migrations of the project leave behind.
@@ -224,11 +245,15 @@ func Describe(dir string) (*Project, error) {
 		directives:  map[string]map[int]string{},
 		commentOnly: map[string]map[int]bool{},
 		schema:      newSchema(),
+		facts:       eventFacts{subscriber: map[string]bool{}, public: map[[2]string]bool{}},
 	}
 	if err := a.findModules(); err != nil {
 		return nil, err
 	}
 	if err := a.readGo(); err != nil {
+		return nil, err
+	}
+	if err := a.readPublic(); err != nil {
 		return nil, err
 	}
 	if err := a.readMigrations(); err != nil {
@@ -266,6 +291,8 @@ type moduleInfo struct {
 	deps     map[string]bool
 	nameFile string // the file declaring its method Name, absolute
 	nameLine int
+
+	publishes, subscribes, external, jobs []string
 }
 
 // goRef is a table named by Go code or a query file of a module.
@@ -301,6 +328,7 @@ type analysis struct {
 	commentOnly map[string]map[int]bool
 	violations  []Violation
 	notes       []Note
+	facts       eventFacts
 }
 
 func (a *analysis) rel(file string) string {
@@ -474,6 +502,7 @@ func (a *analysis) readGoFile(m *moduleInfo, file string) error {
 		return fmt.Errorf("%s: %w", a.rel(file), err)
 	}
 	rel := a.rel(file)
+	a.readEventFacts(m, file, fset, parsed)
 	a.markCommentLines(rel, string(src), "//")
 	for _, group := range parsed.Comments {
 		for _, c := range group.List {
@@ -991,7 +1020,8 @@ func (a *analysis) result() *Project {
 				r.module, r.table, where, owner, owner, owner)})
 	}
 
-	p := &Project{Dir: a.root, Module: a.modulePath, Tables: tables}
+	events := a.events()
+	p := &Project{Dir: a.root, Module: a.modulePath, Tables: tables, Events: events}
 	if p.Tables == nil {
 		p.Tables = []Table{}
 	}
@@ -1008,7 +1038,8 @@ func (a *analysis) result() *Project {
 				owned = append(owned, t.Name)
 			}
 		}
-		p.Modules = append(p.Modules, Module{Name: name, Path: path.Join(a.modulePath, "internal", name), Shape: m.shape, DependsOn: deps, Tables: owned})
+		p.Modules = append(p.Modules, Module{Name: name, Path: path.Join(a.modulePath, "internal", name), Shape: m.shape, DependsOn: deps, Tables: owned,
+			Publishes: orEmpty(m.publishes), Subscribes: orEmpty(m.subscribes), External: orEmpty(m.external), Jobs: orEmpty(m.jobs)})
 	}
 	if p.Modules == nil {
 		p.Modules = []Module{}
@@ -1025,6 +1056,13 @@ func (a *analysis) result() *Project {
 		p.Notes = []Note{}
 	}
 	return p
+}
+
+func orEmpty(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 // frameworkUsers is the table of the users of the framework's accounts,

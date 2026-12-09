@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/ifzenelse-team/gosei/archtest"
@@ -82,6 +83,15 @@ func writeDescription(w io.Writer, p *archtest.Project) {
 		fmt.Fprintf(w, "%s  (%s)\n", m.Name, shape)
 		fmt.Fprintf(w, "  depends on  %s\n", list(m.DependsOn))
 		fmt.Fprintf(w, "  tables      %s\n", list(m.Tables))
+		if len(m.Publishes) > 0 {
+			fmt.Fprintf(w, "  publishes   %s\n", publishes(p, m.Publishes))
+		}
+		if len(m.Subscribes)+len(m.External) > 0 {
+			fmt.Fprintf(w, "  subscribes  %s\n", subscribes(p, m))
+		}
+		if len(m.Jobs) > 0 {
+			fmt.Fprintf(w, "  jobs        %s\n", list(m.Jobs))
+		}
 	}
 	var unowned []string
 	for _, t := range p.Tables {
@@ -122,6 +132,44 @@ func writeCheck(w io.Writer, p *archtest.Project) {
 	default:
 		fmt.Fprintf(w, "\n%d violations of the module boundaries.\n", n)
 	}
+}
+
+// publishes is each event with who receives it: the subscribing modules,
+// the broker, or nobody.
+func publishes(p *archtest.Project, names []string) string {
+	var out []string
+	for _, name := range names {
+		for _, e := range p.Events {
+			if e.Name != name {
+				continue
+			}
+			to := slices.Clone(e.Subscribers)
+			if e.Public {
+				to = append(to, "the broker")
+			}
+			if len(to) == 0 {
+				to = []string{"no subscriber"}
+			}
+			out = append(out, fmt.Sprintf("%s → %s", name, strings.Join(to, ", ")))
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+// subscribes is each event a module handles with its publisher.
+func subscribes(p *archtest.Project, m archtest.Module) string {
+	var out []string
+	for _, name := range m.Subscribes {
+		for _, e := range p.Events {
+			if e.Name == name {
+				out = append(out, fmt.Sprintf("%s (from %s)", name, e.Publisher))
+			}
+		}
+	}
+	for _, name := range m.External {
+		out = append(out, name+" (from another service)")
+	}
+	return strings.Join(out, "; ")
 }
 
 func list(items []string) string {

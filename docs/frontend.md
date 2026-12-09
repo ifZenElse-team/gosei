@@ -73,7 +73,7 @@ frontend/                 the sources of the application
     client.ts                 the client, ApiError, describeError, readiness()
     query.ts                  queryOptions, mutationOptions: the query layer
     queryClient.ts            the one query client of the application
-    errors.ts                 formErrors, userMessage, errorCode, ErrorCode
+    errors.ts                 formErrors, userMessage, errorCode, ErrorCode, FieldCode
     paging.ts                 pageOf, withPage, pageInfo
     session.ts, access.ts     own accounts: who is signed in, the guards
     orders.ts                 the module orders: its type, queries, mutations
@@ -306,6 +306,7 @@ a page shows:
 ```ts
 const errors = formErrors(mutation.error, ['name', 'lines'])
 errors.fields.name   // the message of the field name, or undefined
+errors.rules.name    // the code of the rule it breaks ('blank'), when the backend gives one
 errors.message       // the rest, once: errors of no field of the form, or the detail
 errors.code          // the errorCode, for branching; '' for none
 ```
@@ -319,7 +320,20 @@ that is that field or its closest parent: with the fields `['name',
 message it gets. A location outside the body (`query.page`, `path.id`) or
 the body as a whole (`body`), and a field the form does not have, go to
 `message`, with their location. An error that is not invalid input is
-`message` alone. No error (`null`) is nothing at all, so a form passes the
+`message` alone: its detail first, and when it names the members it is
+about (a 409 about one entry of a list) those go to their fields as
+well.
+
+**Rules.** An entry of a rule of the application carries the stable code
+of the rule ([HTTP](http.md#invalid-input), "A code per rule"): it is in
+`errors.rules`, per field, next to the message. Branch on it to say
+something of your own — never on the message. The codes an operation
+declares are a type, `FieldCode<'post', '/v1/orders'>` (`'blank' | …`):
+
+```ts
+const blank: FieldCode<'post', '/v1/orders'> = 'blank'
+if (errors.rules.name === blank) …
+``` No error (`null`) is nothing at all, so a form passes the
 error of its last attempt as it is.
 
 The form of a generated module shows it like this, in each framework (React
@@ -513,6 +527,36 @@ about HTTP, and nothing else:
   type, queries and mutations. In the Feature-Sliced Design layout it is
   in the entity slice, `src/entities/<entity>/api/<module>.ts`, and imports
   from `@/shared/api`.
+
+**Uploading a file.** An operation that takes a file
+([HTTP](http.md#uploads)) has a `multipart/form-data` body whose file part
+the document describes as `type: string, format: binary`.
+openapi-typescript types such a part as a `string` (it has no option for
+`Blob` on its command line), and `openapi-fetch` sends a body as JSON
+unless told otherwise. A call that uploads gives the file where the type
+says a string and builds the form itself, with `bodySerializer`:
+
+```ts
+/** Uploads a CSV file of subscribers. */
+export function startImport(file: File, listId: string) {
+  return unwrap(
+    client.POST('/v1/imports', {
+      // The document types the file part as a string; the browser sends a File.
+      body: { file: file as unknown as string, listId },
+      bodySerializer: (body) => {
+        const form = new FormData()
+        form.append('file', body.file as unknown as File)
+        if (body.listId) form.append('listId', body.listId)
+        return form
+      },
+    }),
+  )
+}
+```
+
+The browser sets the `Content-Type` with the boundary of the form; do not
+set it. The errors of a part come back at `body.<part>` (`body.file`), so
+`formErrors(error, ['file', 'listId'])` puts them under the input.
 
 Name a type of the API for the code that uses it, as the module of the API
 does (`MethodResponse<typeof client, 'get', '/v1/orders/{id}'>`), or

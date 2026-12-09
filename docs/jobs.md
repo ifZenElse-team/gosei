@@ -113,8 +113,10 @@ handler that outlived its lease, a job that has already done its work runs
 again. Handlers must be idempotent: running a job twice must have the
 effect of running it once.
 
-The job ID, the same on every attempt, is the key. Store it with the
-effect, under a unique constraint, in the same transaction:
+The job ID, the same on every attempt, is the key. It is a UUID, a
+string like the ID of an event (`events.DeliveryFrom(ctx).ID`), so one
+`uuid` column records what was done for jobs and events alike. Store it
+with the effect, under a unique constraint, in the same transaction:
 
 ```go
 func (s *Service) Send(ctx context.Context, j campaigns.Send) error {
@@ -130,9 +132,13 @@ func (s *Service) Send(ctx context.Context, j campaigns.Send) error {
 ```
 
 When the effect is outside your database — a mail provider — pass a key
-derived from the job (the campaign and the recipient) to the provider as
-its idempotency key when it accepts one, so that a second attempt is not a
-second e-mail.
+derived from the job to the provider as its idempotency key when it
+accepts one, so that a second attempt is not a second e-mail: the job ID
+when the job makes one call, the job ID and what tells the calls apart
+(the recipient) when it makes several. The job ID is unique beyond your
+database — after a `gosei db reset`, in another environment — so a
+provider shared by staging and production does not take one job for
+another.
 
 ## Enqueueing
 
@@ -189,14 +195,41 @@ fails at subscriber 150 000 would start again from the first. Split it:
 1. the request marks the campaign as started and enqueues one job,
    `campaigns.prepare`, in the same transaction;
 2. `campaigns.prepare` enqueues one `campaigns.send` per batch of, say,
-   500 subscribers, all with `jobs.Group("campaign-42")`, in one
-   transaction (`jobs.Unique` per batch makes a retry of the preparation
+   500 subscribers, all with `jobs.Group("campaign-42")`, with one
+   `EnqueueMany` (`jobs.Unique` per batch makes a retry of the preparation
    harmless);
 3. each `campaigns.send` sends its batch, under the rate limit of the
    provider, and is retried alone when it fails.
 
-Enqueueing one job is one statement; enqueueing many in one transaction
-costs one round trip each (see the numbers below).
+`EnqueueMany` enqueues many jobs as `Enqueue` would each, with options per
+job, in the order given — **one statement**, in the transaction the
+context carries, all of them or none:
+
+```go
+func (s *Service) Prepare(ctx context.Context, p Prepare) error {
+	batches, err := s.repo.Batches(ctx, p.Campaign, 500)
+	if err != nil {
+		return err
+	}
+	group := fmt.Sprint("campaign-", p.Campaign)
+	items := make([]jobs.Item, 0, len(batches))
+	for i := range batches {
+		items = append(items, jobs.Item{
+			Job:     Send{Campaign: p.Campaign, Batch: i},
+			Options: []jobs.Option{jobs.Group(group), jobs.Unique(fmt.Sprintf("%s-%d", group, i))},
+		})
+	}
+	return s.queue.EnqueueMany(ctx, items)
+}
+```
+
+- It fails, enqueueing nothing, when one of the jobs would fail
+  `Enqueue`; the error names the item (`item 3: …`).
+- A `jobs.Unique` key holds as with `Enqueue`: of the items that share
+  one, and against the jobs kept in the table, the first is enqueued.
+- With the durable queue it is one round trip whatever the number of jobs,
+  where `Enqueue` in a loop is one per job (see the numbers below). The
+  in-memory runner queues them under one lock.
 
 ### Progress
 
@@ -210,8 +243,16 @@ c, err := tracker.Progress(ctx, "campaign-42")
 
 `jobs.Counts` has `Pending` (waiting for its first attempt, perhaps for a
 later time), `Running`, `Retrying`, `Failed` (parked), `Done` and
-`Cancelled`. Finished jobs are counted until the retention deletes them;
-keep `JOBS__RETENTION` longer than anyone looks at the progress.
+`Cancelled`. A finished job stays counted after the retention deleted it:
+a group that was "5 000 of 5 000" a week ago still is. The durable queue
+keeps the counts of deleted jobs per group in `gosei_jobs_groups`, one
+small row per group, kept until deleted by hand; the in-memory runner
+keeps them for as long as the process runs. A group nobody enqueued into
+counts zero everywhere — tell "unknown" from "empty" in your own data.
+
+The progress is the queue's view of the work, not a report of it: what
+each job did — 4 980 imported, 20 rejected, and why — is business data,
+stored by the handlers in the module's own tables.
 
 ## Schedules
 
@@ -435,6 +476,8 @@ even so.
 
 **Retention.** Jobs that are done or cancelled are deleted after
 `JOBS__RETENTION`; failed jobs stay until they are retried or cancelled.
+The statement that deletes them adds those of a group to its counts in
+`gosei_jobs_groups`, so that the progress of the group stays whole.
 
 The tables belong to the framework; see [Data](data.md#the-queue-of-jobs).
 
@@ -502,15 +545,15 @@ SCHEDULE           CRON         ZONE           JOB              NEXT RUN        
 newsletter:weekly  0 9 * * MON  Europe/Moscow  newsletter.build  2026-12-14 06:00:00 UTC  2026-12-07 06:00:00 UTC
 
 Jobs with errors, newest first:
-ID      KIND            STATE     ATTEMPTS  NEXT ATTEMPT         LAST ERROR
-120501  campaigns.send  retrying  2         2026-12-08 10:15:03  smtp: 421 too many connections
-120377  campaigns.send  failed    5         -                    smtp: 550 mailbox unavailable
+ID                                    KIND            STATE     ATTEMPTS  NEXT ATTEMPT         LAST ERROR
+3f2b8c1e-9d4a-4e6f-a1b2-7c5d9e0f3a18  campaigns.send  retrying  2         2026-12-08 10:15:03  smtp: 421 too many connections
+b71e04d9-2c3f-4a58-9e6d-0f1a2b3c4d5e  campaigns.send  failed    5         -                    smtp: 550 mailbox unavailable
 
 $ gosei jobs retry campaigns.send
 re-queued 3 failed jobs of campaigns.send
 
-$ gosei jobs cancel 120501
-cancelled job 120501
+$ gosei jobs cancel 3f2b8c1e-9d4a-4e6f-a1b2-7c5d9e0f3a18
+cancelled job 3f2b8c1e-9d4a-4e6f-a1b2-7c5d9e0f3a18
 ```
 
 - `PENDING` waits for its first attempt (perhaps for a later time),
@@ -524,7 +567,12 @@ cancelled job 120501
 - `jobs cancel <id>` cancels a job that waits — pending, retrying or
   failed. A running job cannot be cancelled.
 - A kind the application no longer handles is listed as
-  `(not handled in this application)`.
+  `(not handled in this application)`: jobs enqueued by an instance of
+  another version. Within one application a job without a handler cannot
+  be enqueued: `Enqueue` returns an error naming the kind, where an event
+  without a subscriber is published to nobody (`events.unheard`, see
+  `events.md`). `gosei modules` lists the kinds of jobs each module
+  executes — those it declares a type with `JobName` for.
 
 The command connects to the database itself, like `migrate`; it works
 while the application runs.
@@ -552,7 +600,7 @@ idempotent, run one job twice with `jobstest.RunWith` and one `jobs.Info`:
 ```go
 for attempt := 1; attempt <= 2; attempt++ {
 	err := jobstest.RunWith(ctx, campaigns.New(db, rec), campaigns.Send{Campaign: 42, Batch: 7},
-		jobs.Info{ID: 99, Attempt: attempt})
+		jobs.Info{ID: "4f6c2a8e-55d1-4c1e-9b7a-3d2f1e0a9c88", Attempt: attempt})
 	…
 }
 // the batch was sent once
@@ -612,8 +660,10 @@ three runs.
 | 1 × 100 | 3 800 – 16 000 |
 | 4 × 100 | 10 600 – 46 000 |
 
-Enqueueing ran at 900 – 4 900 jobs a second: one statement, one round
-trip, per job.
+Enqueueing ran at 900 – 4 900 jobs a second with `Enqueue` — one
+statement, one round trip, per job. `EnqueueMany` in batches of 1 000
+(`BenchmarkEnqueueMany`) ran at 20 000 – 126 000 jobs a second, in a
+session where `Enqueue` ran at 11 000: about ten times as fast.
 
 What bounds it: a worker takes a new job only after the last one
 finished, and every round costs two round trips to the database — the

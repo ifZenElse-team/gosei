@@ -79,6 +79,15 @@ const (
 	CodeNoChanges = "no_changes"
 )
 
+// The codes of the rules of the module's input that the tags cannot
+// express: errors[].code of a 422, declared in the OpenAPI document
+// (web.FieldCodes). A client tells two rules about one member apart by
+// them, never by the message: never rename one.
+const (
+	// RuleBlank answers a name of spaces only.
+	RuleBlank = "blank"
+)
+
 // mapErr turns the errors of the service into API errors. Anything not
 // listed here is reported as an internal error and its text stays in the
 // logs.
@@ -88,6 +97,10 @@ func mapErr(err error) error {
 		return web.NotFound(CodeNotFound, "no such <%.EntityWords%>")
 	case errors.Is(err, ErrNoChanges):
 		return web.Conflict(CodeNoChanges, "the update changes nothing: give at least one member to change")
+	case errors.Is(err, ErrBlankName):
+		// Invalid input that the service finds: the same answer as a
+		// failed tag, with the code of the rule.
+		return web.Invalid(web.FieldError("body.name", "must not be blank", nil).WithCode(RuleBlank))
 	default:
 		return err
 	}

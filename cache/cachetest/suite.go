@@ -49,6 +49,7 @@ func RunStoreTests(t *testing.T, open func(t *testing.T) Harness) {
 		{"StoreExpiry", storeExpiry},
 		{"StoreCopies", storeCopies},
 		{"StoreConcurrent", storeConcurrent},
+		{"StoreGetMany", storeGetMany},
 		{"TypedRoundTrip", typedRoundTrip},
 		{"TypedZeroAndAbsent", typedZeroAndAbsent},
 		{"TypedNamespaces", typedNamespaces},
@@ -61,6 +62,13 @@ func RunStoreTests(t *testing.T, open func(t *testing.T) Harness) {
 		{"LoadCancelledWhenEveryCallerGivesUp", loadCancelledWhenAllGiveUp},
 		{"DeleteDuringLoad", deleteDuringLoad},
 		{"DeleteInvalidates", deleteInvalidates},
+		{"LoadManyLoadsWhatIsMissing", loadManyMissing},
+		{"LoadManyNotFoundCached", loadManyNotFound},
+		{"LoadManyError", loadManyError},
+		{"LoadManyJoinsLoadsInFlight", loadManyJoins},
+		{"LoadManyJoinedByConcurrentCallers", loadManyJoined},
+		{"LoadManyCancelledWhenEveryCallerGivesUp", loadManyCancelled},
+		{"DeleteDuringLoadMany", deleteDuringLoadMany},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.fn(t, open(t)) })
 	}

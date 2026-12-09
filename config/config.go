@@ -23,6 +23,7 @@
 //	env:"NAME"       override the segment derived from the field name; "-" skips the field
 //	default:"value"  value used when the variable is unset or empty
 //	required:"true"  loading fails when the variable is unset or empty
+//	required:"KEY,…" on a section: its variables KEY, … are required too
 //	secret:"true"    marks the value as sensitive (see Describe)
 //	doc:"text"       human description (see Describe)
 //
@@ -37,7 +38,8 @@
 // empty counts as unset.
 //
 // After the values are set, Validate is called on every struct in the tree
-// that implements Validator. All problems are reported together.
+// that implements Validator. All problems are reported together, each
+// naming its variable: a Validate names a field with Invalid.
 package config
 
 import (
@@ -105,6 +107,73 @@ func newOptions(opts []Option) options {
 	return o
 }
 
+// RequiredError is the problem of a required variable that is not set.
+// Load returns one per such variable, joined with the other problems.
+type RequiredError struct {
+	Name string // the variable, e.g. NOTIFIER__BASE_URL
+}
+
+func (e *RequiredError) Error() string { return e.Name + " is required" }
+
+// Missing returns the variables err — an error of Load — reports as
+// required and not set, when that is all it reports. It returns nil when err
+// is nil or reports anything else: a value that does not parse, a failed
+// Validate. A configuration that only misses values is complete enough for
+// what reads none of them: printing the routes of an application, say.
+func Missing(err error) []string {
+	if err == nil {
+		return nil
+	}
+	var names []string
+	var walk func(error) bool
+	walk = func(err error) bool {
+		if j, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, e := range j.Unwrap() {
+				if !walk(e) {
+					return false
+				}
+			}
+			return true
+		}
+		r, ok := err.(*RequiredError)
+		if ok {
+			names = append(names, r.Name)
+		}
+		return ok
+	}
+	if !walk(err) {
+		return nil
+	}
+	return names
+}
+
+// InvalidError is the problem a Validate reports about one field of its
+// section (see Invalid).
+type InvalidError struct {
+	Field   string // the Go name of the field in the section, e.g. BaseURL
+	Message string
+}
+
+func (e *InvalidError) Error() string { return e.Field + " " + e.Message }
+
+// Invalid is the problem of the field of a section that a Validate checks:
+// Load reports it with the name of its variable, which only it knows —
+// "NOTIFIER__BASE_URL is not an absolute http or https URL" for
+//
+//	func (c *Config) Validate() error {
+//		if !absolute(c.BaseURL) {
+//			return config.Invalid("BaseURL", "is not an absolute http or https URL")
+//		}
+//		return nil
+//	}
+//
+// field is the Go name of a field of the struct whose Validate returns it;
+// message follows the name and must not quote a secret value. Several
+// problems are returned with errors.Join.
+func Invalid(field, message string) error {
+	return &InvalidError{Field: field, Message: message}
+}
+
 // Load fills dst, a pointer to a struct, from the environment.
 func Load(dst any, opts ...Option) error {
 	o := newOptions(opts)
@@ -133,7 +202,7 @@ func Load(dst any, opts ...Option) error {
 		}
 		if raw == "" {
 			if f.Required {
-				errs = append(errs, fmt.Errorf("%s is required", f.Name))
+				errs = append(errs, &RequiredError{Name: f.Name})
 			}
 			continue
 		}
@@ -144,7 +213,7 @@ func Load(dst any, opts ...Option) error {
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
-	return validate(root)
+	return validate(root, o.prefix)
 }
 
 // Describe lists the variables dst is loaded from, in declaration order.
@@ -218,7 +287,9 @@ func collect(root reflect.Value, prefix string) ([]field, error) {
 				case !sf.Anonymous:
 					sub = join(path, envName(sf.Name))
 				}
+				first := len(fields)
 				walk(fv, sub, fieldPath)
+				errs = append(errs, require(fields[first:], sub, sf.Tag.Get("required"), fieldPath, sf.Type)...)
 				continue
 			}
 
@@ -255,6 +326,30 @@ func collect(root reflect.Value, prefix string) ([]field, error) {
 		return nil, errors.Join(errs...)
 	}
 	return fields, nil
+}
+
+// require makes the variables a section field lists in its required tag
+// ("BASE_URL,TIMEOUT") required: a framework section the application needs
+// more of than the framework does. fields are the variables of the section.
+func require(fields []field, path []string, tag, fieldPath string, t reflect.Type) []error {
+	if tag == "" {
+		return nil
+	}
+	var errs []error
+	for _, key := range strings.Split(tag, ",") {
+		key = strings.TrimSpace(key)
+		name := strings.Join(join(path, key), Separator)
+		found := false
+		for i := range fields {
+			if fields[i].Name == name {
+				fields[i].Required, found = true, true
+			}
+		}
+		if !found {
+			errs = append(errs, fmt.Errorf("config: field %s requires %s, which %s does not read; list the variables of the section without its prefix, e.g. required:\"BASE_URL\"", fieldPath, name, t))
+		}
+	}
+	return errs
 }
 
 func join(path []string, segment string) []string {
@@ -360,12 +455,44 @@ func setScalar(v reflect.Value, raw string) error {
 }
 
 // validate calls Validate on nested sections first, then on the struct itself.
-func validate(v reflect.Value) error {
-	errs, own := validateSection(v)
+func validate(v reflect.Value, prefix string) error {
+	var path []string
+	if prefix != "" {
+		path = append(path, prefix)
+	}
+	errs, own := validateSection(v, path)
 	if own != nil {
-		errs = append(errs, own)
+		errs = append(errs, nameFields(own, v, path))
 	}
 	return errors.Join(errs...)
+}
+
+// nameFields replaces the Invalid problems of err — the Validate of the
+// section v at path — with ones that name the variable of the field.
+func nameFields(err error, v reflect.Value, path []string) error {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		parts := j.Unwrap()
+		out := make([]error, len(parts))
+		for i, e := range parts {
+			out[i] = nameFields(e, v, path)
+		}
+		return errors.Join(out...)
+	}
+	inv, ok := err.(*InvalidError)
+	if !ok {
+		return err
+	}
+	sf, ok := v.Type().FieldByName(inv.Field)
+	if !ok || !sf.IsExported() {
+		return err
+	}
+	segment := sf.Tag.Get("env")
+	if segment == "" || segment == "-" {
+		segment = envName(sf.Name)
+	}
+	// A field promoted from an embedded section has the same path: an
+	// embedded struct adds no segment.
+	return fmt.Errorf("%s %s", strings.Join(join(path, segment), Separator), inv.Message)
 }
 
 // validateSection returns the problems of the nested sections of v and,
@@ -376,20 +503,28 @@ func validate(v reflect.Value) error {
 // Its problem is then the one the embedded section already reported, and is
 // left out, so that every problem is reported once. A struct that declares
 // its own Validate returns its own problems, which are kept.
-func validateSection(v reflect.Value) (nested []error, own error) {
+func validateSection(v reflect.Value, path []string) (nested []error, own error) {
 	var embedded []string
 	t := v.Type()
 	for i := range t.NumField() {
 		sf := t.Field(i)
-		if !sf.IsExported() || sf.Tag.Get("env") == "-" || !isSection(sf.Type) {
+		tag := sf.Tag.Get("env")
+		if !sf.IsExported() || tag == "-" || !isSection(sf.Type) {
 			continue
 		}
-		errs, sub := validateSection(v.Field(i))
+		sub := path
+		switch {
+		case tag != "":
+			sub = join(path, tag)
+		case !sf.Anonymous:
+			sub = join(path, envName(sf.Name))
+		}
+		errs, subErr := validateSection(v.Field(i), sub)
 		nested = append(nested, errs...)
-		if sub != nil {
-			nested = append(nested, sub)
+		if subErr != nil {
+			nested = append(nested, nameFields(subErr, v.Field(i), sub))
 			if sf.Anonymous {
-				embedded = append(embedded, sub.Error())
+				embedded = append(embedded, subErr.Error())
 			}
 		}
 	}

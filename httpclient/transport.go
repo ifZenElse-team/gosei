@@ -3,6 +3,7 @@ package httpclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/rand/v2"
@@ -72,6 +73,14 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		c.log(env.log, sent, res, err, attempt, latency, wait, retry)
 		if !retry {
+			if err != nil && req.URL.Host == "" {
+				// http.Client names the URL of the request, which has no
+				// host: name where it went, without the query, as the
+				// log does.
+				to := *sent.URL
+				to.RawQuery = ""
+				err = fmt.Errorf("calling %s: %w", to.Redacted(), err)
+			}
 			return res, err
 		}
 		if res != nil {
@@ -124,13 +133,15 @@ func (c *Client) retry(req *http.Request, res *http.Response, err error, attempt
 }
 
 // idempotent reports whether applying req twice is the same as applying it
-// once: by its method (RFC 9110, section 9.2.2) or by an idempotency key.
+// once: by its method (RFC 9110, section 9.2.2), by an idempotency key or
+// by the context of Idempotent.
 func idempotent(req *http.Request) bool {
 	switch req.Method {
 	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, http.MethodPut, http.MethodDelete:
 		return true
 	}
-	return req.Header.Get(HeaderIdempotencyKey) != ""
+	marked, _ := req.Context().Value(idempotentKey{}).(bool)
+	return marked || req.Header.Get(HeaderIdempotencyKey) != ""
 }
 
 // dialFailed reports whether err happened before anything was sent: no

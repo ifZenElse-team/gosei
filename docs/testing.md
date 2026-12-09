@@ -45,7 +45,8 @@ list newest first, page by page), `TestUpdate` (a partial update, 409
 `no_changes`, invalid input, 404), `TestDeleteIsSoft` (a deleted item is not
 found, not listed, not changed, and its name can be created again) and
 `TestErrors` (404, a malformed UUID at `path.id`, an unknown query
-parameter) — and pass with every storage: in memory, and against
+parameter, a name of spaces only — a rule of the service, refused at
+`body.name` with the code of the rule, `core.RuleBlank`) — and pass with every storage: in memory, and against
 PostgreSQL with pgx and with GORM. Keep them passing when you change the
 module; they are the description of its API.
 
@@ -57,6 +58,9 @@ The client:
 
 - `Get`, `Delete`, `Post`, `Put`, `Patch`, `Do(method, path, body)`. A body
   is sent as JSON; a `string` or `[]byte` body is sent as it is.
+- `Upload(path, values, files…)` — a `POST` with a `multipart/form-data`
+  body: the values, then each `webtest.File{Field, Name, ContentType,
+  Content}` as a part ([Uploads](http.md#uploads)).
 - `c.With(header, value)` — a client that adds a header to every request.
 - `c.URL(path)`, `c.Server`, `c.App` — for what the helpers do not cover.
   A request of your own to `c.URL(path)` — concurrent ones, say — goes
@@ -70,12 +74,36 @@ The client:
 The response: `Status`, `Header`, `Body`, and
 
 - `RequireStatus(code)` — fails the test with the response body in the
-  message; returns the response for chaining;
+  message; returns the response for chaining. When the response is an
+  unexpected 5xx, the message also holds what the application logged for
+  that request — the error behind the 500, which the body hides;
 - `JSON(&v)` — decodes the body;
 - `Problem()` — decodes an error response into `web.Problem`.
 
 Assert on `errorCode`, not on `detail`: the code is the contract, the text
 is for people.
+
+### The log of the application
+
+The application of `webtest.New`, `rpctest.New` and `goseitest.New` keeps
+its log in memory, every level, in the text format, sensitive attributes
+masked. A passing test prints none of it. A failing test prints all of it
+after the application stopped, through `t.Log`, so the cause of the
+failure is in the output without wiring a logger:
+
+```
+--- FAIL: TestCreateOrder (0.04s)
+    handler_test.go:31: POST /v1/orders: status 500, want 201; body: {"errorCode":"internal_error",…}
+        the application logged for this request:
+        	time=… level=ERROR msg=http.request.failed method=POST path=/v1/orders status=500 causes="[insert orders: ERROR: insert or update on table \"orders\" violates foreign key constraint …]" request_id=…
+    goseitest.go:…: the log of the application:
+        time=… level=INFO msg=app.starting …
+```
+
+`goseitest.Logs(c.App, requestID)` returns the records — of one request,
+or all of them with `""` — for a test that looks at the log itself. An
+application the test assembled with a logger of its own (`webtest.Run`)
+keeps its log where that logger writes.
 
 ## A module through gRPC
 
@@ -175,6 +203,33 @@ on a machine without a database. In CI, set the variable and check that
 nothing was skipped — a green run with every database test skipped proves
 nothing.
 
+The database of a test is dropped when the test ends. A drop that fails —
+on a busy server `DROP DATABASE` waits for a checkpoint, which can take
+tens of seconds — does not fail the test, which passed: it is logged, and
+the database is left. So are the databases of a run that was killed. A
+later test drops them: only databases `datatest` created
+(`gosei_test_<time>_<random>`), more than an hour old, and with nobody
+connected to them; nothing else on the server is touched.
+
+### A transaction that fails at its commit
+
+To prove that what a module writes in a transaction — the row, the event
+it publishes, the job it enqueues — is rolled back together, make the
+commit fail after the module's code ran, with the module assembled as in
+`main.go`:
+
+```go
+datatest.FailNextCommit(t, db, "orders")
+c.Post("/v1/orders", map[string]any{"name": "Chair"}).RequireStatus(http.StatusInternalServerError)
+// nothing of the chair is stored, delivered or run
+```
+
+The database refuses the commit of the next transaction that writes to the
+table — of `db.Tx` or of `orm.Tx` alike — so the code under test is not
+changed and the request answers 500. Only that one commit fails; later
+requests pass, so a test can go on to show what a committed one does. Call
+it after the application started (`webtest.New`).
+
 ## Pages
 
 Server-rendered pages are tested the same way, with the view engine and the
@@ -184,7 +239,7 @@ shell of the site among the modules; the body is HTML. See
 ## Without HTTP
 
 ```go
-app := goseitest.New()          // named "test", logs nothing
+app := goseitest.New()          // named "test", its log kept for a failing test
 app.Use(worker)
 goseitest.Run(t, app)           // returns when every module has started
 ```
@@ -210,6 +265,10 @@ stub of it — see [Modules and their boundaries](modules.md#using-another-modul
   with the modules, act, then `bus.Wait(ctx)` returns once every delivery
   is done — no sleeping. A test of failures sets `MaxAttempts` and
   `MinBackoff` low.
+- **Nothing on a rollback**: `datatest.FailNextCommit(t, db, "orders")`
+  makes the transaction of the next request fail at its commit, after the
+  event was published in it; after `bus.Wait(ctx)` nothing of it was
+  delivered ([above](#a-transaction-that-fails-at-its-commit)).
 
 - **Through a broker**: give the outbox `outbox.WithBroker(broker, …)` with
   `broker := events.NewMemoryBroker(events.BrokerConfig{})`. After `Wait`,
@@ -292,7 +351,8 @@ clock.Advance(11 * time.Minute) // past the time to live
 
 - **A module that enqueues**: pass a `jobstest.Recorder` as its
   `jobs.Enqueuer` and assert with `jobstest.Enqueued[campaigns.Send](rec)`,
-  or `rec.Calls()` for the options (`Unique`, `Group`, `At`, `After`).
+  or `rec.Calls()` for the options (`Unique`, `Group`, `At`, `After`);
+  `EnqueueMany` records every item as a call of its own.
 - **A handler**: `jobstest.Run(ctx, module, job)` runs the handler the
   module registered, synchronously, through JSON, with a `jobs.Info` in
   the context; `jobstest.RunWith` runs one job again with the same

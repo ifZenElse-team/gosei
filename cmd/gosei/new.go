@@ -714,17 +714,16 @@ func requireFramework(ctx context.Context, project env, o newOptions) error {
 		if err != nil {
 			return err
 		}
-		// Replacing a module the project does not use is harmless, so all
-		// of them are pointed at the checkout.
-		if err := goTool(ctx, project, "mod", "edit",
-			"-replace="+corePath+"="+local,
-			"-replace="+webPath+"="+filepath.Join(local, "web"),
-			"-replace="+dataPath+"="+filepath.Join(local, "data"),
-			"-replace="+gormPath+"="+filepath.Join(local, "data", "gormdb"),
-			"-replace="+sessionPath+"="+filepath.Join(local, "auth", "session"),
-			"-replace="+rpcPath+"="+filepath.Join(local, "rpc"),
-			"-replace="+natsPath+"="+filepath.Join(local, "events", "nats"),
-		); err != nil {
+		// Exactly the modules the project uses are pointed at the
+		// checkout; what "gosei add" brings later is pointed there then.
+		// Go requires a module replaced by a directory at a version:
+		// "go mod tidy" writes v0.0.0-00010101000000-000000000000 for one
+		// that has none released, which only the replace resolves.
+		args := []string{"mod", "edit"}
+		for _, m := range frameworkModules(o.DB, o.Auth, o.GRPC, o.Broker) {
+			args = append(args, "-replace="+m+"="+filepath.Join(local, filepath.FromSlash(strings.TrimPrefix(strings.TrimPrefix(m, corePath), "/"))))
+		}
+		if err := goTool(ctx, project, args...); err != nil {
 			return err
 		}
 	} else if pins := frameworkPins(version(), o.DB, o.Auth, o.GRPC, o.Broker); len(pins) > 0 {
@@ -810,6 +809,17 @@ func frameworkPins(cliVersion, db, auth string, withGRPC bool, broker string) []
 	if !releaseVersion.MatchString(cliVersion) {
 		return nil
 	}
+	modules := frameworkModules(db, auth, withGRPC, broker)
+	pins := make([]string, len(modules))
+	for i, m := range modules {
+		pins[i] = m + "@" + cliVersion
+	}
+	return pins
+}
+
+// frameworkModules lists the framework modules a project with the given
+// storage, way of signing in, gRPC or not, and broker uses.
+func frameworkModules(db, auth string, withGRPC bool, broker string) []string {
 	modules := []string{corePath, webPath}
 	switch db {
 	case dbPgx:
@@ -826,11 +836,7 @@ func frameworkPins(cliVersion, db, auth string, withGRPC bool, broker string) []
 	if broker == brokerNATS {
 		modules = append(modules, natsPath)
 	}
-	pins := make([]string, len(modules))
-	for i, m := range modules {
-		pins[i] = m + "@" + cliVersion
-	}
-	return pins
+	return modules
 }
 
 // gitRepository creates the repository of the project, with a first commit

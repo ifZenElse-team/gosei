@@ -148,9 +148,13 @@ For anything else use the client as the `*http.Client` it is — `Do`,
 An event handler that calls a service runs with the context of its
 delivery: the call forwards the request ID of the request that published
 the event. A handler may run more than once for one event
-([Events](events.md#idempotency)), so send the ID of the event as the
-idempotency key: a service that honours `Idempotency-Key` applies the
-call once, and the key makes the `POST` safe to retry.
+([Events](events.md#idempotency)), so send an idempotency key: a service
+that honours `Idempotency-Key` applies the call once, and the key makes the
+`POST` safe to retry. A key names one effect. For a handler that makes one
+call, the ID of the delivery is the key; a handler that makes several —
+one per recipient, say — gives each its own, the ID of the delivery and
+what tells the calls apart (`d.ID + ":" + recipient`): with the same key
+the service would take the second call for the first one applied again.
 
 ```go
 // OrderCreated sends the notification of a new order.
@@ -169,6 +173,17 @@ func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
 A call that fails fails the handler, and the outbox delivers the event
 again later; the retries of the client are the short ones, inside one
 delivery.
+
+A service that takes its idempotency key in the body rather than in the
+header is just as safe to call again; say so with the context:
+`httpclient.Idempotent(ctx)` makes the requests sent with it retryable
+whatever their method, as the header does. It reaches the calls of a
+third-party SDK too, which take a context and nothing else.
+
+```go
+req, err := httpclient.NewJSONRequest(httpclient.Idempotent(ctx), http.MethodPost,
+	"/notifications/send", sendRequest{IdempotencyKey: d.ID + ":" + to, To: to})
+```
 
 ### A third-party SDK
 
@@ -223,13 +238,22 @@ when it is safe:
 | anything else (`2xx`, `4xx`, `500`, a timeout) | never |
 
 A request is idempotent when its method is `GET`, `HEAD`, `OPTIONS`,
-`TRACE`, `PUT` or `DELETE`, or when it has an `Idempotency-Key` header. A
+`TRACE`, `PUT` or `DELETE`, when it has an `Idempotency-Key` header, or
+when its context comes from `httpclient.Idempotent` (the service takes its
+key elsewhere, in the body say). A
 request with a body is retried only when the body can be sent again
 (`GetBody`; `NewJSONRequest` and `http.NewRequest` with a `bytes` or
 `strings` reader set it). A retry never waits past the deadline: when the
 wait — `Retry-After` included — would end after it, the call returns the
 last answer at once. The answer of the last attempt is what the caller
 gets: a `503` after three attempts is a `503`, not an error.
+
+**Errors name where the call went.** A call that got no answer fails
+with an error that names the URL it went to — the base URL with the path,
+without the query — next to the relative URL of the request:
+`Post "/notifications": calling http://notifier:8080/notifications: dial
+tcp 10.0.0.7:8080: connect: connection refused`. It still unwraps to the
+error of the network (`*net.OpError`, `context.DeadlineExceeded`).
 
 **No redirects.** A `3xx` is returned as the answer (`DoJSON` makes it a
 `StatusError`). Services do not redirect each other, and following a
@@ -278,6 +302,27 @@ func TestNewOrderSendsANotification(t *testing.T) {
   httpclienttest.Status(503), httpclienttest.Status(200))` fails once,
   then succeeds. Scripting a pattern again starts it over. A request that
   matches nothing is answered `404` and recorded all the same.
+- `OnFunc(pattern, answer)` answers each request with what
+  `answer(httpclienttest.Request) httpclienttest.Response` returns, for a
+  fake whose answer depends on the request and not on the order of the
+  calls — a service that answers `409` to a key it has seen, an answer per
+  address. It is called for one request at a time, so it keeps state in
+  its closure without a lock; `Request.PathValue("slug")` reads the
+  wildcards of the pattern. It runs on the server's goroutine: return an
+  answer, never fail the test from it.
+
+  ```go
+  seen := map[string]bool{}
+  notifier.OnFunc("POST /notifications/send", func(r httpclienttest.Request) httpclienttest.Response {
+  	var body struct{ IdempotencyKey string }
+  	_ = json.Unmarshal(r.Body, &body)
+  	if seen[body.IdempotencyKey] {
+  		return httpclienttest.Status(http.StatusConflict)
+  	}
+  	seen[body.IdempotencyKey] = true
+  	return httpclienttest.Status(http.StatusAccepted)
+  })
+  ```
 - A `Response` has `Status`, `Header`, `Body` and `Delay` (to test a
   timeout); `JSON(status, v)` and `Status(status)` build the usual ones.
 - `Requests()` returns what was received — `Method`, `Path`, `Query`,

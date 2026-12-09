@@ -119,7 +119,9 @@ func (q *Queue) fire(ctx context.Context) (time.Time, error) {
 			if moved = tag.RowsAffected() == 1; !moved {
 				return nil // another instance did it
 			}
-			_, err = tx.Exec(ctx, insertJob, s.Kind, string(s.Payload), tick, s.UniqueKey(tick), "", "", "", "", now)
+			var r jobRows
+			r.add(s.Kind, s.Payload, tick, s.UniqueKey(tick), "")
+			_, err = tx.Exec(ctx, insertJobs, r.args(context.Background(), now)...)
 			return err
 		})
 		if err != nil {

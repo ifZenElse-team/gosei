@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -26,10 +27,72 @@ const ProblemContentType = "application/problem+json"
 //
 // requestId repeats the X-Request-Id header, so a user can quote it to
 // support straight from the error message.
+//
+// errors[] are the errors of single fields: of invalid input (422, see
+// Invalid), or the members of the request a refusal of another status is
+// about (Conflict with field errors). Each may carry the stable code of
+// the rule it breaks (ErrorDetail.Code).
+//
+// The members before errorCode are those of huma.ErrorModel, with the same
+// names and meaning.
 type Problem struct {
-	huma.ErrorModel
-	Code      string `json:"errorCode,omitempty" doc:"Stable machine-readable error code" example:"not_found"`
-	RequestID string `json:"requestId,omitempty" doc:"Id of the failed request, the same as the X-Request-Id header"`
+	Type      string         `json:"type,omitempty" format:"uri" default:"about:blank" example:"https://example.com/errors/example" doc:"A URI reference to human-readable documentation for the error."`
+	Title     string         `json:"title,omitempty" example:"Bad Request" doc:"A short, human-readable summary of the problem type. This value should not change between occurrences of the error."`
+	Status    int            `json:"status,omitempty" example:"400" doc:"HTTP status code"`
+	Detail    string         `json:"detail,omitempty" example:"Property foo is required but is missing." doc:"A human-readable explanation specific to this occurrence of the problem."`
+	Instance  string         `json:"instance,omitempty" format:"uri" example:"https://example.com/error-log/abc123" doc:"A URI reference that identifies the specific occurrence of the problem."`
+	Errors    []*ErrorDetail `json:"errors,omitempty" doc:"Optional list of individual error details"`
+	Code      string         `json:"errorCode,omitempty" doc:"Stable machine-readable error code" example:"not_found"`
+	RequestID string         `json:"requestId,omitempty" doc:"Id of the failed request, the same as the X-Request-Id header"`
+}
+
+// Error implements error: the detail.
+func (p *Problem) Error() string { return p.Detail }
+
+// GetStatus implements huma.StatusError: the HTTP status.
+func (p *Problem) GetStatus() int { return p.Status }
+
+// ContentType implements huma.ContentTypeFilter: a problem is sent as
+// application/problem+json.
+func (p *Problem) ContentType(ct string) string {
+	if ct == "application/json" {
+		return ProblemContentType
+	}
+	return ct
+}
+
+// ErrorDetail is one entry of errors[]: what is wrong (Message), where
+// (Location, the part of the request then the path of the member:
+// "body.items[3].key"), the value found there (Value, left out when nil)
+// and the stable code of the rule it breaks (Code, lower snake_case, left
+// out when empty). Failed tags give no code; a rule of the application
+// gives one with WithCode and declares it with FieldCodes.
+type ErrorDetail struct {
+	Message  string `json:"message,omitempty" doc:"Error message text"`
+	Location string `json:"location,omitempty" doc:"Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id'"`
+	Value    any    `json:"value,omitempty" doc:"The value at the given location"`
+	Code     string `json:"code,omitempty" doc:"Stable machine-readable code of the rule the value breaks, when it has one"`
+}
+
+// Error implements error.
+func (e *ErrorDetail) Error() string {
+	if e.Location == "" && e.Value == nil {
+		return e.Message
+	}
+	return e.Location + ": " + e.Message
+}
+
+// WithCode sets the stable code of the rule the field breaks — lower
+// snake_case, declared for the operation with FieldCodes — and returns the
+// field error:
+//
+//	web.FieldError("body.fields[2].key", "is used twice", key).WithCode("duplicate_key")
+//
+// A client tells two rules about one member apart by it, never by the
+// message.
+func (e *ErrorDetail) WithCode(code string) *ErrorDetail {
+	e.Code = code
+	return e
 }
 
 // Error returns an error that is rendered as a Problem with the given HTTP
@@ -43,25 +106,48 @@ type Problem struct {
 // return a *Problem, the type an application of the web module expects
 // (errors.As, webtest's Problem), and the HTTP server answers the errors of
 // package problem exactly like them.
-func Error(status int, code, detail string) error {
+//
+// A refusal about particular members of the request names them with field
+// errors, in errors[] (invalid input is Invalid, with status 422):
+//
+//	return nil, web.Conflict("form_unknown", "a subscription names a form that is not live",
+//		web.FieldError("body.subscriptions[2].formId", "the form is not live", id))
+func Error(status int, code, detail string, fields ...*ErrorDetail) error {
 	d, _ := problem.From(problem.New(status, code, detail))
-	return problemOf(d)
+	p := problemOf(d)
+	for _, f := range fields {
+		if f != nil {
+			p.Errors = append(p.Errors, f)
+		}
+	}
+	return p
 }
 
 // BadRequest is Error with status 400.
-func BadRequest(code, detail string) error { return Error(http.StatusBadRequest, code, detail) }
+func BadRequest(code, detail string, fields ...*ErrorDetail) error {
+	return Error(http.StatusBadRequest, code, detail, fields...)
+}
 
 // Unauthorized is Error with status 401.
-func Unauthorized(code, detail string) error { return Error(http.StatusUnauthorized, code, detail) }
+func Unauthorized(code, detail string, fields ...*ErrorDetail) error {
+	return Error(http.StatusUnauthorized, code, detail, fields...)
+}
 
 // Forbidden is Error with status 403.
-func Forbidden(code, detail string) error { return Error(http.StatusForbidden, code, detail) }
+func Forbidden(code, detail string, fields ...*ErrorDetail) error {
+	return Error(http.StatusForbidden, code, detail, fields...)
+}
 
 // NotFound is Error with status 404.
-func NotFound(code, detail string) error { return Error(http.StatusNotFound, code, detail) }
+func NotFound(code, detail string, fields ...*ErrorDetail) error {
+	return Error(http.StatusNotFound, code, detail, fields...)
+}
 
-// Conflict is Error with status 409.
-func Conflict(code, detail string) error { return Error(http.StatusConflict, code, detail) }
+// Conflict is Error with status 409: a valid request refused because of
+// the current state.
+func Conflict(code, detail string, fields ...*ErrorDetail) error {
+	return Error(http.StatusConflict, code, detail, fields...)
+}
 
 // CodeInvalidArgument is the errorCode of invalid input: of a request that
 // fails the validation of its tags, and of Invalid. It is
@@ -82,20 +168,21 @@ const CodeInvalidArgument = problem.CodeInvalidArgument
 // It takes at least one field error, because invalid input without errors[]
 // would be a second shape of the same answer. To report the errors of a
 // list collected beforehand: web.Invalid(errs[0], errs[1:]...).
-func Invalid(first *huma.ErrorDetail, more ...*huma.ErrorDetail) error {
+func Invalid(first *ErrorDetail, more ...*ErrorDetail) error {
 	p := newProblem(http.StatusUnprocessableEntity, CodeInvalidArgument, validationFailed)
-	p.Errors = append([]*huma.ErrorDetail{first}, more...)
+	p.Errors = append([]*ErrorDetail{first}, more...)
 	return p
 }
 
-// FieldError is one entry of errors[] for Invalid: what is wrong
-// (message), where (location) and the value found there (nil for none).
+// FieldError is one entry of errors[], for Invalid and the refusals of
+// Error: what is wrong (message), where (location) and the value found
+// there (nil for none). WithCode gives it the code of its rule.
 //
 // The location is written the way a failed tag reports it: the part of the
 // request, then the path of the member — "body.slug",
 // "body.fields[3].key", "query.pageSize", "path.id", "header.X-Tenant".
-func FieldError(location, message string, value any) *huma.ErrorDetail {
-	return &huma.ErrorDetail{Location: location, Message: message, Value: value}
+func FieldError(location, message string, value any) *ErrorDetail {
+	return &ErrorDetail{Location: location, Message: message, Value: value}
 }
 
 // validationFailed is the detail Huma gives a request that fails
@@ -125,21 +212,20 @@ func ErrorCode(err error) string {
 
 func newProblem(status int, code, detail string, errs ...error) *Problem {
 	p := &Problem{
-		ErrorModel: huma.ErrorModel{
-			Title:  http.StatusText(status),
-			Status: status,
-			Detail: detail,
-		},
-		Code: code,
+		Title:  http.StatusText(status),
+		Status: status,
+		Detail: detail,
+		Code:   code,
 	}
 	for _, err := range errs {
 		if err == nil {
 			continue
 		}
 		if d, ok := err.(huma.ErrorDetailer); ok {
-			p.Errors = append(p.Errors, d.ErrorDetail())
+			hd := d.ErrorDetail()
+			p.Errors = append(p.Errors, &ErrorDetail{Message: hd.Message, Location: hd.Location, Value: hd.Value})
 		} else {
-			p.Errors = append(p.Errors, &huma.ErrorDetail{Message: err.Error()})
+			p.Errors = append(p.Errors, &ErrorDetail{Message: err.Error()})
 		}
 	}
 	return p
@@ -177,7 +263,7 @@ func init() {
 		p := newProblem(status, "", msg, errs...)
 		if status == http.StatusUnprocessableEntity {
 			for i, d := range p.Errors {
-				p.Errors[i] = locateMissingMember(d)
+				p.Errors[i] = locateMissingMember(locateFormPart(d))
 			}
 		}
 		return p
@@ -195,7 +281,7 @@ func init() {
 // Huma builds from one format (validation.MsgExpectedRequiredProperty, …)
 // with huma.ErrorFormatter; the entry then names the member and has no
 // value. A message that does not have that form is left as it is.
-func locateMissingMember(d *huma.ErrorDetail) *huma.ErrorDetail {
+func locateMissingMember(d *ErrorDetail) *ErrorDetail {
 	if d == nil || d.Location == "" {
 		return d
 	}
@@ -203,7 +289,64 @@ func locateMissingMember(d *huma.ErrorDetail) *huma.ErrorDetail {
 	if !ok {
 		return d
 	}
-	return &huma.ErrorDetail{Location: d.Location + "." + name, Message: d.Message}
+	return &ErrorDetail{Location: d.Location + "." + name, Message: d.Message}
+}
+
+// unknownQueryParameter is the message Huma gives a query parameter the
+// operation does not declare.
+const unknownQueryParameter = "unknown query parameter"
+
+// withUnknownQueryValues gives the error of a query parameter the operation
+// does not declare the value the request sent, as every other error of
+// invalid input has: Huma reports it with an empty value, which a client
+// cannot tell from an empty parameter. A parameter sent without a value
+// has none. The errors are copied when one changes.
+func withUnknownQueryValues(ctx huma.Context, errs []*ErrorDetail) []*ErrorDetail {
+	var out []*ErrorDetail
+	for i, d := range errs {
+		name, ok := strings.CutPrefix(d.Location, "query.")
+		if !ok || d.Message != unknownQueryParameter || d.Value != "" {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(errs)
+		}
+		fixed := *d
+		fixed.Value = nil
+		if v := ctx.Query(name); v != "" {
+			fixed.Value = v
+		}
+		out[i] = &fixed
+	}
+	if out == nil {
+		return errs
+	}
+	return out
+}
+
+// locateFormPart reports an error of a part of a multipart form in the
+// body, where it is: Huma reports a file at the bare name of its part
+// ("file") and a value at "form.<name>", while every other member of a
+// body is at "body.<path>". A location with the prefix of another part of
+// the request is left as it is.
+func locateFormPart(d *ErrorDetail) *ErrorDetail {
+	if d == nil || d.Location == "" {
+		return d
+	}
+	if rest, ok := strings.CutPrefix(d.Location, "form."); ok {
+		out := *d
+		out.Location = "body." + rest
+		return &out
+	}
+	first, _, _ := strings.Cut(d.Location, ".")
+	first, _, _ = strings.Cut(first, "[")
+	switch first {
+	case "body", "path", "query", "header", "cookie":
+		return d
+	}
+	out := *d
+	out.Location = "body." + d.Location
+	return &out
 }
 
 // missingMember is the name of the member a message of Huma says is
@@ -263,6 +406,9 @@ func (s *Server) finishProblem(ctx huma.Context, _ string, v any) (any, error) {
 	if out.Code == "" {
 		out.Code = codeForStatus(out.Status)
 	}
+	if out.Status == http.StatusUnprocessableEntity {
+		out.Errors = withUnknownQueryValues(ctx, out.Errors)
+	}
 	if out.Status >= http.StatusInternalServerError && len(out.Errors) > 0 {
 		causes := make([]string, len(out.Errors))
 		for i, d := range out.Errors {
@@ -302,7 +448,7 @@ func problemFor(err error) *Problem {
 	status := http.StatusInternalServerError
 	detail := "internal error"
 	code := ""
-	var details []*huma.ErrorDetail
+	var details []*ErrorDetail
 	var (
 		fe         *fiber.Error
 		given      *Problem

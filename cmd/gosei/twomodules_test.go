@@ -141,8 +141,8 @@ func TestTwoModules(t *testing.T) {
 		"type Service struct {\n\trepo  Repository\n\tusers Users\n}", "type Service struct {\n\trepo   Repository\n\tusers  Users\n\ttx     Transactor\n\tevents Events\n}",
 		"func NewService(repo Repository, users Users) *Service {\n\treturn &Service{repo: repo, users: users}\n}",
 		"func NewService(repo Repository, users Users, tx Transactor, events Events) *Service {\n\treturn &Service{repo: repo, users: users, tx: tx, events: events}\n}",
-		"// Create stores a new order.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\titem := &Order{Name: name}\n\tif err := s.repo.Create(ctx, item); err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}",
-		"// Create stores a new order and announces it, in one transaction.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\titem := &Order{Name: name}\n\terr := s.tx.Tx(ctx, func(ctx context.Context) error {\n\t\tif err := s.repo.Create(ctx, item); err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn s.events.OrderCreated(ctx, item)\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}")
+		"// Create stores a new order. The name is stored without the spaces\n// around it; ErrBlankName when nothing else is left.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\tname, err := cleanName(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\titem := &Order{Name: name}\n\tif err := s.repo.Create(ctx, item); err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}",
+		"// Create stores a new order and announces it, in one transaction.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\tname, err := cleanName(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\titem := &Order{Name: name}\n\terr = s.tx.Tx(ctx, func(ctx context.Context) error {\n\t\tif err := s.repo.Create(ctx, item); err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn s.events.OrderCreated(ctx, item)\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}")
 	replace(t, root, "internal/orders/module.go",
 		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/events\"\n",
 		"func New(db *data.DB, users core.Users) *Module {\n\tservice := core.NewService(core.NewRepository(db), users)",
@@ -228,8 +228,10 @@ func TestTwoModules(t *testing.T) {
 	if err := run(ctx, []string{"modules"}, project); err != nil {
 		t.Fatal(err)
 	}
-	want := "notifications  (contract in api.go, the rest closed in internal/)\n  depends on  orders\n  tables      notifications\n\n" +
-		"orders  (contract in api.go, the rest closed in internal/)\n  depends on  users\n  tables      orders\n\n" +
+	want := "notifications  (contract in api.go, the rest closed in internal/)\n  depends on  orders\n  tables      notifications\n" +
+		"  subscribes  orders.created (from orders)\n  jobs        notifications.notify\n\n" +
+		"orders  (contract in api.go, the rest closed in internal/)\n  depends on  users\n  tables      orders\n" +
+		"  publishes   orders.created → notifications\n\n" +
 		"users  (contract in api.go, the rest closed in internal/)\n  depends on  —\n  tables      users\n\nNo violations of the module boundaries.\n"
 	if listing.String() != want {
 		t.Errorf("gosei modules:\n%s", listing.String())

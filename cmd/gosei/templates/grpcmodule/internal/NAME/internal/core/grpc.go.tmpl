@@ -2,9 +2,9 @@ package core
 
 import (
 	"context"
+	"strings"
 	"unicode/utf8"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -42,7 +42,7 @@ func NewGRPCHandler(h *Handler) *GRPCHandler {
 
 // List returns one page of <%.EntityWords%>s, newest first.
 func (g *GRPCHandler) List(ctx context.Context, in *<%.Name%>v1.ListRequest) (*<%.Name%>v1.ListResponse, error) {
-	var invalid []*huma.ErrorDetail
+	var invalid []*web.ErrorDetail
 	if in.GetPage() < 0 {
 		invalid = append(invalid, web.FieldError("page", "expected number >= 0", in.GetPage()))
 	}
@@ -134,13 +134,16 @@ func parseID(s string) (uuid.UUID, error) {
 	return id, nil
 }
 
-// checkName checks a name as the tags of dto.go do.
+// checkName checks a name as the tags of dto.go do, and as the service
+// does (ErrBlankName), here with the field of the message as the location.
 func checkName(name string) error {
 	switch n := utf8.RuneCountInString(name); {
 	case n < 1:
 		return web.Invalid(web.FieldError("name", "expected length >= 1", name))
 	case n > 200:
 		return web.Invalid(web.FieldError("name", "expected length <= 200", name))
+	case strings.TrimSpace(name) == "":
+		return web.Invalid(web.FieldError("name", "must not be blank", nil).WithCode(RuleBlank))
 	}
 	return nil
 }

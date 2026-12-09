@@ -29,6 +29,7 @@ const usage = `Usage: events <action>
 
 Actions:
   status                the deliveries of every subscriber: pending, retrying, failed;
+                        the events published while no module subscribed to them;
                         with a broker, the events published to it and received from it
                         and the messages it sent that the application could not take;
                         then the deliveries that failed, with their last error
@@ -119,10 +120,50 @@ func (o *Outbox) status(ctx context.Context, out io.Writer) error {
 			"another version may still handle them. If the subscription was removed, delete them with\n"+
 			"DELETE FROM gosei_outbox_deliveries WHERE subscriber = '<subscriber>'.")
 	}
+	if err := o.unheardStatus(ctx, out); err != nil {
+		return err
+	}
 	if err := o.brokerStatus(ctx, out); err != nil {
 		return err
 	}
 	return o.errorList(ctx, out)
+}
+
+// unheardStatus prints the events published while no module subscribed to
+// them, within the retention: delivered to nobody.
+func (o *Outbox) unheardStatus(ctx context.Context, out io.Writer) error {
+	rows, err := o.db.Pool().Query(ctx, `SELECT name, count(*), max(published_at)
+		FROM gosei_outbox_unheard GROUP BY name ORDER BY name`)
+	if err != nil {
+		return wrap("read the events published to nobody", err)
+	}
+	defer rows.Close()
+	var w *tabwriter.Writer
+	for rows.Next() {
+		var name string
+		var n int
+		var last time.Time
+		if err := rows.Scan(&name, &n, &last); err != nil {
+			return wrap("read the events published to nobody", err)
+		}
+		if w == nil {
+			fmt.Fprintf(out, "\nPublished while no module subscribed to them, so delivered to nobody (within EVENTS__RETENTION, %s):\n", o.cfg.Retention)
+			w = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(w, "EVENT\tPUBLISHED\tLAST")
+		}
+		fmt.Fprintf(w, "%s\t%d\t%s\n", name, n, last.UTC().Format("2006-01-02 15:04:05"))
+	}
+	if err := rows.Err(); err != nil {
+		return wrap("read the events published to nobody", err)
+	}
+	if w == nil {
+		return nil
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "A subscriber added later gets only the events published after it is deployed.")
+	return nil
 }
 
 // brokerStatus prints what crosses the broker: the events published to it,

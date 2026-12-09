@@ -213,6 +213,8 @@ func TestProblemTurnsAStatusBackIntoTheErrorModel(t *testing.T) {
 		{web.Conflict("email_taken", "taken"), problem.Details{Status: 409, Code: "email_taken", Detail: "taken"}},
 		{web.Invalid(web.FieldError("name", "too short", "")), problem.Details{Status: 422, Code: "invalid_argument", Detail: "validation failed",
 			Fields: []problem.Field{{Location: "name", Message: "too short"}}}},
+		{web.Conflict("form_unknown", "not live", web.FieldError("forms[1]", "not live", "f").WithCode("form_not_live")),
+			problem.Details{Status: 409, Code: "form_unknown", Detail: "not live", Fields: []problem.Field{{Location: "forms[1]", Message: "not live", Code: "form_not_live"}}}},
 		{errors.New("secret"), problem.Details{Status: 500, Code: "internal_error", Detail: "internal error"}},
 		{status.Error(codes.Unavailable, "down"), problem.Details{Status: 503, Code: "unavailable", Detail: "down"}},
 	} {
