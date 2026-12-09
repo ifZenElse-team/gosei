@@ -596,6 +596,70 @@ a page while programs keep getting the problem. The engine and everything
 around it — templates owned by modules, the layout, htmx fragments, static
 files — are in [Server-rendered pages](pages.md).
 
+## Uploads
+
+A file comes in a `multipart/form-data` body, as a browser sends a form
+with a file. The operation declares the parts in a struct and takes it as
+`RawBody huma.MultipartFormFiles[T]`:
+
+```go
+// internal/imports/internal/core/dto.go
+type ImportForm struct {
+	File   huma.FormFile `form:"file" contentType:"text/csv" required:"true" doc:"The CSV file of the subscribers"`
+	ListID string        `form:"listId" required:"false" doc:"The list to import into"`
+}
+
+type ImportInput struct {
+	RawBody huma.MultipartFormFiles[ImportForm]
+}
+```
+
+```go
+// module.go
+huma.Post(api, "", m.handler.Import, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "imports-create", "Import a CSV file"
+	op.MaxBodyBytes = 8 << 20 // at most WEB__BODY_LIMIT
+}, web.SignedIn(), web.FieldCodes(http.StatusUnprocessableEntity, core.RuleNotAnEmail))
+```
+
+The handler reads the file as an `io.Reader` — `huma.FormFile` embeds a
+`multipart.File` — with its `Filename`, `ContentType` and `Size`:
+
+```go
+func (h *Handler) Import(ctx context.Context, in *ImportInput) (*ImportOutput, error) {
+	form := in.RawBody.Data()
+	rows := csv.NewReader(form.File)
+	…
+	// a rule the file breaks is invalid input at the part:
+	return nil, web.Invalid(web.FieldError("body.file", fmt.Sprintf("line %d is not an e-mail address", line), nil).WithCode(core.RuleNotAnEmail))
+}
+```
+
+- **Parts.** A `huma.FormFile` is one file, `[]huma.FormFile` several in
+  one part; `contentType` lists the media types accepted
+  (`"text/csv,text/plain"`), any by default. A value part is a string or a
+  number with a `form` tag; every part is required unless it says
+  `required:"false"`.
+- **Limits.** The whole body is read before the handler runs and must fit
+  `WEB__BODY_LIMIT` (4 MiB by default): raise it for larger files.
+  `op.MaxBodyBytes` lowers the limit for one operation, never raises it. A
+  body over the limit is 413 `payload_too_large`.
+- **Errors** are field errors at `body.<part>`, 422 `invalid_argument`,
+  like every invalid input: a missing file or value, a file of a media
+  type not accepted, two files where one is expected — and the rules of
+  the application, reported with `web.Invalid` at the same location.
+- **The document** describes the body as `multipart/form-data` with the
+  file as `type: string, format: binary` and its accepted media types in
+  `encoding`.
+
+A test sends the form with `webtest`'s `Upload`:
+
+```go
+c.Upload("/v1/imports", map[string]string{"listId": id},
+	webtest.File{Field: "file", Name: "people.csv", ContentType: "text/csv", Content: []byte("a@example.com\n")}).
+	RequireStatus(http.StatusOK)
+```
+
 ## Path parameters
 
 An operation receives its path parameters percent-decoded:

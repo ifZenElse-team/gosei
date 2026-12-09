@@ -27,8 +27,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
+	"net/textproto"
+	"slices"
 	"strings"
 	"testing"
 
@@ -165,6 +169,60 @@ func (c *Client) Do(method, path string, body any) *Response {
 		reader, contentType = bytes.NewReader(data), "application/json"
 	}
 
+	return c.send(method, path, reader, contentType)
+}
+
+// File is a file of the multipart form Upload sends: the part (Field), its
+// file name, its media type and its content.
+type File struct {
+	Field       string
+	Name        string
+	ContentType string
+	Content     []byte
+}
+
+// Upload sends a POST request with a multipart/form-data body, as a browser
+// sends a form with files: the values, then the files, each a part of its
+// own.
+//
+//	c.Upload("/v1/imports", map[string]string{"list": id},
+//		webtest.File{Field: "file", Name: "people.csv", ContentType: "text/csv", Content: data})
+func (c *Client) Upload(path string, values map[string]string, files ...File) *Response {
+	c.t.Helper()
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		if err := w.WriteField(name, values[name]); err != nil {
+			c.t.Fatalf("webtest: write the form: %v", err)
+		}
+	}
+	for _, f := range files {
+		h := textproto.MIMEHeader{}
+		h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, escapeQuotes(f.Field), escapeQuotes(f.Name)))
+		if f.ContentType != "" {
+			h.Set("Content-Type", f.ContentType)
+		}
+		part, err := w.CreatePart(h)
+		if err == nil {
+			_, err = part.Write(f.Content)
+		}
+		if err != nil {
+			c.t.Fatalf("webtest: write the form: %v", err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		c.t.Fatalf("webtest: write the form: %v", err)
+	}
+	return c.send(http.MethodPost, path, &body, w.FormDataContentType())
+}
+
+var quoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"")
+
+func escapeQuotes(s string) string { return quoteEscaper.Replace(s) }
+
+// send sends a request with the body and its content type.
+func (c *Client) send(method, path string, reader io.Reader, contentType string) *Response {
+	c.t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), method, c.baseURL+path, reader)
 	if err != nil {
 		c.t.Fatalf("webtest: %v", err)

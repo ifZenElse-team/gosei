@@ -58,6 +58,9 @@ The client:
 
 - `Get`, `Delete`, `Post`, `Put`, `Patch`, `Do(method, path, body)`. A body
   is sent as JSON; a `string` or `[]byte` body is sent as it is.
+- `Upload(path, values, files…)` — a `POST` with a `multipart/form-data`
+  body: the values, then each `webtest.File{Field, Name, ContentType,
+  Content}` as a part ([Uploads](http.md#uploads)).
 - `c.With(header, value)` — a client that adds a header to every request.
 - `c.URL(path)`, `c.Server`, `c.App` — for what the helpers do not cover.
   A request of your own to `c.URL(path)` — concurrent ones, say — goes

@@ -262,7 +262,7 @@ func init() {
 		p := newProblem(status, "", msg, errs...)
 		if status == http.StatusUnprocessableEntity {
 			for i, d := range p.Errors {
-				p.Errors[i] = locateMissingMember(d)
+				p.Errors[i] = locateMissingMember(locateFormPart(d))
 			}
 		}
 		return p
@@ -289,6 +289,31 @@ func locateMissingMember(d *ErrorDetail) *ErrorDetail {
 		return d
 	}
 	return &ErrorDetail{Location: d.Location + "." + name, Message: d.Message}
+}
+
+// locateFormPart reports an error of a part of a multipart form in the
+// body, where it is: Huma reports a file at the bare name of its part
+// ("file") and a value at "form.<name>", while every other member of a
+// body is at "body.<path>". A location with the prefix of another part of
+// the request is left as it is.
+func locateFormPart(d *ErrorDetail) *ErrorDetail {
+	if d == nil || d.Location == "" {
+		return d
+	}
+	if rest, ok := strings.CutPrefix(d.Location, "form."); ok {
+		out := *d
+		out.Location = "body." + rest
+		return &out
+	}
+	first, _, _ := strings.Cut(d.Location, ".")
+	first, _, _ = strings.Cut(first, "[")
+	switch first {
+	case "body", "path", "query", "header", "cookie":
+		return d
+	}
+	out := *d
+	out.Location = "body." + d.Location
+	return &out
 }
 
 // missingMember is the name of the member a message of Huma says is
