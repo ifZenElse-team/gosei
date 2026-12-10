@@ -767,6 +767,14 @@ nothing and that somebody else's files at the same path survive.
   not turn that off, and do not hold `[]byte` values or the `fiber.Ctx`
   itself past the handler.
 
+- The server runs Fiber with a context of its own (`serverCtx`,
+  `web/stream.go`): a stream set through `c.SendStream`/`SendStreamWriter`
+  is followed, so that the access log and the metrics record it when it
+  ends. Set a streamed body through `c`, never on fasthttp's response.
+- The loops of the outbox and the queue never claim with the context
+  their stop cancels: a claim cancelled after the database committed it
+  holds its rows for a lease. Work in hand runs on the context of the
+  handlers, which `Stop` cancels at `relay.Cut`; what it cuts is released.
 - `go test ./...` in the root covers only the core module. Use `make test`.
 - A command (`openapi`, `migrate`, …) runs after `Init` and **without**
   `Start`: do not rely on a started resource there.
