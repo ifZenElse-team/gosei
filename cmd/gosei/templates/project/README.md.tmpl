@@ -17,218 +17,77 @@ A [gosei](https://github.com/ifzenelse-team/gosei) <% if .Service %>service<% el
 gosei dev
 ```
 
-`gosei dev` runs everything the project needs and restarts the application
-when the code changes:
-<% if ne .DB "none" %>
-- **PostgreSQL** — started with Docker from `compose.yaml` when it does not
-  answer yet, and left running (`gosei db down` stops it);
-<%- end %>
-<%- if .Pages %>
-- **the site** at http://127.0.0.1:<%.Port%> — pages rendered by the application
-  with Go templates and htmx; saving a template reloads the page;
-<%- end %>
-- **the API** at http://127.0.0.1:<%.Port%><% if .Pages %>/v1/…<% end %>, its documentation at
-  http://127.0.0.1:<%.Port%>/docs;
-<%- if .GRPC %>
-- **the gRPC server** at 127.0.0.1:<%.GRPCPort%>, serving the gRPC services of the
-  modules, with reflection for `grpcurl`;
-<%- end %>
-<%- if .JSFrontend %>
-- **the frontend** (<%.FrontendName%>, in `frontend/`) at <%.DevServerURL%>, with the
-  API proxied to it; whenever the application is rebuilt, the TypeScript
-  types of the API are regenerated in `frontend/<%.APIDir%>/schema.d.ts`.
-<%- end %>
-
-Configuration is read from the environment and from `.env`; see
-`.env.example`.
+It runs <% if ne .DB "none" %>PostgreSQL (from `compose.yaml`, when nothing answers on
+`DATABASE__PORT`), <% end %>the application at http://127.0.0.1:<%.Port%><% if .Pages %> — the site, and the API
+under `/v1`<% end %> — its documentation at `/docs`<% if .GRPC %> — and the gRPC server at
+127.0.0.1:<%.GRPCPort%><% end %><% if .JSFrontend %>, and the frontend at <%.DevServerURL%>,
+with the API proxied to it<% end %>; it restarts the application when the code
+changes. The settings are read from the environment and `.env`
+(`gosei env` lists them).
 <%- if .NATS %>
-
-Events between services go through NATS JetStream at `BROKER__NATS__URLS`.
-`gosei dev` does not start it; the application runs without it and relays
-the events once it answers. Locally:
-
-```sh
-docker run --rm -p 127.0.0.1:4222:4222 nats:2 -js
-```
+Events between services go through NATS JetStream at `BROKER__NATS__URLS`,
+which `gosei dev` does not start (`docker run --rm -p 127.0.0.1:4222:4222
+nats:2 -js`); the application relays the events once it answers.
 <%- end %>
 <%- if .AuthSession %>
 
-## Sign in
-
-Users have accounts of the application: an e-mail address and a password,
-and a session cookie after signing in. Create the first administrator:
+Users have accounts of the application. The first administrator:
 
 ```sh
 gosei users create you@example.com --role admin   # prints the password once
 ```
-
-Operations declare who may call them (`web.Public()`, `web.SignedIn()`,
-`web.Role("admin")`); the operations of the accounts are under `/v1/auth`.
-See the `auth.md` page of the gosei guide.
 <%- end %>
 <%- if .AuthGateway %>
 
-## Sign in
-
-A gateway in front of the service signs users in and passes who they are in
-the headers `X-User-ID` (a UUID) and `X-User-Roles` (comma-separated). They
-are trusted only from `GATEWAY__TRUSTED_NETWORKS` (and with
-`GATEWAY__SECRET` when it is set); the gateway must remove them from the
-requests of clients. Locally, send them yourself:
+A gateway in front of the service signs users in and passes who they are
+in `X-User-ID` (a UUID) and `X-User-Roles`, trusted only from
+`GATEWAY__TRUSTED_NETWORKS`. Locally, send them yourself:
 
 ```sh
 curl -H 'X-User-ID: 0b0e5d2e-0000-4000-8000-000000000001' -H 'X-User-Roles: admin' http://127.0.0.1:<%.Port%>/v1/…
 ```
-
-Operations declare who may call them (`web.Public()`, `web.SignedIn()`,
-`web.Role("admin")`). See the `auth.md` page of the gosei guide.
 <%- end %>
-<% if .JSFrontend %>
-## Build
-
-```sh
-gosei build        # the frontend, then one binary that embeds it: bin/<%.App%>
-```
-
-The binary serves both the API and the pages; nothing else is deployed.
-
-## The API in the frontend
-
-The frontend takes the types of every request and response from the
-backend: `frontend/<%.APIDir%>/schema.d.ts` is generated from the OpenAPI
-document, which is generated from the `dto.go` files of the modules<% if .ModuleContracts %>
-(`internal/<name>/internal/core/dto.go`)<% end %>. Never
-edit it, and never write those types by hand.
-
-```sh
-gosei gen api             # regenerate schema.d.ts (gosei dev does it on every rebuild)
-gosei gen api --check     # in CI: fail when schema.d.ts is out of date
-```
-
-Commit `schema.d.ts` with the change of the API. A change that breaks the
-frontend then fails `npm run check` in `frontend/`.
-<% end %>
-## Ship
-<% if .Docker %>
-```sh
-gosei build --image       # the image <%.App%>:latest, from the Dockerfile
-```
-
-- `Dockerfile`, `.dockerignore` — the image: one static binary<% if .JSFrontend %>, the
-  frontend built into it,<% end %> on distroless, run as user <%.RuntimeUser%> with a read-only
-  root filesystem; it builds against the released gosei that `go.mod`
-  requires.
-<%- else %>
-The project has no Dockerfile: `gosei add docker` writes it.
-<%- end %>
-
-The configuration comes from the environment (`gosei env` lists it, the
-secrets marked); see `deployment.md` of the gosei guide before the first
-deployment.
 
 ## Work on it
 
 ```sh
-gosei gen module orders   # add a module in internal/orders
-<%- if .ModuleContracts %>
-gosei modules             # the modules, what each depends on, its tables
-<%- end %>
-<%- if or (eq .DB "none") (eq .Frontend "none") %>
-gosei add                 # add<% if eq .DB "none" %> a database<% end %><% if and (eq .DB "none") (eq .Frontend "none") %> or<% end %><% if eq .Frontend "none" %> a frontend<% end %>
-<%- end %>
-go test ./...             # run the tests
-gosei routes              # list the API operations
-gosei openapi             # print the OpenAPI document
-<%- if .GRPC %>
-gosei gen module orders --grpc   # a module that serves gRPC too
-gosei gen proto           # regenerate the Go code of the contracts in proto/
-gosei grpc-methods        # list the gRPC methods
-<%- end %>
+gosei gen module orders   # a module in internal/orders, registered in main.go
 <%- if ne .DB "none" %>
 <%- if .ProjectMigrations %>
 gosei gen migration add_status_to_orders   # the next SQL migration in migrations/
 <%- end %>
-gosei migrate status      # list the migrations and their state
-gosei db psql             # open psql in the development database
-gosei db reset            # delete the development database and start an empty one
 <%- end %>
+<%- if or (eq .DB "none") (eq .Frontend "none") %>
+gosei add                 # add<% if eq .DB "none" %> a database<% end %><% if and (eq .DB "none") (eq .Frontend "none") %> or<% end %><% if eq .Frontend "none" %> a frontend<% end %>
+<%- end %>
+go test ./...             # the tests<% if .ModuleContracts %>, the boundaries between the modules included<% end %>
 ```
-<% if ne .DB "none" %>
-Tests that touch the database need a PostgreSQL server to create throwaway
-databases on, and are skipped without one:
+<%- if ne .DB "none" %>
+
+The tests that need PostgreSQL create throwaway databases on the server of
+`GOSEI_TEST_DATABASE_URL`, and are skipped without it:
 
 ```sh
 export GOSEI_TEST_DATABASE_URL='postgres://<%.DBName%>:<%.DBName%>@127.0.0.1:<%.DBPort%>/<%.DBName%>?sslmode=disable'
-go test ./...
 ```
-<%- if .ProjectMigrations %>
-
-The schema is changed by SQL migrations in `migrations/`: one numbered
-sequence for the whole project, applied when the application starts.
-`gosei gen migration <name>` creates the next one. Never edit a migration
-that has been applied anywhere; add a new one.
 <%- end %>
-<% end %>
-## Layout
 
-```
-main.go          builds the application out of modules
-config.go        typed configuration
-<%- if .ProjectMigrations %>
-migrations/      the SQL migrations of the project, one numbered sequence
+## Ship
+
+```sh
+<%- if .JSFrontend %>
+gosei build               # one binary that serves the API and the frontend: bin/<%.App%>
 <%- end %>
-<%- if .ModuleContracts %>
-architecture_test.go  checks the boundaries between the modules
-internal/<name>  one module per directory: module.go and api.go (its
-                 contract)<% if .Pages %>, templates/,<% end %> and internal/core, closed to other modules
+<%- if .Docker %>
+gosei build --image       # the image <%.App%>:latest, from the Dockerfile
 <%- else %>
-internal/<name>  one module per directory
-<%- end %>
-<%- if .Pages %>
-internal/site    the shell of the site: layout, start page, static files
-<%- end %>
-<%- if .GRPC %>
-proto/           the gRPC contracts, proto/<module>/v1/<module>.proto, with
-                 their generated code (gosei gen proto; buf.yaml, buf.gen.yaml)
-<%- end %>
-<%- if .FSD %>
-frontend/        the single-page application (<%.FrontendName%>, Vite, TypeScript),
-                 laid out by Feature-Sliced Design: src/app, pages, features,
-                 entities, shared
-<%- else if .Vite %>
-frontend/        the single-page application (<%.FrontendName%>, Vite, TypeScript)
-<%- else if .JSFrontend %>
-frontend/        the static site (<%.FrontendName%>, TypeScript): a page per file in src/pages
+gosei add docker          # the Dockerfile of the image
 <%- end %>
 ```
 
-<% if .ModuleContracts -%>
-A module owns its routes, its logic and its data. A module that needs
-another takes the other's contract (`api.go`) in its constructor, wired in
-`main.go`; the Go compiler keeps it out of the other's `internal/`.<% if ne .DB "none" %> A
-table belongs to the module it is named after, and a foreign key to another
-module's table needs that dependency and never cascades.<% end %> The
-architecture test (`go test ./...`, or `gosei modules --check`) checks it;
-see "Modules and their boundaries" in the gosei guide.
-When other modules must react to what happens in a module, it publishes an
-event declared in its `api.go`, and they subscribe; see "Events" in the
-guide.
-<%- if .NATS %>
-Events listed in `outbox.WithBroker` in `main.go` are announced to other
-services through NATS; see "Events between services" in the guide.
-<%- end %>
-<%- else -%>
-A module owns its routes, its logic and its data. Modules talk to each other
-through the interfaces they are given in `main.go`, never through each
-other's internals.
-<%- end %>
-<% if .FSD %>
-The frontend follows [Feature-Sliced Design](https://feature-sliced.design):
-a module imports only from the layers below its own, and from a slice only
-through its `index.ts`. `npm run lint:fsd` in `frontend/` checks it with
-[Steiger](https://github.com/feature-sliced/steiger).
-<% end %>
-`AGENTS.md` describes the conventions of the project for AI coding agents.
+See `deployment.md` of the gosei guide before the first deployment.
+`AGENTS.md` holds the layout of the project and its rules, for people and
+AI coding agents alike.
 
 <!-- gosei:project — the project's own section goes between this line and the next: gosei docs and gosei add keep it when they rewrite the rest -->
 <!-- /gosei:project -->

@@ -112,7 +112,7 @@ func TestGenMigration(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	e, out := testEnv(dir)
-	if err := run(ctx, []string{"new", "shop", "--db", "gorm", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--db", "gorm", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	root := filepath.Join(dir, "shop")
@@ -146,7 +146,7 @@ func TestGenMigration(t *testing.T) {
 
 	// Without a database there is nothing to migrate.
 	plain := filepath.Join(dir, "plain")
-	if err := run(ctx, []string{"new", "plain", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "plain", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	p, _ := testEnv(plain)
@@ -202,7 +202,7 @@ func TestProjectsWhoseModulesCarryTheirMigrations(t *testing.T) {
 			if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
 				t.Errorf("README.md and AGENTS.md of v0.4.0 must be recognised as generated:\n%s", out)
 			}
-			agents := has(t, root, "AGENTS.md", "SQL migrations of the tables this module owns", "add a file to the module's `migrations/`", `test -z "$(gofmt -l .)"`, "web.ErrorCodes")
+			agents := has(t, root, "AGENTS.md", "SQL migrations of the tables the module owns, its `migrations/`", "gofmt -l .")
 			if strings.Contains(agents, "gosei gen migration") {
 				t.Errorf("AGENTS.md describes a layout the project does not have:\n%s", agents)
 			}
@@ -217,7 +217,7 @@ func TestProjectsWhoseModulesCarryTheirMigrations(t *testing.T) {
 			if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
 				t.Errorf("the documents must be recognised by their marker:\n%s", out)
 			}
-			has(t, root, "AGENTS.md", "| Authentication | gateway headers (`auth/gateway`) |", "SQL migrations of the tables this module owns")
+			has(t, root, "AGENTS.md", "| Authentication | gateway headers (`auth/gateway`) |", "SQL migrations of the tables the module owns")
 		})
 	}
 }

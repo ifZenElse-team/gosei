@@ -77,23 +77,20 @@ func TestNewWithAFrontend(t *testing.T) {
 			contains("frontend/src/routes.ts", "export const pages: Page[]", "path: '/', label: 'Home'", "path: '/orders', label: 'Orders'", "// gosei:pages")
 			contains("frontend/"+router[frontend], "NotFoundPage", "from './routes'")
 			ext := componentExt(frontend)
-			page := contains("frontend/src/pages/HomePage."+ext,
-				"gosei.svg", "gosei logo", // our logo…
-				frontend+".svg", frontendLabel(frontend)+" logo", // …next to the framework's
-				"gosei</span> + "+frontendLabel(frontend),
-				"frontend/src/pages/HomePage."+ext, // the hint which file to edit
-				"BackendStatus", "/v1/orders",
-				"rows of the <code>orders</code> table",
-			)
-			if strings.Contains(page, "kept in memory") {
-				t.Errorf("a project with a database must not say the data is in memory")
+			// The start page says whether the backend and its database answer,
+			// and which file it is; nothing of a demo to delete.
+			page := contains("frontend/src/pages/HomePage."+ext, "<h1>shop</h1>",
+				"frontend/src/pages/HomePage."+ext, "frontend/src/routes.ts", "readiness()", "Database", "connected")
+			for _, demo := range []string{"logo", "Try the API", "/v1/orders", "setInterval"} {
+				if strings.Contains(page, demo) {
+					t.Errorf("the start page has %q:\n%s", demo, page)
+				}
 			}
-			contains("frontend/src/components/BackendStatus."+ext, "readiness", "PostgreSQL connected")
 			contains("frontend/src/pages/OrdersPage."+ext, "orderQueries.page", "Pager", "OrderForm", "DeleteOrderButton", "pageOf(")
 			contains("frontend/src/components/OrderForm."+ext, "formErrors(", "orderMutations.create", "orderMutations.update", "field-error")
 			contains("frontend/src/components/DeleteOrderButton."+ext, "orderMutations.delete", "confirm(")
 			contains("frontend/src/components/OrderList."+ext, "item.createdAt", "Nothing here yet.")
-			for _, file := range []string{"frontend/src/assets/gosei.svg", "frontend/src/assets/" + frontend + ".svg", "frontend/public/favicon.svg", "frontend/public/.gitkeep", "frontend/src/style.css", "frontend/tsconfig.json", "frontend/tsconfig.app.json", "frontend/tsconfig.node.json", "frontend/.gitignore",
+			for _, file := range []string{"frontend/public/favicon.svg", "frontend/public/.gitkeep", "frontend/src/style.css", "frontend/tsconfig.json", "frontend/tsconfig.app.json", "frontend/tsconfig.node.json", "frontend/.gitignore",
 				"frontend/src/components/Shell." + ext, "frontend/src/components/Pager." + ext, "frontend/src/pages/NotFoundPage." + ext} {
 				if _, err := os.Stat(filepath.Join(root, file)); err != nil {
 					t.Error(err)
@@ -109,9 +106,8 @@ func TestNewWithAFrontend(t *testing.T) {
 			}
 			contains("main.go", `"shop/internal/frontend"`, "web.WithFrontend(frontend.Dist())", "orders.New(db),")
 			contains(".gitignore", "node_modules/", "/internal/frontend/dist/*", "!/internal/frontend/dist/.gitkeep")
-			contains("README.md", "the frontend", "http://localhost:5173", "gosei build", frontendLabel(frontend))
-			contains("AGENTS.md", "frontend/src/api/", "schema.d.ts", "never edit", "gosei gen api --check", "http://localhost:5173", "gosei build", "npm run check", "`frontend.md`")
-			contains("README.md", "gosei gen api", "gosei gen api --check", "frontend/src/api/schema.d.ts")
+			contains("README.md", "the frontend at http://localhost:5173", "gosei build", frontendLabel(frontend))
+			contains("AGENTS.md", "frontend/src/api/schema.d.ts", "Never edit what is generated", "gosei gen api --check", "http://localhost:5173", "npm run check && npm test", "`frontend.md`")
 
 			// Dependencies are installed, in the frontend directory.
 			r.ran(t, "[shop] go mod tidy", "[shop/frontend] npm install")
@@ -161,21 +157,18 @@ func TestNewWithAstro(t *testing.T) {
 	contains("frontend/src/api/orders.ts", "export type Order = MethodResponse", "latestOrders", "createOrder", "'/v1/orders'")
 	contains("frontend/src/api/schema.d.ts", `"/v1/orders/{id}"`, "OrdersOrderResponse: {")
 	contains("frontend/src/layouts/Layout.astro", "import '../style.css'", "<slot />", "'shop'", `href="/favicon.svg"`)
-	page := contains("frontend/src/pages/index.astro",
-		"gosei.svg", "gosei logo", "astro.svg", "Astro logo",
-		"gosei</span> + Astro",
+	page := contains("frontend/src/pages/index.astro", "<h1>shop</h1>",
 		"frontend/src/pages/index.astro", // the hint which file to edit
-		"readiness", "setInterval(check, 5000)",
-		"PostgreSQL connected", "not connected: ",
-		"Try the API", "POST /v1/orders", "createOrder", "latestOrders(5)", "describeError",
-		"rows of the <code>orders</code> table",
-		"<script>", "from '../api/client.ts'", "from '../api/orders.ts'",
+		"readiness()", "Database", "not connected: ",
+		"<script>", "from '../api/client.ts'",
 	)
-	if strings.Contains(page, "kept in memory") {
-		t.Errorf("a project with a database must not say the data is in memory")
+	for _, demo := range []string{"logo", "Try the API", "createOrder", "setInterval"} {
+		if strings.Contains(page, demo) {
+			t.Errorf("the start page has %q:\n%s", demo, page)
+		}
 	}
 	contains("frontend/src/pages/404.astro", "Page not found")
-	for _, file := range []string{"frontend/src/assets/gosei.svg", "frontend/src/assets/astro.svg", "frontend/public/favicon.svg", "frontend/public/.gitkeep", "frontend/src/style.css", "frontend/go.mod", "internal/frontend/dist/.gitkeep"} {
+	for _, file := range []string{"frontend/public/favicon.svg", "frontend/public/.gitkeep", "frontend/src/style.css", "frontend/go.mod", "internal/frontend/dist/.gitkeep"} {
 		if _, err := os.Stat(filepath.Join(root, file)); err != nil {
 			t.Error(err)
 		}
@@ -191,9 +184,9 @@ func TestNewWithAstro(t *testing.T) {
 	contains("internal/frontend/embed.go", "//go:embed all:dist", "func Dist() fs.FS")
 	contains("main.go", `"shop/internal/frontend"`, "web.WithFrontend(frontend.Dist())", "orders.New(db),")
 	contains(".gitignore", "node_modules/", "/internal/frontend/dist/*", "!/internal/frontend/dist/.gitkeep")
-	readme := contains("README.md", "the frontend", "http://localhost:4321", "gosei build", "Astro", "src/pages")
-	agents := contains("AGENTS.md", "frontend/src/api/", "schema.d.ts", "http://localhost:4321", "gosei build", "npm run check", "`frontend.md`",
-		"astro.config.mjs", "src/pages/", "404.astro", "with status 404")
+	readme := contains("README.md", "the frontend at http://localhost:4321", "gosei build", "Astro")
+	agents := contains("AGENTS.md", "frontend/src/api/schema.d.ts", "http://localhost:4321", "npm run check", "`frontend.md`",
+		"a page per file in src/pages")
 	for name, doc := range map[string]string{"README.md": readme, "AGENTS.md": agents} {
 		for _, unwanted := range []string{"5173", "vite.config.ts", "Vite", "single-page", "src/App."} {
 			if strings.Contains(doc, unwanted) {
@@ -223,7 +216,7 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 	if err := run(ctx, []string{"new", "bare", "--frontend", "vue", "--first-module", "", "--no-install", "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	page := read(t, filepath.Join(dir, "bare", "frontend/src/pages/HomePage.vue")) + read(t, filepath.Join(dir, "bare", "frontend/src/components/BackendStatus.vue"))
+	page := read(t, filepath.Join(dir, "bare", "frontend/src/pages/HomePage.vue"))
 	api := read(t, filepath.Join(dir, "bare", "frontend/src/api/client.ts"))
 	// Without a module the document has no operations, and still the error
 	// type of the client.
@@ -247,29 +240,30 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 			t.Errorf("a project without a database and a first module must not mention %q", unwanted)
 		}
 	}
-	if !strings.Contains(page, "readiness") || !strings.Contains(page, "gosei logo") {
-		t.Errorf("the status of the API and the logo are always there:\n%s", page)
+	if !strings.Contains(page, "readiness") || !strings.Contains(page, "<h1>bare</h1>") {
+		t.Errorf("the name of the application and the status of the API are always there:\n%s", page)
 	}
 	r.ran(t, "[bare] go mod tidy")
 	if !strings.Contains(out.String(), `– Frontend dependencies · --no-install; run "npm install" in frontend/`) {
 		t.Errorf("got:\n%s", out)
 	}
 
-	// No database but a module: the demo says the data is in memory.
+	// No database but a module: the module has its API and its page, the
+	// start page says nothing of a database.
 	r = &recorder{}
 	e, _ = r.env(dir)
-	if err := run(ctx, []string{"new", "mem", "--frontend", "react", "--no-install", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "mem", "--frontend", "react", "--no-install", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	page = read(t, filepath.Join(dir, "mem", "frontend/src/pages/HomePage.tsx"))
-	if !strings.Contains(page, "kept in memory") || strings.Contains(page, "PostgreSQL") || !strings.Contains(page, "/v1/hello") {
+	if strings.Contains(page, "Database") || strings.Contains(page, "/v1/hello") || !exists(filepath.Join(dir, "mem", "frontend/src/pages/HelloPage.tsx")) {
 		t.Errorf("got:\n%s", page)
 	}
 
 	// Without npm the project is still created, with a note.
 	r = &recorder{missing: map[string]bool{"npm": true}}
 	e, out = r.env(dir)
-	if err := run(ctx, []string{"new", "nonode", "--frontend", "svelte", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "nonode", "--frontend", "svelte", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	r.ran(t)
@@ -280,7 +274,7 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 	// A project without a frontend has nothing of it.
 	r = &recorder{}
 	e, _ = r.env(dir)
-	if err := run(ctx, []string{"new", "api", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "api", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range []string{"frontend", "internal/frontend"} {
@@ -311,18 +305,18 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 			t.Errorf("an Astro project without a database and a first module must not mention %q", unwanted)
 		}
 	}
-	if !strings.Contains(page, "readiness") || !strings.Contains(page, "gosei logo") {
-		t.Errorf("the status of the API and the logo are always there:\n%s", page)
+	if !strings.Contains(page, "readiness") || !strings.Contains(page, "<h1>site</h1>") {
+		t.Errorf("the name of the application and the status of the API are always there:\n%s", page)
 	}
-	if err := run(ctx, []string{"new", "memsite", "--frontend", "astro", "--no-install", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "memsite", "--frontend", "astro", "--no-install", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	page = read(t, filepath.Join(dir, "memsite", "frontend/src/pages/index.astro"))
-	if !strings.Contains(page, "kept in memory") || strings.Contains(page, "PostgreSQL") || !strings.Contains(page, "createHello") {
+	if strings.Contains(page, "Database") || strings.Contains(page, "createHello") || !strings.Contains(read(t, filepath.Join(dir, "memsite", "frontend/src/api/hello.ts")), "createHello") {
 		t.Errorf("got:\n%s", page)
 	}
 
-	if err := run(ctx, []string{"new", "bad", "--frontend", "angular", "--no-tidy"}, e); err == nil || !strings.Contains(err.Error(), "want none, react, vue, svelte, astro or templates") {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "bad", "--frontend", "angular", "--no-tidy"}, e); err == nil || !strings.Contains(err.Error(), "want none, react, vue, svelte, astro or templates") {
 		t.Errorf("got %v", err)
 	}
 }

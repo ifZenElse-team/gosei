@@ -75,7 +75,7 @@ the answers so far lead to: a database adds its port, gRPC its port.
 | 9 | gRPC | `--grpc` | no, or a gRPC server next to the HTTP API with the first module serving its contract — see [gRPC](grpc.md); needs buf | no | no | always |
 | 10 | gRPC port | `--grpc-port` | must differ from the HTTP port | `9090` | `9090` | with gRPC |
 | 11 | broker | `--broker` | `none`; `nats` (NATS JetStream, fed by the outbox) — see [Events between services](broker.md) | `none` | `none` | for a service with a database |
-| 12 | first module | `--first-module` | a working example; empty for none | `hello` | `hello` | always |
+| 12 | first module | `--first-module` | the first module, named after what it holds (`orders`): a resource with its API, storage and tests; empty for none | none | none | always |
 | 13 | HTTP port | `--port` | | `8080` | `8080` | always |
 | 14 | git | `--git` | a repository with a first commit, `Initial commit`, when git knows your `user.name` and `user.email` | yes | yes | always |
 
@@ -160,7 +160,7 @@ shows in the output:
 | `--grpc` | | serve gRPC next to the HTTP API (see [gRPC](grpc.md)); with a first module it needs `buf`, and fails before writing anything without it |
 | `--grpc-port n` | `9090` | gRPC port for local development; must differ from `--port` |
 | `--broker none\|nats` | `none` | a broker of events between services: NATS JetStream, fed by the outbox; needs a database |
-| `--first-module name` | `hello` | example module; `""` for none |
+| `--first-module name` | none | the first module, `internal/<name>`, as `gosei gen module` writes it |
 | `--port n` | `8080` | HTTP port for local development |
 | `--git` | `true` | run `git init` and commit the generated project as `Initial commit` (skipped inside a repository, or without git; see below) |
 | `--no-install` | | do not install the dependencies of the frontend |
@@ -268,18 +268,35 @@ What is created:
 
 ```
 main.go  config.go  go.mod
+main_test.go                  the application as main.go assembles it, in a test
 .env  .env.example  .gitignore
 README.md  AGENTS.md  (CLAUDE.md, GEMINI.md → AGENTS.md)
+Dockerfile  .dockerignore     the image
 compose.yaml                  with a database
 migrations/                   with a database: migrations.go, and with a first
                               module 00001_create_<first-module>.sql
 frontend/  internal/frontend/ with a JavaScript frontend
 internal/site/                with server-rendered pages
-internal/<first-module>/      module.go api.go, and internal/core/: dto.go
-                              handler.go service.go repository.go
-                              handler_test.go
+internal/access/              with authentication: the names of the roles
+internal/<first-module>/      with --first-module: module.go api.go, and
+                              internal/core/: dto.go handler.go service.go
+                              repository.go handler_test.go
 architecture_test.go          the check of the boundaries between modules
 ```
+
+A new project holds nothing to delete before the first feature: no
+example module unless `--first-module` names one, and a start page that
+says whether the application and its database answer (with own accounts,
+who is signed in) — the page to replace with the application's own.
+
+`main.go` assembles the application in a function, `assemble(app, cfg)`,
+which `main` runs and so does `run(t)` in `main_test.go`: the whole
+application on a database of the test (`datatest.Config`), with the
+defaults of every setting but the ports. A test across modules starts
+there, with the wiring of `main.go` rather than a copy of it
+([Testing](testing.md#the-whole-application)); `TestTheApplicationStarts`
+is its first test. `gosei gen module` and `gosei add` edit `assemble` as
+they edit `main` of a project generated before it.
 
 `README.md` and `AGENTS.md` start with the **stack** the project was created
 with — kind, database, authentication, frontend and its layout, gRPC,
@@ -332,7 +349,7 @@ app.Use(broker)
 box := outbox.New(db, cfg.Events, outbox.WithBroker(broker))
 
 app.Use(
-	hello.New(db),
+	orders.New(db),
 	// gosei:modules — `gosei gen module` adds new modules above this line
 )
 
@@ -786,11 +803,11 @@ flat unless `--fsd` says otherwise. `--fsd` with `astro`, `templates` or
 **`add frontend`** writes `frontend/` and `internal/frontend/`, adds
 `web.WithFrontend(frontend.Dist())` to the `web.New` call in `main.go`,
 appends the frontend lines to `.gitignore` and installs the dependencies
-(`--no-install` skips that). The start page calls the API of the first
-module registered in `main.go` that still has the generated list-and-create
-API, through `frontend/src/api/<module>.ts` — with `--fsd`, through the
-entity slice of the module and a feature that creates one; when there is
-none, it shows the state of the backend only. Last, it generates
+(`--no-install` skips that). The first module registered in `main.go` that
+still has the generated API gets its place in the frontend:
+`frontend/src/api/<module>.ts` (with `--fsd`, the entity slice of the
+module) and, in React, Vue and Svelte, its page; the start page says
+whether the backend answers. Last, it generates
 `schema.d.ts` (`frontend/src/api/`, or `frontend/src/shared/api/` with
 `--fsd`) from the API of the project — all its modules (see
 `gosei gen api`). When that cannot run (`--no-install`, no
@@ -807,7 +824,9 @@ and [Server-rendered pages](pages.md#giving-a-module-pages) says how to give
 one pages; modules created afterwards have them.
 
 **`add db`** adds the `Database` section to `config.go`, the database module
-— and GORM, for `gorm` — to `main.go` right after `gosei.New`, the
+— and GORM, for `gorm` — to `main.go` where the assembly starts (at the
+top of `assemble`, or right after `gosei.New`), the run of `main_test.go`
+a database of the test, the
 `DATABASE__…` settings to `.env` and `.env.example`, and writes
 `compose.yaml` and `migrations/` with its `migrations.go`, handed to the
 database in `main.go`

@@ -110,6 +110,35 @@ func addAfterAssignment(src []byte, pkg, fn, statements string) ([]byte, error) 
 	return splice(src, fset.Position(stmt.End()).Offset, "\n"+statements), nil
 }
 
+// addToAssembly inserts statements where the assembly of the application
+// starts: at the top of func assemble, in a project whose main.go has one,
+// and right after "app := gosei.New(…)" in one that assembles in main.
+func addToAssembly(src []byte, statements string) ([]byte, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", src, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "assemble" && fn.Body != nil {
+			return splice(src, fset.Position(fn.Body.Lbrace).Offset+1, statements), nil
+		}
+	}
+	return addAfterAssignment(src, "gosei", "New", statements)
+}
+
+// addBeforeAssemble inserts statements before the call of assemble in a
+// test of the project: "\tcfg.Database = datatest.Config(t)\n" before
+// "\tassemble(app, cfg)\n" in main_test.go.
+func addBeforeAssemble(src []byte, statements string) ([]byte, error) {
+	call := []byte("\tassemble(app, cfg)\n")
+	at := bytes.Index(src, call)
+	if at < 0 {
+		return nil, errors.New("no call assemble(app, cfg)")
+	}
+	return splice(src, at, statements), nil
+}
+
 // addBeforeStatement inserts text before the first statement of a function
 // body that contains a call of pkg.fn — before "app.Use(web.New(…))" — and
 // before the comment lines right above that statement, which belong to it.

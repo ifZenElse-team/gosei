@@ -76,6 +76,7 @@ The API reference is the Go documentation of each package
 
 ```
 main.go            builds the application out of modules, in dependency order
+main_test.go       runs it in a test, as main.go assembles it
 config.go          the Config struct: one section per part of the application
 migrations/        SQL migrations of the whole project, one numbered sequence
 architecture_test.go  checks the boundaries between the modules
@@ -84,8 +85,8 @@ internal/orders/   a module
   api.go           its contract: what other modules may use
   internal/core/   the rest, closed to other modules by the Go compiler
     dto.go         the HTTP API: request and response types
-    handler.go     HTTP handlers, error mapping
-    service.go     logic, and the Repository interface it needs
+    handler.go     HTTP handlers
+    service.go     logic, its errors, and the Repository interface it needs
     repository.go  storage behind that interface
 ```
 
@@ -94,14 +95,17 @@ func main() {
 	var cfg Config
 	err := config.Load(&cfg)
 	app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))
+	assemble(app, cfg)
+	app.Main()
+}
 
+// assemble is the wiring; the tests of main_test.go run it too.
+func assemble(app *gosei.App, cfg Config) {
 	db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 	app.Use(db)                          // started first, stopped last
 	people := users.New(db)
 	app.Use(people, orders.New(db, people)) // orders uses the contract of users
 	app.Use(web.New(cfg.Web))            // started last, stopped first
-
-	app.Main()
 }
 ```
 

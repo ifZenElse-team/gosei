@@ -32,8 +32,9 @@ Svelte; an Astro site; or pages rendered by the application with Go
 templates and htmx) and for React, Vue and Svelte its layout (flat, or
 [Feature-Sliced Design](https://feature-sliced.design) checked by its
 linter Steiger), gRPC, for a service with a database a broker of events
-(NATS), an example module, the HTTP port, a git repository. Every project
-gets a Dockerfile.
+(NATS), a first module if you name one, the HTTP port, a git repository.
+Every project gets a Dockerfile, and nothing to delete before its first
+feature.
 Flags set the suggested answers; `--yes` skips the questions;
 `gosei new --choices` lists them all. An AI agent asked to create an
 application settles the stack with the person first:
@@ -48,7 +49,7 @@ gosei dev      # starts PostgreSQL, the API and the frontend dev server
 The API is at http://127.0.0.1:8080, its documentation at `/docs`. Then:
 
 ```sh
-gosei gen module orders   # internal/orders: its contract (api.go), routes; handlers, service, repository, tests in internal/orders/internal/core; its migration in migrations/
+gosei gen module invoices # internal/invoices: its contract (api.go), routes; handlers, service, repository, tests in internal/invoices/internal/core; its migration in migrations/
 gosei modules --check     # the modules, their dependencies and tables; the check of their boundaries
 gosei gen migration add_status_to_orders   # the next SQL migration in migrations/
 gosei add                 # add a database, a frontend, authentication, gRPC or a broker to a project created without one

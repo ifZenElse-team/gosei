@@ -121,11 +121,11 @@ func TestGeneratedDocumentsAreRecognisedByTheirMarker(t *testing.T) {
 		if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
 			t.Errorf("the documents must be recognised:\n%s", out)
 		}
-		agents := has(t, root, "AGENTS.md", "| Authentication | gateway headers (`auth/gateway`) |", "| Kind | service", "Never read `X-User-ID`")
+		agents := has(t, root, "AGENTS.md", "| Authentication | gateway headers (`auth/gateway`) |", "| Kind | service", "internal/access")
 		if s := readStamp([]byte(agents)); !s.intact || s.kind != kindService {
 			t.Errorf("the new marker: %+v", s)
 		}
-		has(t, root, "README.md", "- **Authentication:** gateway headers", "## Sign in")
+		has(t, root, "README.md", "- **Authentication:** gateway headers", "X-User-ID")
 		// The symlinks of the agents of other vendors still point at it.
 		for _, alias := range []string{"CLAUDE.md", "GEMINI.md"} {
 			if target, err := os.Readlink(filepath.Join(root, alias)); err != nil || target != "AGENTS.md" {
@@ -141,7 +141,7 @@ func TestGeneratedDocumentsAreRecognisedByTheirMarker(t *testing.T) {
 		if err := run(ctx, []string{"add", "broker", "nats", "--no-tidy"}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		has(t, root, "AGENTS.md", "| Broker | NATS JetStream (`events/nats`), fed by the outbox |", "**Announce an event to other services**")
+		has(t, root, "AGENTS.md", "| Broker | NATS JetStream (`events/nats`), fed by the outbox |")
 	})
 
 	t.Run("line endings and the end of the file", func(t *testing.T) {

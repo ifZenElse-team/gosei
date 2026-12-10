@@ -16,7 +16,7 @@ func TestNewWithAuthentication(t *testing.T) {
 		dir := t.TempDir()
 		r := &recorder{}
 		e, out := r.env(dir)
-		err := run(ctx, append([]string{"new", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, args...), e)
+		err := run(ctx, append([]string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, args...), e)
 		return filepath.Join(dir, "shop"), out.String(), err
 	}
 
@@ -37,13 +37,12 @@ func TestNewWithAuthentication(t *testing.T) {
 		has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/auth/gateway"`, "app.Use(gateway.New(cfg.Gateway))")
 		has(t, root, "config.go", "Gateway gateway.Config")
 		has(t, root, ".env", "GATEWAY__TRUSTED_NETWORKS=127.0.0.1/32,::1/128")
-		has(t, root, "internal/hello/module.go", "}, web.SignedIn())", "web.SignedIn(), web.ErrorCodes(http.StatusNotFound", "Access: every operation", "web.Role(access.Admin)")
+		has(t, root, "internal/hello/module.go", "}, web.SignedIn())", "web.SignedIn(), web.Errors(core.ErrNotFound)", "Every operation and page here is for signed-in users", "web.Role(access.Admin)")
 		has(t, root, "internal/hello/internal/core/handler_test.go", "webtest.Auth(), hello.New()})", ".As(testUser)", "func TestSignedInOnly")
 		has(t, root, "internal/access/access.go", "package access", `const Admin = "admin"`, "GATEWAY__ROLE_MAP")
 		has(t, root, ".env.example", "# GATEWAY__ROLE_MAP=")
-		has(t, root, "AGENTS.md", "internal/access", "`GATEWAY__ROLE_MAP=system_user:admin`")
-		has(t, root, "README.md", "## Sign in", "X-User-ID")
-		has(t, root, "AGENTS.md", "`auth.md`", "**Access**", "Never read `X-User-ID`")
+		has(t, root, "AGENTS.md", "internal/access", "| `auth.md` |", "gateway headers (`auth/gateway`)")
+		has(t, root, "README.md", "X-User-ID", "GATEWAY__TRUSTED_NETWORKS")
 		if strings.Contains(read(t, filepath.Join(root, "AGENTS.md")), "gosei users") {
 			t.Error("AGENTS.md of a gateway project mentions own accounts")
 		}
@@ -67,7 +66,8 @@ func TestNewWithAuthentication(t *testing.T) {
 		has(t, root, "internal/hello/module.go", `r.Fiber().Get("/hello", web.SignedIn(), m.handler.Page)`)
 		has(t, root, "internal/hello/internal/core/pages_test.go", "session.New(db, session.Config{})", ".As(sessiontest.User(t, c.App).ID)")
 		has(t, root, "internal/hello/internal/core/handler_test.go", "session.New(db, session.Config{})", ".As(sessiontest.User(t, c.App).ID)")
-		has(t, root, "AGENTS.md", "gosei users create", "gosei_auth_users (id)")
+		has(t, root, "AGENTS.md", "gosei users create", "**Forms carry no token**")
+		has(t, root, "main_test.go", "app.Use(webtest.Auth())", `c.Get("/sign-in").RequireStatus(http.StatusOK)`)
 		if !strings.Contains(out, "gosei users create you@example.com --role admin") {
 			t.Errorf("the summary does not say how to create the first administrator:\n%s", out)
 		}
@@ -129,12 +129,12 @@ func TestAddAuthentication(t *testing.T) {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		r.ran(t) // nothing to install
-		has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/auth/gateway"`, "app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))\n\n\t// The gateway in front", "app.Use(gateway.New(cfg.Gateway))")
+		has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/auth/gateway"`, "func assemble(app *gosei.App, cfg Config) {\n\t// The gateway in front", "app.Use(gateway.New(cfg.Gateway))")
 		has(t, root, "config.go", `"github.com/ifzenelse-team/gosei/auth/gateway"`, "Gateway gateway.Config")
 		has(t, root, ".env.example", "GATEWAY__TRUSTED_NETWORKS=")
 		has(t, root, ".env", "GATEWAY__TRUSTED_NETWORKS=")
-		has(t, root, "AGENTS.md", "**Access**", "internal/access")
-		has(t, root, "README.md", "## Sign in")
+		has(t, root, "AGENTS.md", "internal/access", "gateway headers (`auth/gateway`)")
+		has(t, root, "README.md", "X-User-ID")
 		has(t, root, "internal/access/access.go", `const Admin = "admin"`)
 		for _, want := range []string{"✔ Wired it into main.go and config.go", "Wrote the roles of the application", "Existing modules", "hello declare no access"} {
 			if !strings.Contains(out.String(), want) {
@@ -283,7 +283,7 @@ func TestAuthProjectsPassTheirTests(t *testing.T) {
 			dir := t.TempDir()
 			ctx := context.Background()
 			e, out := testEnv(dir)
-			args := append([]string{"new", "shop", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, tc.args...)
+			args := append([]string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, tc.args...)
 			if err := run(ctx, args, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}

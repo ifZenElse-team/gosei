@@ -70,11 +70,15 @@ A module ships its templates:
 //go:embed templates/*.html
 var templates embed.FS
 
-func (m *Module) Templates() fs.FS {
-	sub, _ := fs.Sub(templates, "templates")
-	return sub
-}
+// Templates implements view.TemplateProvider: templates/index.html is the
+// page "orders/index".
+func (m *Module) Templates() fs.FS { return templates }
 ```
+
+The view engine reads a file system that holds nothing but a directory
+`templates` from that directory — the embedded `templates/` as it is; one
+with the `.html` files at its root (`fs.Sub(templates, "templates")`) is
+read as it is.
 
 registers plain routes for them, next to its API routes:
 
@@ -214,9 +218,9 @@ func (m *Module) submit(c fiber.Ctx) error {
 Page handlers call the same service as the API handlers of the module. They
 validate what a person typed and convert it; decisions stay in the service.
 
-Other htmx attributes used by the generated pages: `hx-get` with
-`hx-trigger="load"` (the start page loads the panel of every module),
-`hx-trigger="every 5s"` (the status block refreshes itself).
+Other htmx attributes are the page's choice: `hx-get` with
+`hx-trigger="load"` loads a block after the page, `hx-trigger="every 5s"`
+refreshes one.
 
 **Cross-site request forgery.** Where a cookie signs users in (own
 accounts), every form that posts is protected without a token: an unsafe

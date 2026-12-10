@@ -56,8 +56,7 @@ func TestNewWithFeatureSlicedDesign(t *testing.T) {
 					main, router, "src/app/routes.ts", "src/app/styles/style.css",
 					"src/widgets/shell/index.ts", "src/widgets/shell/ui/Shell." + ext,
 					"src/pages/home/index.ts",
-					"src/pages/home/ui/BackendStatus." + ext, "src/pages/home/ui/HomePage." + ext,
-					"src/pages/home/ui/" + frontend + ".svg", "src/pages/home/ui/gosei.svg",
+					"src/pages/home/ui/HomePage." + ext,
 					"src/pages/not-found/index.ts", "src/pages/not-found/ui/NotFoundPage." + ext,
 					"src/shared/ui/index.ts", "src/shared/ui/Pager." + ext,
 				}
@@ -127,11 +126,9 @@ func TestNewWithFeatureSlicedDesign(t *testing.T) {
 				// pages/home: the start page, with the status of the backend.
 				contains("frontend/src/pages/home/index.ts", "HomePage")
 				page := contains("frontend/src/pages/home/ui/HomePage."+ext,
-					"gosei logo", frontendLabel(frontend)+" logo", "./gosei.svg",
 					"frontend/src/pages/home/ui/HomePage."+ext, // the hint which file to edit
-					"BackendStatus",
+					"frontend/src/app/routes.ts", "readiness()", "from '@/shared/api'", "Database",
 				)
-				contains("frontend/src/pages/home/ui/BackendStatus."+ext, "readiness", "from '@/shared/api'", "PostgreSQL connected", "GET /readyz")
 				contains("frontend/src/widgets/shell/ui/Shell."+ext, `class`, "Main")
 				lacks("frontend/src/widgets/shell/ui/Shell."+ext, "@/app", "../routes")
 
@@ -159,20 +156,19 @@ func TestNewWithFeatureSlicedDesign(t *testing.T) {
 				if !strings.Contains(routes, "path: '/orders', label: 'Orders'") || !strings.Contains(routes, "'@/pages/orders'") {
 					t.Errorf("routes.ts lists the page of the module:\n%s", routes)
 				}
-				if !strings.Contains(page, "rows of the <code>orders</code> table") {
-					t.Errorf("the start page points at the page of the module:\n%s", page)
+				if strings.Contains(page, "/v1/orders") {
+					t.Errorf("the start page has a demo of the module:\n%s", page)
 				}
 
 				// The documents describe the layout the project has.
-				agents := contains("AGENTS.md", "laid out by Feature-Sliced Design", "**Frontend layers**", "strictly below", "npm run lint:fsd", "npm test",
-					"frontend/src/shared/api/schema.d.ts", "frontend/src/entities/<entity>/api/<module>.ts", "'@/entities/order'", "fsd/insignificant-slice",
-					"src/app/routes.ts", "queryOptions", "formErrors", "// gosei:pages")
+				agents := contains("AGENTS.md", "laid out by Feature-Sliced Design", "strictly below", "npm run lint:fsd", "npm test",
+					"frontend/src/shared/api/schema.d.ts", "'@/entities/order'", "src/app/routes.ts")
 				for _, unwanted := range []string{"src/App.", "frontend/src/api/", "describeError(e)"} {
 					if strings.Contains(agents, unwanted) {
 						t.Errorf("AGENTS.md of a project laid out by Feature-Sliced Design mentions %q", unwanted)
 					}
 				}
-				contains("README.md", "laid out by Feature-Sliced Design", "npm run lint:fsd", "frontend/src/shared/api/schema.d.ts")
+				contains("README.md", "laid out by Feature-Sliced Design")
 				lacks("README.md", "frontend/src/api/")
 
 				// The summary says which layout it is.
@@ -193,7 +189,7 @@ func TestNewRefusesFeatureSlicedDesignWithoutASinglePageFrontend(t *testing.T) {
 		dir := t.TempDir()
 		r := &recorder{}
 		e, _ := r.env(dir)
-		err := run(context.Background(), []string{"new", "shop", "--frontend", frontend, "--fsd", "--no-tidy", "--git=false"}, e)
+		err := run(context.Background(), []string{"new", "--first-module", "hello", "shop", "--frontend", frontend, "--fsd", "--no-tidy", "--git=false"}, e)
 		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "--fsd") {
 			t.Errorf("%s: got %v, want %q", frontend, err, want)
 		}
@@ -473,7 +469,7 @@ func TestAddFrontendWithFeatureSlicedDesign(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	has(t, root, "frontend/src/pages/home/ui/HomePage.svelte", "kept in memory")
+	has(t, root, "frontend/src/pages/home/ui/HomePage.svelte", "readiness()", "src/app/routes.ts")
 	has(t, root, "frontend/src/app/routes.ts", "path: '/hello'")
 	has(t, root, "frontend/package.json", `"lint:fsd"`)
 	// No dependencies, so no types: none is left behind, and the note names
@@ -492,10 +488,10 @@ func TestAddFrontendWithFeatureSlicedDesign(t *testing.T) {
 		}
 	}
 	// The documents the generator wrote describe the new layout…
-	if got := has(t, root, "README.md", "laid out by Feature-Sliced Design", "frontend/src/shared/api/schema.d.ts"); got == readme {
+	if got := has(t, root, "README.md", "laid out by Feature-Sliced Design"); got == readme {
 		t.Error("README.md was not regenerated")
 	}
-	has(t, root, "AGENTS.md", "**Frontend layers**", "npm run lint:fsd")
+	has(t, root, "AGENTS.md", "frontend/src/shared/api/schema.d.ts", "npm run lint:fsd")
 
 	// …and they are still what the generator writes for this project, so a
 	// later change regenerates them again: the layout is read from the
@@ -508,7 +504,7 @@ func TestAddFrontendWithFeatureSlicedDesign(t *testing.T) {
 		t.Errorf("got:\n%s", out)
 	}
 	has(t, root, "README.md", "laid out by Feature-Sliced Design", "PostgreSQL")
-	has(t, root, "AGENTS.md", "**Frontend layers**", "GOSEI_TEST_DATABASE_URL")
+	has(t, root, "AGENTS.md", "laid out by Feature-Sliced Design", "GOSEI_TEST_DATABASE_URL")
 
 	// Refusals: a layout for a frontend without one, a layout for a database.
 	root, r = plainProject(t)
@@ -537,7 +533,7 @@ func TestAddFrontendWithFeatureSlicedDesign(t *testing.T) {
 	if !strings.Contains(out.String(), "Frontend layout") || !strings.Contains(out.String(), "✔ Layout         Feature-Sliced Design") {
 		t.Errorf("got:\n%s", out)
 	}
-	has(t, root, "frontend/src/pages/home/ui/HomePage.vue", "gosei</span> + Vue")
+	has(t, root, "frontend/src/pages/home/ui/HomePage.vue", "<h1>shop</h1>")
 }
 
 func TestKebab(t *testing.T) {

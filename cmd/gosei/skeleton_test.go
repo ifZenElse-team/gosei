@@ -54,7 +54,7 @@ func TestAServiceWithAFrontendHasTheSkeleton(t *testing.T) {
 	has(t, root, "frontend/src/app/routes.ts", "path: '/orders', label: 'Orders'", "// gosei:pages")
 	has(t, root, "frontend/src/shared/api/query.ts", "export function queryOptions")
 	has(t, root, "AGENTS.md", "| Kind | service", "| Frontend | Vue, laid out by Feature-Sliced Design |", "<!-- gosei:generated format=2 kind=service sha256=",
-		"src/app/routes.ts", "queryOptions")
+		"src/app/routes.ts", "npm test")
 	has(t, root, "README.md", "- **Kind:** service", "- **Frontend:** Vue, laid out by Feature-Sliced Design", "<!-- gosei:generated format=2 kind=service sha256=")
 }
 
@@ -72,10 +72,10 @@ func TestDocumentsOfAFrontendBeforeTheSkeleton(t *testing.T) {
 		calls string
 	}{
 		{"react-session", "add grpc --no-tidy",
-			[]string{"src/App.*        the start page", "`describeError(e)`", "frontend/src/api/<module>.ts", "gRPC"},
+			[]string{"frontend/        React, Vite, TypeScript; the client of the API in src/api/", "gRPC"},
 			"frontend/src/api/items.ts"},
 		{"vue-fsd", "add db pgx --no-tidy",
-			[]string{"(a router goes there once there is a second page)", "`describeError(e)`", "frontend/src/entities/<entity>/api/<module>.ts", "PostgreSQL"},
+			[]string{"frontend/        Vue, Vite, TypeScript, laid out by Feature-Sliced Design; the client of the API in src/shared/api/", "PostgreSQL"},
 			"frontend/src/entities/item/api/items.ts"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {

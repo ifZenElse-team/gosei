@@ -43,7 +43,7 @@ func TestNewWithGRPC(t *testing.T) {
 	r := &recorder{}
 	r.onRun = fakeBuf(func(string) string { return "package hellov1\n" })
 	e, out := r.env(dir)
-	if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--grpc", "--grpc-port", "9400", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--grpc", "--grpc-port", "9400", "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	root := filepath.Join(dir, "shop")
@@ -66,11 +66,11 @@ func TestNewWithGRPC(t *testing.T) {
 		"rpc Delete(DeleteRequest) returns (DeleteResponse);", "optional string name = 2;", "string id = 1;", "hello_not_found")
 	has(t, root, "proto/hello/v1/hello.pb.go", "package hellov1")
 	has(t, root, "internal/hello/grpc.go", "func (m *Module) Services(r *rpc.Registrar)", "hellov1.RegisterHelloServiceServer(r, core.NewGRPCHandler(m.handler))")
-	has(t, root, "internal/hello/internal/core/grpc.go", "type GRPCHandler struct", "g.service.Get(ctx, id)", "changes.Name = in.Name", "return nil, mapErr(err)",
+	has(t, root, "internal/hello/internal/core/grpc.go", "type GRPCHandler struct", "g.service.Get(ctx, id)", "changes.Name = in.Name", "return nil, err",
 		`web.Invalid(web.FieldError("name", "expected length >= 1", name))`, `web.Invalid(web.FieldError("id", "expected string to be RFC 4122 uuid", s))`)
 	has(t, root, "internal/hello/internal/core/grpc_test.go", "rpctest.New(t, []gosei.Module{hello.New()})", `d.Code != "hello_not_found"`)
-	has(t, root, "README.md", "**the gRPC server** at 127.0.0.1:9400", "gosei gen proto")
-	has(t, root, "AGENTS.md", "| `grpc.md` |", "**gRPC** (`grpc.md`)", "rpctest.NewFake(t)")
+	has(t, root, "README.md", "the gRPC server at\n127.0.0.1:9400")
+	has(t, root, "AGENTS.md", "| `grpc.md` |", "proto/<name>/v1  the gRPC contracts", "gosei gen proto")
 	for _, w := range []string{"✔ Generated the gRPC code · proto/hello/v1", "gRPC           127.0.0.1:9400"} {
 		if !strings.Contains(out.String(), w) {
 			t.Errorf("the output lacks %q:\n%s", w, out)
@@ -90,13 +90,13 @@ func TestNewWithGRPC(t *testing.T) {
 
 	// With one, buf is required before anything is written.
 	e, _ = r.env(dir)
-	if err := run(ctx, []string{"new", "nobuf", "--grpc", "--git=false"}, e); err == nil || !strings.Contains(err.Error(), "go install github.com/bufbuild/buf/cmd/buf@") {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "nobuf", "--grpc", "--git=false"}, e); err == nil || !strings.Contains(err.Error(), "go install github.com/bufbuild/buf/cmd/buf@") {
 		t.Errorf("got %v", err)
 	}
 	if exists(filepath.Join(dir, "nobuf")) {
 		t.Error("nothing is written when buf is missing")
 	}
-	if err := run(ctx, []string{"new", "same", "--grpc", "--port", "9090", "--git=false"}, e); err == nil || !strings.Contains(err.Error(), "--grpc-port") {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "same", "--grpc", "--port", "9090", "--git=false"}, e); err == nil || !strings.Contains(err.Error(), "--grpc-port") {
 		t.Errorf("the same port for both servers: %v", err)
 	}
 
@@ -104,7 +104,7 @@ func TestNewWithGRPC(t *testing.T) {
 	// rendered before.
 	r = &recorder{}
 	e, _ = r.env(dir)
-	if err := run(ctx, []string{"new", "plain", "--git=false", "--no-tidy"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "plain", "--git=false", "--no-tidy"}, e); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range []string{"main.go", "config.go", ".env.example", "README.md", "AGENTS.md"} {
@@ -136,7 +136,7 @@ func TestAddGRPC(t *testing.T) {
 	fresh := t.TempDir()
 	rr := &recorder{onRun: fakeBuf(func(string) string { return "package hellov1\n" })}
 	fe, _ := rr.env(fresh)
-	if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--grpc", "--grpc-port", "9401", "--port", "9200", "--git=false", "--no-tidy"}, fe); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--grpc", "--grpc-port", "9401", "--port", "9200", "--git=false", "--no-tidy"}, fe); err != nil {
 		t.Fatal(err)
 	}
 	if want := read(t, filepath.Join(fresh, "shop", "main.go")); main != want {
@@ -151,8 +151,8 @@ func TestAddGRPC(t *testing.T) {
 	if strings.Count(env, "GRPC__HOST") != 1 {
 		t.Errorf(".env: the section must be added once:\n%s", env)
 	}
-	has(t, root, "AGENTS.md", "**gRPC** (`grpc.md`)")
-	has(t, root, "README.md", "**the gRPC server** at 127.0.0.1:9401")
+	has(t, root, "AGENTS.md", "proto/<name>/v1  the gRPC contracts")
+	has(t, root, "README.md", "the gRPC server at\n127.0.0.1:9401")
 	for _, w := range []string{"✔ Wrote buf.yaml, buf.gen.yaml and the settings in .env", "✔ Wired it into main.go and config.go", "✔ Updated README.md and AGENTS.md", "✔ gRPC is added"} {
 		if !strings.Contains(out.String(), w) {
 			t.Errorf("the output lacks %q:\n%s", w, out)
@@ -334,7 +334,7 @@ func TestNewProjectWithGRPCPassesItsTests(t *testing.T) {
 			dir := t.TempDir()
 			e, out := testEnv(dir)
 			ctx := context.Background()
-			args := []string{"new", "shop", "--db", db, "--grpc", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}
+			args := []string{"new", "--first-module", "hello", "shop", "--db", db, "--grpc", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}
 			if tc.auth != "" {
 				args = append(args, "--auth", tc.auth)
 			}

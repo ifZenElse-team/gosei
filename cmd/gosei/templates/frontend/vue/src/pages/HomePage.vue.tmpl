@@ -1,54 +1,47 @@
 <script setup lang="ts">
-// The start page: what this is, and whether the backend runs.
-<%- if .FirstModule %>
-import { RouterLink } from 'vue-router'
-<%- end %>
+// The start page: whether the backend answers.
+import { onMounted, ref } from 'vue'
 <%- if .FSD %>
-import BackendStatus from './BackendStatus.vue'
-import goseiLogo from './gosei.svg'
-import vueLogo from './vue.svg'
+import { type Readiness, readiness } from '@/shared/api'
 <%- else %>
-import goseiLogo from '../assets/gosei.svg'
-import vueLogo from '../assets/vue.svg'
-import BackendStatus from '../components/BackendStatus.vue'
+import { type Readiness, readiness } from '../api/client'
 <%- end %>
+
+const ready = ref<Readiness | null>(null)
+
+onMounted(async () => {
+  ready.value = await readiness()
+})
 </script>
 
 <template>
-  <header>
-    <div class="logos">
-      <a href="https://github.com/ifzenelse-team/gosei" target="_blank" rel="noreferrer">
-        <img :src="goseiLogo" alt="gosei logo" />
-      </a>
-      <span class="plus">+</span>
-      <a href="https://vuejs.org" target="_blank" rel="noreferrer">
-        <img :src="vueLogo" alt="Vue logo" />
-      </a>
-    </div>
-    <h1><span>gosei</span> + Vue</h1>
-    <p class="lead">Edit <code>frontend/<%.FrontendEntry%></code> and save: the page updates in place.</p>
-  </header>
-
-  <BackendStatus />
-<%- if .FirstModule %>
+  <h1><%.App%></h1>
+  <p class="lead">
+    This is the start page, <code>frontend/<%.FrontendEntry%></code>; the pages are listed in
+    <code>frontend/<% if .FSD %>src/app/<% else %>src/<% end %>routes.ts</code>.
+  </p>
 
   <section class="card">
-    <h2>Try the API</h2>
-    <p class="hint">
-      The page <RouterLink to="/<%.FirstModule%>"><%.ModuleTitle%></RouterLink> lists, adds, renames and deletes through
-      <code>/v1/<%.FirstModule%></code>.
-<%- if .DemoInMemory %>
-      Items are kept in memory: restart the backend and they are gone.
-<%- else %>
-      Items are rows of the <code><%.FirstModule%></code> table in PostgreSQL.
+    <div class="status">
+      <span class="dot" :class="ready === null ? '' : ready.status === 'unreachable' ? 'down' : 'up'" />
+      <span class="name">API</span>
+      <span v-if="ready === null">checking…</span>
+      <span v-else-if="ready.status === 'unreachable'">not reachable — is <code>gosei dev</code> running?</span>
+      <span v-else>running</span>
+    </div>
+<%- if ne .DB "none" %>
+    <div class="status">
+      <span class="dot" :class="ready?.checks?.db?.status ?? ''" />
+      <span class="name">Database</span>
+      <span v-if="!ready?.checks?.db">{{ ready === null ? 'checking…' : 'unknown' }}</span>
+      <span v-else-if="ready.checks.db.status === 'up'">connected</span>
+      <span v-else>not connected: {{ ready.checks.db.error }}</span>
+    </div>
 <%- end %>
-    </p>
   </section>
-<%- end %>
 
   <footer>
     <a href="/docs">API documentation</a>
     <a href="https://github.com/ifzenelse-team/gosei/tree/main/docs" target="_blank" rel="noreferrer">gosei guide</a>
-    <a href="https://vuejs.org" target="_blank" rel="noreferrer">Vue</a>
   </footer>
 </template>

@@ -51,14 +51,14 @@ func TestGeneratedModuleShape(t *testing.T) {
 				}
 				has(t, root, "architecture_test.go", "archtest.Verify(t, \".\")", `"github.com/ifzenelse-team/gosei/archtest"`)
 				has(t, root, "internal/orders/module.go", `"shop/internal/orders/internal/core"`, "m.handler.Create")
-				has(t, root, "AGENTS.md", "`modules.md`", "gosei modules --check", "internal/core/", "Never import another module's `internal/`")
-				has(t, root, "README.md", "gosei modules", "architecture_test.go")
+				has(t, root, "AGENTS.md", "`modules.md`", "gosei modules --check", "internal/<name>/internal/core/", "architecture_test.go")
+				has(t, root, "README.md", "the boundaries between the modules included")
 				if db != dbNone {
-					has(t, root, "AGENTS.md", "A table belongs to the module it is named after", "ON DELETE RESTRICT")
+					has(t, root, "AGENTS.md", "A table belongs to the module it is named after", "never cascades")
 				}
 				if frontend == feTemplates {
-					has(t, root, "internal/orders/module.go", "//go:embed templates/*.html", "func (m *Module) Templates() fs.FS")
-					has(t, root, "AGENTS.md", "`internal/orders/templates/index.html` is the\n  page `orders/index`")
+					has(t, root, "internal/orders/module.go", "//go:embed templates/*.html", "func (m *Module) Templates() fs.FS { return templates }")
+					has(t, root, "AGENTS.md", "and `templates/`")
 				}
 			})
 		}
@@ -108,7 +108,7 @@ func TestFlatModulesNextToNewOnes(t *testing.T) {
 	if err := run(ctx, []string{"add", "frontend", "vue", "--no-install"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if !strings.Contains(out.String(), "calls the API of the legacy module") {
+	if !strings.Contains(out.String(), "the API of legacy in the frontend") {
 		t.Errorf("the flat module must be found:\n%s", out)
 	}
 	if got, _ := demoModule(root, false); got != "legacy" {
@@ -169,7 +169,7 @@ func TestDocumentsOfFlatModulesAreKept(t *testing.T) {
 	if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
 		t.Errorf("the documents must be recognised:\n%s", out)
 	}
-	agents := has(t, root, "AGENTS.md", "frontend/", "dto.go           the API contract", "| Frontend | React, flat layout |", "<!-- gosei:generated format=2 kind=app ")
+	agents := has(t, root, "AGENTS.md", "frontend/", "a module: module.go, dto.go, handler.go", "| Frontend | React, flat layout |", "<!-- gosei:generated format=2 kind=app ")
 	for _, unwanted := range []string{"modules.md", "internal/core", "gosei modules"} {
 		if strings.Contains(agents, unwanted) {
 			t.Errorf("AGENTS.md of flat modules mentions %q", unwanted)
@@ -184,7 +184,7 @@ func TestDocumentsOfFlatModulesAreKept(t *testing.T) {
 	if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
 		t.Errorf("the documents must be recognised by their marker:\n%s", out)
 	}
-	agents = has(t, root, "AGENTS.md", "dto.go           the API contract", "| Authentication | gateway headers (`auth/gateway`) |")
+	agents = has(t, root, "AGENTS.md", "a module: module.go, dto.go, handler.go", "| Authentication | gateway headers (`auth/gateway`) |")
 	if strings.Contains(agents, "internal/core") {
 		t.Error("the documents of flat modules must stay flat")
 	}
@@ -217,10 +217,7 @@ func TestDocumentsWithoutErrorCodesAreUpdated(t *testing.T) {
 	if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
 		t.Errorf("the documents must be recognised:\n%s", out)
 	}
-	has(t, root, "AGENTS.md", "frontend/", "`web.Invalid(web.FieldError(\"body.slug\", message, value), …)`",
-		"`web.ErrorCodes(http.StatusNotFound, core.CodeNotFound)`",
-		"| `httpclient.md` |", "Never `http.DefaultClient`",
-		"| `jobs.md` |", "**Never do slow work in a\n  request**", "**job handlers must be idempotent**", "**Do work in the background**",
+	has(t, root, "AGENTS.md", "frontend/", "| `httpclient.md` |", "| `jobs.md` |", "| `http.md` |",
 		"| Kind | app — a full application |", "<!-- gosei:generated format=2 kind=app ")
 }
 
@@ -252,7 +249,6 @@ func TestDocumentsWithoutEventsAreUpdated(t *testing.T) {
 	if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
 		t.Errorf("the documents must be recognised:\n%s", out)
 	}
-	has(t, root, "AGENTS.md", "frontend/", "modules.md", "internal/core", "| `events.md` |", "**handlers must be idempotent**",
-		"**Never publish from inside\n    another module's transaction.**", "<!-- gosei:generated format=2 kind=app ")
-	has(t, root, "README.md", "\"Events\" in the\nguide", "<!-- gosei:generated format=2 kind=app ")
+	has(t, root, "AGENTS.md", "frontend/", "modules.md", "internal/core", "| `events.md` |", "<!-- gosei:generated format=2 kind=app ")
+	has(t, root, "README.md", "the boundaries between the modules included", "<!-- gosei:generated format=2 kind=app ")
 }

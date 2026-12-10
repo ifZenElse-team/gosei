@@ -24,7 +24,7 @@ type newOptions struct {
 	Kind        string // what is built: app or service; empty means not chosen yet (app)
 	Dir         string // project directory
 	Module      string // Go module path; empty means the directory name
-	FirstModule string // name of the example module; empty means none
+	FirstModule string // name of the first module; empty means none
 	Port        int    // HTTP port for local development
 	DB          string // storage: none, pgx or gorm
 	DBPort      int    // PostgreSQL port for local development
@@ -76,7 +76,7 @@ func (o *newOptions) kind() string {
 // not depend on the kind of project.
 func defaultNewOptions() newOptions {
 	return newOptions{
-		FirstModule: "hello", Port: 8080, DB: dbNone, DBPort: 5432, Frontend: feNone,
+		Port: 8080, DB: dbNone, DBPort: 5432, Frontend: feNone,
 		GRPCPort: defaultGRPCPort, Broker: brokerNone, Git: true,
 	}
 }
@@ -619,6 +619,7 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		ModuleContracts:   true,
 		// Every project gets the Dockerfile.
 		Docker:    true,
+		Assembled: true,
 		GoVersion: defaultGoVersion, ProjectDir: target,
 	}
 	if err := render("templates/project", target, data); err != nil {
@@ -632,10 +633,9 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		}
 	}
 	if isJSFrontend(o.Frontend) {
-		// The start page of the frontend calls the API of the first module.
+		// The first module has its API in the frontend, and its page.
 		if o.FirstModule != "" {
 			data = data.withDemo(o.FirstModule, entityName(o.FirstModule, ""))
-			data.DemoInMemory = o.DB == dbNone
 		}
 		if err := renderFrontend(target, data); err != nil {
 			return "", err
