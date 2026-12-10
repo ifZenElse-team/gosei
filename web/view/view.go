@@ -499,20 +499,32 @@ func (e *Engine) requestFuncs(inst *instance) template.FuncMap {
 	return funcs
 }
 
-// QueryLink returns the URL of the request c with the query parameters given in
-// pairs — name, value, name, value — set, and its other parameters kept; a
-// value that is "" or nil removes the parameter. It is the "link" template
-// function: the pager and the headers of a list keep its filters.
+// QueryLink returns the URL of the request c with the query parameters
+// given in pairs — name, value, name, value — set, and its other
+// parameters kept; a value that is "" or nil removes the parameter. A path
+// before the pairs replaces the path of the request: the same query on
+// another page. A parameter of the request without a value is left out —
+// web.Bind reads it as absent, and a form of filters sends one for every
+// empty field. It is the "link" template function: the pager and the
+// headers of a list keep its filters, and so does the link of its export.
 //
 //	<a href="{{link "page" .List.Next}}">Next</a>
 //	<a href="{{link "sort" "title" "page" ""}}">Title</a>
+//	<a href="{{link "/orders/export.csv" "page" ""}}">CSV</a>
 func QueryLink(c fiber.Ctx, pairs ...any) (string, error) {
+	target := c.Path()
 	if len(pairs)%2 != 0 {
-		return "", errors.New("link: give the parameters in pairs, name then value")
+		p, ok := pairs[0].(string)
+		if !ok || !strings.HasPrefix(p, "/") {
+			return "", errors.New("link: give a path, then the parameters in pairs, name then value")
+		}
+		target, pairs = p, pairs[1:]
 	}
 	q := url.Values{}
 	for k, v := range c.Request().URI().QueryArgs().All() {
-		q.Add(string(k), string(v))
+		if len(v) > 0 {
+			q.Add(string(k), string(v))
+		}
 	}
 	for i := 0; i < len(pairs); i += 2 {
 		name, ok := pairs[i].(string)
@@ -530,9 +542,9 @@ func QueryLink(c fiber.Ctx, pairs ...any) (string, error) {
 		}
 	}
 	if len(q) == 0 {
-		return c.Path(), nil
+		return target, nil
 	}
-	return c.Path() + "?" + q.Encode(), nil
+	return target + "?" + q.Encode(), nil
 }
 
 // IsHTMX reports whether the request was made by htmx, which wants a

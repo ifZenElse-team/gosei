@@ -254,6 +254,10 @@ nav.top .who {
   color: var(--muted);
 }
 
+nav.top form {
+  display: contents;
+}
+
 button.link {
   padding: 0;
   background: none;

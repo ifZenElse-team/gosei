@@ -91,6 +91,13 @@ func (b *books) Routes(r *web.Router) {
 		return nil, b.add(in.Body.Title)
 	}, web.Errors(errTaken, errDull, errGone))
 	r.Fiber().Get("/books", func(c fiber.Ctx) error { return b.page(c, view.Form{}) })
+	r.Fiber().Get("/books/response", func(c fiber.Ctx) error {
+		// A response of the API, whose member body is not a Body.
+		return b.page(c, view.FormOf(struct {
+			Title string `json:"title"`
+			Body  string `json:"body"`
+		}{Title: "Odes", Body: "text"}))
+	})
 	r.Fiber().Get("/books/edit", func(c fiber.Ctx) error {
 		return b.page(c, view.FormOf(bookInput{Body: bookRequest{Title: "Odes", Year: 1819, Genres: []string{"poetry"}}}))
 	})
@@ -190,5 +197,8 @@ func TestFormOfFillsAFormToEdit(t *testing.T) {
 	}
 	if strings.Contains(page, `class="error"`) {
 		t.Errorf("a form to edit is not refused:\n%s", page)
+	}
+	if page := string(library(t).Get("/books/response").RequireStatus(http.StatusOK).Body); !strings.Contains(page, `value="Odes"`) {
+		t.Errorf("a response fills the form:\n%s", page)
 	}
 }

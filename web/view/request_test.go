@@ -34,7 +34,7 @@ func (office) Name() string { return "office" }
 
 func (office) Templates() fs.FS {
 	return fstest.MapFS{"list.html": file(`{{define "content"}}<h1>List</h1>{{template "rows" .}}{{end}}
-{{define "rows"}}<div id="rows">{{range .Items}}<i>{{.}}</i>{{end}}<a id="next" href="{{link "page" .Next}}">next</a><a id="sort" href="{{link "sort" "name" "page" ""}}">by name</a> {{when "now"}}</div>{{end}}`)}
+{{define "rows"}}<div id="rows">{{range .Items}}<i>{{.}}</i>{{end}}<a id="next" href="{{link "page" .Next}}">next</a><a id="sort" href="{{link "sort" "name" "page" ""}}">by name</a><a id="csv" href="{{link "/issues.csv" "page" ""}}">csv</a> {{when "now"}}</div>{{end}}`)}
 }
 
 func (office) Nav() []view.Link {
@@ -108,11 +108,12 @@ func TestTheLayoutShowsWhatTheUserMayOpen(t *testing.T) {
 func TestLinksKeepTheQueryOfTheRequest(t *testing.T) {
 	c := officeSite(t).As("ann")
 
-	page := string(c.Get("/issues?status=open&q=a%26b&page=1&lang=lv").RequireStatus(http.StatusOK).Body)
+	page := string(c.Get("/issues?status=open&q=a%26b&page=1&lang=lv&label=").RequireStatus(http.StatusOK).Body)
 	for _, want := range []string{
 		`<html lang="lv">`,
 		`id="next" href="/issues?lang=lv&amp;page=2&amp;q=a%26b&amp;status=open"`,
 		`id="sort" href="/issues?lang=lv&amp;q=a%26b&amp;sort=name&amp;status=open"`,
+		`id="csv" href="/issues.csv?lang=lv&amp;q=a%26b&amp;status=open"`,
 		`now@/issues`,
 	} {
 		if !strings.Contains(page, want) {

@@ -38,8 +38,9 @@ type Form struct {
 func FormOf(v any) Form {
 	rv := reflect.Indirect(reflect.ValueOf(v))
 	if rv.Kind() == reflect.Struct {
-		if body := rv.FieldByName("Body"); body.IsValid() {
-			v = body.Interface()
+		// The Body of an input: a struct, not a member of JSON.
+		if f, ok := rv.Type().FieldByName("Body"); ok && f.Tag.Get("json") == "" && reflect.Indirect(rv.FieldByIndex(f.Index)).Kind() == reflect.Struct {
+			v = rv.FieldByIndex(f.Index).Interface()
 		}
 	}
 	data, err := json.Marshal(v)
