@@ -875,6 +875,17 @@ nothing and that somebody else's files at the same path survive.
   (`relay.Run` abandons one that does not return) and releases what is
   held on a context of its own, after the deadline — never by racing it.
   Test a stop with a context the test ends, not with a short timeout.
+  The claims of an instance (and its wait for the next due row) leave
+  alone what it holds (`relay.Held.IDs`): it never takes back a row whose
+  handler runs or whose outcome is still on its way, however long past
+  the lease. A late outcome must change nothing: it is written only if the
+  row is still the attempt claimed, the end of a group is asked only for
+  rows the recorder's transaction wrote, and the outcome is logged
+  (`jobs.done`, `events.delivered`, …) only once written —
+  `jobs.superseded`/`events.superseded` otherwise. A test that moves a
+  `jobstest.Clock` waits first until every attempt is recorded, never
+  past a lease by luck: `jobqueue.HoldOutcomes`/`outbox.HoldOutcomes`
+  (in `export_test.go`) hold the recorder to test that moment.
 - `go test ./...` in the root covers only the core module. Use `make test`.
 - A command (`openapi`, `migrate`, …) runs after `Init` and **without**
   `Start`: do not rely on a started resource there.
