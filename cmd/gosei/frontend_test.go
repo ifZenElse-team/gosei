@@ -559,8 +559,19 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 			}
 			tool("frontend", "npm", "run", "check")
 
-			// The backend stops sending a field the start page shows: the
-			// frontend no longer type-checks. This is the point of it all.
+			// The backend stops sending a field a page shows: the frontend no
+			// longer type-checks. This is the point of it all. A single-page
+			// frontend has the page of the module; an Astro site gets one
+			// here, listing the items with the calls of the module.
+			if tc.frontend == feAstro {
+				entity := entityName(tc.module, "")
+				write(t, filepath.Join(root, "frontend", "src", "pages", tc.module+".astro"), "---\nimport Layout from '../layouts/Layout.astro';\n---\n\n"+
+					"<Layout>\n  <ul id=\"items\"></ul>\n</Layout>\n\n<script>\n  import { latest"+entity+"s } from '../api/"+tc.module+".ts';\n\n"+
+					"  latest"+entity+"s(5).then(({ items }) => {\n    document.getElementById('items')!.replaceChildren(\n"+
+					"      ...items.map((item) => {\n        const li = document.createElement('li');\n"+
+					"        li.textContent = `${item.name} ${new Date(item.createdAt).toLocaleString()}`;\n        return li;\n      }),\n    );\n  });\n</script>\n")
+				tool("frontend", "npm", "run", "check")
+			}
 			write(t, dto, strings.Replace(read(t, dto), "`json:\"createdAt\"`", "`json:\"created\"`", 1))
 			if err := genAPI(); err != nil {
 				t.Fatal(err)

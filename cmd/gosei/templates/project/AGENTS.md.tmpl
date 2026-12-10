@@ -41,9 +41,14 @@ architecture_test.go  the boundaries between the modules
 <%- if .HasAuth %>
 internal/access  the names of the roles (access.Admin): not a module
 <%- end %>
-internal/<name>  a module: module.go (New, Name, Routes), api.go (its contract)<% if .Pages %>,
-                 templates/ (its pages)<% end %>, internal/core/ (the rest: dto.go, handler.go,
-                 <% if .Pages %>pages.go, <% end %>service.go, repository.go, tests), closed to other modules
+internal/<name>  a module
+  module.go        New, Name, Routes<% if .Pages %>, Templates, Nav<% end %>
+  api.go           its contract: what other modules may use
+<%- if .Pages %>
+  templates/       its pages
+<%- end %>
+  internal/core/   the rest, closed to other modules: dto.go, handler.go,
+                   <% if .Pages %>pages.go, <% end %>service.go (its errors), repository.go, tests
 <%- else %>
 internal/<name>  a module: module.go, dto.go, handler.go, service.go, repository.go<% if .OwnMigrations %>,
                  migrations/<% end %><% if .Pages %>, pages.go, templates/<% end %>
@@ -54,13 +59,15 @@ internal/site    the shell of the site: templates/ (layout, home, error), static
 <%- if .GRPC %>
 proto/<name>/v1  the gRPC contracts, with their generated *.pb.go
 <%- end %>
-<%- if and .Vite .Skeleton %>
-frontend/        <%.FrontendName%>, Vite, TypeScript<% if .FSD %>, laid out by Feature-Sliced Design<% end %>; the pages in <% if .FSD %>src/app/<% else %>src/<% end %>routes.ts,
-                 the client of the API in <%.APIDir%>/
-<%- else if .Vite %>
-frontend/        <%.FrontendName%>, Vite, TypeScript<% if .FSD %>, laid out by Feature-Sliced Design<% end %>; the client of the API in <%.APIDir%>/
+<%- if .Vite %>
+frontend/        <%.FrontendName%>, Vite, TypeScript<% if .FSD %>, laid out by Feature-Sliced Design<% end %>
+<%- if .Skeleton %>
+  <% if .FSD %>src/app/<% else %>src/<% end %>routes.ts<% if not .FSD %>   <% end %> the pages: path, label in the navigation<% if .AuthSession %>, access<% end %>
+<%- end %>
+  <%.APIDir%>/<% if not .FSD %>        <% else %> <% end %> the client of the API
 <%- else if .JSFrontend %>
-frontend/        <%.FrontendName%>, TypeScript: a page per file in src/pages, the client of the API in src/api/
+frontend/        <%.FrontendName%>, TypeScript: a page per file in src/pages
+  src/api/         the client of the API
 <%- end %>
 <%- if .JSFrontend %>
 internal/frontend  embeds the built frontend (dist/) into the binary
@@ -118,16 +125,18 @@ export GOSEI_TEST_DATABASE_URL='postgres://<%.DBName%>:<%.DBName%>@127.0.0.1:<%.
 ```
 <%- end %>
 
-The API is at http://127.0.0.1:<%.Port%><% if .Pages %>/v1/… (the site at /)<% end %>, its documentation at `/docs`<% if .JSFrontend %>; in development the frontend is at <%.DevServerURL%><% end %>.
+The API is at http://127.0.0.1:<%.Port%><% if .Pages %>/v1/… (the site at /)<% end %>, its documentation at `/docs`.<% if .JSFrontend %>
+In development the frontend is at <%.DevServerURL%>.<% end %>
 
 ## Rules the checks enforce
 <% if .ModuleContracts %>
 - **A module is a directory of `internal/`.** Its root package holds
   `module.go` and `api.go`<% if .Pages %>, and `templates/`<% end %>; everything else goes into
   `internal/<name>/internal/core/`, which the compiler closes to other
-  modules.<% if .HasAuth %> (`internal/access` is not a module: role names only.)<% end %> Another module uses only what `api.go` declares — taken in its
-  `New`, through an interface of its own, and passed in `main.go`.
-  Registration order in `main.go` is dependency order; Go refuses cycles.
+  modules. Another module uses only what `api.go` declares — taken in
+  its `New`, through an interface of its own, and passed in `main.go`.
+  Registration order in `main.go` is dependency order; Go refuses cycles.<% if .HasAuth %>
+  `internal/access` is not a module: it holds the names of the roles.<% end %>
 <%- if ne .DB "none" %>
 - **A table belongs to the module it is named after** (`orders`,
   `orders_lines`), and only that module queries it. A foreign key to
@@ -141,11 +150,13 @@ The API is at http://127.0.0.1:<%.Port%><% if .Pages %>/v1/… (the site at /)<%
   needs B, A declares a small interface, and `main.go` passes B to A's
   `New`.
 <%- end %>
-- **Never edit what is generated**: <% if .JSFrontend %>`frontend/<%.APIDir%>/schema.d.ts`, <% end %><% if .GRPC %>`*.pb.go`, <% end %><% if .JSFrontend %>`internal/frontend/dist`,
-  <% end %><% if .Skeleton %>the files of the frontend that end with a `gosei:generated` marker, <% end %>`Dockerfile`,
-  `.dockerignore`, and this file and `README.md` outside the section between
-  the `gosei:project` lines at the end. `gosei docs` keeps them current;
-  an edited one stops getting gosei's changes.
+- **Never edit what is generated**: `Dockerfile`, `.dockerignore`<% if .GRPC %>,
+  `*.pb.go`<% end %><% if .JSFrontend %>,
+  `frontend/<%.APIDir%>/schema.d.ts`, `internal/frontend/dist`<% end %><% if .Skeleton %>,
+  the files of the frontend that end with a `gosei:generated` marker<% end %>,
+  and this file and `README.md` outside the section between the
+  `gosei:project` lines at the end. `gosei docs` keeps them current; an
+  edited one stops getting gosei's changes.
 <%- if .ProjectMigrations %>
 - **Never edit a migration applied anywhere** but in your own development
   database: add the next one (`gosei gen migration`).

@@ -72,10 +72,10 @@ func TestDocumentsOfAFrontendBeforeTheSkeleton(t *testing.T) {
 		calls string
 	}{
 		{"react-session", "add grpc --no-tidy",
-			[]string{"frontend/        React, Vite, TypeScript; the client of the API in src/api/", "gRPC"},
+			[]string{"frontend/        React, Vite, TypeScript\n  src/api/         the client of the API", "gRPC"},
 			"frontend/src/api/items.ts"},
 		{"vue-fsd", "add db pgx --no-tidy",
-			[]string{"frontend/        Vue, Vite, TypeScript, laid out by Feature-Sliced Design; the client of the API in src/shared/api/", "PostgreSQL"},
+			[]string{"frontend/        Vue, Vite, TypeScript, laid out by Feature-Sliced Design\n  src/shared/api/  the client of the API", "PostgreSQL"},
 			"frontend/src/entities/item/api/items.ts"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {

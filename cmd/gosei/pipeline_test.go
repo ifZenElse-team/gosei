@@ -114,7 +114,7 @@ func wireQueue(t *testing.T, root, db string) {
 	}
 	edit("main.go",
 		"import (\n", "import (\n\t\""+queuePath+"\"\n",
-		"\t// Modules are registered in dependency order", "\t"+create+"\n\n\t// Modules are registered in dependency order",
+		"\tapp.Use(\n", "\t"+create+"\n\n\tapp.Use(\n",
 		"adds new modules above this line\n\t)\n", "adds new modules above this line\n\t)\n\n\tapp.Use(queue)\n",
 	)
 	edit("config.go",
