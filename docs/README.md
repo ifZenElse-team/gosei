@@ -20,7 +20,7 @@ one configuration, and modules that keep their boundaries.
 | [Data](data.md) | PostgreSQL: connection, migrations, transactions, pgx/sqlc and GORM |
 | [Testing](testing.md) | running an application in a test, HTTP tests, tests against a real database |
 | [Frontend](frontend.md) | React, Vue or Svelte next to the API: routes, queries, forms and their errors, pages of a list, signing in; development, the build embedded into the binary |
-| [Server-rendered pages](pages.md) | pages rendered by the application with Go templates and htmx: the view engine, the site shell, forms |
+| [Server-rendered pages](pages.md) | pages rendered by the application with Go templates and htmx: the view engine, the site shell, a form and a list on the inputs of the API, the layout and the request |
 | [CLI](cli.md) | `gosei new`, `gosei gen module`, `gosei dev` and the rest |
 | [Deployment](deployment.md) | shipping an application: the image, configuration and secrets, probes, shutdown, migrations and what several instances share, behind a proxy, a checklist before the first production deploy |
 

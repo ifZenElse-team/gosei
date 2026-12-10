@@ -148,3 +148,21 @@ func TestRequestsRenderedAtOnceKeepTheirOwnUser(t *testing.T) {
 		t.Fatalf("a page shows another request:\n%s", e)
 	}
 }
+
+// A function of the application keeps a name the engine also has.
+func TestAFunctionOfTheApplicationKeepsItsName(t *testing.T) {
+	shell := fstest.MapFS{"templates/layout.html": file(`{{path}}|{{user}}`), "templates/home.html": file(``)}
+	pages := view.New(view.Config{}, shell, view.WithFuncs(template.FuncMap{"path": func() string { return "mine" }}))
+	c := webtest.New(t, []gosei.Module{pages, homeOnly{}}, web.WithViews(pages))
+	if got := string(c.Get("/").RequireStatus(http.StatusOK).Body); got != "mine|&lt;nil&gt;" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+type homeOnly struct{}
+
+func (homeOnly) Name() string { return "home" }
+
+func (homeOnly) Routes(r *web.Router) {
+	r.Fiber().Get("/", func(c fiber.Ctx) error { return c.Render("home", nil) })
+}

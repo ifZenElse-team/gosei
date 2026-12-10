@@ -471,6 +471,9 @@ func (e *Engine) requestFuncs(inst *instance) template.FuncMap {
 		},
 	}
 	for name, fn := range e.funcs {
+		// A function of the application has its name, over one of the
+		// engine's.
+		delete(funcs, name)
 		v := reflect.ValueOf(fn)
 		t := v.Type()
 		if t.Kind() != reflect.Func || t.NumIn() == 0 || t.In(0) != ctxType {

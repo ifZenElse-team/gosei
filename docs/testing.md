@@ -69,6 +69,9 @@ The client:
 
 - `Get`, `Delete`, `Post`, `Put`, `Patch`, `Do(method, path, body)`. A body
   is sent as JSON; a `string` or `[]byte` body is sent as it is.
+- `PostForm(path, url.Values)` — a `POST` of a form, as a browser sends it
+  (`application/x-www-form-urlencoded`) to a page
+  ([A form](pages.md#a-form)).
 - `Upload(path, values, files…)` — a `POST` with a `multipart/form-data`
   body: the values, then each `webtest.File{Field, Name, ContentType,
   Content}` as a part ([Uploads](http.md#uploads)).
