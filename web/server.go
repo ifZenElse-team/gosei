@@ -46,6 +46,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -349,6 +350,9 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return fmt.Errorf("web: the port of %s is taken — by another application, or another service started with the same defaults; set WEB__PORT (0 picks a free port): %w", addr, err)
+	}
 	if err != nil {
 		return err
 	}
