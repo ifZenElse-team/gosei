@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -20,7 +21,7 @@ import (
 func (m *Module) Commands() []gosei.Command {
 	return []gosei.Command{{
 		Name:    "users",
-		Summary: "administer the users of the accounts (create, list, disable, enable, set-password, set-roles)",
+		Summary: "administer the users of the accounts (create, invite, list, disable, enable, set-password, set-roles, set-name, reset-link)",
 		Run:     m.command,
 	}}
 }
@@ -28,7 +29,7 @@ func (m *Module) Commands() []gosei.Command {
 const usersUsage = `Usage: users <action>
 
 Actions:
-  create <email> [--role <role>]... [--password-stdin]
+  create <email> [--role <role>]... [--name <name>] [--password-stdin]
                        create a user; the first administrator: --role admin
   list                 list the users
   disable <email>      disable a user: they cannot sign in, their sessions end
@@ -37,10 +38,20 @@ Actions:
                        set a new password; the user's sessions end
   set-roles <email> [<role>...]
                        replace the roles of a user (none: no roles)
+  set-name <email> [<name>]
+                       set the display name of a user (none: no name)
+  invite <email> [--role <role>]... [--name <name>]
+                       invite an address (AUTH__SIGN_UP=invitation or open)
+                       and print the link of the invitation
+  invitations          list the invitations whose links still work
+  uninvite <email>     revoke the invitation of an address: its link dies
+  reset-link <email>   print a link that sets a new password
+                       (AUTH__PASSWORD_RESET)
 
 A new password is generated and printed once, unless --password-stdin reads
 it from the standard input (one line). A password is never an argument:
 the arguments of a process are visible to every user of the machine.
+A link is printed, not mailed: hand it to the person yourself.
 `
 
 // roleList is a repeatable, comma-separated --role.
@@ -63,6 +74,7 @@ func (m *Module) command(ctx context.Context, out io.Writer, args []string) erro
 	var roles roleList
 	fs.Var(&roles, "role", "a role of the new user; repeat or separate with commas")
 	fromStdin := fs.Bool("password-stdin", false, "read the password from the standard input")
+	name := fs.String("name", "", "the display name of the user")
 
 	// Flags may come after the arguments: "create a@example.com --role admin".
 	var positional []string
@@ -104,7 +116,7 @@ func (m *Module) command(ctx context.Context, out io.Writer, args []string) erro
 			return err
 		}
 		return run(func(ctx context.Context) error {
-			u, err := m.CreateUser(ctx, positional[0], password, roles)
+			u, err := m.createUser(ctx, positional[0], *name, password, roles)
 			if err != nil {
 				return commandError(err)
 			}
@@ -181,6 +193,109 @@ func (m *Module) command(ctx context.Context, out io.Writer, args []string) erro
 			fmt.Fprintf(out, "Roles of %s: %s\n", u.Email, rolesText(u.Roles))
 			return nil
 		})
+	case "set-name":
+		if err := need(1); err != nil {
+			return err
+		}
+		return run(func(ctx context.Context) error {
+			u, err := m.UserByEmail(ctx, positional[0])
+			if err != nil {
+				return commandError(err)
+			}
+			if u, err = m.SetName(ctx, u.ID, strings.Join(positional[1:], " ")); err != nil {
+				return commandError(err)
+			}
+			fmt.Fprintf(out, "Name of %s: %s\n", u.Email, orNone(u.Name))
+			return nil
+		})
+	case "invite":
+		if err := need(1); err != nil {
+			return err
+		}
+		if err := m.needLinks(); err != nil {
+			return err
+		}
+		return run(func(ctx context.Context) error {
+			in, link, err := m.invite(ctx, positional[0], *name, roles, false)
+			if err != nil {
+				return commandError(err)
+			}
+			fmt.Fprintf(out, "Invited %s, roles: %s\nLink: %s\nIt works once, until %s; hand it to them. Inviting the address again replaces it.\n",
+				in.Email, rolesText(in.Roles), link, in.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC"))
+			return nil
+		})
+	case "invitations":
+		return run(func(ctx context.Context) error {
+			list, err := m.Invitations(ctx)
+			if err != nil {
+				return commandError(err)
+			}
+			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(w, "EMAIL\tNAME\tROLES\tSENT\tEXPIRES")
+			for _, in := range list {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", in.Email, orNone(in.Name), rolesText(in.Roles),
+					in.CreatedAt.UTC().Format("2006-01-02 15:04"), in.ExpiresAt.UTC().Format("2006-01-02 15:04"))
+			}
+			return w.Flush()
+		})
+	case "uninvite":
+		if err := need(1); err != nil {
+			return err
+		}
+		return run(func(ctx context.Context) error {
+			list, err := m.Invitations(ctx)
+			if err != nil {
+				return commandError(err)
+			}
+			for _, in := range list {
+				if strings.EqualFold(in.Email, strings.TrimSpace(positional[0])) {
+					if err := m.RevokeInvitation(ctx, in.ID); err != nil {
+						return commandError(err)
+					}
+					fmt.Fprintf(out, "Revoked the invitation of %s; its link no longer works.\n", in.Email)
+					return nil
+				}
+			}
+			return commandError(ErrInvitationNotFound)
+		})
+	case "reset-link":
+		if err := need(1); err != nil {
+			return err
+		}
+		if !m.cfg.PasswordReset {
+			return errors.New("users reset-link: password reset is off, so the page of the link is not served; set AUTH__PASSWORD_RESET=true")
+		}
+		if err := m.needLinks(); err != nil {
+			return err
+		}
+		return run(func(ctx context.Context) error {
+			u, err := m.UserByEmail(ctx, positional[0])
+			if err != nil {
+				return commandError(err)
+			}
+			if u.Disabled {
+				return fmt.Errorf("users reset-link: %s is disabled; enable them first", u.Email)
+			}
+			var (
+				token   string
+				expires time.Time
+			)
+			err = m.db.Tx(ctx, func(ctx context.Context) error {
+				// An operator is never throttled: the earlier links die.
+				if err := m.dropLinks(ctx, u.ID); err != nil {
+					return err
+				}
+				var err error
+				token, expires, err = m.issueLink(ctx, u.ID, purposeReset, ResetLifetime)
+				return err
+			})
+			if err != nil {
+				return commandError(err)
+			}
+			fmt.Fprintf(out, "Link that sets a new password for %s:\n%s\nIt works once, until %s; hand it to them. Their sessions end when it is used.\n",
+				u.Email, m.linkURL(ResetPasswordPath, token), expires.UTC().Format("2006-01-02 15:04 UTC"))
+			return nil
+		})
 	case "":
 		fmt.Fprint(out, usersUsage)
 		return errors.New("users: an action is required")
@@ -211,7 +326,7 @@ func (m *Module) newPassword(fromStdin bool) (password string, generated bool, e
 
 func (m *Module) list(ctx context.Context, out io.Writer) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "EMAIL\tID\tROLES\tSTATE\tCREATED")
+	fmt.Fprintln(w, "EMAIL\tNAME\tID\tROLES\tSTATE\tCREATED")
 	for page := 1; ; page++ {
 		p, err := m.Users(ctx, web.PageQuery{Page: page, PageSize: web.MaxPageSize})
 		if err != nil {
@@ -219,16 +334,35 @@ func (m *Module) list(ctx context.Context, out io.Writer) error {
 		}
 		for _, u := range p.Items {
 			state := "active"
-			if u.Disabled {
+			switch {
+			case u.Disabled:
 				state = "disabled"
+			case u.Pending:
+				state = "unverified"
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", u.Email, u.ID, rolesText(u.Roles), state, u.CreatedAt.UTC().Format("2006-01-02 15:04"))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", u.Email, orNone(u.Name), u.ID, rolesText(u.Roles), state, u.CreatedAt.UTC().Format("2006-01-02 15:04"))
 		}
 		if int64(page*web.MaxPageSize) >= p.Total {
 			break
 		}
 	}
 	return w.Flush()
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+	return s
+}
+
+// needLinks refuses an action that prints a link while the links have no
+// address to start with.
+func (m *Module) needLinks() error {
+	if m.cfg.BaseURL == "" {
+		return errors.New("users: a link starts with the address of the site: set AUTH__BASE_URL (such as https://app.example.com)")
+	}
+	return nil
 }
 
 func rolesText(roles []string) string {

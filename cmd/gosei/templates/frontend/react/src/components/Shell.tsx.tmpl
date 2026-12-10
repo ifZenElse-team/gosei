@@ -53,7 +53,7 @@ export function Shell({ pages }: { pages: readonly Entry[] }) {
         <div className="who">
           {user ? (
             <>
-              <span>{user.email || user.id}</span>
+              <span>{user.name || user.email || user.id}</span>
               <button type="button" className="secondary" onClick={() => signOut.mutate(undefined)} disabled={signOut.isPending}>
                 Sign out
               </button>

@@ -122,6 +122,8 @@ What a deployment sets, beyond what the application itself asks for:
 | `DATABASE__URL` | the fields | secret | `postgres://user:pass@host:5432/db?sslmode=require` |
 | `DATABASE__SSLMODE` | `disable` | `require` or `verify-full` | |
 | `AUTH__LOCAL_HTTP` | `true` | **`false`** | own accounts: the session cookie is `Secure` and `__Host-`; this setting drops that on plain HTTP to localhost, for development only |
+| `AUTH__LOG_LINKS` | `true` | **`false`** | own accounts: the links of invitations, verifications and resets are written to the log, for development only |
+| `AUTH__BASE_URL` | — | `https://app.example.com` | own accounts, with a flow on (`AUTH__SIGN_UP`, `AUTH__PASSWORD_RESET`): the links start with it |
 | `GRPC__REFLECTION` | `true` | `false` | |
 
 `gosei env --check .env` checks a file of settings before it is used.
@@ -255,7 +257,9 @@ deploy and no CORS to configure.
       store; `gosei env` shows nothing secret in a file of the repository.
 - [ ] `APP__ENV` names the environment; `WEB__DOCS` is `false`.
 - [ ] Own accounts: served over HTTPS on a host of their own,
-      `AUTH__LOCAL_HTTP=false`; the first administrator created
+      `AUTH__LOCAL_HTTP=false`, `AUTH__LOG_LINKS=false`; with a flow on,
+      `AUTH__BASE_URL` set and the links mailed (`session.WithSender`); the
+      first administrator created
       (`<binary> users create … --role admin`, run once in a container of
       the image).
 - [ ] A service behind a gateway: `GATEWAY__TRUSTED_NETWORKS` as narrow as

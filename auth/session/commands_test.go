@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -138,5 +140,72 @@ func TestLocalHTTPIsSaidByTheServerOnly(t *testing.T) {
 			t.Fatalf("the server did not warn: %q", goseitest.Logs(served, ""))
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// usersWith runs the "users" command with a configuration of the accounts.
+func usersWith(t *testing.T, cfg data.Config, auth session.Config, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	db := data.New(cfg)
+	app := gosei.New(gosei.Config{Name: "test", ShutdownTimeout: 5 * time.Second}, gosei.WithStdout(&out), gosei.WithLogger(logger.Discard()))
+	app.Use(db, session.New(db, auth, session.WithInput(strings.NewReader(""))))
+	err := app.Execute(context.Background(), append([]string{"users"}, args...))
+	return out.String(), err
+}
+
+func TestUsersCommandOfTheFlows(t *testing.T) {
+	cfg := datatest.Config(t)
+	flowsOn := session.Config{LocalHTTP: true, BaseURL: baseURL, SignUp: session.SignUpInvitation, PasswordReset: true, LogLinks: true}
+	f := setupOn(t, data.New(cfg), newClock(), flowsOn)
+
+	// Off, or without the address of the site, nothing is printed.
+	if _, err := usersWith(t, cfg, session.Config{BaseURL: baseURL}, "invite", "ann@example.com"); err == nil || !strings.Contains(err.Error(), "AUTH__SIGN_UP") {
+		t.Errorf("invite while closed: %v", err)
+	}
+	if _, err := usersWith(t, cfg, session.Config{SignUp: session.SignUpInvitation}, "invite", "ann@example.com"); err == nil || !strings.Contains(err.Error(), "AUTH__BASE_URL") {
+		t.Errorf("invite without the address: %v", err)
+	}
+
+	out, err := usersWith(t, cfg, flowsOn, "invite", "ann@example.com", "--role", "editor", "--name", "Ann")
+	m := regexp.MustCompile(`Link: (\S+)\n`).FindStringSubmatch(out)
+	if err != nil || m == nil || !strings.HasPrefix(m[1], baseURL+session.InvitationPath+"?token=") || !strings.Contains(out, "roles: editor") {
+		t.Fatalf("invite: %v %s", err, out)
+	}
+	if out, err := usersWith(t, cfg, flowsOn, "invitations"); err != nil || !strings.Contains(out, "ann@example.com") || !strings.Contains(out, "Ann") {
+		t.Errorf("invitations: %v %s", err, out)
+	}
+	u, _ := url.Parse(m[1])
+	f.c.Post("/v1/auth/invitations/accept", map[string]any{"token": u.Query().Get("token"), "password": password}).RequireStatus(http.StatusOK)
+
+	if _, err := usersWith(t, cfg, flowsOn, "invite", "bob@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := usersWith(t, cfg, flowsOn, "uninvite", "BOB@example.com"); err != nil || !strings.Contains(out, "Revoked") {
+		t.Errorf("uninvite: %v %s", err, out)
+	}
+	if _, err := usersWith(t, cfg, flowsOn, "uninvite", "bob@example.com"); err == nil || !strings.Contains(err.Error(), "no such invitation") {
+		t.Errorf("uninvite twice: %v", err)
+	}
+
+	out, err = usersWith(t, cfg, flowsOn, "reset-link", "ann@example.com")
+	m = regexp.MustCompile(`\n(\S+/reset-password\?token=\S+)\n`).FindStringSubmatch(out)
+	if err != nil || m == nil {
+		t.Fatalf("reset-link: %v %s", err, out)
+	}
+	u, _ = url.Parse(m[1])
+	f.c.NewBrowser().Post("/v1/auth/password-reset/confirm", map[string]any{"token": u.Query().Get("token"), "password": "set through the link"}).RequireStatus(http.StatusOK)
+	if _, err := usersWith(t, cfg, session.Config{BaseURL: baseURL}, "reset-link", "ann@example.com"); err == nil || !strings.Contains(err.Error(), "AUTH__PASSWORD_RESET") {
+		t.Errorf("reset-link while off: %v", err)
+	}
+
+	if out, err := usersWith(t, cfg, flowsOn, "set-name", "ann@example.com", "Ann", "Lee"); err != nil || !strings.Contains(out, "Ann Lee") {
+		t.Errorf("set-name: %v %s", err, out)
+	}
+	if out, err := usersWith(t, cfg, flowsOn, "create", "carol@example.com", "--name", "Carol"); err != nil || !strings.Contains(out, "Created") {
+		t.Errorf("create --name: %v %s", err, out)
+	}
+	if out, err := usersWith(t, cfg, flowsOn, "list"); err != nil || !strings.Contains(out, "NAME") || !strings.Contains(out, "Ann Lee") || !strings.Contains(out, "Carol") {
+		t.Errorf("list: %v %s", err, out)
 	}
 }

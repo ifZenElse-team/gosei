@@ -19,7 +19,7 @@
       {{range nav}}<a href="{{.Path}}"{{if eq .Path path}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}
       <a href="/docs">API</a>
       {{with user}}
-      <span class="who">{{or .Email .UserID}}</span>
+      {{if can "/account"}}<a class="who" href="/account">{{or .Name .Email .UserID}}</a>{{else}}<span class="who">{{or .Name .Email .UserID}}</span>{{end}}
       {{if can "POST /sign-out"}}<form method="post" action="/sign-out"><button type="submit" class="link">Sign out</button></form>{{end}}
       {{else}}{{if can "/sign-in"}}<a href="/sign-in">Sign in</a>{{end}}{{end}}
     </nav>

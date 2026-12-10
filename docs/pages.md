@@ -286,7 +286,8 @@ link. See [Authentication](auth.md#cross-site-requests-csrf).
 `r.Fiber().Get("/orders", web.SignedIn(), m.handler.Page)`. With
 `web.WithSignInPage`, a browser refused a page for signed-in users is sent
 to the sign-in page, and comes back after signing in; own accounts serve
-that page (`session.WithPages`, the template `sign-in` of the site). See
+that page (`session.WithPages`, the template `sign-in` of the site), the
+account page and the pages of the account flows. See
 [Authentication](auth.md#pages).
 
 ## A list

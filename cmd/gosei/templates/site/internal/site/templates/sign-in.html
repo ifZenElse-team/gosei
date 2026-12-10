@@ -1,6 +1,7 @@
 {{/* The sign-in page of own accounts. The session module serves it at
      /sign-in (session.WithPages) with .Email, .Error and .Next, and signs
-     in on POST /sign-in. A page for signed-in users sends a visitor here. */}}
+     in on POST /sign-in. A page for signed-in users sends a visitor here.
+     The links to the flows show only while they are switched on. */}}
 {{define "title"}}Sign in · {{appName}}{{end}}
 
 {{define "content"}}
@@ -13,6 +14,8 @@
     <button type="submit">Sign in</button>
   </form>
   {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
-  <p class="hint">No account yet? An administrator creates one: <code>gosei users create you@example.com</code>.</p>
+  {{if can "/forgot-password"}}<p class="hint"><a href="/forgot-password">Forgot your password?</a></p>{{end}}
+  {{if can "/sign-up"}}<p class="hint">No account yet? <a href="/sign-up">Sign up</a>.</p>
+  {{else}}<p class="hint">No account yet? An administrator creates one: <code>gosei users create you@example.com</code>.</p>{{end}}
 </section>
 {{end}}

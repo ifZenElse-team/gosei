@@ -1075,18 +1075,25 @@ func writeSessionPieces(e env, u *ui, state projectState, data templateData) ([]
 	var facts [][2]string
 	switch {
 	case state.frontend == feTemplates && exists(filepath.Join(e.dir, "internal", "site")):
-		page := filepath.Join(e.dir, "internal", "site", "templates", "sign-in.html")
-		if exists(page) {
+		if exists(filepath.Join(e.dir, "internal", "site", "templates", "sign-in.html")) {
 			return nil, errors.New("internal/site/templates/sign-in.html already exists; move it away or remove it first")
 		}
-		content, err := renderFile("templates/site", "internal/site/templates/sign-in.html", data)
-		if err != nil {
-			return nil, err
+		var written []string
+		for _, rel := range sessionPages {
+			page := filepath.Join(e.dir, filepath.FromSlash(rel))
+			if exists(page) {
+				continue
+			}
+			content, err := renderFile("templates/site", rel, data)
+			if err != nil {
+				return nil, err
+			}
+			if err := writeFile(page, content); err != nil {
+				return nil, err
+			}
+			written = append(written, rel)
 		}
-		if err := writeFile(page, content); err != nil {
-			return nil, err
-		}
-		u.done("Wrote the sign-in page · internal/site/templates/sign-in.html")
+		u.done("Wrote the pages of the accounts · " + strings.Join(written, ", "))
 		facts = append(facts, [2]string{"Layout", "internal/site is not rewritten: its layout shows who is signed in and the sign-out form when it asks user and can (\"The layout and the request\" in the pages guide)"})
 	case usesVite(state.frontend) && frontendSkeleton(e.dir, state.fsd):
 		return sessionInSkeleton(e.dir, u, state.data(), data)
