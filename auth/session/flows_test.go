@@ -718,3 +718,25 @@ func TestTheFlowsOwnTheirTokenPurposes(t *testing.T) {
 		t.Errorf("redeem: %v", err)
 	}
 }
+
+// TestAUserOfThePreviousVersionSignsIn: an instance of the previous
+// version, still running while this one rolls out, inserts users without
+// the columns of the flows; they are users with no name, not pending.
+func TestAUserOfThePreviousVersionSignsIn(t *testing.T) {
+	f := setup(t, dev())
+	u := f.user("ann@example.com")
+	ctx := context.Background()
+	var hash string
+	if err := f.db.Conn(ctx).QueryRow(ctx, `SELECT password_hash FROM gosei_auth_users WHERE id = $1`, u.ID).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Conn(ctx).Exec(ctx, `INSERT INTO gosei_auth_users (email, password_hash, roles, created_at, updated_at)
+		VALUES ('bob@example.com', $1, '{}', now(), now())`, hash); err != nil {
+		t.Fatal(err)
+	}
+	var got session.User
+	signIn(f.c, "bob@example.com", password).RequireStatus(http.StatusOK).JSON(&got)
+	if got.Name != "" || got.Pending || got.DisplayName() != "bob@example.com" {
+		t.Errorf("%+v", got)
+	}
+}
