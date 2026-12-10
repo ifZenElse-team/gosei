@@ -243,8 +243,10 @@ pool of the data module with its own SQL, so it works the same in a pgx
 and a GORM project.
 
 The module is an authenticator, has the operations below, the `users`
-command, and owns the tables `gosei_auth_users`, `gosei_auth_sessions`,
-`gosei_auth_attempts` and `gosei_auth_tokens` (its migrations, recorded in
+command, the account flows (invitations, sign-up, password reset — each
+switched on by a setting), and owns the tables `gosei_auth_users`,
+`gosei_auth_sessions`, `gosei_auth_attempts`, `gosei_auth_tokens` and
+`gosei_auth_invitations` (its migrations, recorded in
 `gosei_migrations_auth`, run **before the project's** — `data.BaseMigrator`
 — so that a table of the project may refer to a user).
 
@@ -260,6 +262,10 @@ command, and owns the tables `gosei_auth_users`, `gosei_auth_sessions`,
 | `AUTH__FAILURE_WINDOW` | `15m` | the window failed sign-ins are counted in |
 | `AUTH__MAX_LOCKOUT` | `15m` | the longest wait; nothing is locked for longer |
 | `AUTH__LOCAL_HTTP` | `false` | development: the cookie without `Secure` on plain HTTP to localhost |
+| `AUTH__SIGN_UP` | `closed` | how people get an account: `closed`, `invitation`, `open` ([below](#how-people-get-an-account)) |
+| `AUTH__PASSWORD_RESET` | `false` | people who forgot their password set a new one through a link |
+| `AUTH__BASE_URL` | — | the address of the site, which the links start with; needed when a flow above is on |
+| `AUTH__LOG_LINKS` | `false` | development: the links are written to the log |
 
 ### The operations
 
@@ -268,12 +274,20 @@ command, and owns the tables `gosei_auth_users`, `gosei_auth_sessions`,
 | `POST /v1/auth/sign-in` | public | `{email, password}` → the user, and the session cookie |
 | `POST /v1/auth/sign-out` | public | ends the session of this browser, removes the cookie |
 | `GET /v1/auth/me` | public | who is signed in, whichever way: `{"user": {id, email, name, roles, method}}`, or `{}` when nobody is — an answer, not a 401, so that a page asking it for a visitor logs no error |
+| `PATCH /v1/auth/me` | signed in | `{name}`: one's display name |
 | `PUT /v1/auth/me/password` | signed in | `{currentPassword, newPassword}`; ends one's other sessions |
 | `GET /v1/auth/me/sessions` | signed in | one's sessions, the current one marked |
 | `DELETE /v1/auth/me/sessions/{id}` | signed in | ends one of them |
-| `GET`, `POST /v1/auth/users`; `GET`, `PATCH /v1/auth/users/{id}`; `PUT /v1/auth/users/{id}/password` | `AUTH__ADMIN_ROLE` | list, create, change roles, disable or enable, set the password |
+| `GET`, `POST /v1/auth/users`; `GET`, `PATCH /v1/auth/users/{id}`; `PUT /v1/auth/users/{id}/password` | `AUTH__ADMIN_ROLE` | list, create, change the name or the roles, disable or enable, set the password |
+| `POST /v1/auth/sign-up`, `POST /v1/auth/verify` | public, with `AUTH__SIGN_UP=open` | [sign up](#sign-up), verify the address |
+| `POST /v1/auth/invitations/accept` | public, with `invitation` or `open` | [accept an invitation](#invitations) and sign in |
+| `GET`, `POST /v1/auth/invitations`; `DELETE /v1/auth/invitations/{id}` | `AUTH__ADMIN_ROLE`, with `invitation` or `open` | list the pending invitations, invite, revoke |
+| `POST /v1/auth/password-reset`, `POST /v1/auth/password-reset/confirm` | public, with `AUTH__PASSWORD_RESET` | ask for a [reset link](#password-reset), set a new password with it and sign in |
 
-No operation ever returns a password or its hash.
+No operation ever returns a password, its hash or the token of a link. An
+operation of a flow that is off is not registered: it answers 404 and is
+in neither `gosei routes` nor the OpenAPI document (nor, then, the types of
+a frontend).
 
 ### Users and the first administrator
 
@@ -284,6 +298,11 @@ gosei users disable ann@example.com               # her sessions end at once
 gosei users enable ann@example.com
 gosei users set-password ann@example.com          # her sessions end
 gosei users set-roles ann@example.com editor viewer
+gosei users set-name ann@example.com Ann Lee      # the display name
+gosei users invite bob@example.com --role editor  # prints the link of the invitation
+gosei users invitations                           # the pending ones
+gosei users uninvite bob@example.com              # its link dies
+gosei users reset-link ann@example.com            # prints a link that sets a new password
 ```
 
 `gosei users` is `go run . users` in the project: a command of the
@@ -293,10 +312,195 @@ tables must exist — start the application once, or `gosei migrate up`).
 visible to every user of the machine: it is generated (24 characters) and
 printed once, or read from the standard input with `--password-stdin`.
 
+The links the command prints are not mailed: the operator hands them over
+(they need `AUTH__BASE_URL`, and the flow switched on, since the page of
+the link must be served).
+
 From Go, the module offers the same: `CreateUser`, `User`, `UserByEmail`,
-`Users`, `SetRoles`, `SetDisabled`, `SetPassword`, `Sessions`,
-`RevokeSession`, `EndSessions`. Pass the module to the modules that need it,
-through an interface of their own.
+`Users`, `UsersByID`, `FindUsers`, `SetName`, `SetRoles`, `SetDisabled`,
+`SetPassword`, `Sessions`, `RevokeSession`, `EndSessions`, and the flows
+below (`Invite`, `Invitations`, `RevokeInvitation`, `AcceptInvitation`,
+`SignUp`, `Verify`, `RequestPasswordReset`, `ResetPassword`,
+`ChangePassword`). Pass the module to the modules that need it, through an
+interface of their own.
+
+### How people get an account
+
+`AUTH__SIGN_UP` says it, for the whole application; each value allows what
+the one before it does:
+
+| `AUTH__SIGN_UP` | Who creates an account |
+|---|---|
+| `closed` (default) | administrators: `gosei users create`, `POST /v1/auth/users`, `CreateUser` |
+| `invitation` | administrators also invite an address with roles; the person who follows the link sets a password and is signed in |
+| `open` | anybody also signs up with an address and a password; the account signs in once the address is verified by a link |
+
+`AUTH__PASSWORD_RESET=true` adds the password reset: a person who forgot
+their password asks for a link that sets a new one. Changing one's own
+password with the current one, and one's display name, need no switch.
+
+A flow that is off is not there: its operations and pages are not
+registered, so they answer 404 and are in neither `gosei routes` nor the
+OpenAPI document. Turn one on in the configuration of the deployment:
+
+```sh
+AUTH__SIGN_UP=invitation
+AUTH__PASSWORD_RESET=true
+AUTH__BASE_URL=https://tracker.example.com
+```
+
+The flows send links, which start with `AUTH__BASE_URL` — never with the
+`Host` of a request, which a client chooses. The application does not
+start with a flow on and without it, or without a way to deliver the
+links (below).
+
+### Delivering the links
+
+Mail is the application's. Where a flow has a link to deliver — an
+invitation, the verification of an address, a password reset — the module
+hands it to one function the application gives, `session.WithSender`, with
+a `session.Link`:
+
+| Field | |
+|---|---|
+| `Kind` | `session.LinkInvitation`, `LinkVerification`, `LinkReset`, `LinkAccountExists` (somebody signed up with the address of an account: tell its owner; the link is a reset link when the reset is on, the sign-in page otherwise) |
+| `To` | the e-mail address |
+| `Name` | the display name of the person, when known |
+| `URL` | `AUTH__BASE_URL` + the path of the page + `?token=…` |
+| `ExpiresAt` | when the link stops working (zero for a link without a token) |
+
+The function is called **in the transaction that issues the link**: enqueue
+a job of the application's queue there, and the mail goes out if and only
+if the link exists; an error rolls the flow back. With an application that
+has a module `mail` whose `Mailer` enqueues a job sending one e-mail
+([Jobs](jobs.md)), the sender is ten lines of `main.go`:
+
+```go
+// main.go — the queue is created before the accounts, and registered after the modules
+queue := jobqueue.New(db, cfg.Jobs)
+mailer := mail.NewMailer(queue)
+
+subjects := map[string]string{
+	session.LinkInvitation:    "You are invited",
+	session.LinkVerification:  "Verify your address",
+	session.LinkReset:         "Set a new password",
+	session.LinkAccountExists: "You already have an account",
+}
+userAccounts := session.New(db, cfg.Auth, session.WithPages(), session.WithSender(
+	func(ctx context.Context, l session.Link) error {
+		return mailer.Mail(ctx, l.To, subjects[l.Kind], "Follow this link: "+l.URL)
+	}))
+```
+
+When an administrator invites, their identity is in `ctx` (`auth.From`),
+for a mail that says who invited. The text, its language and its look are
+the application's.
+
+The link carries a single-use token: it is the one secret the module ever
+hands out, and it goes to that function and nowhere else — never to a
+response, an event, an error or the log. The job holds it until the mail is
+sent, in the application's queue.
+
+**In development** there is no mail: `AUTH__LOG_LINKS=true` — in the `.env`
+of a generated project, like `AUTH__LOCAL_HTTP` — writes every link to the
+log (`auth.link`, with its `url`), and the flows start without a sender, so
+that they can be tried at once. Off by default; with it on, the server
+warns when it starts (`auth.session.log_links`). Never set it in production:
+a link in the log opens the account to whoever reads the log.
+
+### Invitations
+
+With `AUTH__SIGN_UP=invitation` (or `open`), an administrator invites an
+address with roles — `POST /v1/auth/invitations` `{email, name, roles}`,
+`gosei users invite`, or `Invite` from Go:
+
+```go
+inv, err := userAccounts.Invite(ctx, "ann@example.com", "Ann", []string{access.Editor})
+```
+
+- The link works once, for seven days (`session.InvitationLifetime`).
+- Inviting the address again replaces the invitation — its roles, its name
+  and its link: the old link dies. That is how an invitation is sent again.
+- An administrator grants only roles they have themselves (422 at
+  `body.roles` otherwise); `Invite` with nobody signed in in `ctx` — the
+  command, a job — grants any.
+- An address that has an account is refused (409 `email_taken`).
+- `GET /v1/auth/invitations` (`Invitations`) lists the invitations whose
+  links still work; `DELETE /v1/auth/invitations/{id}` (`RevokeInvitation`,
+  `gosei users uninvite`) revokes one.
+
+The link opens `/invitation?token=…`; the person chooses a password and,
+if they like, another name, and is signed in — `POST
+/v1/auth/invitations/accept` `{token, password, name}` answers the user and
+the session cookie, like the sign-in. The user has the address and the
+roles of the invitation; `UserCreated` is published with `source:
+"invitation"`.
+
+### Sign-up
+
+With `AUTH__SIGN_UP=open`, anybody signs up — `POST /v1/auth/sign-up`
+`{email, password, name}`, or `SignUp` from Go — and the address is
+verified by a link before the account signs in:
+
+1. The sign-up answers `202` and nothing else, **the same for every
+   address**: a new one gets a `LinkVerification`; one that waits for its
+   verification gets it again; one that has an account changes nothing,
+   and its owner gets a `LinkAccountExists` instead; a disabled user gets
+   nothing. A password is hashed every time, so the work is the same too.
+   Only what is wrong with the input is refused (422): a malformed address,
+   a short password.
+2. The account exists but **cannot sign in**: the sign-in answers 403
+   `email_not_verified` to whoever gives its right password, and 401
+   `invalid_credentials` to anybody else. It has no session, is not found
+   by `FindUsers`, and `UserCreated` is not published.
+3. The link opens `/verify?token=…`, a page with a button: it verifies
+   with `POST /v1/auth/verify` `{token}` (`Verify`). A link only opened —
+   mail scanners open links — verifies nothing. The account signs in from
+   then on, and `UserCreated` is published with `source: "sign_up"`.
+4. A link unused for a day (`session.VerificationLifetime`) dies, and the
+   account with it: its address is free again.
+
+The password chosen at the first sign-up stays: signing up again with the
+address of an account waiting for its verification sends the link again,
+and never changes the password — whoever follows the link signs in with
+the password the owner of the address chose, not with somebody else's. A
+reset link verifies an address too: it was sent there.
+
+### Password reset
+
+With `AUTH__PASSWORD_RESET=true`, `POST /v1/auth/password-reset` `{email}`
+(`RequestPasswordReset`) answers `202` for every address and sends a
+`LinkReset` to a live, enabled account — in one statement, the same for an
+address with an account and without one. The link opens
+`/reset-password?token=…`; `POST /v1/auth/password-reset/confirm` `{token,
+password}` (`ResetPassword` from a page) sets the new password, **ends every
+other session of the user**, and signs the person in.
+
+A reset link works once, for an hour (`session.ResetLifetime`), and dies
+when the password changes in any other way, when the user is disabled, and
+when another link is sent — the newest is the only one that works. A
+second request within a minute sends nothing (and answers alike).
+
+### One's own password and name
+
+`PUT /v1/auth/me/password` `{currentPassword, newPassword}` and, from the
+handler of a page, `ChangePassword(c, current, newPassword)` change the
+password of the signed-in user after checking the current one: their
+other sessions end, this one stays. A wrong current password is 422 at
+`body.currentPassword` and counts as a failed sign-in of the account.
+
+The **display name** is `User.Name` — empty until the person chooses one;
+`User.DisplayName()` is the name, or the address without one. A person sets
+it at sign-up, when accepting an invitation, and with `PATCH /v1/auth/me`
+`{name}`; an administrator with `PATCH /v1/auth/users/{id}`, `gosei users
+set-name` or `SetName`. It is at most 100 characters, without control
+characters. It is the `Name` of the identity (`auth.From(ctx).Name`), so
+`GET /v1/auth/me` and the layout's `user` show it.
+
+**The rules of a password are in one place**, the module: at least 15
+characters (`AUTH__MIN_PASSWORD_LENGTH` raises it), at most 256, valid
+UTF-8; every flow that sets one refuses with the same message at the field
+of its form, before a link is used up.
 
 ### Passwords
 
@@ -386,6 +590,13 @@ with many at once before the first failure is counted. It is the `LIMIT` of
 rate limit it is per instance without the Redis store, while the failures
 are counted in PostgreSQL for all of them.
 
+The public operations and pages of the flows have theirs, by client
+address, before any work: what mails an address anybody types — the
+sign-up, the request for a reset — **10 an hour**, and each address gets
+one link a minute at most besides; what takes the token of a link and sets
+a password — verifying, accepting an invitation, resetting — **20 a
+minute**, like the sign-in.
+
 ### Pages
 
 In a project with server-rendered pages, `session.WithPages()` serves the
@@ -406,13 +617,43 @@ userAccounts := session.New(db, cfg.Auth, session.WithPages())
 app.Use(web.New(cfg.Web, web.WithViews(pages), web.WithSignInPage(session.SignInPath)))
 ```
 
+`WithPages` also serves the account page and the pages of the flows that
+are on, each a template of the site (`internal/site/templates/<name>.html`,
+which a generated project has):
+
+| Path | Template, rendered with | When |
+|---|---|---|
+| `/account` | `account`, `session.AccountPage`: `.User`, the forms `.Name` and `.Password`, `.Saved` | signed in; served when the site has the template |
+| `/sign-up` | `sign-up`, `SignUpPage`: `.Form`, `.Sent` | `AUTH__SIGN_UP=open` |
+| `/verify?token=` | `verify`, `VerifyPage`: `.Form` (the token), `.Done` | `open` |
+| `/invitation?token=` | `invitation`, `InvitationPage`: `.Form`, `.Email` (empty for a dead link) | `invitation`, `open` |
+| `/forgot-password` | `forgot-password`, `ForgotPasswordPage`: `.Form`, `.Sent` | `AUTH__PASSWORD_RESET` |
+| `/reset-password?token=` | `reset-password`, `ResetPasswordPage`: `.Form` | `AUTH__PASSWORD_RESET` |
+
+Each form is the body of the operation that does the same, bound and
+checked by `view.Submit` ([A form](pages.md#a-form)): the refusals are the
+API's, at the fields (`.Form.Error "password"`), and a dead link is the
+error of the field `token`. Every page also has `.MinPasswordLength` where
+a password is chosen. The texts are in the templates, which the
+application translates like its other pages. A page opened by a link is
+sent with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, so
+that its token stays out of what it loads and of the caches; after a form,
+the browser goes to a fixed path of the site (`/`, or the page again with
+`?sent=1`), never to one a request names. The sign-in page links to
+`/sign-up` and `/forgot-password` with `can`, so the links show only while
+the flows are on.
+
+The application does not start when a flow is on and its templates are
+missing (`error: start auth: session: … add templates/sign-up.html …`); the
+account page of a site generated before it is simply not served.
+
 The layout shows who is signed in with the template function `user`, and
 signs out with a form — a request that changes something is never a link;
 `can` asks whether the route is there and open to this user
 ([Server-rendered pages](pages.md#the-layout-and-the-request)):
 
 ```html
-{{with user}}Signed in as {{.Email}}
+{{with user}}Signed in as <a href="/account">{{or .Name .Email}}</a>
 {{if can "POST /sign-out"}}<form method="post" action="/sign-out"><button>Sign out</button></form>{{end}}
 {{else}}{{if can "/sign-in"}}<a href="/sign-in">Sign in</a>{{end}}{{end}}
 ```
@@ -454,6 +695,57 @@ Feature-Sliced Design), everything a page behind sign-in needs (see
 
 The guards in the browser are for the person using it; what protects the
 data is the access each operation declares, checked by the backend.
+
+**The flows in a single-page frontend.** The skeleton has no pages for the
+flows: they are off by default, and a page for a flow that is off would be
+dead code in every project. The operations are in the generated types as
+soon as the flow is on (`gosei gen api` after setting it in `.env`), and a
+page of a flow is a form and one call. Put each at the path of its link —
+`/invitation`, `/verify`, `/reset-password` — with `shell: false` in
+`routes.ts`, and `/sign-up`, `/forgot-password` likewise. The page of an
+invitation, in React:
+
+```tsx
+// src/pages/InvitationPage.tsx — { path: '/invitation', shell: false, load: … } in routes.ts
+const acceptMutation = mutationOptions('post', '/v1/auth/invitations/accept')
+
+export function InvitationPage() {
+  const [params] = useSearchParams()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const [name, setName] = useState('')
+  const [password, setPassword] = useState('')
+  const accept = useMutation({
+    ...acceptMutation,
+    onSuccess: async () => {
+      await queryClient.resetQueries() // signed in now
+      void navigate('/', { replace: true })
+    },
+  })
+  const errors = formErrors(accept.error, ['name', 'password'])
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    accept.mutate({ body: { token: params.get('token') ?? '', name, password } })
+  }
+  return (
+    <form className="stack" onSubmit={submit}>
+      <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
+      <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+      {errors.fields.password && <small className="field-error">{errors.fields.password}</small>}
+      {errors.message && <p className="error" role="alert">{errors.message}</p>}
+      <button type="submit">Join</button>
+    </form>
+  )
+}
+```
+
+`mutationOptions` is the query layer's (`src/api/query.ts`), `formErrors`
+of `errors.ts`; a dead link is 400 `invalid_token`, whose detail is
+`errors.message`. The others are the same
+shape: `POST /v1/auth/verify` `{token}` (behind a button: a link only
+opened verifies nothing), `/v1/auth/sign-up`, `/v1/auth/password-reset`,
+`/v1/auth/password-reset/confirm`, `PATCH /v1/auth/me`, `PUT
+/v1/auth/me/password`.
 
 `gosei add auth session` writes those files into a frontend with the
 router, and rewrites the router, the shell and the query client while they
@@ -513,64 +805,54 @@ with ON DELETE / ON UPDATE RESTRICT or NO ACTION only (users are disabled,
 not deleted). The tests of such a module then need the accounts among their
 modules and a real user — `sessiontest.User`, see [Testing](#testing). The architecture check (`archtest`) accepts exactly that, and
 reports any other reference to a `gosei_*` table and any query that names
-one: those tables are the framework's and change with its version. Read
-users through the module (`userAccounts.User(ctx, id)`).
+one: those tables are the framework's and change with its version.
 
-### Flows with mail: tokens and events
+**Read users through the module**, never by joining its table. A module
+declares what it needs of the accounts as an interface of its own, which
+`*session.Module` satisfies:
 
-Password reset, e-mail verification, invitations and self-registration
-need mail, which is the application's. The module gives what they are built
-of:
+```go
+// internal/issues/internal/core/service.go
+type People interface {
+	UsersByID(ctx context.Context, ids []string) (map[string]session.User, error)
+	FindUsers(ctx context.Context, text string, limit int) ([]session.User, error)
+}
+```
+
+- `UsersByID` — the users of the IDs a module stores, in one query: the
+  authors of a page of issues, by ID. An ID of nobody is not in the map;
+  disabled users are (an author stays an author).
+  ```go
+  authors, err := s.people.UsersByID(ctx, authorIDs) // the IDs of this page
+  name := authors[issue.AuthorID.String()].DisplayName()
+  ```
+- `FindUsers` — the choices of a picker (an assignee): at most `limit`
+  users who can sign in, whose name or address contains the text, by name
+  (`FindUsers(ctx, "ann", 20)`). It never loads everybody. An operation of
+  the module serves it to its frontend, with the access the module decides
+  — the accounts publish no list of their users to every signed-in user.
+- `User`, `UserByEmail` — one.
+
+What a page shows of a user — the name, the address — is the module's
+choice: `session.User` has both, and `DisplayName()`.
+
+### Tokens and events for flows of your own
+
+The flows above are the module's. For one of the application's own — a
+link that confirms a change of address, an e-mail to approve something —
+the module gives what they are built of:
 
 - **single-use tokens**: `IssueToken(ctx, userID, purpose, ttl)` returns a
   random token (only its SHA-256 is stored), `RedeemToken(ctx, purpose,
   token)` uses it up once and returns the user — `ErrInvalidToken` when it
-  is unknown, expired, used, of another purpose, or its user is gone;
+  is unknown, expired, used, of another purpose, or its user is gone. The
+  purposes starting with `auth.` are the module's own and refused;
 - **events**, with `session.WithPublisher(publisher)` — the outbox or the
   bus, in the transaction of the change with the outbox:
-  `auth.user_created`, `auth.signed_in`, `auth.password_changed`,
+  `auth.user_created` (with `source`: `admin`, `invitation` or `sign_up`,
+  when the user can sign in), `auth.signed_in`, `auth.password_changed`,
   `auth.roles_changed`, `auth.user_disabled`, `auth.user_enabled`. None
   carries a secret.
-
-A password reset, in the application:
-
-```go
-// internal/account/internal/core/service.go
-type Accounts interface {
-	UserByEmail(ctx context.Context, email string) (session.User, error)
-	IssueToken(ctx context.Context, userID, purpose string, ttl time.Duration) (string, error)
-	RedeemToken(ctx context.Context, purpose, token string) (string, error)
-	SetPassword(ctx context.Context, userID, password string) error
-}
-
-// RequestReset answers the same whether the address exists or not.
-func (s *Service) RequestReset(ctx context.Context, email string) error {
-	u, err := s.accounts.UserByEmail(ctx, email)
-	if errors.Is(err, session.ErrUserNotFound) || err == nil && u.Disabled {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	token, err := s.accounts.IssueToken(ctx, u.ID, "password_reset", time.Hour)
-	if err != nil {
-		return err
-	}
-	return s.mail.Send(ctx, u.Email, "Reset your password", s.baseURL+"/reset?token="+token)
-}
-
-// Reset sets the new password; every session of the user ends.
-func (s *Service) Reset(ctx context.Context, token, password string) error {
-	userID, err := s.accounts.RedeemToken(ctx, "password_reset", token)
-	if err != nil {
-		return err // 400 invalid_token
-	}
-	return s.accounts.SetPassword(ctx, userID, password)
-}
-```
-
-Both operations are `web.Public()`; the request for a reset should also be
-limited by the application (one mail per address and hour, say).
 
 ### Why sessions and not JWT
 
@@ -649,5 +931,7 @@ from the start; behind a gateway, which keeps no users, it is a fixed ID
 ## Not provided
 
 OpenID Connect (above), API keys, JWT, permissions beyond roles,
-multi-tenancy, two-factor authentication, a self-registration page, and
+multi-tenancy, organisations and teams, two-factor authentication, profile
+fields beyond a display name, avatars, a mailer (mail is the
+application's: [Delivering the links](#delivering-the-links)), and
 forwarding the identity of a caller to another service.

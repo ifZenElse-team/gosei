@@ -1238,6 +1238,8 @@ gosei jobs resume --group campaigns.mailing:42  # … let them start again
 gosei jobs cancel --group campaigns.mailing:42  # cancel the waiting jobs of a group for good
 gosei users create you@example.com --role admin   # own accounts: the password is printed once
 echo "$PASSWORD" | gosei users set-password ann@example.com --password-stdin
+gosei users invite ann@example.com --role editor  # prints the link of the invitation (AUTH__SIGN_UP=invitation)
+gosei users reset-link ann@example.com            # prints a link that sets a new password (AUTH__PASSWORD_RESET)
 ```
 
 `gosei users` works in an application with own accounts

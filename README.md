@@ -305,7 +305,9 @@ the OpenAPI document with the security of each operation. An operation
 that declares nothing requires a signed-in user as soon as the application
 signs anybody in. Users sign in through the headers of a trusted gateway
 (`gateway.New`) or with own accounts — e-mail and password, server-side
-sessions in a cookie, CSRF protection, a limit on failed sign-ins
+sessions in a cookie, CSRF protection, a limit on failed sign-ins,
+invitations, sign-up with a verified address and password reset, each
+switched on by a setting, with the links mailed by the application
 (`session.New`, `gosei users create … --role admin`). Tests act as a user
 with `webtest.Auth()` and `c.As(id, roles…)`. The gRPC server takes the
 identity from the same authenticators and checks the access each method
