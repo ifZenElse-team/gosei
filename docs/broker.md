@@ -34,6 +34,12 @@ into an existing project with a database (see [CLI](cli.md#gosei-new)).
 Either way `main.go` gets:
 
 ```go
+// main.go
+import (
+	"github.com/ifzenelse-team/gosei/data/outbox"
+	"github.com/ifzenelse-team/gosei/events/nats"
+)
+
 broker := nats.New(cfg.Broker)
 app.Use(broker)
 

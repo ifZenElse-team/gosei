@@ -4,6 +4,9 @@ Module `github.com/ifzenelse-team/gosei/web`: a server built on
 [Fiber v3](https://gofiber.io) and [Huma v2](https://huma.rocks).
 
 ```go
+// main.go
+import "github.com/ifzenelse-team/gosei/web"
+
 app.Use(orders.New(db), users.New(db))
 app.Use(web.New(cfg.Web, web.WithVersion("1.4.0")))   // last
 ```

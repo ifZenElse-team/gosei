@@ -38,6 +38,8 @@ part (`internal/core`); when other modules enqueue it, it goes into the
 contract, `api.go`:
 
 ```go
+// internal/campaigns/api.go — a job is a plain type; its handlers use "github.com/ifzenelse-team/gosei/jobs"
+
 // Send sends one batch of a campaign.
 type Send struct {
 	Campaign int64 `json:"campaign"`
@@ -594,6 +596,12 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 With the durable queue:
 
 ```go
+// main.go
+import (
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/data/jobqueue"
+)
+
 db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 app.Use(db)
 

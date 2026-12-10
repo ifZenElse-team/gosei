@@ -10,6 +10,13 @@ PostgreSQL for the modules of an application.
 An application that does not use GORM does not depend on it.
 
 ```go
+// main.go
+import (
+	"github.com/ifzenelse-team/gosei/data"
+
+	"example.com/shop/migrations"
+)
+
 db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 app.Use(db)                       // first: started before, closed after its users
 app.Use(orders.New(db))

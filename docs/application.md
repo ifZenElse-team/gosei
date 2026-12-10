@@ -6,6 +6,12 @@ standard library only.
 ## Application
 
 ```go
+// main.go
+import (
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/config"
+)
+
 var cfg Config
 err := config.Load(&cfg)
 app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err)) // cfg.App is a gosei.Config

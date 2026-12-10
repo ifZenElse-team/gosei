@@ -38,6 +38,9 @@ An event is a Go value type in the contract of the module that publishes
 it, `api.go`, with a stable name:
 
 ```go
+// internal/orders/api.go
+import "github.com/google/uuid"
+
 // Created is published when an order is placed, in the transaction that
 // stores it.
 type Created struct {
@@ -175,6 +178,12 @@ see [Events between services](broker.md).
 With the outbox:
 
 ```go
+// main.go
+import (
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/data/outbox"
+)
+
 db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 app.Use(db)
 

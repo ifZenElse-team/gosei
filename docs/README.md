@@ -90,6 +90,18 @@ internal/orders/   a module
 ```
 
 ```go
+// main.go
+import (
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/config"
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/web"
+
+	"example.com/shop/internal/orders"
+	"example.com/shop/internal/users"
+	"example.com/shop/migrations"
+)
+
 func main() {
 	var cfg Config
 	err := config.Load(&cfg)

@@ -29,6 +29,11 @@ minor version may change the API.
   the others, the same in `problem` ([Errors](docs/http.md#errors)); only
   `CodeInvalidArgument` had one.
 
+- The guide shows the import paths in the first example of every page
+  (and in the wiring of the outbox and the queue), and how to write a
+  link with a query in a server-rendered page without `template.URL`
+  ([Links with a query](docs/pages.md#links-with-a-query)).
+
 ### Fixed
 
 - The error page of a site receives the field errors of a refused form

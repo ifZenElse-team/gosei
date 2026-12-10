@@ -6,6 +6,17 @@ the caller is, checks the declaration before the handler, and answers the
 refusals itself.
 
 ```go
+// internal/orders/module.go
+import (
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/ifzenelse-team/gosei/web"
+
+	"example.com/shop/internal/access"
+)
+
 huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
 	op.OperationID, op.Summary = "orders-get", "Get one by ID"
 }, web.SignedIn(), web.ErrorCodes(http.StatusNotFound, "order_not_found"))

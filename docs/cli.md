@@ -321,6 +321,9 @@ that feeds it, `config.go` their sections (`Events outbox.Config`,
 `Broker nats.Config`) and `.env` the `BROKER__…` settings:
 
 ```go
+// main.go — the imports it gains: "github.com/ifzenelse-team/gosei/data/outbox",
+// "github.com/ifzenelse-team/gosei/events/nats"
+
 // Events between services. The broker goes before the outbox: it is
 // started before it and stopped after it.
 broker := nats.New(cfg.Broker)
