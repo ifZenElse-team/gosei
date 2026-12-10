@@ -136,7 +136,7 @@ func (s *Server) idempotent(op *huma.Operation) func(c fiber.Ctx, run func()) er
 			TTL:         ttl,
 		}
 		res, replayed, err := s.idempotency.Once(ctx, req, func(txCtx context.Context) (idempotency.Response, bool) {
-			c.SetContext(txCtx)
+			c.SetContext(context.WithValue(txCtx, idempotencyKeyOf{}, key))
 			defer c.SetContext(ctx)
 			run()
 			r := c.Response()
@@ -167,6 +167,21 @@ func (s *Server) idempotent(op *huma.Operation) func(c fiber.Ctx, run func()) er
 		}
 		return nil
 	}
+}
+
+type idempotencyKeyOf struct{}
+
+// IdempotencyKey returns the Idempotency-Key the handler of an operation
+// declared Idempotent runs for, and "" without one. It names the effect of
+// the request: a handler that asks another service for an effect of its
+// own gives that service a key made of it — with the caller, since the key
+// is the caller's —, so that a repeat after a crash, which runs the
+// handler again, asks for the same effect:
+//
+//	key := "orders:" + customer + ":" + web.IdempotencyKey(ctx)
+func IdempotencyKey(ctx context.Context) string {
+	key, _ := ctx.Value(idempotencyKeyOf{}).(string)
+	return key
 }
 
 // keptHeaders are the headers of an answer that are kept with it: what an

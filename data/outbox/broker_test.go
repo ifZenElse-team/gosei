@@ -835,7 +835,7 @@ func TestTheContractOfThePublicEventsIsWrittenAndChecked(t *testing.T) {
 	if err := os.WriteFile("events.json", []byte(renamed), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := command(t, box, "contract", "--check"); err == nil || !strings.Contains(err.Error(), `"OrderID" is read and not sent`) {
+	if _, err := command(t, box, "contract", "--check"); err == nil || !strings.Contains(err.Error(), `"OrderID" is not sent any more`) {
 		t.Fatalf("check of a breaking change: %v", err)
 	}
 	if _, err := command(t, box, "contract", "--write"); err == nil || !strings.Contains(err.Error(), "new event name") {

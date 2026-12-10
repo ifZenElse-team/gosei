@@ -244,7 +244,7 @@ func TestAChangeThatBreaksTheContractIsTold(t *testing.T) {
 	}
 	broken, _ := events.Contract("billing", failed{}, capturedV2{})
 	err := events.CompareContracts(old, broken)
-	for _, want := range []string{`payments.captured: "orderId" is read and not sent`, `payments.captured: "lines" is read and not sent`} {
+	for _, want := range []string{`payments.captured: "orderId" is not sent any more`, `payments.captured: "lines" is not sent any more`} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v: no %q", err, want)
 		}

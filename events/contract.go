@@ -146,7 +146,7 @@ func CompareContracts(old, new []byte) error {
 			continue
 		}
 		for _, p := range compare(o.Events[name], have, "") {
-			problems = append(problems, name+": "+p)
+			problems = append(problems, name+": "+promised.Replace(p))
 		}
 	}
 	if len(problems) > 0 {
@@ -154,6 +154,14 @@ func CompareContracts(old, new []byte) error {
 	}
 	return nil
 }
+
+// promised words a problem of compare for a contract compared with the one
+// before it.
+var promised = strings.NewReplacer(
+	" is read and not sent: renamed or removed by the publisher", " is not sent any more: renamed or removed",
+	" is required and the publisher may leave it out: make the field a pointer or tag it omitempty", " was always sent and may be left out now",
+	", and the publisher sends ", ", and is now ",
+)
 
 func parseContract(data []byte) (*contractFile, error) {
 	var f contractFile

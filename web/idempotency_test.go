@@ -60,6 +60,9 @@ func (d *orderDesk) Routes(r *web.Router) {
 		out.Body.N = d.runs.Add(1)
 		out.Body.Item = in.Body.Item
 		out.Location = "/v1/orders/1"
+		if k := web.IdempotencyKey(ctx); k != "" && k != "k-1" && k != "k-2" && k != "k-3" && k != "shared" {
+			return nil, web.Error(http.StatusTeapot, "key", k)
+		}
 		return out, nil
 	}, func(op *huma.Operation) {
 		op.OperationID, op.DefaultStatus = "orders-place", http.StatusCreated
@@ -92,6 +95,9 @@ func TestARepeatGetsTheFirstAnswer(t *testing.T) {
 
 	// Another body with the key: refused.
 	as.Post("/v1/orders", map[string]any{"item": "chair"}).RequireProblem(http.StatusUnprocessableEntity, web.CodeIdempotencyKeyReused)
+	if web.IdempotencyKey(context.Background()) != "" {
+		t.Fatal("a key outside a request")
+	}
 	// Without a key, every request runs.
 	c.As(alice).Post("/v1/orders", lamp).RequireStatus(http.StatusCreated)
 	c.As(alice).Post("/v1/orders", lamp).RequireStatus(http.StatusCreated)
