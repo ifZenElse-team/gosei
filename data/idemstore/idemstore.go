@@ -15,6 +15,10 @@
 //
 //	app.Use(db, orm, idemstore.New(db, idemstore.WithTx(orm.Tx)))
 //
+// A key held by a request whose instance died is free again once
+// PostgreSQL ends the transaction: at once when the connection ends, after
+// a minute without a statement when nothing tells it.
+//
 // It owns its table, gosei_idempotency, through its own migrations; an
 // answer is deleted some time after its TTL, by the writes of later ones.
 package idemstore
@@ -110,6 +114,12 @@ func (s *Store) Once(ctx context.Context, r idempotency.Request, fn func(ctx con
 		}
 		if err != nil {
 			return fmt.Errorf("idemstore: lock a key: %w", err)
+		}
+		// A transaction left open by an instance that died — its host gone,
+		// so that no end of the connection reaches PostgreSQL — would hold
+		// the key: PostgreSQL ends it after a minute without a statement.
+		if err := exec(ctx, `SET LOCAL idle_in_transaction_session_timeout = '1min'`); err != nil {
+			return fmt.Errorf("idemstore: %w", err)
 		}
 		// The lock is held: an answer of this key is committed, or there
 		// is none. The transaction, or the pool for one of another module, sees it.
