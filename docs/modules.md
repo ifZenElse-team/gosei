@@ -1056,10 +1056,15 @@ and let orders handle it in its own code.
 | `directive` | an `archtest:allow` without a reason |
 
 A package of `internal/` without a `Name` method is not a module: the check
-does not count it, and any module may import it. A project has one such
-package by design, `internal/access` — the names of the roles of the
-application ([Authentication](auth.md#the-model)) —, and it holds constants
-only: a package of shared code would be a way around the contracts.
+does not count it, does not look into it, and any module may import it.
+gosei generates two: `internal/access` — the names of the roles of the
+application ([Authentication](auth.md#the-model)), constants only — and,
+with a JavaScript frontend, `internal/frontend`, its embedded build. A
+project may add its own (a kit of its tests, helpers of its pages); keep
+them free of tables and of calls into modules — the check cannot see a
+dependency between modules that goes through such a package, and shared
+code there is a way around the contracts. `gosei modules` lists them
+("Packages of internal/ that are not modules").
 
 `gosei modules` prints what the check sees — each module, its shape, what
 it depends on, the tables it owns, and the events it publishes (with who
