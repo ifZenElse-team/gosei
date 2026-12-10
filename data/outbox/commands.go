@@ -20,7 +20,7 @@ import (
 func (o *Outbox) Commands() []gosei.Command {
 	return []gosei.Command{{
 		Name:    "events",
-		Summary: "inspect the deliveries of events and retry the failed ones (status, retry [subscriber])",
+		Summary: "inspect the deliveries of events and retry the failed ones (status, retry [subscriber]); the contract of the public events (contract [--write|--check])",
 		Run:     o.command,
 	}}
 }
@@ -37,6 +37,10 @@ Actions:
   retry <subscriber>    the same for one subscriber ("notifications:orders.created")
                         or every subscription of one module ("notifications");
                         "broker" for the events relayed to the broker
+  contract              print the contract of the public events (WithBroker in main.go):
+                        the JSON Schema of their data, which consumers check against
+  contract --write      write it to events.json, refusing a change that breaks a consumer
+  contract --check      fail when events.json is not what the code publishes
 `
 
 func (o *Outbox) command(ctx context.Context, out io.Writer, args []string) error {
@@ -54,6 +58,8 @@ func (o *Outbox) command(ctx context.Context, out io.Writer, args []string) erro
 		return o.db.Connected(ctx, func(ctx context.Context) error { return o.status(ctx, out) })
 	case "retry":
 		return o.db.Connected(ctx, func(ctx context.Context) error { return o.retry(ctx, out, fs.Arg(1)) })
+	case "contract":
+		return o.contract(out, fs.Args()[1:])
 	case "":
 		fmt.Fprint(out, usage)
 		return errors.New("events: an action is required")

@@ -72,6 +72,33 @@ minor version may change the API.
   v0.7.0 keep working as they are; `view.Submit` and `web.Bind` are there
   to move them to ([A form](docs/pages.md#a-form)).
 
+- **A handler that returns the error of a gRPC call as it is** now
+  answers the problem of that error (`rpc.CallProblem`) instead of 500:
+  the other service's refusals with their status and errorCode, 503 and
+  504 when it is down or late, 502 `internal_error` for its failures. A
+  test that expected 500 there expects 502; a `mapErr` of the codes of
+  the other service can go ([Errors of the other service](docs/grpc.md#errors-of-the-other-service)).
+- **`<CLIENT>__TIMEOUT` of an `rpc.Client` is the one deadline of a unary
+  call**, every attempt included, also when the caller's context has a
+  later one (it applied only to a context without a deadline). A timeout
+  of the application's own around the calls can go.
+- **The handler of an event of another service (`events.OnExternal`)
+  requires every field of its type that is neither a pointer nor tagged
+  `omitempty`**: a payload without one is parked at the first attempt,
+  with an error naming the field and the publisher, instead of reaching
+  the handler as a zero value. Mark a field the publisher may leave out as
+  optional. A payload that does not decode is parked at once too, not
+  retried ([A broken contract at run time](docs/broker.md#a-broken-contract-at-run-time)).
+- A service with public events writes their contract once,
+  `gosei events contract --write`, and commits `events.json`; its
+  consumers take a copy and check against it
+  ([The contract of the public events](docs/broker.md#the-contract-of-the-public-events)).
+- A table of `Idempotency-Key`s of the application's own, or IDs derived
+  from the key, can give way to `web.Idempotent` and `data/idemstore`
+  ([Idempotency-Key](docs/http.md#idempotency-key)); methods made
+  `rpc.Public()` for want of an identity between services, to
+  `servicekey` ([Calls between services](docs/auth.md#calls-between-services)).
+
 
 ### Added
 
@@ -130,6 +157,59 @@ minor version may change the API.
   (and in the wiring of the outbox and the queue), and how to write a
   link with a query in a server-rendered page without `template.URL`
   ([A list](docs/pages.md#a-list)).
+
+- **The contract of the public events.** `gosei events contract`
+  prints the JSON Schema of the data of every event listed in
+  `outbox.WithBroker`, derived from the Go types (`events.Contract`);
+  `--write` writes `events.json` and refuses a change that breaks a
+  consumer — a field removed, renamed, retyped or made optional
+  (`events.CompareContracts`) —, `--check` fails when the file is behind
+  the code. A consumer keeps a copy of the publisher's file and checks
+  the types of its `OnExternal` handlers against it in one line of a test,
+  `eventstest.CheckContract`, so a renamed field fails its build, not its
+  inbox ([The contract of the public events](docs/broker.md#the-contract-of-the-public-events)).
+- `events.ErrUndecodable`: a payload that does not decode into the type
+  of its handler, or lacks a field it requires, is parked at the first
+  attempt with the event, the field and the publisher in its error.
+- `MemoryBroker.Announce` publishes events as another service does, and
+  `MemoryBroker.Wait` returns once what was published is taken — the
+  inbox stored it —, so a test of a consumer needs no polling
+  ([Testing](docs/broker.md#testing)).
+- **Options of the gRPC client.** `rpc.NewClient(name, cfg, opts…)`:
+  `rpc.Retry(methods…)` retries a call of a method declared safe answered
+  `UNAVAILABLE`, up to `<CLIENT>__MAX_ATTEMPTS` (3), with the backoff of
+  `httpclient`, never past the deadline, each attempt logged;
+  `rpc.WithDialOptions` passes interceptors, a load-balancing policy or
+  credentials to grpc-go. The client counts its calls in
+  `grpc_client_requests_total` and `grpc_client_request_duration_seconds`
+  ([Calling another service](docs/grpc.md#calling-another-service)).
+- The error of a unary call of an `rpc.Client` is a problem: returned as
+  it is by an HTTP handler, it answers the other service's refusal with
+  its status and errorCode, 503/504 when it is down or late, 502 for its
+  failures — never its internals (`rpc.CallProblem`).
+- **`web.Idempotent(ttl)`**: an operation applies a request with an
+  `Idempotency-Key` once per caller; a repeat gets the first answer
+  (`Idempotency-Replayed: true`), another request with the key 422
+  `idempotency_key_reused`, a repeat while the first runs 409
+  `idempotency_key_in_use`. `data/idemstore` keeps the answers in
+  PostgreSQL in the transaction of the operation's own writes, so an
+  answer is kept exactly when the effect is; without it each instance
+  keeps them in memory. `web.IdempotencyKey(ctx)` gives the handler the
+  key of its effect for the services it calls
+  ([Idempotency-Key](docs/http.md#idempotency-key)).
+- **`auth/servicekey`: the identity of another service.** A service lists
+  the services that may call it with a key each (`SERVICES__KEYS`); a
+  caller sends its key with `KEY` of its `rpc.ClientConfig` or
+  `httpclient.Config` (to the base URL only). The call has the identity
+  `service:<name>` with the roles `service` and `service:<name>`, so a
+  method declares `rpc.Role("service:orders")`. Keys are compared in
+  constant time and never logged ([Calls between services](docs/auth.md#calls-between-services)).
+- `goseitest.Build` and `goseitest.Start` build and run another service
+  as a binary in a test, `Process.Address` reads where it listens: an
+  end-to-end test of services in several Go modules
+  ([Several services](docs/testing.md#several-services)).
+- A taken port fails the start with the variable to set (`WEB__PORT`,
+  `GRPC__PORT`).
 
 
 ### Changed

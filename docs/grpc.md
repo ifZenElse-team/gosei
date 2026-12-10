@@ -267,9 +267,23 @@ go get example.com/shop@v1.4.0
 import ordersv1 "example.com/shop/proto/orders/v1"
 ```
 
-Only the imported package and what it imports are compiled into the client.
-A service in another language generates its own code from the `.proto`
-files.
+Only the imported package and what it imports are compiled into the
+client, but its `go.mod` requires the whole service — its dependencies,
+its versions. The lighter way is a **module of contracts**: `proto/` gets
+a `go.mod` of its own, which holds the generated code and requires only
+grpc-go and protobuf:
+
+```sh
+cd proto && go mod init example.com/shop/proto && go mod tidy && cd ..
+go mod edit -require example.com/shop/proto@v0.0.0 -replace example.com/shop/proto=./proto
+go mod tidy
+```
+
+The import paths do not change, `gosei gen proto` generates into it as
+before (the plugins stay tools of the service's module), and a client
+requires `example.com/shop/proto` — tagged `proto/v1.4.0` with the
+service, since it is a module of its own. A service in another language
+generates its own code from the `.proto` files.
 
 The generation is `buf generate` with the project's `buf.gen.yaml`:
 
@@ -450,8 +464,11 @@ cannot decide is `INTERNAL`, never anonymity. The health service and
 reflection are never checked. There is no protection against cross-site
 requests: it concerns cookies, which gRPC calls do not carry.
 
-**Calls to another service carry no identity.** The client of this package
-forwards the request ID and the trace, never the identity of the caller:
+**A call to another service carries the identity of the service, never
+the one of its user.** With `KEY` in its configuration the client signs in
+as this service ([Calls between services](auth.md#calls-between-services)),
+and the method declares `rpc.Role("service:orders")`. It forwards the
+request ID and the trace, never the identity of the caller:
 the gateway headers are trusted only from the gateway, and a service
 forwarding them would ask the next one to trust every service of the
 network as a gateway. When another service needs to know the user, pass the
@@ -546,18 +563,19 @@ client's or a narrower one of its own. Every call:
   from an HTTP handler, a gRPC handler or an event handler alike, since all
   of them have the IDs in their context; the logs of both services join on
   `request_id`;
-- **gets a deadline** of `ORDERS__TIMEOUT` (`10s`) when it is unary and its
-  context has none; a stream lives as long as its context;
+- **has one deadline**, `ORDERS__TIMEOUT` (`10s`), for all its attempts,
+  or the deadline of its context when that is earlier — when it is unary;
+  a stream lives as long as its context;
+- **carries the key of this application** at the other service,
+  `ORDERS__KEY`, when it is set ([Calls between services](auth.md#calls-between-services));
 - **is logged** — `grpc.client.completed`, or `grpc.client.failed` for
   `INTERNAL`, `UNKNOWN`, `DATA_LOSS`, `UNAVAILABLE` and
   `DEADLINE_EXCEEDED` (errors) and `CANCELLED` (a warning) — with `client`,
-  `grpc_service`, `grpc_method`, `code`, `latency_ms`, never messages. A
-  `NOT_FOUND` is an answer like any other.
-
-**A call is not retried.** grpc-go resends on its own only a call that never
-reached the server (transparent retry); anything else may have been applied,
-and whether a method is safe to repeat is known to its caller, not to a
-client of every method.
+  `grpc_service`, `grpc_method`, `code`, `latency_ms`, `attempt`, never
+  messages or metadata. A `NOT_FOUND` is an answer like any other;
+- **is counted** in `grpc_client_requests_total{client, grpc_service,
+  grpc_method, code}` and `grpc_client_request_duration_seconds` on the
+  `/metrics` of the HTTP server.
 
 **TLS is the default**, verified against the certificate authorities of the
 system or of `CA_FILE`. Plaintext is the deliberate setting `INSECURE=true`
@@ -570,7 +588,9 @@ plaintext.
 | Variable (section `Orders`) | Default | |
 |---|---|---|
 | `ORDERS__TARGET` | none | `host:port`, or a gRPC target such as `dns:///orders:9090` |
-| `ORDERS__TIMEOUT` | `10s` | deadline of a unary call whose context has none |
+| `ORDERS__TIMEOUT` | `10s` | total time of a unary call, every attempt included; the context's deadline when earlier |
+| `ORDERS__MAX_ATTEMPTS` | `3` | attempts of a call of a method declared with `rpc.Retry`; `1` turns retries off |
+| `ORDERS__KEY` | none | the key of this application at the other service (secret), sent as `x-service-key` |
 | `ORDERS__INSECURE` | `false` | plaintext, without TLS |
 | `ORDERS__CA_FILE` | none | PEM of the authorities that sign the server's certificate |
 
@@ -583,18 +603,87 @@ cannot do without is ``Orders rpc.ClientConfig `required:"TARGET"` ``. Not regis
 logs nothing and is closed with `Close`. Its module name is
 `grpcclient.orders`.
 
-### Errors of the other service
+### Retries
 
-`rpc.Problem(err)` turns the status a call returned back into the error
-model:
+**A call is retried only when its method is declared safe to retry.**
+Whether applying a method twice is applying it once is known to its
+caller, not to a client of every method: a read is safe, and so is a write
+whose request carries a key of idempotency the other service honours.
+Declare them in `main.go`, by the full names the generated code declares:
 
 ```go
-res, err := m.orders.Get(ctx, &ordersv1.GetRequest{Id: id})
-if d, ok := rpc.Problem(err); ok && d.Code == "order_not_found" {
-	return nil, web.NotFound(CodeUnknownOrder, "the order of the shipment does not exist")
+billing := rpc.NewClient("billing", cfg.Billing, rpc.Retry(
+	billingv1.BillingService_Quote_FullMethodName,
+	billingv1.BillingService_Authorize_FullMethodName, // its request carries a key
+))
+```
+
+A call of such a method answered `UNAVAILABLE` — the server is not there,
+is stopping, or says so — is tried again, up to `BILLING__MAX_ATTEMPTS`
+(`3`) attempts, after a backoff drawn between 50 and 100 ms that doubles up
+to 2 s — the backoff of [`httpclient`](httpclient.md) —, and never when the
+wait would pass the deadline. Every attempt is logged; one that is tried
+again is a warning with `retry_in_ms`. No other code is retried: an
+`INVALID_ARGUMENT` or a `FAILED_PRECONDITION` does not get better, a
+`DEADLINE_EXCEEDED` has no time left, an `INTERNAL` may have been applied.
+A method not declared is never repeated; grpc-go itself resends only what
+never reached the server (transparent retry).
+
+Why an interceptor and not grpc-go's retry policy of the service config:
+the attempts are logged and counted like the rest of the client, the
+backoff and the budget are those of the HTTP client, and the declaration
+is a list of names in Go rather than JSON.
+
+### Options of grpc-go
+
+`rpc.WithDialOptions` hands options to grpc-go, for what the client does
+not cover; they apply after the client's own, and interceptors given
+there run inside the client's — once per attempt, within its deadline:
+
+```go
+billing := rpc.NewClient("billing", cfg.Billing,
+	rpc.WithDialOptions(
+		// round_robin over the addresses of a headless service (dns:///billing:9090)
+		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
+		grpc.WithChainUnaryInterceptor(breaker.Unary), // an interceptor of your own
+	),
+)
+```
+
+A client certificate (mTLS) or a token per call are options of the same
+kind — `grpc.WithTransportCredentials`, `grpc.WithPerRPCCredentials` —:
+the infrastructure that issues them is not gosei's.
+
+### Errors of the other service
+
+The error of a unary call is a problem: **a handler returns it as it is**,
+and the HTTP server answers what the other service's answer means to the
+client of this one:
+
+```go
+res, err := m.billing.Quote(ctx, req)
+if err != nil {
+	return nil, err // 400 unknown_sku as billing says it, 503 while billing is down, …
+}
+```
+
+| The other service answered | This service answers |
+|---|---|
+| a refusal: `INVALID_ARGUMENT`, `NOT_FOUND`, `FAILED_PRECONDITION`, `ALREADY_EXISTS`, `ABORTED`, `RESOURCE_EXHAUSTED`, `OUT_OF_RANGE` | its problem: the status of the class, its errorCode, its detail, its field errors (named as that service names them) |
+| `UNAVAILABLE`, `DEADLINE_EXCEEDED` | 503, 504 — with that service's errorCode and detail when a gosei server said so; otherwise `unavailable` / `internal_error` and a detail of this service, never what grpc-go says of the connection (an address, a port) |
+| `CANCELLED` | 499 |
+| `INTERNAL`, `UNKNOWN`, `DATA_LOSS`, `UNIMPLEMENTED`, `UNAUTHENTICATED`, `PERMISSION_DENIED` | 502 `internal_error`, without its message: a fault between the services — a refusal of this service's key is not the user's fault |
+
+Declare the codes the operation passes on (`web.ErrorCodes(http.StatusBadRequest,
+"unknown_sku")`). To answer otherwise, read the error with `rpc.Problem`:
+
+```go
+res, err := m.billing.Authorize(ctx, req)
+if d, ok := rpc.Problem(err); ok && d.Code == "payment_declined" {
+	return nil, web.Error(http.StatusPaymentRequired, "payment_declined", "the payment was declined")
 }
 if err != nil {
-	return nil, err // an internal error of this service
+	return nil, err
 }
 ```
 
@@ -602,8 +691,16 @@ if err != nil {
 none, the code derived from the gRPC code), `d.Status` the HTTP status of
 the class of the code (`404` for `NOT_FOUND`, `422` for `INVALID_ARGUMENT`
 with field violations), `d.Detail` the message and `d.Fields` the field
-violations. `rpc.RequestID(err)` is the request ID of the other service's
-answer.
+violations. `rpc.CallProblem(err)` is the problem of the table above,
+`rpc.RequestID(err)` the request ID of the other service's answer.
+`status.Code(err)` works on the error as on any gRPC error.
+
+### A service that only calls
+
+`--grpc` of `gosei new` is a server: the proto files and generation of a
+service that serves gRPC. A service that only calls another needs none of
+it — the section `rpc.ClientConfig` in `config.go`, `rpc.NewClient` in
+`main.go`, and the generated client of the other service (below).
 
 ## Testing
 
@@ -663,7 +760,9 @@ deadlines. The fake answers unary calls.
 
 - gRPC and HTTP on one port (see [Setting it up](#setting-it-up)).
 - grpc-gateway, transcoding of gRPC to JSON, gRPC-Web and Connect.
-- TLS on the server, load balancing beyond what grpc-go does with a target,
-  xDS, OpenTelemetry.
+- TLS on the server, xDS, OpenTelemetry; a policy of load balancing is an
+  option of grpc-go (see [Options of grpc-go](#options-of-grpc-go)).
+- An `Idempotency-Key` of a method: a method that applies a write once
+  takes a key in its request, as `Authorize` above does.
 - Helpers for streams beyond the interceptors, which handle every kind of
   stream; the fake of `rpctest` answers unary calls only.

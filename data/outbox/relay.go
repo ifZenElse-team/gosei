@@ -208,7 +208,9 @@ func (o *Outbox) deliver(handlers context.Context, d *claimed) {
 		return
 	}
 	msg := relay.FirstLine(err.Error())
-	if d.attempt >= o.cfg.MaxAttempts {
+	if d.attempt >= o.cfg.MaxAttempts || errors.Is(err, events.ErrUndecodable) {
+		// The last attempt, or a payload that will not decode however
+		// often it is tried.
 		o.record(rctx, attrs, `UPDATE gosei_outbox_deliveries SET state = 'failed', attempts = $2, last_error = $3
 			WHERE id = $1 AND attempts >= $2 AND state = 'pending'`, d.id, d.attempt, msg)
 		o.log.ErrorContext(ctx, "events.parked", append(attrs, "err", err)...)

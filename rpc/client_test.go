@@ -174,7 +174,7 @@ func runApp(t *testing.T, modules ...gosei.Module) *logBuffer {
 	return logs
 }
 
-func TestClientGivesACallWithoutADeadlineTheDefault(t *testing.T) {
+func TestClientGivesACallOneDeadline(t *testing.T) {
 	remote := rpctest.NewFake(t)
 	remote.On(unaryCall, rpctest.Response{Delay: 5 * time.Second})
 	client := rpc.NewClient("remote", rpc.ClientConfig{Target: remote.Addr, Insecure: true, Timeout: 100 * time.Millisecond})
@@ -190,12 +190,23 @@ func TestClientGivesACallWithoutADeadlineTheDefault(t *testing.T) {
 		t.Fatalf("record: %v", rec)
 	}
 
-	// A deadline of the caller is kept, even a longer one.
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	// One deadline: the timeout of the client cuts a caller's longer one…
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	started = time.Now()
 	_, err = testpb.NewTestServiceClient(client).UnaryCall(ctx, &testpb.SimpleRequest{})
-	if status.Code(err) != codes.DeadlineExceeded || time.Since(started) < 250*time.Millisecond {
+	if status.Code(err) != codes.DeadlineExceeded || time.Since(started) > 3*time.Second {
+		t.Fatalf("%v after %s", err, time.Since(started))
+	}
+
+	// …and a caller's shorter one is kept.
+	patient := rpc.NewClient("remote", rpc.ClientConfig{Target: remote.Addr, Insecure: true, Timeout: time.Minute})
+	t.Cleanup(func() { _ = patient.Close() })
+	short, cancelShort := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancelShort()
+	started = time.Now()
+	_, err = testpb.NewTestServiceClient(patient).UnaryCall(short, &testpb.SimpleRequest{})
+	if status.Code(err) != codes.DeadlineExceeded || time.Since(started) > 3*time.Second {
 		t.Fatalf("%v after %s", err, time.Since(started))
 	}
 }

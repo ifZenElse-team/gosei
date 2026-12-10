@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -761,5 +762,116 @@ func TestAMessageInHandAtTheShutdownIsStored(t *testing.T) {
 	}
 	if n != 1 {
 		t.Error("the message in hand at the shutdown was not stored")
+	}
+}
+
+// PaymentRenamed is Payment as a publisher sends it after renaming a
+// member.
+type PaymentRenamed struct {
+	OrderID int64 `json:"order_id"`
+	Amount  int64 `json:"amount"`
+}
+
+func (PaymentRenamed) EventName() string { return "payments.received" }
+
+// TestAnEventThatDoesNotDecodeIsParkedAtOnce: a payload without a member
+// the handler requires is parked at the first attempt, with an error that
+// names the member and the publisher — retrying it cannot help.
+func TestAnEventThatDoesNotDecodeIsParkedAtOnce(t *testing.T) {
+	broker := events.NewMemoryBroker(events.BrokerConfig{})
+	got := newReceived()
+	_, box, logs := app(t, "shop", datatest.Config(t), fast, []outbox.Option{outbox.WithBroker(broker)}, &payer{"orders", got.handle})
+
+	msg, err := events.NewMessage(PaymentRenamed{OrderID: 7, Amount: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inject(t, broker, events.NewEnvelope(msg, "billing", "", ""), true)
+	deadline := time.Now().Add(10 * time.Second)
+	for len(logs.records("events.parked")) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("not parked: %s", logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	rec := logs.records("events.parked")[0]
+	if rec["attempt"] != float64(1) || !strings.Contains(rec["err"].(string), `payments.received from billing carries no "order"`) {
+		t.Fatalf("parked: %v", rec)
+	}
+	if len(got.list()) != 0 || len(logs.records("events.retry")) != 0 {
+		t.Fatalf("handled %d times, %d retries", len(got.list()), len(logs.records("events.retry")))
+	}
+	out, err := command(t, box, "status")
+	if err != nil || !strings.Contains(out, "orders:payments.received  0        0         1       0") || !strings.Contains(out, `carries no "order"`) {
+		t.Fatalf("status: %v\n%s", err, out)
+	}
+}
+
+func TestTheContractOfThePublicEventsIsWrittenAndChecked(t *testing.T) {
+	t.Chdir(t.TempDir())
+	broker := events.NewMemoryBroker(events.BrokerConfig{})
+	_, box, _ := app(t, "orders", datatest.Config(t), fast, []outbox.Option{outbox.WithBroker(broker, Created{}, Cancelled{})})
+
+	_, none, _ := app(t, "shop", datatest.Config(t), fast, []outbox.Option{outbox.WithBroker(broker)})
+	if out, err := command(t, none, "contract", "--check"); err != nil || !strings.Contains(out, "no contract") {
+		t.Fatalf("check without public events: %v %q", err, out)
+	}
+	if _, err := command(t, box, "contract", "--check"); err == nil || !strings.Contains(err.Error(), "events.json does not exist") {
+		t.Fatalf("check without a file: %v", err)
+	}
+	printed, err := command(t, box, "contract")
+	if err != nil || !strings.Contains(printed, `"source": "orders"`) || !strings.Contains(printed, `"orders.cancelled"`) {
+		t.Fatalf("contract: %v\n%s", err, printed)
+	}
+	if out, err := command(t, box, "contract", "--write"); err != nil || !strings.Contains(out, "wrote events.json") {
+		t.Fatalf("write: %v %q", err, out)
+	}
+	if written, _ := os.ReadFile("events.json"); string(written) != printed {
+		t.Fatalf("written:\n%s", written)
+	}
+	if _, err := command(t, box, "contract", "--check"); err != nil {
+		t.Fatalf("check: %v", err)
+	}
+
+	// A member renamed in the committed file: the code no longer sends
+	// what it promised, and writing refuses to forget the promise.
+	renamed := strings.ReplaceAll(printed, `"ID"`, `"OrderID"`)
+	if err := os.WriteFile("events.json", []byte(renamed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := command(t, box, "contract", "--check"); err == nil || !strings.Contains(err.Error(), `"OrderID" is not sent any more`) {
+		t.Fatalf("check of a breaking change: %v", err)
+	}
+	if _, err := command(t, box, "contract", "--write"); err == nil || !strings.Contains(err.Error(), "new event name") {
+		t.Fatalf("write of a breaking change: %v", err)
+	}
+	if written, _ := os.ReadFile("events.json"); string(written) != renamed {
+		t.Fatal("a breaking change was written")
+	}
+}
+
+// TestATestPlaysAnotherServiceWithoutPolling: Announce publishes as the
+// other service, Wait of the broker returns once the inbox stored it, Wait
+// of the outbox once it is handled.
+func TestATestPlaysAnotherServiceWithoutPolling(t *testing.T) {
+	broker := events.NewMemoryBroker(events.BrokerConfig{})
+	got := newReceived()
+	_, box, _ := app(t, "shop", datatest.Config(t), fast, []outbox.Option{outbox.WithBroker(broker)}, &payer{"orders", got.handle})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ctx = logger.WithRequestID(ctx, "req-of-the-test")
+	if err := broker.Announce(ctx, "billing", Payment{Order: 1}, Payment{Order: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := broker.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := box.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	calls := got.list()
+	if len(calls) != 2 || calls[0].d.Source != "billing" || calls[0].requestID != "req-of-the-test" {
+		t.Fatalf("handled %+v", calls)
 	}
 }

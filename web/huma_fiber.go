@@ -55,15 +55,18 @@ import (
 )
 
 // newHumaAPI creates the Huma API on top of the Fiber application.
-// guard returns the check of an operation's access, or nil for none.
-func newHumaAPI(app *fiber.App, config huma.Config, guard func(*huma.Operation) func(fiber.Ctx) error) huma.API {
-	return huma.NewAPI(config, &fiberAdapter{tester: app, router: app, guard: guard})
+// guard returns the check of an operation's access, or nil for none;
+// around what runs the handler of an operation, or nil to run it as it is.
+func newHumaAPI(app *fiber.App, config huma.Config, guard func(*huma.Operation) func(fiber.Ctx) error,
+	around func(*huma.Operation) func(c fiber.Ctx, run func()) error) huma.API {
+	return huma.NewAPI(config, &fiberAdapter{tester: app, router: app, guard: guard, around: around})
 }
 
 type fiberAdapter struct {
 	tester requestTester
 	router router
 	guard  func(*huma.Operation) func(fiber.Ctx) error
+	around func(*huma.Operation) func(c fiber.Ctx, run func()) error
 }
 
 type fiberWrapper struct {
@@ -259,6 +262,10 @@ func (a *fiberAdapter) Handle(op *huma.Operation, handler func(huma.Context)) {
 	if a.guard != nil {
 		check = a.guard(op)
 	}
+	var around func(c fiber.Ctx, run func()) error
+	if a.around != nil {
+		around = a.around(op)
+	}
 	a.router.Add([]string{op.Method}, path, func(c fiber.Ctx) error {
 		if check != nil {
 			if err := check(c); err != nil {
@@ -269,23 +276,29 @@ func (a *fiberAdapter) Handle(op *huma.Operation, handler func(huma.Context)) {
 		if err != nil {
 			return err
 		}
-		var values []*contextWrapperValue
-		c.RequestCtx().VisitUserValuesAll(func(key, value any) {
-			values = append(values, &contextWrapperValue{
-				Key:   key,
-				Value: value,
+		serve := func() {
+			var values []*contextWrapperValue
+			c.RequestCtx().VisitUserValuesAll(func(key, value any) {
+				values = append(values, &contextWrapperValue{
+					Key:   key,
+					Value: value,
+				})
 			})
-		})
-		handler(&fiberWrapper{
-			op:     op,
-			orig:   c,
-			status: new(int),
-			params: params,
-			ctx: &contextWrapper{
-				values:  values,
-				Context: c.Context(),
-			},
-		})
+			handler(&fiberWrapper{
+				op:     op,
+				orig:   c,
+				status: new(int),
+				params: params,
+				ctx: &contextWrapper{
+					values:  values,
+					Context: c.Context(),
+				},
+			})
+		}
+		if around != nil {
+			return around(c, serve)
+		}
+		serve()
 		return nil
 	})
 }

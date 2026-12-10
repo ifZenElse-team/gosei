@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ifzenelse-team/gosei/auth/servicekey"
 	"github.com/ifzenelse-team/gosei/logger"
 )
 
@@ -48,6 +49,11 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		setDefault(out.Header, logger.HeaderTraceparent, tp)
 	}
 	setDefault(out.Header, "User-Agent", env.userAgent)
+	if c.key != "" && c.base != nil && target.Scheme == c.base.Scheme && target.Host == c.base.Host {
+		// The key goes to the service it belongs to, never to another host
+		// a request names.
+		out.Header.Set(servicekey.Header, c.key)
+	}
 
 	replayable := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
 	for attempt := 1; ; attempt++ {
