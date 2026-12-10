@@ -351,6 +351,26 @@ left as it is: the application starts, `migrate status` does not list it,
 and `migrate down`, when it is the last one applied, fails, naming the
 version and the directory, until the file is restored.
 
+### A migration changed after it was applied
+
+goose records which versions are applied, not what their files held. gosei
+records the SHA-256 of every applied file too, in its own table
+`gosei_migration_checksums` — for every sequence: the project's, the
+reusable modules', the framework's own (outbox, jobs, accounts). A file that
+differs from the one applied — edited, or another migration renumbered into
+its version — is reported, not refused: the application starts and logs
+`db.migration.changed` (the file, the version, what to do) at WARN, and
+`migrate status` shows the state `applied …, file changed since` with a
+note under the table. The database has the schema the old file made; put
+the change into a new migration. On a development database, restore the
+file, `migrate down` until it is pending, edit it and `migrate up` — a
+migration rolled back is forgotten, and recorded again when it is applied
+— or empty the database.
+
+A database migrated before gosei recorded checksums gets them at the first
+start: the files as they are then count as the ones applied. A file edited
+before that start is not detected.
+
 ### Reusable modules: `data.Migrator`
 
 A module made to be imported by several applications — a library that
