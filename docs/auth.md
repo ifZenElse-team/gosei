@@ -463,7 +463,31 @@ that, through the query layer like any other.
 ### Referring to a user from a module
 
 A module stores the ID of a user (`auth.Identity.UserID`) in a `uuid`
-column. A foreign key to the users of the accounts is allowed:
+column. `UserID` is a string — the core module has no UUID type, and an
+authenticator of the application's own may know users by another kind of
+ID — but both ways of signing in of gosei give a UUID in its canonical
+form, lower case with dashes: the gateway refuses any other value of its
+header and spells it so, own accounts have UUID keys. So a module parses it
+once, where it enters the module, and fails loudly if a test gave
+something else:
+
+```go
+import "github.com/google/uuid"
+
+id, err := auth.Require(ctx)
+if err != nil {
+	return err
+}
+owner, err := uuid.Parse(id.UserID)
+if err != nil {
+	return fmt.Errorf("the user ID %q is not a UUID: %w", id.UserID, err)
+}
+```
+
+In tests, give `webtest.As` a UUID (`uuid.NewString()`) where the
+application parses the ID.
+
+A foreign key to the users of the accounts is allowed:
 
 ```sql
 CREATE TABLE campaigns (
