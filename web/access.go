@@ -365,6 +365,7 @@ func LocalPath(next string) string {
 type guardedRouter struct {
 	r      fiber.Router
 	s      *Server
+	prefix string      // the prefix of the group, for the record of the routes
 	group  *accessRule // the access declared on the group, if any
 	limits []rateLimit // the rate limits declared on the group
 }
@@ -372,12 +373,13 @@ type guardedRouter struct {
 var _ fiber.Router = guardedRouter{}
 
 func (g guardedRouter) wrap(r fiber.Router) fiber.Router {
-	return guardedRouter{r: r, s: g.s, group: g.group, limits: g.limits}
+	return guardedRouter{r: r, s: g.s, prefix: g.prefix, group: g.group, limits: g.limits}
 }
 
 // handlers takes the Access and the Limits out of the arguments of a route
-// and puts the guard in front of the rest.
-func (g guardedRouter) handlers(handler any, handlers []any) (any, []any) {
+// on the path with the methods, records its access (Allowed) and puts the
+// guard in front of the rest.
+func (g guardedRouter) handlers(methods []string, path string, handler any, handlers []any) (any, []any) {
 	limits, args := splitLimits(append([]any{handler}, handlers...))
 	for _, l := range g.limits {
 		if !slices.Contains(limits, l) {
@@ -397,6 +399,7 @@ func (g guardedRouter) handlers(handler any, handlers []any) (any, []any) {
 	if len(rest) == 0 {
 		panic("web: a route declares its access or a rate limit but has no handler")
 	}
+	g.s.recordRoute(methods, g.prefix+path, *rule)
 	return g.s.guard(*rule, limits, refused), rest
 }
 
@@ -420,8 +423,8 @@ func splitAccess(args []any) (*accessRule, []any) {
 	return rule, rest
 }
 
-func (g guardedRouter) route(add func(handler any, handlers ...any) fiber.Router, handler any, handlers []any) fiber.Router {
-	first, rest := g.handlers(handler, handlers)
+func (g guardedRouter) route(methods []string, path string, add func(handler any, handlers ...any) fiber.Router, handler any, handlers []any) fiber.Router {
+	first, rest := g.handlers(methods, path, handler, handlers)
 	return g.wrap(add(first, rest...))
 }
 
@@ -441,51 +444,51 @@ func (g guardedRouter) Use(args ...any) fiber.Router {
 }
 
 func (g guardedRouter) Get(path string, handler any, handlers ...any) fiber.Router {
-	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Get(path, h, hs...) }, handler, handlers)
+	return g.route([]string{fiber.MethodGet}, path, func(h any, hs ...any) fiber.Router { return g.r.Get(path, h, hs...) }, handler, handlers)
 }
 
 func (g guardedRouter) Head(path string, handler any, handlers ...any) fiber.Router {
-	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Head(path, h, hs...) }, handler, handlers)
+	return g.route([]string{fiber.MethodHead}, path, func(h any, hs ...any) fiber.Router { return g.r.Head(path, h, hs...) }, handler, handlers)
 }
 
 func (g guardedRouter) Post(path string, handler any, handlers ...any) fiber.Router {
-	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Post(path, h, hs...) }, handler, handlers)
+	return g.route([]string{fiber.MethodPost}, path, func(h any, hs ...any) fiber.Router { return g.r.Post(path, h, hs...) }, handler, handlers)
 }
 
 func (g guardedRouter) Put(path string, handler any, handlers ...any) fiber.Router {
-	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Put(path, h, hs...) }, handler, handlers)
+	return g.route([]string{fiber.MethodPut}, path, func(h any, hs ...any) fiber.Router { return g.r.Put(path, h, hs...) }, handler, handlers)
 }
 
 func (g guardedRouter) Delete(path string, handler any, handlers ...any) fiber.Router {
-	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Delete(path, h, hs...) }, handler, handlers)
+	return g.route([]string{fiber.MethodDelete}, path, func(h any, hs ...any) fiber.Router { return g.r.Delete(path, h, hs...) }, handler, handlers)
 }
 
 func (g guardedRouter) Connect(path string, handler any, handlers ...any) fiber.Router {
-	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Connect(path, h, hs...) }, handler, handlers)
+	return g.route([]string{fiber.MethodConnect}, path, func(h any, hs ...any) fiber.Router { return g.r.Connect(path, h, hs...) }, handler, handlers)
 }
 
 func (g guardedRouter) Options(path string, handler any, handlers ...any) fiber.Router {
-	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Options(path, h, hs...) }, handler, handlers)
+	return g.route([]string{fiber.MethodOptions}, path, func(h any, hs ...any) fiber.Router { return g.r.Options(path, h, hs...) }, handler, handlers)
 }
 
 func (g guardedRouter) Trace(path string, handler any, handlers ...any) fiber.Router {
-	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Trace(path, h, hs...) }, handler, handlers)
+	return g.route([]string{fiber.MethodTrace}, path, func(h any, hs ...any) fiber.Router { return g.r.Trace(path, h, hs...) }, handler, handlers)
 }
 
 func (g guardedRouter) Patch(path string, handler any, handlers ...any) fiber.Router {
-	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Patch(path, h, hs...) }, handler, handlers)
+	return g.route([]string{fiber.MethodPatch}, path, func(h any, hs ...any) fiber.Router { return g.r.Patch(path, h, hs...) }, handler, handlers)
 }
 
 func (g guardedRouter) Query(path string, handler any, handlers ...any) fiber.Router {
-	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Query(path, h, hs...) }, handler, handlers)
+	return g.route([]string{fiber.MethodQuery}, path, func(h any, hs ...any) fiber.Router { return g.r.Query(path, h, hs...) }, handler, handlers)
 }
 
 func (g guardedRouter) Add(methods []string, path string, handler any, handlers ...any) fiber.Router {
-	return g.route(func(h any, hs ...any) fiber.Router { return g.r.Add(methods, path, h, hs...) }, handler, handlers)
+	return g.route(methods, path, func(h any, hs ...any) fiber.Router { return g.r.Add(methods, path, h, hs...) }, handler, handlers)
 }
 
 func (g guardedRouter) All(path string, handler any, handlers ...any) fiber.Router {
-	return g.route(func(h any, hs ...any) fiber.Router { return g.r.All(path, h, hs...) }, handler, handlers)
+	return g.route(nil, path, func(h any, hs ...any) fiber.Router { return g.r.All(path, h, hs...) }, handler, handlers)
 }
 
 // Group returns a group of routes. An Access among its handlers is the
@@ -498,7 +501,7 @@ func (g guardedRouter) Group(prefix string, handlers ...any) fiber.Router {
 	}
 	limits, args := splitLimits(handlers)
 	rule, rest := splitAccess(args)
-	inner := guardedRouter{r: g.r.Group(prefix, rest...), s: g.s, group: g.group, limits: append(slices.Clone(g.limits), limits...)}
+	inner := guardedRouter{r: g.r.Group(prefix, rest...), s: g.s, prefix: g.prefix + prefix, group: g.group, limits: append(slices.Clone(g.limits), limits...)}
 	if rule != nil {
 		inner.group = rule
 	}
@@ -508,76 +511,79 @@ func (g guardedRouter) Group(prefix string, handlers ...any) fiber.Router {
 func (g guardedRouter) Domain(host string) fiber.Router { return g.wrap(g.r.Domain(host)) }
 
 func (g guardedRouter) Route(prefix string, fn func(router fiber.Router), name ...string) fiber.Router {
-	return g.wrap(g.r.Route(prefix, func(r fiber.Router) { fn(g.wrap(r)) }, name...))
+	inner := g
+	inner.prefix += prefix
+	return g.wrap(g.r.Route(prefix, func(r fiber.Router) { fn(inner.wrap(r)) }, name...))
 }
 
 func (g guardedRouter) RouteChain(path string) fiber.Register {
-	return guardedRegister{reg: g.r.RouteChain(path), g: g}
+	return guardedRegister{reg: g.r.RouteChain(path), g: g, path: path}
 }
 
 func (g guardedRouter) Name(name string) fiber.Router { return g.wrap(g.r.Name(name)) }
 
 // guardedRegister is RouteChain with the checks of guardedRouter.
 type guardedRegister struct {
-	reg fiber.Register
-	g   guardedRouter
+	reg  fiber.Register
+	g    guardedRouter
+	path string
 }
 
-func (r guardedRegister) chain(add func(handler any, handlers ...any) fiber.Register, handler any, handlers []any) fiber.Register {
-	first, rest := r.g.handlers(handler, handlers)
-	return guardedRegister{reg: add(first, rest...), g: r.g}
+func (r guardedRegister) chain(methods []string, add func(handler any, handlers ...any) fiber.Register, handler any, handlers []any) fiber.Register {
+	first, rest := r.g.handlers(methods, r.path, handler, handlers)
+	return guardedRegister{reg: add(first, rest...), g: r.g, path: r.path}
 }
 
 func (r guardedRegister) All(handler any, handlers ...any) fiber.Register {
-	return r.chain(r.reg.All, handler, handlers)
+	return r.chain(nil, r.reg.All, handler, handlers)
 }
 
 func (r guardedRegister) Get(handler any, handlers ...any) fiber.Register {
-	return r.chain(r.reg.Get, handler, handlers)
+	return r.chain([]string{fiber.MethodGet}, r.reg.Get, handler, handlers)
 }
 
 func (r guardedRegister) Head(handler any, handlers ...any) fiber.Register {
-	return r.chain(r.reg.Head, handler, handlers)
+	return r.chain([]string{fiber.MethodHead}, r.reg.Head, handler, handlers)
 }
 
 func (r guardedRegister) Post(handler any, handlers ...any) fiber.Register {
-	return r.chain(r.reg.Post, handler, handlers)
+	return r.chain([]string{fiber.MethodPost}, r.reg.Post, handler, handlers)
 }
 
 func (r guardedRegister) Put(handler any, handlers ...any) fiber.Register {
-	return r.chain(r.reg.Put, handler, handlers)
+	return r.chain([]string{fiber.MethodPut}, r.reg.Put, handler, handlers)
 }
 
 func (r guardedRegister) Delete(handler any, handlers ...any) fiber.Register {
-	return r.chain(r.reg.Delete, handler, handlers)
+	return r.chain([]string{fiber.MethodDelete}, r.reg.Delete, handler, handlers)
 }
 
 func (r guardedRegister) Connect(handler any, handlers ...any) fiber.Register {
-	return r.chain(r.reg.Connect, handler, handlers)
+	return r.chain([]string{fiber.MethodConnect}, r.reg.Connect, handler, handlers)
 }
 
 func (r guardedRegister) Options(handler any, handlers ...any) fiber.Register {
-	return r.chain(r.reg.Options, handler, handlers)
+	return r.chain([]string{fiber.MethodOptions}, r.reg.Options, handler, handlers)
 }
 
 func (r guardedRegister) Trace(handler any, handlers ...any) fiber.Register {
-	return r.chain(r.reg.Trace, handler, handlers)
+	return r.chain([]string{fiber.MethodTrace}, r.reg.Trace, handler, handlers)
 }
 
 func (r guardedRegister) Patch(handler any, handlers ...any) fiber.Register {
-	return r.chain(r.reg.Patch, handler, handlers)
+	return r.chain([]string{fiber.MethodPatch}, r.reg.Patch, handler, handlers)
 }
 
 func (r guardedRegister) Query(handler any, handlers ...any) fiber.Register {
-	return r.chain(r.reg.Query, handler, handlers)
+	return r.chain([]string{fiber.MethodQuery}, r.reg.Query, handler, handlers)
 }
 
 func (r guardedRegister) Add(methods []string, handler any, handlers ...any) fiber.Register {
-	return r.chain(func(h any, hs ...any) fiber.Register { return r.reg.Add(methods, h, hs...) }, handler, handlers)
+	return r.chain(methods, func(h any, hs ...any) fiber.Register { return r.reg.Add(methods, h, hs...) }, handler, handlers)
 }
 
 func (r guardedRegister) RouteChain(path string) fiber.Register {
-	return guardedRegister{reg: r.reg.RouteChain(path), g: r.g}
+	return guardedRegister{reg: r.reg.RouteChain(path), g: r.g, path: path}
 }
 
 // --- operations ---------------------------------------------------------------
@@ -598,6 +604,7 @@ func (s *Server) operationGuard(op *huma.Operation) func(fiber.Ctx) error {
 		s.limited = true
 	}
 	route := op.Method + " " + op.Path
+	s.recordRoute([]string{op.Method}, op.Path, rule)
 	if rule.kind == accessSigned {
 		s.signed = append(s.signed, signedRoute{"the operation " + route, rule.verifier})
 	}
