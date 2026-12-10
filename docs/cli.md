@@ -1118,7 +1118,7 @@ again only after the generation has worked in between.
 gosei build              # bin/<project>
 gosei build -o shop
 gosei build --image      # the image <project>:latest, from the Dockerfile
-gosei build --image registry.example.com/shop:1.4.0 --build-arg IMAGE_PREFIX=mirror.gcr.io/library/
+gosei build --image registry.example.com/shop:1.4.0 --build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.27-alpine3.25
 ```
 
 Builds the project into one binary. With a frontend: installs its

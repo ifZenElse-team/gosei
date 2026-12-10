@@ -69,12 +69,6 @@ minor version may change the API.
   they are and keep working; to move one, `git mv
   src/features/save-order src/features/order/save` and change its imports
   (`@/features/order/save`).
-- **A build argument for a mirror or a proxy of Docker Hub**: the
-  Dockerfile takes `IMAGE_PREFIX` and puts it in front of `GO_IMAGE` and
-  `NODE_IMAGE` (`gosei build --image --build-arg
-  IMAGE_PREFIX=mirror.gcr.io/library/`); empty, as by default, nothing
-  changes ([Deployment](docs/deployment.md#the-image)). An unchanged
-  Dockerfile gets it with `gosei docs`.
 - `gosei env --check` names every difference of `.env.example` in one
   run, each with its variable: a refused value, a variable missing or read
   by no field, a description or a default that changed, a line `--write`
@@ -176,13 +170,6 @@ minor version may change the API.
   outlived the lease — with the kind, the job ID, the new attempt and
   `lease_ended` ([Jobs](docs/jobs.md#logs)). Before, the next attempt's
   `jobs.done … attempt=2` was all an operator saw.
-- `jobs.Scheduler.ScheduledMany(ctx, names...)` returns the schedules of
-  the names that exist, by name, in one read (one statement with the
-  durable queue): a page of rows with a schedule each no longer asks
-  `Scheduled` once per row. It is a new method of the interface, which
-  the runner, the queue and `jobstest.Recorder` implement; a fake of
-  `jobs.Scheduler` of an application's own needs it too
-  ([Jobs](docs/jobs.md#schedules-that-are-data)).
 - **The project's own section in `README.md` and `AGENTS.md`**: both end
   with a region, between `<!-- gosei:project … -->` and
   `<!-- /gosei:project -->`, that the marker does not cover. What the

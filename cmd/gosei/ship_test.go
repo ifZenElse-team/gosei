@@ -29,7 +29,7 @@ func TestNewWritesTheFilesOfShipping(t *testing.T) {
 	for _, file := range []string{"Dockerfile", ".dockerignore"} {
 		has(t, root, file, "# gosei:generated format=1 kind=app sha256=")
 	}
-	has(t, root, "Dockerfile", `ARG IMAGE_PREFIX=""`, "ARG GO_IMAGE=${IMAGE_PREFIX}golang:1.27-alpine3.25", "ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot",
+	has(t, root, "Dockerfile", "ARG GO_IMAGE=golang:1.27-alpine3.25", "ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot",
 		"CGO_ENABLED=0 go build -trimpath -tags timetzdata", "USER 65532:65532", "ENV APP__NAME=shop", "EXPOSE 8080\n",
 		`CMD ["/app/shop", "health"]`, `ENTRYPOINT ["/app/shop"]`)
 	lacks(t, root, "Dockerfile", "NODE_IMAGE", "9090", "pipeline")
@@ -38,7 +38,7 @@ func TestNewWritesTheFilesOfShipping(t *testing.T) {
 	has(t, root, "AGENTS.md", "| `deployment.md` |", "gosei build --image", "`Dockerfile`, `.dockerignore` — are generated")
 
 	root = newProject(t, "--db", "pgx", "--auth", "session", "--frontend", "react", "--fsd", "--grpc", "--first-module", "")
-	has(t, root, "Dockerfile", "ARG NODE_IMAGE=${IMAGE_PREFIX}node:26-alpine3.25", "FROM ${NODE_IMAGE} AS frontend",
+	has(t, root, "Dockerfile", "ARG NODE_IMAGE=node:26-alpine3.25", "FROM ${NODE_IMAGE} AS frontend",
 		"COPY frontend/package.json frontend/package-lock.json ./", "RUN --mount=type=cache,target=/root/.npm npm ci",
 		"COPY --from=frontend /src/internal/frontend/dist ./internal/frontend/dist", "EXPOSE 8080 9090")
 	has(t, root, ".dockerignore", "frontend/node_modules", "internal/frontend/dist/*")

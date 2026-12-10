@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -773,31 +772,19 @@ func (r *Runner) Unschedule(_ context.Context, name string) error {
 }
 
 // Scheduled returns a schedule, of the code or dynamic. See Scheduler.
-func (r *Runner) Scheduled(ctx context.Context, name string) (ScheduleInfo, error) {
-	found, _ := r.ScheduledMany(ctx, name)
-	info, ok := found[name]
-	if !ok {
-		return ScheduleInfo{}, ErrNoSchedule
-	}
-	return info, nil
-}
-
-// ScheduledMany returns the schedules of names that exist. See Scheduler.
-func (r *Runner) ScheduledMany(_ context.Context, names ...string) (map[string]ScheduleInfo, error) {
+func (r *Runner) Scheduled(_ context.Context, name string) (ScheduleInfo, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	found := make(map[string]ScheduleInfo, len(names))
 	for _, s := range r.schedules {
-		if !slices.Contains(names, s.Name) {
-			continue
+		if s.Name == name {
+			next := s.next
+			if next.IsZero() {
+				next = s.Next(r.clock.Now()) // not started yet
+			}
+			return ScheduleInfo{Name: s.Name, Spec: s.Spec, Zone: s.Zone, Kind: s.Kind, Next: next, Last: s.last, Dynamic: s.Dynamic}, nil
 		}
-		next := s.next
-		if next.IsZero() {
-			next = s.Next(r.clock.Now()) // not started yet
-		}
-		found[s.Name] = ScheduleInfo{Name: s.Name, Spec: s.Spec, Zone: s.Zone, Kind: s.Kind, Next: next, Last: s.last, Dynamic: s.Dynamic}
 	}
-	return found, nil
+	return ScheduleInfo{}, ErrNoSchedule
 }
 
 // Wait returns when no job is running, due or waiting for a retry, and no

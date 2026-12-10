@@ -542,7 +542,6 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 | `Schedule(ctx, name, spec, zone, job)` | creates the schedule, or changes it |
 | `Unschedule(ctx, name)` | deletes it: it fires no more; a job it already enqueued stays; deleting one that does not exist is not an error |
 | `Scheduled(ctx, name)` | the schedule with its next and last tick (`jobs.ScheduleInfo`), or `jobs.ErrNoSchedule` — a schedule of the code too |
-| `ScheduledMany(ctx, names...)` | the schedules of the names that exist, by name, in one read — for a page of rows with a schedule each: `found, err := s.scheduler.ScheduledMany(ctx, names...)`, then `found[name].Next` for a row, absent for one without |
 
 - **The same guarantees as a schedule of the code**: the cron syntax, a
   named zone, the rules for the changes of the clocks, every tick enqueued
