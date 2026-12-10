@@ -539,33 +539,6 @@ func RunScheduleTests(t *testing.T, start Start) {
 		}
 	})
 
-	t.Run("ManySchedulesInOneRead", func(t *testing.T) {
-		clock := NewClock(suiteStart)
-		impl := start(t, clock, newSuiteModule())
-		must(t, impl.Schedule(ctx, "newsletters.m-1", "0 9 * * MON", "Europe/Moscow", Issue{Newsletter: 1}))
-		must(t, impl.Schedule(ctx, "newsletters.m-2", "30 18 * * *", "UTC", Issue{Newsletter: 2}))
-		clock.Set(nine.UTC())
-		settle(t, impl)
-		found, err := impl.ScheduledMany(ctx, "newsletters.m-1", "newsletters.m-2", "newsletters.none")
-		must(t, err)
-		if len(found) != 2 {
-			t.Fatalf("ScheduledMany: %+v, want the two that exist", found)
-		}
-		for _, name := range []string{"newsletters.m-1", "newsletters.m-2"} {
-			one, err := impl.Scheduled(ctx, name)
-			must(t, err)
-			if got := found[name]; got != one {
-				t.Errorf("ScheduledMany[%q] = %+v, Scheduled = %+v", name, got, one)
-			}
-		}
-		if !found["newsletters.m-1"].Last.Equal(nine) || !found["newsletters.m-2"].Last.IsZero() {
-			t.Errorf("the ticks: %+v", found)
-		}
-		if found, err := impl.ScheduledMany(ctx); err != nil || len(found) != 0 {
-			t.Errorf("no names: %+v %v", found, err)
-		}
-	})
-
 	t.Run("WhatIsRefused", func(t *testing.T) {
 		impl := start(t, NewClock(suiteStart), newSuiteModule())
 		for _, tc := range []struct {
