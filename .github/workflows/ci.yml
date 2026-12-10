@@ -51,6 +51,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
+          check-latest: true
           cache-dependency-path: "**/go.sum"
       # The end-to-end tests of the frontends install npm packages into
       # throwaway projects; their downloads are cached by the templates
@@ -89,6 +90,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
+          check-latest: true
           cache-dependency-path: "**/go.sum"
       # Every module with -short: the core, the CLI's own tests (the wizard,
       # the templates, the edits of gosei add), the unit tests of the other
@@ -115,6 +117,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
+          check-latest: true
           cache-dependency-path: "**/go.sum"
       # It fails only on a vulnerability the code reaches; one in a module
       # whose vulnerable code is not called is reported and passes.

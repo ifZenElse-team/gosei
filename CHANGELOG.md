@@ -309,6 +309,10 @@ minor version may change the API.
 
 ### Fixed
 
+- `golang.org/x/net` v0.64.0 in `web`, `rpc` and `auth/session`
+  (GO-2026-7052). The same report and GO-2026-7038 are also in the standard
+  library before Go 1.27.5: build applications with Go 1.27.5 or later.
+
 - **A stopping instance hands its events and jobs over at once.** An
   event received from the broker while the application stopped failed
   with `outbox: store an event received from the broker: context
