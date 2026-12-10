@@ -14,17 +14,26 @@
 //   - an auth.Authenticator: the session cookie of a request establishes
 //     its identity, so that web.SignedIn and web.Role apply to it;
 //   - the operations under /v1/auth: sign in, sign out, the current user
-//     ("me"), changing one's password, listing and revoking one's
-//     sessions, and the administration of users for the admin role;
-//   - the "users" command of the application binary (create, list,
-//     disable, enable, set-password, set-roles), which creates the first
-//     administrator;
+//     ("me") and their display name, changing one's password, listing and
+//     revoking one's sessions, and the administration of users for the
+//     admin role;
+//   - the account flows, each switched on by the configuration and
+//     unreachable while it is off: invitations and the open sign-up with
+//     the verification of the address (AUTH__SIGN_UP), the password reset
+//     (AUTH__PASSWORD_RESET). Their links are handed to the application's
+//     mail through WithSender;
+//   - with WithPages, the pages of a site rendered on the server: sign-in,
+//     the account, and the pages of the flows that are on;
+//   - the lookup of users for the modules of the application: UsersByID,
+//     FindUsers;
+//   - the "users" command of the application binary (create, invite,
+//     list, disable, enable, set-password, set-roles, set-name, reset-link,
+//     …), which creates the first administrator;
 //   - the tables gosei_auth_* (data.BaseMigrator), applied before the
 //     project's migrations, so that a table of the project may refer to
 //     gosei_auth_users (id);
-//   - single-use tokens (IssueToken, RedeemToken) and events, for the
-//     flows an application builds with its mail: password reset, e-mail
-//     verification, invitations.
+//   - single-use tokens (IssueToken, RedeemToken) and events, for flows of
+//     the application's own.
 //
 // Passwords are hashed with argon2id; sessions are 256-bit random IDs of
 // which only the SHA-256 is stored, with an idle timeout renewed as the
@@ -46,6 +55,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -56,6 +66,7 @@ import (
 	"github.com/ifzenelse-team/gosei/data"
 	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/web"
+	"github.com/ifzenelse-team/gosei/web/view"
 )
 
 // Config is the configuration of the accounts. Embed it as a section of the
@@ -80,12 +91,28 @@ type Config struct {
 	MaxLockout    time.Duration `default:"15m" doc:"the longest wait after failed sign-ins; nothing is locked for longer"`
 
 	LocalHTTP bool `default:"false" doc:"development only: on plain HTTP to localhost, the session cookie is sent without Secure"`
+
+	SignUp        string `default:"closed" doc:"how people get an account: closed (administrators create them), invitation (administrators also invite them by e-mail), open (anybody also signs up and verifies the address by e-mail)"`
+	PasswordReset bool   `default:"false" doc:"people who forgot their password set a new one through a link sent to their address"`
+	BaseURL       string `doc:"the address of the site, which the links of invitations, verifications and resets start with; needed when one of them is on" example:"https://app.example.com"`
+	LogLinks      bool   `default:"false" doc:"development only: the links of invitations, verifications and resets are written to the log"`
 }
 
 // Validate implements config.Validator: the shape of what is given.
 func (c *Config) Validate() error {
 	if c.AdminRole != "" && !auth.ValidRole(c.AdminRole) {
 		return config.Invalid("AdminRole", fmt.Sprintf("%q is not a valid role: lower-case letters, digits and _ . : -", c.AdminRole))
+	}
+	switch c.SignUp {
+	case "", SignUpClosed, SignUpInvitation, SignUpOpen:
+	default:
+		return config.Invalid("SignUp", fmt.Sprintf("%q is none of closed, invitation, open", c.SignUp))
+	}
+	if c.BaseURL != "" {
+		u, err := url.Parse(c.BaseURL)
+		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return config.Invalid("BaseURL", fmt.Sprintf("%q is not the address of a site: http or https, a host, and at most a path", c.BaseURL))
+		}
 	}
 	return nil
 }
@@ -118,6 +145,9 @@ func (c Config) withDefaults() Config {
 	if c.MaxLockout <= 0 {
 		c.MaxLockout = 15 * time.Minute
 	}
+	if c.SignUp == "" {
+		c.SignUp = SignUpClosed
+	}
 	return c
 }
 
@@ -142,6 +172,8 @@ type Module struct {
 	stdin  io.Reader
 	hasher *hasher
 	pages  bool
+	send   func(context.Context, Link) error
+	views  *view.Engine // the engine of the pages, when the application has one
 }
 
 var (
@@ -150,6 +182,7 @@ var (
 	_ web.RouteProvider     = (*Module)(nil)
 	_ gosei.CommandProvider = (*Module)(nil)
 	_ gosei.Initializer     = (*Module)(nil)
+	_ gosei.Starter         = (*Module)(nil)
 	_ gosei.Runner          = (*Module)(nil)
 )
 
@@ -222,6 +255,9 @@ func (m *Module) Init(app *gosei.App) error {
 	if err := m.cfg.Validate(); err != nil {
 		return fmt.Errorf("session: %w", err)
 	}
+	if engines := gosei.Find[*view.Engine](app); len(engines) > 0 {
+		m.views = engines[0]
+	}
 	return nil
 }
 
@@ -233,6 +269,10 @@ func (m *Module) Run(ctx context.Context) error {
 	if m.cfg.LocalHTTP {
 		m.log.WarnContext(ctx, "auth.session.local_http",
 			"message", "AUTH__LOCAL_HTTP is on: on plain HTTP to localhost the session cookie is sent without Secure; never set it in production")
+	}
+	if m.cfg.LogLinks {
+		m.log.WarnContext(ctx, "auth.session.log_links",
+			"message", "AUTH__LOG_LINKS is on: the links of invitations, verifications and password resets are written to the log; never set it in production")
 	}
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
@@ -254,7 +294,16 @@ func (m *Module) purge(ctx context.Context) error {
 	if _, err := q.Exec(ctx, `DELETE FROM gosei_auth_sessions WHERE expires_at <= $1 OR idle_expires_at <= $1`, now); err != nil {
 		return err
 	}
+	// An account of the open sign-up whose verification link expired
+	// unused frees its address.
+	if _, err := q.Exec(ctx, `UPDATE gosei_auth_users u SET deleted_at = $1 WHERE pending AND deleted_at IS NULL
+		AND NOT EXISTS (SELECT 1 FROM gosei_auth_tokens t WHERE t.user_id = u.id AND t.purpose = $2 AND t.used_at IS NULL AND t.expires_at > $1)`, now, purposeVerification); err != nil {
+		return err
+	}
 	if _, err := q.Exec(ctx, `DELETE FROM gosei_auth_tokens WHERE expires_at <= $1`, now); err != nil {
+		return err
+	}
+	if _, err := q.Exec(ctx, `DELETE FROM gosei_auth_invitations WHERE expires_at <= $1`, now); err != nil {
 		return err
 	}
 	_, err := q.Exec(ctx, `DELETE FROM gosei_auth_attempts WHERE window_start <= $1 AND (locked_until IS NULL OR locked_until <= $2)`,
@@ -289,7 +338,7 @@ func (m *Module) Authenticate(ctx context.Context, r auth.Request) (*auth.Identi
 	if err != nil {
 		return nil, err
 	}
-	return &auth.Identity{UserID: s.userID, Roles: s.roles, Email: s.email}, nil
+	return &auth.Identity{UserID: s.userID, Roles: s.roles, Email: s.email, Name: s.name}, nil
 }
 
 // cookie is the session ID a request carries, or "". The cookie without

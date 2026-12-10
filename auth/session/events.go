@@ -4,13 +4,24 @@ package session
 // WithPublisher, in the transaction of the change when the publisher is the
 // outbox. None carries a password, a session ID or a token.
 
-// UserCreated is published when a user is created, by the command or by an
-// administrator.
+// UserCreated is published when a user is created and can sign in: by an
+// administrator or the command, by accepting an invitation, or by
+// verifying the address of a sign-up (not when the sign-up is made: an
+// account that never verifies its address is never a user).
 type UserCreated struct {
 	UserID string   `json:"userId"`
 	Email  string   `json:"email"`
+	Name   string   `json:"name"`
 	Roles  []string `json:"roles"`
+	Source string   `json:"source"` // SourceAdmin, SourceInvitation or SourceSignUp
 }
+
+// The ways a user comes to be: UserCreated.Source.
+const (
+	SourceAdmin      = "admin"
+	SourceInvitation = "invitation"
+	SourceSignUp     = "sign_up"
+)
 
 // EventName implements events.Event.
 func (UserCreated) EventName() string { return "auth.user_created" }

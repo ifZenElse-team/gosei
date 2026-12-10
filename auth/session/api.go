@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/gofiber/fiber/v3"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/ifzenelse-team/gosei/auth"
 	"github.com/ifzenelse-team/gosei/web"
@@ -28,12 +25,15 @@ func (m *Module) Routes(r *web.Router) {
 	}
 
 	huma.Post(api, "/sign-in", m.signInOp, tags("auth-sign-in", "Sign in with an e-mail address and a password"), web.Public(), signInLimit,
-		web.ErrorCodes(http.StatusUnauthorized, "invalid_credentials"), web.ErrorCodes(http.StatusTooManyRequests, "too_many_attempts"))
+		web.ErrorCodes(http.StatusUnauthorized, "invalid_credentials"), web.ErrorCodes(http.StatusTooManyRequests, "too_many_attempts"),
+		web.ErrorCodes(http.StatusForbidden, "email_not_verified"))
 	huma.Post(api, "/sign-out", m.signOutOp, tags("auth-sign-out", "Sign out: end the session of this browser"), web.Public(),
 		func(op *huma.Operation) { op.DefaultStatus = http.StatusNoContent })
 	// Public: asking who is signed in is how a page learns that nobody is,
 	// which is an answer, not a refusal.
 	huma.Get(api, "/me", m.meOp, tags("auth-me", "Who is signed in, if anybody"), web.Public())
+	huma.Patch(api, "/me", m.updateMeOp, tags("auth-me-update", "Change one's display name"), web.SignedIn(),
+		web.ErrorCodes(http.StatusForbidden, "no_account"))
 	huma.Put(api, "/me/password", m.changePasswordOp, tags("auth-change-password", "Change one's password; ends one's other sessions"), web.SignedIn(),
 		func(op *huma.Operation) { op.DefaultStatus = http.StatusNoContent }, web.ErrorCodes(http.StatusForbidden, "no_account"))
 	huma.Get(api, "/me/sessions", m.sessionsOp, tags("auth-sessions-list", "List one's sessions"), web.SignedIn())
@@ -51,12 +51,38 @@ func (m *Module) Routes(r *web.Router) {
 	huma.Put(api, "/users/{id}/password", m.setPasswordOp, tags("auth-users-set-password", "Set the password of a user; ends their sessions"), admin,
 		func(op *huma.Operation) { op.DefaultStatus = http.StatusNoContent }, web.ErrorCodes(http.StatusNotFound, "user_not_found"))
 
-	if m.pages {
-		f := r.Fiber()
-		f.Get(SignInPath, web.Public(), m.signInPage)
-		f.Post(SignInPath, web.Public(), signInLimit, web.OnRefusal(m.refusedSignIn), m.signInForm)
-		f.Post(SignOutPath, web.Public(), m.signOutForm)
+	// The flows, each registered only while it is switched on: a flow that
+	// is off is not in the routes, the OpenAPI document or the frontend's
+	// types, and its paths answer 404.
+	if m.cfg.SignUp == SignUpOpen {
+		huma.Post(api, "/sign-up", m.signUpOp, tags("auth-sign-up", "Sign up; the address is verified by a link sent to it"), web.Public(), mailLimit, status(http.StatusAccepted))
+		huma.Post(api, "/verify", m.verifyOp, tags("auth-verify", "Verify the address of a sign-up with the token of its link"), web.Public(), linkLimit,
+			status(http.StatusNoContent), web.ErrorCodes(http.StatusBadRequest, "invalid_token"))
 	}
+	if m.invitations() {
+		huma.Post(api, "/invitations/accept", m.acceptInvitationOp, tags("auth-invitations-accept", "Accept an invitation with the token of its link: set a password and sign in"), web.Public(), linkLimit,
+			web.ErrorCodes(http.StatusBadRequest, "invalid_token"), web.ErrorCodes(http.StatusConflict, "email_taken"))
+		huma.Get(api, "/invitations", m.invitationsOp, tags("auth-invitations-list", "List the invitations whose links still work"), admin)
+		huma.Post(api, "/invitations", m.inviteOp, tags("auth-invitations-create", "Invite an address with roles; inviting it again replaces the invitation"), admin,
+			status(http.StatusCreated), web.ErrorCodes(http.StatusConflict, "email_taken"))
+		huma.Delete(api, "/invitations/{id}", m.revokeInvitationOp, tags("auth-invitations-revoke", "Revoke an invitation: its link dies"), admin,
+			status(http.StatusNoContent), web.ErrorCodes(http.StatusNotFound, "invitation_not_found"))
+	}
+	if m.cfg.PasswordReset {
+		huma.Post(api, "/password-reset", m.requestResetOp, tags("auth-password-reset-request", "Ask for a link that sets a new password, sent to the address"), web.Public(), mailLimit,
+			status(http.StatusAccepted))
+		huma.Post(api, "/password-reset/confirm", m.resetOp, tags("auth-password-reset", "Set a new password with the token of a reset link, and sign in; ends every other session"), web.Public(), linkLimit,
+			web.ErrorCodes(http.StatusBadRequest, "invalid_token"))
+	}
+
+	if m.pages {
+		m.pageRoutes(r.Fiber())
+	}
+}
+
+// status sets the status of an operation's success.
+func status(code int) func(*huma.Operation) {
+	return func(op *huma.Operation) { op.DefaultStatus = code }
 }
 
 // signInLimit is the rate limit of a sign-in, by the API and by the page:
@@ -68,6 +94,16 @@ func (m *Module) Routes(r *web.Router) {
 // costs no database query once it is over. It is generous for the people behind
 // one address and is in the routes command and the OpenAPI document.
 var signInLimit = web.RateLimit(20, time.Minute, web.ByIP())
+
+// mailLimit is the rate limit of what sends a mail to an address anybody
+// types — a sign-up, a request for a password reset: requests of one client
+// address per hour. Each address gets one link a minute at most besides.
+// linkLimit is the one of what takes the token of a link and sets a
+// password: like the sign-in, it hashes one.
+var (
+	mailLimit = web.RateLimit(10, time.Hour, web.ByIP())
+	linkLimit = web.RateLimit(20, time.Minute, web.ByIP())
+)
 
 // facts is what an operation needs to know of its request beyond its
 // input: the transport, the client, the session cookie. It is resolved
@@ -240,38 +276,37 @@ func (in *changePasswordInput) Resolve(ctx huma.Context) []error {
 }
 
 func (m *Module) changePasswordOp(ctx context.Context, in *changePasswordInput) (*struct{}, error) {
+	return nil, m.changePassword(ctx, in.Body.CurrentPassword, in.Body.NewPassword, m.validID(in.f))
+}
+
+// UpdateMeRequest is the body of the change of one's display name.
+type UpdateMeRequest struct {
+	Name string `json:"name" maxLength:"100" doc:"The display name; empty for none, when one's e-mail address is shown"`
+}
+
+type updateMeInput struct {
+	Body UpdateMeRequest
+}
+
+func (m *Module) updateMeOp(ctx context.Context, in *updateMeInput) (*createdOutput, error) {
+	u, err := m.updateMe(ctx, in.Body.Name)
+	if err != nil {
+		return nil, err
+	}
+	return &createdOutput{Body: u}, nil
+}
+
+// updateMe sets the display name of the user signed in in ctx.
+func (m *Module) updateMe(ctx context.Context, name string) (User, error) {
 	id, err := auth.Require(ctx)
 	if err != nil {
-		return nil, err
+		return User{}, err
 	}
-	var hash string
-	err = m.db.Conn(ctx).QueryRow(ctx, `SELECT password_hash FROM gosei_auth_users WHERE id = $1 AND deleted_at IS NULL`, id.UserID).Scan(&hash)
-	if err != nil {
-		if invalidUUID(err) || errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrNoAccount
-		}
-		return nil, err
+	u, err := m.SetName(ctx, id.UserID, name)
+	if errors.Is(err, ErrUserNotFound) {
+		return User{}, ErrNoAccount
 	}
-	key := "account:" + id.UserID
-	if err := m.checkAttempts(ctx, []string{key}); err != nil {
-		return nil, err
-	}
-	ok, _, err := m.hasher.verify(ctx, in.Body.CurrentPassword, hash)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		if err := m.fail(ctx, key, m.cfg.MaxFailures); err != nil {
-			return nil, err
-		}
-		return nil, web.Invalid(web.FieldError("body.currentPassword", "is not your current password", nil))
-	}
-	var keep []byte
-	if current := m.validID(in.f); current != "" {
-		keep = hashID(current)
-	}
-	err = m.setPassword(ctx, id.UserID, in.Body.NewPassword, keep, false)
-	return nil, fieldErrors(err, map[string]string{"password": "body.newPassword"})
+	return u, fieldErrors(err, map[string]string{"name": "body.name"})
 }
 
 type sessionsOutput struct{ Body []Session }
@@ -318,6 +353,7 @@ func (m *Module) usersOp(ctx context.Context, in *usersInput) (*usersOutput, err
 type CreateUserRequest struct {
 	Email    string   `json:"email" minLength:"3" maxLength:"254"`
 	Password string   `json:"password" minLength:"1" maxLength:"256"`
+	Name     string   `json:"name,omitempty" maxLength:"100" doc:"The display name; none by default"`
 	Roles    []string `json:"roles,omitempty" doc:"The roles of the user; none by default"`
 }
 
@@ -328,9 +364,9 @@ type createUserInput struct {
 type createdOutput struct{ Body User }
 
 func (m *Module) createUserOp(ctx context.Context, in *createUserInput) (*createdOutput, error) {
-	u, err := m.CreateUser(ctx, in.Body.Email, in.Body.Password, in.Body.Roles)
+	u, err := m.createUser(ctx, in.Body.Email, in.Body.Name, in.Body.Password, in.Body.Roles)
 	if err != nil {
-		return nil, fieldErrors(err, map[string]string{"email": "body.email", "roles": "body.roles", "password": "body.password"})
+		return nil, fieldErrors(err, map[string]string{"email": "body.email", "name": "body.name", "roles": "body.roles", "password": "body.password"})
 	}
 	return &createdOutput{Body: u}, nil
 }
@@ -345,6 +381,7 @@ func (m *Module) userOp(ctx context.Context, in *idInput) (*createdOutput, error
 
 // UpdateUserRequest is the body of the change of a user.
 type UpdateUserRequest struct {
+	Name     *string  `json:"name,omitempty" maxLength:"100" doc:"The new display name, empty for none; absent: unchanged"`
 	Roles    []string `json:"roles,omitempty" doc:"The new roles; absent: unchanged"`
 	Disabled *bool    `json:"disabled,omitempty" doc:"Disable (ends their sessions) or enable the user; absent: unchanged"`
 }
@@ -366,6 +403,11 @@ func (m *Module) updateUserOp(ctx context.Context, in *updateUserInput) (*create
 		if u, err = m.User(ctx, in.ID); err != nil {
 			return err
 		}
+		if in.Body.Name != nil {
+			if u, err = m.SetName(ctx, in.ID, *in.Body.Name); err != nil {
+				return err
+			}
+		}
 		if in.Body.Roles != nil {
 			if u, err = m.SetRoles(ctx, in.ID, in.Body.Roles); err != nil {
 				return err
@@ -379,7 +421,7 @@ func (m *Module) updateUserOp(ctx context.Context, in *updateUserInput) (*create
 		return nil
 	})
 	if err != nil {
-		return nil, fieldErrors(err, map[string]string{"roles": "body.roles"})
+		return nil, fieldErrors(err, map[string]string{"roles": "body.roles", "name": "body.name"})
 	}
 	return &createdOutput{Body: u}, nil
 }
@@ -413,128 +455,137 @@ func fieldErrors(err error, at map[string]string) error {
 	return err
 }
 
-// --- pages ------------------------------------------------------------------
+// --- the flows ----------------------------------------------------------------
 
-// The paths and the template of the pages of WithPages.
-const (
-	SignInPath     = "/sign-in"
-	SignOutPath    = "/sign-out"
-	SignInTemplate = "sign-in"
-)
-
-// SignInPage is what the template SignInTemplate is rendered with.
-type SignInPage struct {
-	Email string // what was typed, to show again
-	Error string // why the sign-in failed, for a person, or ""
-	Next  string // where to go after signing in: a path of the site
-	// RetryAfter is the seconds to wait before signing in again, when the
-	// sign-ins of the address are over their limit (429 rate_limited); 0
-	// otherwise. Error says it already, in words.
-	RetryAfter int
+// SignUpRequest is the body of a sign-up.
+type SignUpRequest struct {
+	Email    string `json:"email" minLength:"1" maxLength:"254" doc:"The e-mail address; the link that verifies it is sent there"`
+	Password string `json:"password" minLength:"1" maxLength:"256"`
+	Name     string `json:"name,omitempty" maxLength:"100" doc:"The display name; none by default"`
 }
 
-func (m *Module) signInPage(c fiber.Ctx) error {
-	next := web.LocalPath(c.Query("next"))
-	if _, ok := auth.From(c.Context()); ok {
-		return c.Redirect().Status(fiber.StatusSeeOther).To(next)
-	}
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.Render(SignInTemplate, SignInPage{Next: next})
+type signUpInput struct {
+	Body SignUpRequest
 }
 
-func (m *Module) signInForm(c fiber.Ctx) error {
-	next := web.LocalPath(c.FormValue("next"))
-	email := c.FormValue("email")
-	_, err := m.SignIn(c, email, c.FormValue("password"))
-	if err == nil {
-		return c.Redirect().Status(fiber.StatusSeeOther).To(next)
-	}
-	var p *web.Problem
-	if !errors.As(err, &p) {
-		return err
-	}
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.Status(p.Status).Render(SignInTemplate, SignInPage{Email: email, Error: p.Detail, Next: next})
+// signUpOp answers 202 alike for every address: whether it is new or has
+// an account is told to the owner of the address, by the link sent there.
+func (m *Module) signUpOp(ctx context.Context, in *signUpInput) (*struct{}, error) {
+	err := m.SignUp(ctx, in.Body.Email, in.Body.Password, in.Body.Name)
+	return nil, fieldErrors(err, map[string]string{"email": "body.email", "name": "body.name", "password": "body.password"})
 }
 
-// refusedSignIn is the sign-in page again for a sign-in refused before the
-// password is checked: over the rate limit of the sign-ins of an address,
-// with how long to wait, in words a person reads.
-func (m *Module) refusedSignIn(c fiber.Ctx, p *web.Problem) error {
-	page := SignInPage{Email: c.FormValue("email"), Error: p.Detail, Next: web.LocalPath(c.FormValue("next"))}
-	if p.Code == web.CodeRateLimited {
-		page.RetryAfter, _ = strconv.Atoi(string(c.Response().Header.Peek(fiber.HeaderRetryAfter)))
-		page.Error = "Too many sign-ins from this address. Try again in " + waitWords(page.RetryAfter) + "."
-	}
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.Status(p.Status).Render(SignInTemplate, page)
+// TokenRequest is the body of what takes the token of a link alone.
+type TokenRequest struct {
+	Token string `json:"token" minLength:"1" maxLength:"128" doc:"The token of the link: its parameter token"`
 }
 
-// waitWords says a wait of seconds as a person reads it: "1 second", "45
-// seconds", "2 minutes" (rounded up from a minute on), "a moment" when it
-// is not known.
-func waitWords(seconds int) string {
-	switch {
-	case seconds <= 0:
-		return "a moment"
-	case seconds == 1:
-		return "1 second"
-	case seconds < 60:
-		return strconv.Itoa(seconds) + " seconds"
-	case seconds == 60:
-		return "1 minute"
-	}
-	return strconv.Itoa((seconds+59)/60) + " minutes"
+type tokenInput struct {
+	Body TokenRequest
 }
 
-func (m *Module) signOutForm(c fiber.Ctx) error {
-	if err := m.SignOut(c); err != nil {
-		return err
-	}
-	return c.Redirect().Status(fiber.StatusSeeOther).To("/")
+func (m *Module) verifyOp(ctx context.Context, in *tokenInput) (*struct{}, error) {
+	_, err := m.Verify(ctx, in.Body.Token)
+	return nil, err
 }
 
-// SignIn signs a person in from a page of the application — the handler of
-// a sign-in form — and sets the session cookie on the response. It returns
-// the user, or ErrInvalidCredentials or ErrTooManyAttempts to show on the
-// form.
-//
-//	func (h *Handler) SignIn(c fiber.Ctx) error {
-//		if _, err := h.accounts.SignIn(c, c.FormValue("email"), c.FormValue("password")); err != nil {
-//			return h.form(c, err) // the page again, with the message
-//		}
-//		return c.Redirect().Status(fiber.StatusSeeOther).To(web.LocalPath(c.Query("next")))
-//	}
-func (m *Module) SignIn(c fiber.Ctx, email, password string) (User, error) {
-	ctx := c.Context()
-	f := m.fiberFacts(c)
-	u, id, expires, err := m.signIn(ctx, email, password, client{ip: f.ip, userAgent: f.userAgent, previous: m.validID(f)})
-	if err != nil {
-		return User{}, err
-	}
-	c.Response().Header.Add("Set-Cookie", m.cookieFor(id, m.insecureOK(f.tls, f.host), expires))
-	return u, nil
+// AcceptInvitationRequest is the body of the acceptance of an invitation.
+type AcceptInvitationRequest struct {
+	Token    string `json:"token" minLength:"1" maxLength:"128" doc:"The token of the link of the invitation"`
+	Password string `json:"password" minLength:"1" maxLength:"256" doc:"The password the person chooses"`
+	Name     string `json:"name,omitempty" maxLength:"100" doc:"The display name; absent or empty: the one of the invitation"`
 }
 
-// SignOut ends the session of the request, if any, and removes the cookie
-// — the handler of a sign-out form.
-func (m *Module) SignOut(c fiber.Ctx) error {
-	f := m.fiberFacts(c)
-	if err := m.endSession(c.Context(), m.validID(f)); err != nil {
-		return err
-	}
-	c.Response().Header.Add("Set-Cookie", m.cookieFor("", m.insecureOK(f.tls, f.host), time.Time{}))
+type acceptInvitationInput struct {
+	Body AcceptInvitationRequest
+	f    facts
+}
+
+// Resolve implements huma.Resolver.
+func (in *acceptInvitationInput) Resolve(ctx huma.Context) []error {
+	in.f = resolveFacts(ctx)
 	return nil
 }
 
-func (m *Module) fiberFacts(c fiber.Ctx) facts {
-	f := facts{
-		tls:       c.RequestCtx().IsTLS(),
-		host:      string(c.Request().Host()),
-		userAgent: c.Get(fiber.HeaderUserAgent),
-		ip:        web.ClientIP(c.Context()),
-		cookie:    c.Cookies(CookieName),
-		local:     c.Cookies(LocalCookieName),
+func (m *Module) acceptInvitationOp(ctx context.Context, in *acceptInvitationInput) (*userOutput, error) {
+	u, id, expires, err := m.acceptInvitation(ctx, in.Body.Token, in.Body.Name, in.Body.Password, client{ip: in.f.ip, userAgent: in.f.userAgent, previous: m.validID(in.f)})
+	if err != nil {
+		return nil, fieldErrors(err, map[string]string{"name": "body.name", "password": "body.password"})
 	}
-	return f
+	return &userOutput{SetCookie: m.cookieFor(id, m.insecureOK(in.f.tls, in.f.host), expires), Body: u}, nil
+}
+
+type invitationsOutput struct{ Body []Invitation }
+
+func (m *Module) invitationsOp(ctx context.Context, _ *struct{}) (*invitationsOutput, error) {
+	list, err := m.Invitations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &invitationsOutput{Body: list}, nil
+}
+
+// InviteRequest is the body of an invitation.
+type InviteRequest struct {
+	Email string   `json:"email" minLength:"3" maxLength:"254" doc:"The address to invite; the link is sent there"`
+	Name  string   `json:"name,omitempty" maxLength:"100" doc:"The display name to offer; the person may change it"`
+	Roles []string `json:"roles,omitempty" doc:"The roles the person gets — only roles the inviter has; none by default"`
+}
+
+type inviteInput struct {
+	Body InviteRequest
+}
+
+type invitationOutput struct{ Body Invitation }
+
+func (m *Module) inviteOp(ctx context.Context, in *inviteInput) (*invitationOutput, error) {
+	inv, err := m.Invite(ctx, in.Body.Email, in.Body.Name, in.Body.Roles)
+	if err != nil {
+		return nil, fieldErrors(err, map[string]string{"email": "body.email", "name": "body.name", "roles": "body.roles"})
+	}
+	return &invitationOutput{Body: inv}, nil
+}
+
+func (m *Module) revokeInvitationOp(ctx context.Context, in *idInput) (*struct{}, error) {
+	return nil, m.RevokeInvitation(ctx, in.ID)
+}
+
+// PasswordResetRequest is the body of the request for a reset link.
+type PasswordResetRequest struct {
+	Email string `json:"email" minLength:"1" maxLength:"254" doc:"The address of the account; the link is sent there when it has one"`
+}
+
+type passwordResetRequestInput struct {
+	Body PasswordResetRequest
+}
+
+// requestResetOp answers 202 alike for every address.
+func (m *Module) requestResetOp(ctx context.Context, in *passwordResetRequestInput) (*struct{}, error) {
+	return nil, m.RequestPasswordReset(ctx, in.Body.Email)
+}
+
+// ResetPasswordRequest is the body of the setting of a new password with a
+// reset link.
+type ResetPasswordRequest struct {
+	Token    string `json:"token" minLength:"1" maxLength:"128" doc:"The token of the reset link"`
+	Password string `json:"password" minLength:"1" maxLength:"256" doc:"The new password"`
+}
+
+type resetPasswordInput struct {
+	Body ResetPasswordRequest
+	f    facts
+}
+
+// Resolve implements huma.Resolver.
+func (in *resetPasswordInput) Resolve(ctx huma.Context) []error {
+	in.f = resolveFacts(ctx)
+	return nil
+}
+
+func (m *Module) resetOp(ctx context.Context, in *resetPasswordInput) (*userOutput, error) {
+	u, id, expires, err := m.resetPassword(ctx, in.Body.Token, in.Body.Password, client{ip: in.f.ip, userAgent: in.f.userAgent, previous: m.validID(in.f)})
+	if err != nil {
+		return nil, fieldErrors(err, map[string]string{"password": "body.password"})
+	}
+	return &userOutput{SetCookie: m.cookieFor(id, m.insecureOK(in.f.tls, in.f.host), expires), Body: u}, nil
 }
