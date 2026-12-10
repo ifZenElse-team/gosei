@@ -11,6 +11,9 @@
 //     reads; inside an event handler, the IDs of the request that published
 //     the event;
 //   - names the application in User-Agent;
+//   - sends the key of the application at the remote service
+//     (Config.Key, servicekey.Header) with the requests to the base URL —
+//     never to another host;
 //   - resolves a request URL without a host against Config.BaseURL;
 //   - logs every attempt through the application logger
 //     (http.client.completed, http.client.failed): method, host, path
@@ -33,6 +36,7 @@ package httpclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -42,6 +46,7 @@ import (
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/auth/servicekey"
 	"github.com/ifzenelse-team/gosei/config"
 )
 
@@ -70,6 +75,7 @@ type Config struct {
 	BaseURL     string        `doc:"base URL of the remote service: the scheme, the host and at most a path; the path of a request without a host is appended to it"`
 	Timeout     time.Duration `default:"10s" doc:"total time of one call: every attempt, the waits between them and reading the answer"`
 	MaxAttempts int           `default:"3" doc:"attempts of a call that is safe to retry; 1 turns retries off"`
+	Key         string        `secret:"true" doc:"the key of this application at the remote service (SERVICES__KEYS there), sent in X-Service-Key to the base URL only; empty sends none"`
 }
 
 // Defaults of Config.
@@ -123,6 +129,7 @@ type Client struct {
 	base        *url.URL
 	baseErr     error
 	maxAttempts int
+	key         string
 	conns       *http.Transport
 	env         atomic.Pointer[environment]
 }
@@ -151,6 +158,7 @@ func New(name string, cfg Config) *Client {
 	c := &Client{
 		name:        name,
 		maxAttempts: cfg.MaxAttempts,
+		key:         cfg.Key,
 		conns: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: dialTimeout, KeepAlive: keepAlive}).DialContext,
@@ -163,6 +171,9 @@ func New(name string, cfg Config) *Client {
 		},
 	}
 	c.base, c.baseErr = parseBase(name, cfg.BaseURL)
+	if problem := servicekey.CheckKey(cfg.Key); problem != "" && c.baseErr == nil {
+		c.baseErr = fmt.Errorf("httpclient: the KEY of %q %s", name, problem)
+	}
 	c.env.Store(&environment{log: slog.New(slog.DiscardHandler), userAgent: "gosei"})
 	c.Client = &http.Client{
 		Transport: &transport{c: c},
@@ -178,10 +189,14 @@ func New(name string, cfg Config) *Client {
 // base URL with the name of its variable (NOTIFIER__BASE_URL), before the
 // application starts. An empty one is not a problem here (see Config).
 func (c *Config) Validate() error {
+	var errs []error
 	if _, problem := checkBase(c.BaseURL); problem != "" {
-		return config.Invalid("BaseURL", problem)
+		errs = append(errs, config.Invalid("BaseURL", problem))
 	}
-	return nil
+	if problem := servicekey.CheckKey(c.Key); problem != "" {
+		errs = append(errs, config.Invalid("Key", problem))
+	}
+	return errors.Join(errs...)
 }
 
 func parseBase(name, raw string) (*url.URL, error) {

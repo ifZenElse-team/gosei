@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	"github.com/ifzenelse-team/gosei/auth/servicekey"
 	"github.com/ifzenelse-team/gosei/logger"
 )
 
@@ -27,6 +28,10 @@ var (
 	MetadataRequestID   = strings.ToLower(logger.HeaderRequestID)
 	MetadataTraceparent = strings.ToLower(logger.HeaderTraceparent)
 )
+
+// MetadataServiceKey is the metadata key that carries the key of the
+// calling service (ClientConfig.Key): servicekey.Header, lower-cased.
+var MetadataServiceKey = strings.ToLower(servicekey.Header)
 
 // withIDs reads the request ID and the trace ID of the incoming metadata
 // into the context: a sane request ID is kept and any other replaced by a
