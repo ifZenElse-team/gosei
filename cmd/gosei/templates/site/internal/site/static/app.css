@@ -246,6 +246,30 @@ nav.top .brand img {
   height: 1.5rem;
 }
 
+nav.top a[aria-current] {
+  font-weight: 600;
+}
+
+nav.top .who {
+  color: var(--muted);
+}
+
+button.link {
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font-weight: inherit;
+}
+
+nav.pager {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.75rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
 .hero {
   text-align: center;
   margin-bottom: 2.5rem;

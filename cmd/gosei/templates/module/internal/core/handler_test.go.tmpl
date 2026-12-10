@@ -48,18 +48,20 @@ import (
 <%- end %>
 func client(t *testing.T) *webtest.Client {
 	t.Helper()
+	return start(t, nil)
+}
+
+// start is client with more modules first and options of the server: the
+// view engine of the pages (pages_test.go), say.
+func start(t *testing.T, first []gosei.Module, opts ...web.Option) *webtest.Client {
+	t.Helper()
 <%- if eq .DB "pgx" %>
 <%- if .ProjectMigrations %>
 	db := datatest.DB(t, migrations.Files())
 <%- else %>
 	db := data.New(datatest.Config(t))
 <%- end %>
-<%- if .AuthSession %>
-	c := webtest.New(t, []gosei.Module{webtest.Auth(), db, session.New(db, session.Config{}), <%.Name%>.New(db)})
-	return c.As(sessiontest.User(t, c.App).ID)
-<%- else %>
-	return webtest.New(t, []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>db, <%.Name%>.New(db)})<% if .HasAuth %>.As(testUser)<% end %>
-<%- end %>
+	modules := append(first, <% if .HasAuth %>webtest.Auth(), <% end %>db, <% if .AuthSession %>session.New(db, session.Config{}), <% end %><%.Name%>.New(db))
 <%- else if eq .DB "gorm" %>
 <%- if .ProjectMigrations %>
 	db := datatest.DB(t, migrations.Files())
@@ -67,14 +69,15 @@ func client(t *testing.T) *webtest.Client {
 	db := data.New(datatest.Config(t))
 <%- end %>
 	orm := gormdb.New(db)
+	modules := append(first, <% if .HasAuth %>webtest.Auth(), <% end %>db, <% if .AuthSession %>session.New(db, session.Config{}), <% end %>orm, <%.Name%>.New(orm))
+<%- else %>
+	modules := append(first, <% if .HasAuth %>webtest.Auth(), <% end %><%.Name%>.New())
+<%- end %>
 <%- if .AuthSession %>
-	c := webtest.New(t, []gosei.Module{webtest.Auth(), db, session.New(db, session.Config{}), orm, <%.Name%>.New(orm)})
+	c := webtest.New(t, modules, opts...)
 	return c.As(sessiontest.User(t, c.App).ID)
 <%- else %>
-	return webtest.New(t, []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>db, orm, <%.Name%>.New(orm)})<% if .HasAuth %>.As(testUser)<% end %>
-<%- end %>
-<%- else %>
-	return webtest.New(t, []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %><%.Name%>.New()})<% if .HasAuth %>.As(testUser)<% end %>
+	return webtest.New(t, modules, opts...)<% if .HasAuth %>.As(testUser)<% end %>
 <%- end %>
 }
 <%- if .HasAuth %>

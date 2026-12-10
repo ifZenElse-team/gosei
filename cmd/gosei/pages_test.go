@@ -41,12 +41,15 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 		`r.Fiber().Get("/orders", m.handler.Page)`, `r.Fiber().Post("/orders", m.handler.Submit)`,
 		`huma.Get(api, "", m.handler.List,`) // the API is still there
 	has(t, root, "migrations/00001_create_orders.sql", "CREATE TABLE orders")
-	has(t, root, "internal/orders/internal/core/pages.go", `view.Fragment(c, "orders/index", "panel")`, `c.FormValue("name")`, "fiber.StatusSeeOther", "h.service.Create")
-	page := has(t, root, "internal/orders/templates/index.html", `{{define "panel"}}`, `hx-post="/orders"`, `method="post" action="/orders"`, `hx-target="#orders-panel"`)
+	has(t, root, "internal/orders/internal/core/pages.go", `view.Fragment(c, "orders/index", "panel")`, "view.Submit(c, func(in *CreateInput)", "web.Bind(c, &in)", "h.service.Create")
+	page := has(t, root, "internal/orders/templates/index.html", `{{define "panel"}}`, `hx-post="/orders"`, `method="post" action="/orders"`, `hx-target="#orders-panel"`,
+		`{{.Form.Value "name"}}`, `{{with .Form.Error "name"}}`, `{{link "page" .}}`)
 	if strings.Contains(page, "Try it") || strings.Contains(page, "<%") {
 		t.Errorf("the page of a module:\n%s", page)
 	}
-	has(t, root, "internal/orders/internal/core/pages_test.go", "view.New(view.Config{}, site.Files())", "web.WithViews(engine)", "datatest.DB(t, migrations.Files())", `"shop/migrations"`)
+	has(t, root, "internal/orders/internal/core/pages_test.go", "view.New(view.Config{}, site.Files())", "web.WithViews(engine)")
+	has(t, root, "internal/orders/internal/core/handler_test.go", "datatest.DB(t, migrations.Files())", `"shop/migrations"`)
+	has(t, root, "internal/site/templates/layout.html", "{{range nav}}", `<meta name="htmx-config"`, `"409|422"`)
 
 	// The wiring.
 	main := has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/web/view"`, `"shop/internal/site"`,
