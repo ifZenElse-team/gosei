@@ -406,13 +406,15 @@ userAccounts := session.New(db, cfg.Auth, session.WithPages())
 app.Use(web.New(cfg.Web, web.WithViews(pages), web.WithSignInPage(session.SignInPath)))
 ```
 
-The start page shows who is signed in from `auth.From(ctx)` in its
-handler, and signs out with a form — a request that changes something is
-never a link:
+The layout shows who is signed in with the template function `user`, and
+signs out with a form — a request that changes something is never a link;
+`can` asks whether the route is there and open to this user
+([Server-rendered pages](pages.md#the-layout-and-the-request)):
 
 ```html
-{{with .User}}Signed in as {{.Email}}
-<form method="post" action="/sign-out"><button>Sign out</button></form>{{end}}
+{{with user}}Signed in as {{.Email}}
+{{if can "POST /sign-out"}}<form method="post" action="/sign-out"><button>Sign out</button></form>{{end}}
+{{else}}{{if can "/sign-in"}}<a href="/sign-in">Sign in</a>{{end}}{{end}}
 ```
 
 ### Frontend

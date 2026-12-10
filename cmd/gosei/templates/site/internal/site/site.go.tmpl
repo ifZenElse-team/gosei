@@ -18,9 +18,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/ifzenelse-team/gosei"
-<%- if .HasAuth %>
-	"github.com/ifzenelse-team/gosei/auth"
-<%- end %>
 	"github.com/ifzenelse-team/gosei/web"
 )
 
@@ -62,7 +59,7 @@ func (m *Module) Init(app *gosei.App) error {
 // Routes implements web.RouteProvider.
 func (m *Module) Routes(r *web.Router) {
 <%- if .HasAuth %>
-	// The start page is public: it says who is signed in.
+	// The start page is public: the layout says who is signed in.
 	r.Fiber().Get("/", web.Public(), m.home)
 <%- else %>
 	r.Fiber().Get("/", m.home)
@@ -71,10 +68,6 @@ func (m *Module) Routes(r *web.Router) {
 
 type homeData struct {
 	Checks []checkResult
-<%- if .HasAuth %>
-	// User is who is signed in, nil for an anonymous visitor.
-	User *auth.Identity
-<%- end %>
 }
 
 type checkResult struct {
@@ -92,11 +85,6 @@ func (m *Module) homeData(ctx context.Context) homeData {
 	defer cancel()
 
 	data := homeData{}
-<%- if .HasAuth %>
-	if id, ok := auth.From(ctx); ok {
-		data.User = &id
-	}
-<%- end %>
 	for _, ch := range m.checks {
 		err := ch.check(ctx)
 		result := checkResult{Label: label(ch.name), Up: err == nil}

@@ -28,11 +28,22 @@ import (
 // serverCtx is Fiber's context with streamed responses tracked.
 type serverCtx struct {
 	*fiber.DefaultCtx
+	s      *Server
 	stream *trackedStream // the stream set by the handler, if any
 }
 
-func newServerCtx(app *fiber.App) fiber.CustomCtx {
-	return &serverCtx{DefaultCtx: fiber.NewDefaultCtx(app)}
+// newServerCtx returns the constructor of the contexts of the server s.
+func (s *Server) newServerCtx(app *fiber.App) fiber.CustomCtx {
+	return &serverCtx{DefaultCtx: fiber.NewDefaultCtx(app), s: s}
+}
+
+// serverOf is the server a request is served by, nil for a context of
+// another Fiber application.
+func serverOf(c fiber.Ctx) *Server {
+	if sc, ok := c.(*serverCtx); ok {
+		return sc.s
+	}
+	return nil
 }
 
 // Reset implements fiber.CustomCtx.

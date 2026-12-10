@@ -854,7 +854,16 @@ value is a validation error). The response is
 never `null` — also for a `web.Page` built without `NewPage` — and the
 schema of the page in the OpenAPI document says so: every member is
 required and `items` is an array, so a generated TypeScript type has
-`items: T[]`.
+`items: T[]`. `Pages()`, `Prev()` and `Next()` of a `web.Page` are for the
+pager of a page that shows it (0 where there is none).
+
+Filters and the orders a list offers are parameters of its input, and their
+tags are their rules: `enum` on the order is the list of the orders a
+client may ask for, so no other value reaches the handler. How a list turns
+them into SQL — named arguments, a map from the key of an order to its
+`ORDER BY`, the index each order needs — is in
+[Server-rendered pages](pages.md#a-list), which shows the page and the
+operation of one list.
 
 ## OpenAPI
 
@@ -1003,9 +1012,52 @@ routes and the probes always win. See [Frontend](frontend.md).
 
 `web.WithViews(engine)` gives the server a template engine, so that plain
 handlers render pages with `c.Render`, and errors are shown to a browser as
-a page while programs keep getting the problem. The engine and everything
-around it — templates owned by modules, the layout, htmx fragments, static
-files — are in [Server-rendered pages](pages.md).
+a page while programs keep getting the problem. An engine that implements
+`web.RequestViews` (the view package's does) renders with the request, so
+that its templates know who asks. The engine and everything around it —
+templates owned by modules, the layout, forms, lists, htmx fragments,
+static files — are in [Server-rendered pages](pages.md).
+
+### The input of an operation on a page
+
+A page and an operation that do the same take the same input, so that its
+rules are written once. `web.Bind` reads a request into the input of an
+operation the way the operation reads it, and validates it the same way:
+
+```go
+var in core.CreateInput // {Body: CreateOrderRequest}, the input of huma.Post
+if err := web.Bind(c, &in); err != nil {
+	return err // *web.Problem: 422 invalid_argument, errors[] at body.name, as the API answers
+}
+```
+
+It reads the path parameters (`path:"id"`), the query (`query:"…"`, also
+through an embedded `web.PageQuery`, with the defaults of the tags) and the
+`Body` from a form — urlencoded or multipart — or from JSON. A form is read
+by the JSON names of the members of the body, each value turned into what
+its schema says; the table is in
+[Server-rendered pages](pages.md#what-a-form-binds-to). The refusal is the
+API's: the same status, code, locations and messages. Unlike an operation,
+it does not refuse a query parameter the input does not declare (a page
+takes any) and does not read headers and cookies. The types it reads only
+for pages are not put into the OpenAPI document. `view.Submit` is the whole
+of a form built on it.
+
+### What a page may show
+
+`web.Allowed(c, method, path)` reports whether the identity of the request
+may call the route or operation that answers there — what its declared
+access (`web.Public`, `SignedIn`, `Role`, the default) says of this
+identity, without calling it:
+
+```go
+if web.Allowed(c, http.MethodPost, "/issues/"+id+"/restore") { … } // the button is shown
+```
+
+A path no route answers and a route declared `Signed` are not allowed; the
+documentation, when it is served, is. The templates of the view package ask
+it with `can`, and their navigation lists only the links it allows. It
+decides nothing: the route checks its access when it is called.
 
 ## Uploads
 
