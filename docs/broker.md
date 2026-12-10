@@ -107,6 +107,81 @@ A public event is a contract with consumers you do not deploy:
 publisher, with one delivery per local subscriber **and one to the
 broker**. After the commit, the relay publishes it.
 
+## The contract of the public events
+
+A public event is read by code that does not share its Go type: the
+consumer declares a type of its own. A field renamed on one side and not
+on the other compiles, passes the tests of both services and breaks at
+run time. So the contract is a file: the publisher writes the JSON
+Schema of the data of its public events, derived from their Go types, and
+commits it; the consumer keeps a copy and checks the types it decodes
+into against it in its tests.
+
+```sh
+gosei events contract           # print it
+gosei events contract --write   # write events.json; refuses a change that breaks a consumer
+gosei events contract --check   # fail when events.json is behind the code (before a commit)
+```
+
+```json
+{
+  "source": "billing",
+  "events": {
+    "payments.captured": {
+      "type": "object",
+      "properties": {
+        "orderId": {"type": "string", "format": "uuid"},
+        "amountCents": {"type": "integer"},
+        "note": {"type": "string"}
+      },
+      "required": ["amountCents", "orderId"]
+    }
+  }
+}
+```
+
+The schema follows `encoding/json`: a member per exported field, named by
+its `json` tag, required unless the field is tagged `omitempty` or
+`omitzero`; a `time.Time` is a `date-time` string, a `uuid.UUID` a `uuid`
+string, a type with its own `MarshalJSON` anything.
+
+The consumer keeps the file — copied, a Git submodule, an artifact of the
+publisher's build: how it travels is the team's choice — and checks in one
+line that every field its handlers read is sent, with a type that decodes,
+and that a field it requires is always sent:
+
+```go
+// internal/orders/internal/core/contract_test.go
+func TestTheEventsOfBillingAreReadAsItPublishesThem(t *testing.T) {
+	eventstest.CheckContract(t, "../../../../contracts/billing.events.json",
+		core.PaymentCaptured{}, core.PaymentFailed{})
+}
+```
+
+```
+events: what this service reads of the events of billing is not in their contract:
+  payments.captured (core.PaymentCaptured): "orderId" is read and not sent: renamed or removed by the publisher
+```
+
+**What changes a contract, and how.**
+
+| Change on the publisher | |
+|---|---|
+| a field added, required or not | compatible: a consumer does not read it until it declares it |
+| a field removed or renamed | breaking |
+| the type of a field changed (a string to a number, a UUID to any string) | breaking |
+| a required field made optional (`omitempty`, `omitzero`) | breaking for a consumer that requires it |
+| an event no longer published | the event is retired: `--write` allows it; its consumers' check fails until they drop it |
+
+`--write` refuses a breaking change and `--check` names it. There is one
+way to make one: **a new event name** — `payments.captured.v2` is a name
+like any other —, published next to the old one, both listed in
+`WithBroker`, until no consumer reads the old one; then the old one is
+retired. A consumer requires a field it cannot do without (a value type
+without `omitempty`) and marks the others optional (a pointer, or
+`omitempty`): a field the publisher added later is optional to a consumer
+that may still receive events published before it.
+
 ## The envelope and the subject: a contract
 
 On the broker an event is a [CloudEvents](https://cloudevents.io) 1.0
@@ -244,6 +319,24 @@ JSON the database refuses — is **kept** in `gosei_outbox_rejected` with the
 reason, logged (`events.rejected`) and acknowledged, so it does not block
 the messages after it. `events status` lists them; nothing retries them —
 they will not get better — so look at them and delete them.
+
+### A broken contract at run time
+
+The handler of an event of another service gets only what its type
+requires. A payload without a required field — a value type without
+`omitempty`, at any depth — or that does not decode into the type is not
+handed to the handler as a zero value: the delivery fails with
+`events.ErrUndecodable` and is **parked at the first attempt**, since no
+retry changes a stored payload. `events status` shows it with the event,
+the field and the publisher:
+
+```
+events: payments.captured from billing carries no "orderId", which core.PaymentCaptured requires: the publisher renamed or removed it; …
+```
+
+Deploy a consumer that reads what the publisher sends (or a publisher
+that sends what it promised), then `gosei events retry orders`. The
+check above is there so that it does not come to this.
 
 ## NATS JetStream
 
@@ -473,15 +566,20 @@ msgs := broker.Published()
 env, _ := events.DecodeEnvelope(msgs[0].Data) // env.Type == "orders.created", msgs[0].Subject == "events.orders.created"
 ```
 
-A test of a service that reacts publishes the message the other service
-would — the same broker reaches the consumer of the outbox:
+A test of a service that reacts plays the other service: `Announce`
+publishes the event in its envelope, as that service named, `Wait` of the
+broker returns once the inbox has stored it, and `Wait` of the outbox
+once the handlers ran — no polling:
 
 ```go
-msg, _ := events.NewMessage(core.OrderCreated{ID: id, Name: "Lamp"})
-data, _ := events.NewEnvelope(msg, "orders", "", "").Encode()
-_ = broker.Publish(ctx, events.BrokerMessage{ID: msg.ID, Subject: broker.Subject("orders.created"), Data: data})
-// wait until the handler's effect is there; box.Wait() covers what is stored
+if err := broker.Announce(ctx, "orders", core.OrderCreated{ID: id, Name: "Lamp"}); err != nil { … }
+if err := broker.Wait(ctx); err != nil { … } // received and stored by the inbox
+if err := box.Wait(ctx); err != nil { … }    // handled
 ```
+
+The types the handlers decode the events into are checked against the
+contract of the publisher with one line, `eventstest.CheckContract` (see
+[The contract of the public events](#the-contract-of-the-public-events)).
 
 The handler alone is tested like any handler, with
 `eventstest.Deliver(ctx, billing.New(db), core.OrderCreated{…})`.

@@ -17,10 +17,10 @@ The repository holds several Go modules, tied together by `go.work`.
 
 | Directory | Go module | Depends on |
 |-----------|-----------|-----------|
-| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `cache/`, `jobs/`, `problem/`, `auth/`, `auth/gateway/`, `sign/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
+| `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `cache/`, `jobs/`, `problem/`, `auth/`, `auth/gateway/`, `auth/servicekey/`, `idempotency/`, `sign/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
 | `web/` (+ `web/webtest`, `web/view`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
 | `rpc/` (+ `rpc/rpctest`) | `…/gosei/rpc` | grpc-go, protobuf, Prometheus client (tests: `web`) |
-| `data/` (+ `data/datatest`, `data/outbox`, `data/jobqueue`) | `…/gosei/data` | pgx v5, goose v3 |
+| `data/` (+ `data/datatest`, `data/outbox`, `data/jobqueue`, `data/idemstore`) | `…/gosei/data` | pgx v5, goose v3 |
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
 | `cache/redis/` | `…/gosei/cache/redis` | go-redis v9 |
 | `events/nats/` | `…/gosei/events/nats` | nats.go (its `jetstream` package) |
@@ -217,6 +217,17 @@ The repository holds several Go modules, tied together by `go.work`.
   adapter of NATS JetStream; another broker is another module next to it
   (`docs/broker.md`, "Another broker"). The names of the ID attributes of
   the envelope are in `logger`, next to the headers.
+  The contract of the public events (`events/contract.go`) is a JSON
+  Schema derived from the Go types by a small reflection of the rules of
+  `encoding/json` — stdlib only, not Huma's registry, so that the outbox
+  writes it without `web`. `events.Contract` is what `events contract`
+  of the outbox writes to `events.json`; `events.CompareContracts` the
+  rule of a breaking change, which `--write` refuses; `CheckContract`
+  the check of a consumer (`eventstest.CheckContract`). The schema of a
+  type is the file consumers commit: a change of `schemaOf` changes their
+  files, so keep its output stable. The handler of an external event
+  requires what its type requires (`absent`), and an undecodable payload
+  is `events.ErrUndecodable`, which the relay parks at once.
 - **The documents of a project** (`README.md`, `AGENTS.md`) start with its
   stack and end with a marker (`cmd/gosei/stamp.go`): an HTML comment
   `<!-- gosei:generated format=2 kind=… sha256=… -->` whose hash covers the
@@ -294,6 +305,14 @@ The repository holds several Go modules, tied together by `go.work`.
   optional interface `MetricsRegisterer` (`Registerer()`), found with
   `gosei.Find` in `Start`. Its tests use `web` (the `/metrics`, the chain
   of an HTTP request into a gRPC call), so `web` is in its `go.mod`.
+  The client (`NewClient`) wraps every unary call in one interceptor:
+  the IDs and the key in the metadata, one deadline for every attempt
+  (`ClientConfig.Timeout`), the retries of the methods of `Retry` on
+  `UNAVAILABLE` only, a log record per attempt, the metrics
+  (`clientmetrics.go`, registered like the server's), and its error
+  wrapped in `callError` — a gRPC status and a `problem.Carrier`
+  (`CallProblem`, the table of what a remote answer is to the caller's
+  client). `WithDialOptions` go after the client's own options.
   In the CLI, `templates/grpc` (buf.yaml, buf.gen.yaml) is what a project
   with gRPC gets, `templates/grpcmodule` what `gosei gen module --grpc`
   adds to a module, rendered at the root of the project; the shared
@@ -309,6 +328,17 @@ The repository holds several Go modules, tied together by `go.work`.
   serves the statistics of every module implementing `cache.Monitored` as
   metrics (`web/cache.go`), the way it finds readiness checks; the core
   has no Prometheus dependency.
+- `idempotency/` (core) is the store behind `web.Idempotent`: the
+  interface `Store` (`Once`), the in-memory store and
+  `idempotencytest.RunStoreTests`, the behaviour of every store (a change
+  of behaviour goes there, once). `web/idempotency.go` finds a store
+  among the modules (`gosei.Find`), as rate limits find the cache, and
+  runs the handler of the operation inside `Once` through the `around`
+  hook of the Huma adapter (`huma_fiber.go`); `data/idemstore` is the
+  store on PostgreSQL, which owns `gosei_idempotency` through its own
+  migrations and runs the handler in a transaction of `data.DB.Tx` (or
+  the `Tx` of `WithTx`, GORM's), writing through `TxExecutor` so that
+  both kinds of transaction work.
 - `integration/` is a Go module of tests that run several modules of the
   repository together (web, data, the cache stores, two services through
   NATS). It is in
@@ -398,6 +428,27 @@ The repository holds several Go modules, tied together by `go.work`.
     `web.OnRefusal` of a plain route only answers a refusal of its guard
     (the page of a form again); the handlers of the route never run after
     it (`TestARefusedFormIsAPage`);
+  - an answer kept for `web.Idempotent` (`web/idempotency.go`) is keyed
+    by the operation, the caller (user ID, or client address when
+    anonymous) and the key, hashed, so that no caller gets the answer of
+    another (`TestAKeyBelongsToItsCaller`); it is checked after the
+    access, never instead of it; only a 2xx answer is kept, and with
+    `idemstore` it commits with the effect or not at all
+    (`TestTheAnswerIsRecordedWithTheEffect`,
+    `TestAnIdempotentOperationOnPostgreSQL`); no cookie is kept;
+  - `auth/servicekey`: a service key is compared in constant time against
+    every key, an unknown one is refused and never anonymous, no key
+    reaches a log record, an error or a response, a malformed one is
+    refused without being quoted, and the authenticator does not start
+    without a key (`TestNoKeyLeaves`, `TestItDoesNotStartWithoutAKey`,
+    `TestAServiceCallsWithItsKey`); `httpclient` sends its key to the
+    host of its base URL only (`TestTheKeyGoesToItsServiceOnly`);
+  - the gRPC client retries only the methods declared with `rpc.Retry`,
+    on `UNAVAILABLE` only, never past the deadline
+    (`TestClientRetriesOnlyTheMethodsDeclaredSafe`); the problem of the
+    error of a call never carries the other service's message of a
+    failure or what grpc-go says of the connection
+    (`TestAHandlerReturnsTheErrorOfACall`);
   - a `web.Signed` operation (`web/signature.go`) is checked before its
     body is decoded (`TestABadSignatureIsRefusedBeforeTheBody`), its time
     window holds (`TestAReplayOutsideTheToleranceIsRefused`), MACs are

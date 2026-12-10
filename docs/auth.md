@@ -878,7 +878,67 @@ rpc.Public()))` where the service is registered — with the same secure
 default; refusals are `UNAUTHENTICATED` and `PERMISSION_DENIED` with the
 reasons `unauthenticated` and `forbidden`. The gateway headers work as
 metadata; the session cookie does not apply. A call to another service
-carries no identity. See [gRPC](grpc.md#access).
+carries the identity of this service when it has a key (below). See
+[gRPC](grpc.md#access).
+
+## Calls between services
+
+A service calls another as itself, with a **key**: the service called
+lists the services that may call it, each with its own key, and gives the
+caller the identity of that service. A method or an operation then
+declares who may call it as for users — never `Public()` for want of an
+identity.
+
+```go
+// billing: main.go and config.go
+import "github.com/ifzenelse-team/gosei/auth/servicekey"
+
+app.Use(servicekey.New(cfg.Services)) // Services servicekey.Config: SERVICES__KEYS
+```
+
+```go
+// billing: the method only orders calls
+billingv1.RegisterBillingServiceServer(r.With(rpc.Role("service:orders")), m.grpc)
+```
+
+```sh
+# billing                                          # orders
+SERVICES__KEYS=orders:<key>                        BILLING__KEY=<key>
+```
+
+The key of `rpc.ClientConfig` (`BILLING__KEY`) goes with every call as
+the metadata `x-service-key`; the one of `httpclient.Config` as the header
+`X-Service-Key`, to the base URL only — never to another host a request
+names. The call has the identity
+
+```go
+auth.Identity{UserID: "service:orders", Roles: []string{"service", "service:orders"}, Name: "orders", Method: "service-key"}
+```
+
+so `rpc.Role(servicekey.Role)` (`"service"`) admits every service of the
+system and `rpc.Role("service:orders")` one of them — `web.Role` alike.
+The user ID is not a UUID: it never equals a user's.
+
+- A key is at least 32 characters (`openssl rand -hex 32`); a malformed
+  one fails the loading of the configuration, without being quoted.
+- An unknown key is refused (401), never anonymous; keys are compared in
+  constant time, all of them; no key is logged, in an error or in an
+  answer.
+- `servicekey` does not start without a key: an application that
+  registers it expects callers.
+- A name may have two keys while its key is replaced: give the new one to
+  the server, then to the caller, then remove the old one.
+- A key grants the identity of a service, never the one of a user. A
+  service acting for a user names the user in its request
+  (`customer_id`), which the service called trusts because it trusts the
+  caller; the gateway's headers are not forwarded — they would need the
+  gateway's secret in every service, which could then be anybody.
+
+Keys in the environment are the smallest honest identity. Certificates
+(mTLS) and tokens are the infrastructure's: they plug into the client as
+options of grpc-go ([Options of grpc-go](grpc.md#options-of-grpc-go)) and
+into the server as an interceptor or an `auth.Authenticator` of the
+application's own.
 
 ## Testing
 

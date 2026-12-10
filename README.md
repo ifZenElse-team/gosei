@@ -197,9 +197,12 @@ box := outbox.New(db, cfg.Events, outbox.WithBroker(broker, orders.Created{}))
 
 The outbox relays public events at least once, in a CloudEvents JSON
 envelope, and stores received ones before its modules handle them, with
-the same retries and de-duplication by event ID. `gosei new --kind service
---db pgx --broker nats` (or `gosei add broker nats`) wires the broker and
-the outbox. See [docs/broker.md](docs/broker.md).
+the same retries and de-duplication by event ID. The contract of the public
+events is a file the publisher writes from their Go types
+(`gosei events contract --write`) and its consumers check their types
+against in a test, so a renamed field fails a build, not an inbox.
+`gosei new --kind service --db pgx --broker nats` (or `gosei add broker
+nats`) wires the broker and the outbox. See [docs/broker.md](docs/broker.md).
 
 ## Calling other services
 
@@ -216,7 +219,11 @@ It is a standard `*http.Client` that forwards `X-Request-Id` and the W3C
 `traceparent` from the context — of a request or of an event handler —
 logs every call, has a total timeout, retries only what is safe and
 follows no redirect. `httpclienttest` is a fake of the service for tests.
-See [docs/httpclient.md](docs/httpclient.md).
+An operation declared `web.Idempotent` applies a request with an
+`Idempotency-Key` once, its answer kept with its effect (`data/idemstore`),
+and a service calls another as itself with a key (`auth/servicekey`). See
+[docs/httpclient.md](docs/httpclient.md), [docs/http.md](docs/http.md#idempotency-key)
+and [docs/auth.md](docs/auth.md#calls-between-services).
 
 ## gRPC
 
@@ -238,7 +245,9 @@ an access log, metrics on `/metrics`, recovery — and one error model:
 `google.rpc.ErrorInfo`. The health service follows the readiness checks;
 reflection is a setting. Contracts live in `proto/` and are generated with
 buf (`gosei gen proto`); `rpc.NewClient` calls another service with the IDs
-forwarded, and `rpctest` runs a server or fakes one in tests. See
+forwarded, one deadline, retries of the methods declared safe, metrics, and
+errors a handler returns as they are; `rpctest` runs a server or fakes one
+in tests. See
 [docs/grpc.md](docs/grpc.md).
 
 ## Cache

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/ifzenelse-team/gosei/logger"
 )
 
 // MemoryBroker is a Broker in the memory of the process: the sibling of
@@ -257,4 +259,58 @@ func (b *MemoryBroker) SetDown(err error) {
 	defer b.mu.Unlock()
 	b.down = err
 	b.broadcast()
+}
+
+// Announce publishes the events as the application source does through
+// its outbox: each in its envelope (NewEnvelope), on its subject, with
+// its ID as the ID of the message. It is how a test of an application that
+// reacts to another service's events plays that service:
+//
+//	broker.Announce(ctx, "billing", core.PaymentCaptured{OrderID: id})
+//	broker.Wait(ctx) // received and stored by the inbox
+//	box.Wait(ctx)    // handled
+func (b *MemoryBroker) Announce(ctx context.Context, source string, evs ...Event) error {
+	for _, e := range evs {
+		msg, err := NewMessage(e)
+		if err != nil {
+			return err
+		}
+		data, err := NewEnvelope(msg, source, logger.RequestID(ctx), logger.TraceID(ctx)).Encode()
+		if err != nil {
+			return err
+		}
+		if err := b.Publish(ctx, BrokerMessage{ID: msg.ID, Subject: b.Subject(msg.Name), Data: data}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Wait returns once every message published so far has been taken by
+// every consumer group of its subject — handed to a handler that returned
+// without an error —, or with the error of ctx. A message whose handler
+// keeps failing is waited for until ctx ends. With the outbox, a message is
+// taken once it is stored in the inbox: Wait of the outbox then waits for
+// its handlers.
+func (b *MemoryBroker) Wait(ctx context.Context) error {
+	for {
+		b.mu.Lock()
+		done := true
+		for k, g := range b.groups {
+			if g.next < len(b.subjects[k.subject]) || len(g.inFlight) > 0 || len(g.retry) > 0 {
+				done = false
+				break
+			}
+		}
+		changed := b.changed
+		b.mu.Unlock()
+		if done {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-changed:
+		}
+	}
 }

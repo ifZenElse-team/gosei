@@ -137,6 +137,7 @@ func (s *Server) documentErrors(doc *huma.OpenAPI, op *huma.Operation) {
 	}
 	s.documentAccess(op, codes)
 	documentLimits(op, codes)
+	documentIdempotency(op, codes)
 	if len(op.Parameters) > 0 || op.RequestBody != nil {
 		codes[http.StatusUnprocessableEntity] = append(codes[http.StatusUnprocessableEntity], CodeInvalidArgument)
 	}

@@ -1229,6 +1229,8 @@ gosei events status           # the deliveries of events, per subscriber, and th
 gosei events retry            # deliver the failed deliveries again
 gosei events retry notifications   # … those of one module
 gosei events retry broker     # … the events the broker rejected
+gosei events contract --write # events.json: the contract of the public events (broker.md)
+gosei events contract --check # fail when events.json is behind the code
 gosei jobs status             # the jobs of every kind, the schedules, the failed jobs
 gosei jobs retry              # run the failed jobs again
 gosei jobs retry campaigns.send    # … those of one kind; or give the ID of one job

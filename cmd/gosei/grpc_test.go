@@ -110,7 +110,7 @@ func TestNewWithGRPC(t *testing.T) {
 	for _, file := range []string{"main.go", "config.go", ".env.example", "README.md", "AGENTS.md"} {
 		content := read(t, filepath.Join(dir, "plain", file))
 		// The guide table of AGENTS.md lists every page, grpc.md too.
-		content = strings.Replace(content, "| `grpc.md` | serve gRPC, or call another service over gRPC |", "", 1)
+		content = strings.Replace(content, "| `grpc.md` | serve gRPC, or call another service over gRPC: retries, its errors, sharing a proto |", "", 1)
 		// The stack the project was created with says it has none.
 		content = strings.Replace(content, "| gRPC | no |", "", 1)
 		content = strings.Replace(content, "- **gRPC:** no", "", 1)

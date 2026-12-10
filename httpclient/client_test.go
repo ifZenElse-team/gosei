@@ -821,3 +821,41 @@ func TestConcurrentCallsCarryTheirOwnIDs(t *testing.T) {
 		}
 	}
 }
+
+// TestTheKeyGoesToItsServiceOnly: the key of the application at the remote
+// service is sent to the base URL, never to another host a request names,
+// and is in no log record.
+func TestTheKeyGoesToItsServiceOnly(t *testing.T) {
+	const key = "0123456789abcdef0123456789abcdef-orders"
+	seen := make(chan string, 2)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen <- r.Header.Get("X-Service-Key") })
+	billing := httptest.NewServer(handler)
+	defer billing.Close()
+	elsewhere := httptest.NewServer(handler)
+	defer elsewhere.Close()
+
+	logs := &logBuffer{}
+	app := gosei.New(gosei.Config{Name: "orders"}, gosei.WithLogger(logger.New(logger.Config{Output: logs})))
+	c := httpclient.New("billing", httpclient.Config{BaseURL: billing.URL, Key: key})
+	app.Use(c)
+	goseitest.Run(t, app)
+
+	for url, want := range map[string]string{"/v1/quote": key, billing.URL + "/v1/quote": key, elsewhere.URL + "/v1/quote": ""} {
+		res, err := c.Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if got := <-seen; got != want {
+			t.Errorf("%s got the key %q", url, got)
+		}
+	}
+	if strings.Contains(logs.String(), key) {
+		t.Fatalf("a log record holds the key: %s", logs.String())
+	}
+
+	bad := httpclient.New("billing", httpclient.Config{BaseURL: billing.URL, Key: "short-secret"})
+	if err := bad.Init(goseitest.New()); err == nil || !strings.Contains(err.Error(), "KEY") || strings.Contains(err.Error(), "short-secret") {
+		t.Fatalf("a malformed key: %v", err)
+	}
+}

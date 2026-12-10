@@ -44,6 +44,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
@@ -161,6 +162,13 @@ func subscribe[E Event](s *Subscriptions, handle func(ctx context.Context, e E) 
 			return
 		}
 	}
+	// The handler of an event of another service reads what it requires:
+	// a member it does not find is a contract broken by the publisher, not
+	// a zero value to act upon.
+	var reads *schema
+	if external {
+		reads = schemaOf(t, true)
+	}
 	s.list = append(s.list, &Subscription{
 		Name:     s.module + ":" + name,
 		Module:   s.module,
@@ -169,11 +177,31 @@ func subscribe[E Event](s *Subscriptions, handle func(ctx context.Context, e E) 
 		handle: func(ctx context.Context, payload []byte) error {
 			var e E
 			if err := json.Unmarshal(payload, &e); err != nil {
-				return fmt.Errorf("events: the payload of %q does not decode into %v: %w", name, t, err)
+				return &undecodable{fmt.Sprintf("events: %s%s does not decode into %v: %v", name, publishedBy(ctx), t, err)}
+			}
+			if missing := absent(reads, payload, ""); len(missing) > 0 {
+				return &undecodable{fmt.Sprintf("events: %s%s carries no %s, which %v requires: the publisher renamed or removed it; check this service against its contract (eventstest.CheckContract), mark the field optional (a pointer, or omitempty) if it may be absent, then events retry",
+					name, publishedBy(ctx), quoted(missing), t)}
 			}
 			return handle(ctx, e)
 		},
 	})
+}
+
+// publishedBy names the publisher of the event a handler runs for.
+func publishedBy(ctx context.Context) string {
+	if d, ok := DeliveryFrom(ctx); ok && d.Source != "" {
+		return " from " + d.Source
+	}
+	return ""
+}
+
+func quoted(names []string) string {
+	q := make([]string, len(names))
+	for i, n := range names {
+		q[i] = fmt.Sprintf("%q", n)
+	}
+	return strings.Join(q, ", ")
 }
 
 // Subscription is one handler of one module for one event. The publishers

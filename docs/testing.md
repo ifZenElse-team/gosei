@@ -320,6 +320,49 @@ With authentication `run` also registers `webtest.Auth()`, so that
 `c.As(userID, roles…)` acts as a user. `TestTheApplicationStarts`, the
 first test of a new project, runs it and asks `/readyz`.
 
+## Several services
+
+`run` assembles one application: its `main.go` is in the package of the
+test. Another service is another Go module whose modules sit under its
+`internal/`, which no other module can import — so a test across services
+runs them as they run in production, each its own binary with its own
+database. `goseitest.Build` builds the main package of a directory,
+`goseitest.Start` runs the binary with the environment the test gives it
+and kills it when the test ends (printing its output when the test
+fails), and `Address` reads where a server on a port the system picked
+(`WEB__PORT=0`, `GRPC__PORT=0`) listens:
+
+```go
+// e2e/e2e_test.go, a Go module of its own next to the services
+func TestAnOrderIsPaid(t *testing.T) {
+	key := "…" // the key of orders at billing, 32 characters or more
+	broker := []string{"BROKER__NATS__URLS=" + os.Getenv("GOSEI_TEST_NATS_URL"), "BROKER__PREFIX=" + run, "BROKER__NATS__STREAM=" + strings.ToUpper(run)}
+
+	billing := goseitest.Start(t, goseitest.Build(t, "../billing"), append(broker,
+		"APP__NAME=billing", "WEB__PORT=0", "GRPC__PORT=0", "DATABASE__URL="+datatest.Config(t).URL, "SERVICES__KEYS=orders:"+key)...)
+	orders := goseitest.Start(t, goseitest.Build(t, "../orders"), append(broker,
+		"APP__NAME=orders", "WEB__PORT=0", "DATABASE__URL="+datatest.Config(t).URL,
+		"BILLING__TARGET="+billing.Address(t, "grpc.listening", time.Minute), "BILLING__INSECURE=true", "BILLING__KEY="+key)...)
+	api := "http://" + orders.Address(t, "web.listening", time.Minute)
+	// POST api+"/v1/orders", then follow the order to "paid"
+}
+```
+
+`Kill` stops a service with SIGKILL, and `Start` of the same binary on the
+same ports brings it back: what a crash does to the other services is a
+test. The binaries read the `.env` files of the directory the test runs
+in, not of their own. A prefix and a stream of NATS per run keep runs on
+a shared server apart. `integration/binaries_test.go` in the repository
+of gosei is a working example.
+
+Running the services of a system together for development is not the
+framework's: each service runs with `gosei dev` in a terminal of its own,
+on ports of its own (`WEB__PORT`, `GRPC__PORT` in its `.env`, and a
+`--db-port` of its own at `gosei new`, or one PostgreSQL with a database
+per service); the target of a client is the port of the other
+(`BILLING__TARGET=127.0.0.1:9091`). A port taken by the other service
+fails the start with the variable to change.
+
 ## Pages
 
 Server-rendered pages are tested the same way, with the view engine and the
@@ -400,12 +443,14 @@ stub of it — see [Modules and their boundaries](modules.md#using-another-modul
 - **Through a broker**: give the outbox `outbox.WithBroker(broker, …)` with
   `broker := events.NewMemoryBroker(events.BrokerConfig{})`. After `Wait`,
   `broker.Published()` holds what was announced (decode it with
-  `events.DecodeEnvelope`); a message of another service is
-  `broker.Publish(ctx, events.BrokerMessage{…})` with an envelope of
-  `events.NewEnvelope`. Two applications in one test share one
-  `MemoryBroker`; `broker.SetDown(err)` takes it away. A handler of
-  `events.OnExternal` alone is tested with `eventstest.Deliver`, like any
-  handler.
+  `events.DecodeEnvelope`); an event of another service is
+  `broker.Announce(ctx, "billing", core.PaymentCaptured{…})`, received
+  once `broker.Wait(ctx)` returns and handled once `box.Wait(ctx)` does.
+  Two applications in one test share one `MemoryBroker`;
+  `broker.SetDown(err)` takes it away. A handler of `events.OnExternal`
+  alone is tested with `eventstest.Deliver`, like any handler, and its
+  type against the publisher's contract with `eventstest.CheckContract`
+  ([The contract of the public events](broker.md#the-contract-of-the-public-events)).
 
 [Events](events.md#testing) has the examples, [Modules and their
 boundaries](modules.md#reacting-to-another-module-events) a test of an
