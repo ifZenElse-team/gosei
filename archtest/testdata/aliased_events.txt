@@ -1,0 +1,78 @@
+Events declared in the closed part of a module, where its service
+publishes them, and named in its contract by type aliases: orders
+publishes Created (subscribed to by notifications) and Shipped (public);
+its core also declares an event of another service it reacts to, which
+the contract does not name.
+
+-- go.mod --
+module example.com/shop
+-- main.go --
+package main
+
+import (
+	"example.com/shop/internal/orders"
+	"github.com/ifzenelse-team/gosei/data/outbox"
+)
+
+func main() {
+	_ = outbox.WithBroker(nil, orders.Shipped{})
+}
+-- internal/orders/module.go --
+package orders
+
+import (
+	"context"
+
+	"example.com/shop/internal/orders/internal/core"
+)
+
+type Module struct{ s *core.Service }
+
+func (m *Module) Name() string { return "orders" }
+
+func (m *Module) Subscribe(s any) {
+	_ = func(ctx context.Context, e core.Paid) error { return nil }
+}
+-- internal/orders/api.go --
+package orders
+
+import "example.com/shop/internal/orders/internal/core"
+
+// The events of the module.
+type (
+	Created = core.Created
+	Shipped = core.Shipped
+)
+-- internal/orders/internal/core/events.go --
+package core
+
+type Created struct{ ID string }
+
+func (Created) EventName() string { return "orders.created" }
+
+type Shipped struct{ ID string }
+
+func (Shipped) EventName() string { return "orders.shipped" }
+
+// Paid is published by the payments service.
+type Paid struct{ ID string }
+
+func (Paid) EventName() string { return "payments.paid" }
+
+type Service struct{}
+-- internal/notifications/module.go --
+package notifications
+
+import (
+	"context"
+
+	"example.com/shop/internal/orders"
+)
+
+type Module struct{}
+
+func (m *Module) Name() string { return "notifications" }
+
+func (m *Module) Subscribe(s any) {
+	_ = func(ctx context.Context, e orders.Created) error { return nil }
+}

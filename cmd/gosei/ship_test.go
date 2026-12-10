@@ -15,7 +15,7 @@ func newProject(t *testing.T, args ...string) string {
 	dir := t.TempDir()
 	r := &recorder{}
 	e, out := r.env(dir)
-	args = append([]string{"new", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, args...)
+	args = append([]string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, args...)
 	if err := run(context.Background(), args, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -35,7 +35,7 @@ func TestNewWritesTheFilesOfShipping(t *testing.T) {
 	lacks(t, root, "Dockerfile", "NODE_IMAGE", "9090", "pipeline")
 	has(t, root, "README.md", "## Ship", "gosei build --image", "`deployment.md`")
 	lacks(t, root, "README.md", "gosei add ci", "PUSH_IMAGE", "deploy/k8s")
-	has(t, root, "AGENTS.md", "| `deployment.md` |", "gosei build --image", "`Dockerfile`, `.dockerignore` — are generated")
+	has(t, root, "AGENTS.md", "| `deployment.md` |", "**Never edit what is generated**: `Dockerfile`")
 
 	root = newProject(t, "--db", "pgx", "--auth", "session", "--frontend", "react", "--fsd", "--grpc", "--first-module", "")
 	has(t, root, "Dockerfile", "ARG NODE_IMAGE=node:26-alpine3.25", "FROM ${NODE_IMAGE} AS frontend",
@@ -55,7 +55,7 @@ func TestPipelinesAndManifestsAreNotGenerated(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{{"--ci", "github"}, {"--deploy=k8s"}} {
 		e, _ := testEnv(dir)
-		err := run(context.Background(), append([]string{"new", "x", "--no-tidy", "--git=false", "--yes"}, args...), e)
+		err := run(context.Background(), append([]string{"new", "--first-module", "hello", "x", "--no-tidy", "--git=false", "--yes"}, args...), e)
 		if err == nil || !strings.Contains(err.Error(), "unknown flag") || !strings.Contains(err.Error(), noPipelines) {
 			t.Errorf("%v: %v", args, err)
 		}

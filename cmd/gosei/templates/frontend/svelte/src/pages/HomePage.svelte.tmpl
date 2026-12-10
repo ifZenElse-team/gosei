@@ -1,49 +1,58 @@
 <script lang="ts">
-  // The start page: what this is, and whether the backend runs.
+  // The start page: whether the backend answers.
+  import { onMount } from 'svelte'
 <%- if .FSD %>
-  import BackendStatus from './BackendStatus.svelte'
-  import goseiLogo from './gosei.svg'
-  import svelteLogo from './svelte.svg'
+  import { type Readiness, readiness } from '@/shared/api'
 <%- else %>
-  import goseiLogo from '../assets/gosei.svg'
-  import svelteLogo from '../assets/svelte.svg'
-  import BackendStatus from '../components/BackendStatus.svelte'
+  import { type Readiness, readiness } from '../api/client'
 <%- end %>
+
+  let ready = $state<Readiness | null>(null)
+<%- if ne .DB "none" %>
+  const db = $derived(ready?.checks?.db)
+<%- end %>
+
+  onMount(async () => {
+    ready = await readiness()
+  })
 </script>
 
 <header>
-  <div class="logos">
-    <a href="https://github.com/ifzenelse-team/gosei" target="_blank" rel="noreferrer">
-      <img src={goseiLogo} alt="gosei logo" />
-    </a>
-    <span class="plus">+</span>
-    <a href="https://svelte.dev" target="_blank" rel="noreferrer">
-      <img src={svelteLogo} alt="Svelte logo" />
-    </a>
-  </div>
-  <h1><span>gosei</span> + Svelte</h1>
-  <p class="lead">Edit <code>frontend/<%.FrontendEntry%></code> and save: the page updates in place.</p>
+  <h1><%.App%></h1>
+  <p class="lead">
+    This is the start page, <code>frontend/<%.FrontendEntry%></code>; the pages are listed in
+    <code>frontend/<% if .FSD %>src/app/<% else %>src/<% end %>routes.ts</code>.
+  </p>
 </header>
 
-<BackendStatus />
-<%- if .FirstModule %>
-
 <section class="card">
-  <h2>Try the API</h2>
-  <p class="hint">
-    The page <a href="/<%.FirstModule%>"><%.ModuleTitle%></a> lists, adds, renames and deletes through
-    <code>/v1/<%.FirstModule%></code>.
-<%- if .DemoInMemory %>
-    Items are kept in memory: restart the backend and they are gone.
-<%- else %>
-    Items are rows of the <code><%.FirstModule%></code> table in PostgreSQL.
+  <div class="status">
+    <span class="dot {ready === null ? '' : ready.status === 'unreachable' ? 'down' : 'up'}"></span>
+    <span class="name">API</span>
+    {#if ready === null}
+      <span>checking…</span>
+    {:else if ready.status === 'unreachable'}
+      <span>not reachable — is <code>gosei dev</code> running?</span>
+    {:else}
+      <span>running</span>
+    {/if}
+  </div>
+<%- if ne .DB "none" %>
+  <div class="status">
+    <span class="dot {db ? db.status : ''}"></span>
+    <span class="name">Database</span>
+    {#if !db}
+      <span>{ready === null ? 'checking…' : 'unknown'}</span>
+    {:else if db.status === 'up'}
+      <span>connected</span>
+    {:else}
+      <span>not connected: {db.error}</span>
+    {/if}
+  </div>
 <%- end %>
-  </p>
 </section>
-<%- end %>
 
 <footer>
   <a href="/docs">API documentation</a>
   <a href="https://github.com/ifzenelse-team/gosei/tree/main/docs" target="_blank" rel="noreferrer">gosei guide</a>
-  <a href="https://svelte.dev" target="_blank" rel="noreferrer">Svelte</a>
 </footer>

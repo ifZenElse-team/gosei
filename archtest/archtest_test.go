@@ -253,6 +253,31 @@ func TestEvents(t *testing.T) {
 	}
 }
 
+// An event of a closed part named in the contract by an alias is an
+// event of the contract, published by its module, under the name other
+// modules use.
+func TestAliasedEvents(t *testing.T) {
+	p := describe(t, "aliased_events")
+	if got := found(p); len(got) != 0 {
+		t.Errorf("violations: %v", got)
+	}
+	want := []archtest.Event{
+		{Name: "orders.created", Type: "orders.Created", Publisher: "orders", Subscribers: []string{"notifications"}, File: "internal/orders/internal/core/events.go", Line: 5},
+		{Name: "orders.shipped", Type: "orders.Shipped", Publisher: "orders", Subscribers: []string{}, Public: true, File: "internal/orders/internal/core/events.go", Line: 9},
+	}
+	if !reflect.DeepEqual(p.Events, want) {
+		t.Errorf("events:\n%+v\nwant:\n%+v", p.Events, want)
+	}
+	for _, m := range p.Modules {
+		if m.Name == "orders" && (!reflect.DeepEqual(m.Publishes, []string{"orders.created", "orders.shipped"}) || !reflect.DeepEqual(m.External, []string{"payments.paid"})) {
+			t.Errorf("orders publishes %v, handles %v of other services", m.Publishes, m.External)
+		}
+	}
+	if len(p.Notes) != 0 {
+		t.Errorf("notes: %v", p.Notes)
+	}
+}
+
 // The messages say where, which modules, which rule and what to do.
 func TestMessages(t *testing.T) {
 	messages := map[archtest.Rule]string{}

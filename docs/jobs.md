@@ -33,9 +33,9 @@ step is committed with what caused it, or not at all.
 ## Declaring a job
 
 A job is a Go value type with a stable name, declared by the module that
-executes it. When only that module enqueues it, it stays in the closed
-part (`internal/core`); when other modules enqueue it, it goes into the
-contract, `api.go`:
+executes it, in its closed part (`internal/core`), where its handler is.
+When other modules enqueue it, the contract names it too —
+`type Send = core.Send` in `api.go`:
 
 ```go
 // internal/campaigns/api.go — a job is a plain type; its handlers use "github.com/ifzenelse-team/gosei/jobs"

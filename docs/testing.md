@@ -40,7 +40,7 @@ func TestCreateOrder(t *testing.T) {
 
 	c.Delete("/v1/orders/" + created.ID.String()).RequireStatus(http.StatusNoContent)
 	p := c.Get("/v1/orders/" + created.ID.String()).RequireStatus(http.StatusNotFound).Problem()
-	if p.Code != core.CodeNotFound {
+	if p.Code != "order_not_found" {
 		t.Fatalf("errorCode = %q", p.Code)
 	}
 }
@@ -57,7 +57,7 @@ list newest first, page by page), `TestUpdate` (a partial update, 409
 found, not listed, not changed, and its name can be created again) and
 `TestErrors` (404, a malformed UUID at `path.id`, an unknown query
 parameter, a name of spaces only — a rule of the service, refused at
-`body.name` with the code of the rule, `core.RuleBlank`) — and pass with every storage: in memory, and against
+`body.name` with the code of the rule, `blank`) — and pass with every storage: in memory, and against
 PostgreSQL with pgx and with GORM. Keep them passing when you change the
 module; they are the description of its API.
 
@@ -102,7 +102,7 @@ The response: `Status`, `Header`, `Body`, and
   `errorCode`; returns the problem, for its `errors[]`:
 
 ```go
-c.Get("/v1/orders/" + uuid.NewString()).RequireProblem(http.StatusNotFound, core.CodeNotFound)
+c.Get("/v1/orders/" + uuid.NewString()).RequireProblem(http.StatusNotFound, "order_not_found")
 p := c.Post("/v1/orders", map[string]any{"name": " "}).RequireProblem(http.StatusUnprocessableEntity, web.CodeInvalidArgument)
 ```
 
@@ -267,6 +267,55 @@ table — of `db.Tx` or of `orm.Tx` alike — so the code under test is not
 changed and the request answers 500. Only that one commit fails; later
 requests pass, so a test can go on to show what a committed one does. Call
 it after the application started (`webtest.New`).
+
+## The whole application
+
+A test of one module builds that module with its `New`, as above. A test
+across modules — an order that becomes a notification, a page that shows
+what another module holds — runs the application as `main.go` assembles
+it. A generated project has the function for it: `main.go` assembles the
+application in `assemble(app, cfg)`, which `main` runs, and `main_test.go`
+at the root runs it in a test:
+
+```go
+// main_test.go
+func run(t *testing.T) *webtest.Client {
+	t.Helper()
+	var cfg Config
+	err := config.Load(&cfg, config.WithFiles(), config.WithLookup(func(name string) (string, bool) {
+		value, ok := testSettings[name]
+		return value, ok
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Database = datatest.Config(t)
+	app := goseitest.New()
+	assemble(app, cfg)
+	return webtest.Run(t, app, gosei.Find[*web.Server](app)[0])
+}
+```
+
+Every module, in its order, with its real dependencies — the outbox, the
+queue, the accounts —, the defaults of every setting but those of
+`testSettings` (the servers on free local ports), and a database of the
+test. A test of the package `main` calls it:
+
+```go
+func TestAPlacedOrderIsNotified(t *testing.T) {
+	c := run(t)
+	c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated)
+	// …
+}
+```
+
+The wiring is `main.go`'s, never a copy: a module added to `assemble` is in
+the test at once. A test that must replace a dependency — a fake of
+another service, a recorder of the jobs instead of the queue — builds the
+modules it needs itself, as [Events](events.md) and [Jobs](jobs.md) show.
+With authentication `run` also registers `webtest.Auth()`, so that
+`c.As(userID, roles…)` acts as a user. `TestTheApplicationStarts`, the
+first test of a new project, runs it and asks `/readyz`.
 
 ## Pages
 

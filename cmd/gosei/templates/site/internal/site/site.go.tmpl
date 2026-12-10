@@ -64,16 +64,8 @@ func (m *Module) Routes(r *web.Router) {
 <%- if .HasAuth %>
 	// The start page is public: it says who is signed in.
 	r.Fiber().Get("/", web.Public(), m.home)
-	// The status block refreshes itself: htmx asks for it every few seconds.
-	r.Fiber().Get("/status", web.Public(), func(c fiber.Ctx) error {
-		return c.Render("home#status", m.homeData(c.Context()))
-	})
 <%- else %>
 	r.Fiber().Get("/", m.home)
-	// The status block refreshes itself: htmx asks for it every few seconds.
-	r.Fiber().Get("/status", func(c fiber.Ctx) error {
-		return c.Render("home#status", m.homeData(c.Context()))
-	})
 <%- end %>
 }
 
@@ -86,10 +78,9 @@ type homeData struct {
 }
 
 type checkResult struct {
-	Label     string
-	Up        bool
-	Error     string
-	LatencyMs int64
+	Label string
+	Up    bool
+	Error string
 }
 
 func (m *Module) home(c fiber.Ctx) error {
@@ -107,9 +98,8 @@ func (m *Module) homeData(ctx context.Context) homeData {
 	}
 <%- end %>
 	for _, ch := range m.checks {
-		start := time.Now()
 		err := ch.check(ctx)
-		result := checkResult{Label: label(ch.name), Up: err == nil, LatencyMs: time.Since(start).Milliseconds()}
+		result := checkResult{Label: label(ch.name), Up: err == nil}
 		if err != nil {
 			result.Error = err.Error()
 		}

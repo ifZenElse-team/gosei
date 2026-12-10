@@ -47,29 +47,6 @@ header {
   margin-bottom: 2.5rem;
 }
 
-.logos {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 1.25rem;
-  margin-bottom: 1.25rem;
-}
-
-.logos img {
-  height: 4.5rem;
-  transition: filter 0.3s, transform 0.3s;
-}
-
-.logos img:hover {
-  transform: translateY(-2px);
-  filter: drop-shadow(0 0 1.25rem var(--accent));
-}
-
-.logos .plus {
-  font-size: 1.75rem;
-  color: var(--muted);
-}
-
 h1 {
   margin: 0;
   font-size: 2.25rem;
@@ -196,6 +173,16 @@ button:disabled {
   font-size: 0.9rem;
 }
 
+ul.errors {
+  display: inline-block;
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem 0.5rem 1.75rem;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  color: var(--bad);
+  text-align: left;
+}
+
 ul.items {
   margin: 0;
   padding: 0;
@@ -208,12 +195,6 @@ ul.items li {
   gap: 1rem;
   padding: 0.45rem 0;
   border-top: 1px solid var(--border);
-}
-
-ul.items .meta {
-  color: var(--muted);
-  font-size: 0.85rem;
-  white-space: nowrap;
 }
 
 .empty {
@@ -268,19 +249,6 @@ nav.top .brand img {
 .hero {
   text-align: center;
   margin-bottom: 2.5rem;
-}
-
-.badge {
-  display: inline-block;
-  padding: 0.6rem 0.9rem;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--card);
-  color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.85rem;
-  line-height: 1.35;
-  text-align: left;
 }
 
 /* htmx marks an element while its request is in flight. */

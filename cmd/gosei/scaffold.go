@@ -114,7 +114,7 @@ type templateData struct {
 	// FSD lays the single-page frontend out by Feature-Sliced Design
 	// (app, pages, features, entities, shared) instead of one App component.
 	FSD         bool
-	FirstModule string // the example module of a new project, or ""
+	FirstModule string // the first module of a new project, or ""
 	// ModulePage tells the templates of a module's frontend that the module
 	// has a page (the list, the form, the route): the first module of a new
 	// single-page frontend, and "gosei gen module" without --no-page.
@@ -125,13 +125,10 @@ type templateData struct {
 	// frontend the project has, like .ModuleContracts its modules. It is
 	// read from the project (frontendSkeleton), never stored; a new
 	// frontend has the skeleton, the zero value.
-	NoSkeleton bool
-	// DemoInMemory tells the start page of the frontend that the module it
-	// calls keeps its data in memory rather than in the database.
-	DemoInMemory bool
-	Name         string // module (package) name: orders
-	Entity       string // main type of the module: Order
-	EntityLower  string // order
+	NoSkeleton  bool
+	Name        string // module (package) name: orders
+	Entity      string // main type of the module: Order
+	EntityLower string // order
 	// Auth is how users sign in: none, gateway or session. It is never
 	// stored: projectAuth reads it from main.go. Everything it adds to a
 	// template is behind it, so a project without authentication renders
@@ -155,6 +152,10 @@ type templateData struct {
 	// Docker tells that the project has the Dockerfile of its image
 	// (ship.go), read from its files, never stored.
 	Docker bool
+	// Assembled tells that main.go assembles the application in func
+	// assemble, which main_test.go runs too: the projects generated since
+	// that function came. Read from the files, never stored.
+	Assembled bool
 	// GoVersion is the Go version of go.mod, major.minor: the Go image of
 	// the Dockerfile.
 	GoVersion string
@@ -627,18 +628,12 @@ func fsdPath(rel string) (to string, keep bool) {
 		return "src/widgets/shell/ui/" + file, true
 	case dir == "src/components/" && name == "Pager":
 		return "src/shared/ui/" + file, true
-	case dir == "src/components/" && name == "BackendStatus":
-		// A block of the start page and of no other page.
-		return "src/pages/home/ui/" + file, true
 	case dir == "src/pages/":
 		// HomePage is pages/home/ui/HomePage.tsx, SignInPage is in
 		// pages/sign-in/ui/.
 		return "src/pages/" + kebab(strings.TrimSuffix(name, "Page")) + "/ui/" + file, true
 	case strings.HasPrefix(rel, "src/api/"):
 		return apiDirFSD + "/" + strings.TrimPrefix(rel, "src/api/"), true
-	case strings.HasPrefix(rel, "src/assets/"):
-		// The logos are shown by the start page alone.
-		return "src/pages/home/ui/" + strings.TrimPrefix(rel, "src/assets/"), true
 	}
 	return rel, true
 }
@@ -799,7 +794,6 @@ func generateModule(e env, name, entity, db string, withGRPC bool) (string, erro
 	}
 	if rendersPages(e.dir) {
 		data.Frontend = feTemplates
-		data.DemoInMemory = db == dbNone
 	}
 	if err := render("templates/module", target, data); err != nil {
 		return "", err

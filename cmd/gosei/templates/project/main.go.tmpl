@@ -45,15 +45,26 @@ func main() {
 	var cfg Config
 	err := config.Load(&cfg)
 	app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))
-<%- if .AuthGateway %>
+	assemble(app, cfg)
+	app.Main()
+}
 
+// assemble registers the modules of the application in dependency order:
+// what others rely on goes first and is stopped last. main runs what it
+// assembles; so do the tests of main_test.go<% if ne .DB "none" %>, on a database of their own<% end %>.
+func assemble(app *gosei.App, cfg Config) {
+<%- if .AuthGateway %>
 	// The gateway in front of the service signs users in and passes who they
 	// are in request headers (X-User-ID, X-User-Roles). They are trusted only
 	// from GATEWAY__TRUSTED_NETWORKS (or with GATEWAY__SECRET); the gateway
 	// must remove them from the requests of clients.
 	app.Use(gateway.New(cfg.Gateway))
+<%- if eq .DB "none" %>
+<% end %>
 <%- end %>
-<% if ne .DB "none" %>
+<%- if ne .DB "none" %>
+<%- if .AuthGateway %>
+<% end %>
 	// The database goes first: it is started before the modules that use
 <%- if .ProjectMigrations %>
 	// it and closed after them. Starting, it applies the migrations of the
@@ -100,8 +111,6 @@ func main() {
 	app.Use(pages)
 
 <% end %>
-	// Modules are registered in dependency order: what others rely on goes
-	// first and is stopped last.
 	app.Use(
 <%- if eq .Frontend "templates" %>
 		site.New(),
@@ -144,6 +153,4 @@ func main() {
 <%- else %>
 	app.Use(web.New(cfg.Web, web.WithVersion("0.1.0")))
 <%- end %>
-
-	app.Main()
 }

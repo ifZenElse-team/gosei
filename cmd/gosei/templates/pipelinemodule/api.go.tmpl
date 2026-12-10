@@ -17,17 +17,10 @@ import (
 	"<%.Module%>/internal/<%.Name%>/internal/core"
 )
 
-// Process processes one item of the pipeline: the job the module executes.
-// It carries the ID of the item, not the item: the handler loads what it
-// needs. It only ever gains fields — a job enqueued before a deployment
-// runs after it.
-type Process struct {
-	Item uuid.UUID `json:"item"`
-}
-
-// JobName implements jobs.Job. The name is stored with every job: never
-// change it.
-func (Process) JobName() string { return "<%.Name%>.process" }
+// Process processes one item of the pipeline: the job the module executes
+// ("<%.Name%>.process"). It is declared where its service enqueues and
+// handles it, and named here.
+type Process = core.Process
 
 // The states of an item.
 const (

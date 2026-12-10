@@ -11,10 +11,6 @@
 package <%.Name%>
 
 import (
-	"context"
-
-	"github.com/google/uuid"
-
 <% if eq .DB "pgx" -%>
 	"github.com/ifzenelse-team/gosei/data"
 <% else if eq .DB "gorm" -%>
@@ -42,10 +38,7 @@ func New(orm *gormdb.DB, queue jobs.Enqueuer) *Module {
 func New(queue jobs.Enqueuer) *Module {
 	repo, tx := core.NewRepository(), core.NoTransactions{}
 <%- end %>
-	enqueue := func(ctx context.Context, item uuid.UUID) error {
-		return queue.Enqueue(ctx, Process{Item: item})
-	}
-	return &Module{service: core.NewService(repo, tx, enqueue)}
+	return &Module{service: core.NewService(repo, tx, queue)}
 }
 
 // Name implements gosei.Module.
@@ -56,9 +49,7 @@ func (m *Module) Name() string { return "<%.Name%>" }
 // jobs.Concurrency(4), jobs.Rate(10, time.Second) for the limit of a
 // provider; see "Handling jobs" in the guide (docs/jobs.md).
 func (m *Module) Jobs(r *jobs.Registry) {
-	jobs.On(r, func(ctx context.Context, j Process) error {
-		return m.service.Process(ctx, j.Item)
-	})
+	jobs.On(r, m.service.Process)
 }
 
 // To start the work when another module publishes an event, subscribe a

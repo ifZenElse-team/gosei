@@ -36,8 +36,8 @@ type Create<%.Entity%>Request struct {
 
 // Update<%.Entity%>Request is the body of the request that updates a <%.EntityWords%>:
 // a member that is absent (or null) is left as it is. At least one must be
-// given; an update without any is refused with 409 and the code
-// CodeNoChanges.
+// given; an update without any is refused with ErrNoChanges, 409
+// no_changes.
 type Update<%.Entity%>Request struct {
 	Name *string `json:"name,omitempty" minLength:"1" maxLength:"200" doc:"New name of the <%.EntityWords%>"`
 }

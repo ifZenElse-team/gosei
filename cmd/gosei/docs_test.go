@@ -18,7 +18,7 @@ func TestDocsRefreshesWhatGoseiWrote(t *testing.T) {
 	dir := t.TempDir()
 	r := &recorder{}
 	e, created := r.env(dir)
-	if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, created)
 	}
 	root := filepath.Join(dir, "shop")
@@ -101,7 +101,7 @@ func TestDocsKeepsTheSectionOfTheProject(t *testing.T) {
 	dir := t.TempDir()
 	r := &recorder{}
 	e, created := r.env(dir)
-	if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, created)
 	}
 	root := filepath.Join(dir, "shop")
@@ -167,7 +167,7 @@ func TestDocsOffersOnlyWhatIsNew(t *testing.T) {
 	dir := t.TempDir()
 	r := &recorder{}
 	e, created := r.env(dir)
-	if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, created)
 	}
 	root := filepath.Join(dir, "shop")

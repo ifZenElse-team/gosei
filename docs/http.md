@@ -107,7 +107,7 @@ type orderOutput struct {
 func (h *Handler) Get(ctx context.Context, in *getInput) (*orderOutput, error) {
 	order, err := h.service.Get(ctx, in.ID)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, err // core.ErrNotFound carries its answer: 404 order_not_found
 	}
 	return &orderOutput{Body: toResponse(order)}, nil
 }
@@ -208,7 +208,7 @@ convention a module has a `dto.go` (in `internal/core/`) with its request
 bodies (`CreateOrderRequest`), its responses (`OrderResponse`), the input
 and output structs of its operations and the conversions from domain types
 (`toResponse`). The API is a contract with clients and changes on its own
-schedule; `handler.go` then holds only the handlers and `mapErr`. The
+schedule; `handler.go` then holds only the handlers. The
 contract with the other modules of the application is a different one, the
 module's `api.go`.
 
@@ -272,22 +272,24 @@ the others — the same in package `problem`, for code that does not import
 For 5xx responses the cause is written to the log (with the request id) and
 never sent to the client.
 
-The convention for a module is one `mapErr` function that translates the
-errors of its service into API errors and lets everything else through as an
-internal error:
+The convention for a module is that the errors its service returns
+carry their answer: each is declared once, in the service, with its status
+and code, and the handlers return them as they are. Anything else is an
+internal error.
 
 ```go
-func mapErr(err error) error {
-	switch {
-	case errors.Is(err, ErrNotFound):
-		return web.NotFound("order_not_found", "no such order")
-	case errors.Is(err, ErrAlreadyPaid):
-		return web.Conflict("order_already_paid", "the order is already paid")
-	default:
-		return err
-	}
-}
+// internal/orders/internal/core/service.go
+var (
+	ErrNotFound    = problem.NotFound("order_not_found", "no such order")
+	ErrAlreadyPaid = problem.Conflict("order_already_paid", "the order is already paid")
+)
 ```
+
+`errors.Is(err, core.ErrNotFound)` works as with any sentinel error, and
+the operation declares them by the errors themselves, `web.Errors`
+([below](#declaring-the-codes-of-an-operation)). A module whose service
+has errors of another kind — those of a library it wraps — translates them
+in its handler, in a function of its own.
 
 `web.ErrorCode(err)` returns the code an error is (or would be) reported
 with.
@@ -383,8 +385,9 @@ if err := web.InvalidAll(errs); err != nil {
 ```
 
 When the service is the one that finds the problem, it returns an error of
-its own and `mapErr` turns it into `web.Invalid`, like any other error of
-the service.
+invalid input itself — `problem.Invalid(problem.FieldError("body.name",
+"must not be blank", nil).WithCode("blank"))` in a generated module —,
+answered like a failed tag.
 
 **A code per rule.** Where one member can break several rules — a key
 malformed or used twice, an answer missing or out of its bounds — a client
@@ -486,10 +489,12 @@ signs in (see below). The
 response `default` stays — a `Problem` with any code — for what no
 operation declares: a refusal of a middleware, a body over the limit.
 
-Declare every code `mapErr` can produce for the operation. A generated
-module keeps its codes as constants in `internal/core/handler.go`
-(`core.CodeNotFound`), used by `mapErr` and by the declarations in
-`module.go`, so that the two cannot disagree. Without codes,
+Declare every code the operation can answer with. A generated module
+declares them by its errors, `web.Errors(core.ErrNotFound,
+core.ErrNoChanges)`: each error declares its status and code as
+`web.ErrorCodes` does, and the codes of its field errors as
+`web.FieldCodes` does, so that a code is written once, where its error is
+declared. Without codes,
 `web.ErrorCodes(http.StatusForbidden)` declares the code derived from the
 status (`forbidden`). `web.ErrorCodes` panics, when the operation is
 registered, on a status that is not 4xx or 5xx, on a code that is not
@@ -515,8 +520,8 @@ the enum of `errorCode` — and a generated client gets a union of the rules
 as it gets one of the codes. A status other than 422 needs its
 `ErrorCodes` too; `web.FieldCodes` panics without them, on a status that
 is not 4xx or 5xx, on no codes and on a code that is not lower
-snake_case. Keep the codes of rules as constants next to `mapErr`, like
-the codes of errors.
+snake_case. With `web.Errors`, the codes of the rules are those of the
+field errors of the errors it is given.
 
 ### Declaring who may call an operation
 
@@ -691,7 +696,7 @@ func (h *Handler) Webhook(ctx context.Context, in *WebhookInput) (*WebhookOutput
 	// Stored with its job in one transaction; ON CONFLICT (provider_id) DO
 	// NOTHING takes a retry or a replay once.
 	if err := h.service.Take(ctx, in.Body.ID, in.Body.Type, in.RawBody); err != nil {
-		return nil, mapErr(err)
+		return nil, err
 	}
 	return &WebhookOutput{Status: http.StatusAccepted}, nil
 }

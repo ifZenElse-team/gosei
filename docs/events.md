@@ -34,11 +34,18 @@ own; [Jobs](jobs.md#event-or-job) compares them.
 
 ## Declaring an event
 
-An event is a Go value type in the contract of the module that publishes
-it, `api.go`, with a stable name:
+An event is a Go value type with a stable name, declared next to the
+service that publishes it, in the closed part of its module
+(`internal/orders/internal/core/events.go`), and named in the contract,
+`api.go`, which is what other modules import:
 
 ```go
 // internal/orders/api.go
+type Created = core.Created
+```
+
+```go
+// internal/orders/internal/core/events.go
 import "github.com/google/uuid"
 
 // Created is published when an order is placed, in the transaction that
@@ -113,7 +120,8 @@ shows it. The publisher never names its subscribers.
   ```
 
   It reads the conventions of this page: an event in the `api.go` of a
-  module is published by it; a module with `Subscribe` subscribes to the
+  module — declared there, or named there by an alias — is published by
+  it; a module with `Subscribe` subscribes to the
   events its functions take as a handler does (`func(ctx, E) error`); an
   event a module declares and handles itself is one of another service; an
   event listed in `outbox.WithBroker` in `main.go` goes to the broker.
@@ -132,23 +140,12 @@ when it is handled. It checks every event first: an invalid name or a value
 that does not encode to JSON is an error, and nothing of the call is
 published.
 
-The service of a module lives in `internal/core`, which cannot import the
-root package where the event type is (the root imports `core`). So the
-service declares what it announces, and the root package maps it to the
-event — the same adapter as for the contract:
+The service of a module publishes the events of its contract itself: they
+are declared in its package, `core`, and `api.go` only names them.
 
 ```go
-// internal/orders/internal/core
-type Events interface {
-	OrderCreated(ctx context.Context, o *Order) error
-}
-
-// internal/orders/api.go
-type announcer struct{ events events.Publisher }
-
-func (a announcer) OrderCreated(ctx context.Context, o *core.Order) error {
-	return a.events.Publish(ctx, Created{ID: o.ID, Name: o.Name})
-}
+// internal/orders/internal/core/service.go
+return s.events.Publish(ctx, Created{ID: item.ID, Name: item.Name})
 ```
 
 ## Two publishers
@@ -340,7 +337,7 @@ type createInput struct {
 // internal/submissions/internal/core/handler.go
 sub, err := h.service.Create(ctx, in.Body.toParams(), Attribution{ClientID: in.ClientID, SessionID: in.SessionID})
 
-// internal/submissions/api.go
+// internal/submissions/internal/core/events.go, named in api.go
 type Created struct {
 	ID          uuid.UUID   `json:"id"`
 	FormID      uuid.UUID   `json:"formId"`
@@ -355,7 +352,7 @@ type Attribution struct {
 ```
 
 - **Only what the subscribers need**, named in the event: the event says
-  what its subscribers get, and a reader of `api.go` sees it. There is no
+  what its subscribers get, and a reader of the contract sees it. There is no
   ambient request data to reach for in a handler.
 - **Never a secret**: no `Authorization` header, cookie, token or
   password. The event is stored in the outbox, may cross to a broker, and

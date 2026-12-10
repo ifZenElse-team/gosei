@@ -130,7 +130,8 @@ CREATE UNIQUE INDEX customers_email_live ON customers (email) WHERE deleted_at I
 
 The repository translates the refusal into an error of the service — with
 pgx, a `*pgconn.PgError` with `Code == "23505"`; with GORM,
-`gorm.ErrDuplicatedKey` — and `mapErr` into a 409 with a code of its own.
+`gorm.ErrDuplicatedKey` — declared with its answer, a 409 with a code of
+its own: `problem.Conflict("email_taken", …)`.
 The generated module has no unique column: add one when the business has
 it.
 

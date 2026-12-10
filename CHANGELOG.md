@@ -9,6 +9,27 @@ minor version may change the API.
 
 ### Upgrading from v0.7.0
 
+- **Move the project to this version before `gosei gen module`**
+  (`gosei pin <version>`): a module it writes declares its errors with
+  `web.Errors` and hands its `templates/` over as embedded, neither of
+  which v0.7.0 has. The modules the project has keep working as they are:
+  `web.ErrorCodes`, `web.FieldCodes`, `mapErr` and `Templates()` with
+  `fs.Sub` are unchanged.
+- **Run `gosei docs`**: an `AGENTS.md` and a `README.md` still as gosei
+  wrote them come out in the new, short form (see Changed); one you edited
+  gets the new text next to it, in `AGENTS.md.gosei`. The old `AGENTS.md`
+  said that every form needs a token against cross-site request forgery
+  once a cookie signs users in; it does not — the framework refuses an
+  unsafe request another site sends ([Authentication](docs/auth.md#cross-site-requests-csrf)).
+  A project that added such tokens may keep or drop them.
+- A project of v0.7.0 keeps its `main.go`: `gosei gen module` and
+  `gosei add` edit it as before, and its documents describe it as it is.
+  To get `main_test.go` and the assembly in a function, move the body of
+  `main` after `app := gosei.New(…)` into `func assemble(app *gosei.App,
+  cfg Config)`, call it before `app.Main()`, and copy `main_test.go` from
+  a project generated with the same choices.
+- `gosei new` without `--first-module` creates no module (it was `hello`):
+  a script that relied on `internal/hello` passes `--first-module hello`.
 - **A broker adapter of the application's own** (an `events.Broker` other
   than `events/nats`) follows the stop that `eventstest.RunBrokerTests`
   now checks: when the context of `Consume` ends, the handler of the
@@ -33,8 +54,25 @@ minor version may change the API.
 - `gosei db reset`, `down` and `psql` refuse a database that gosei did not
   start; manage it with its own tools, as the message says.
 
+
 ### Added
 
+- `web.Errors(core.ErrNotFound, core.ErrNoChanges)` declares the errors an
+  operation answers with by the errors themselves — their status, code and
+  the codes of their field errors, as `web.ErrorCodes` and
+  `web.FieldCodes` would ([HTTP](docs/http.md#declaring-the-codes-of-an-operation)).
+- The view engine reads a module's `Templates()` that is its embedded
+  `templates/` directory as it is: `func (m *Module) Templates() fs.FS {
+  return templates }`.
+- `archtest` (and `gosei modules`) reads an event declared in the closed
+  part of a module and named in its contract by a type alias,
+  `type Created = core.Created`, as an event the module publishes.
+- A new project has `main_test.go`: `run(t)` runs the application as
+  `main.go` assembles it — `main.go` now does it in `assemble(app, cfg)` —
+  on a database of the test, the way a test across modules starts
+  ([Testing](docs/testing.md#the-whole-application));
+  `TestTheApplicationStarts` is its first test. `gosei add db` gives it
+  its database.
 - `web.Attachment(c, name)` makes a response a download with the headers
   of a safe one (`Content-Disposition: attachment`, `nosniff`, a sandbox
   CSP), and the guide has a section on [streaming
@@ -48,6 +86,44 @@ minor version may change the API.
   (and in the wiring of the outbox and the queue), and how to write a
   link with a query in a server-rendered page without `template.URL`
   ([Links with a query](docs/pages.md#links-with-a-query)).
+
+
+### Changed
+
+- **A new project carries nothing to delete.** No module unless
+  `--first-module` names one (the default was `hello`); the start page —
+  of the site and of the React, Vue, Svelte and Astro frontends — says
+  whether the application and its database answer, and who is signed in
+  with own accounts: no logos, no "Try it" panels of a module, no status
+  refreshed every five seconds. The page of a generated module is its
+  form and its list, without the text of a demo, and its tests assert what
+  it does, not its markup.
+- **A generated module declares each error once.** The errors of its
+  service carry their answer (`problem.NotFound("order_not_found", …)`),
+  the handlers return them as they are, and `module.go` declares them per
+  operation with `web.Errors`: no `mapErr`, no constants of codes in
+  `handler.go`. The OpenAPI document, and so `schema.d.ts`, is the same.
+- **A module's events and jobs are declared where its service publishes
+  and enqueues them**, in `internal/core`, and named in `api.go` by an
+  alias: no adapter between the service and the contract. The pipeline of
+  `gosei gen module --pipeline` declares its job so; the guide's example
+  ([Modules](docs/modules.md#reacting-to-another-module-events)) publishes
+  `orders.Created` from the service.
+- **The `AGENTS.md` of a project is short** — 110 to 140 lines instead of
+  430 to 710: the stack, the layout of the project, the commands to run
+  before a commit, the rules its checks enforce, and the pages of the guide
+  with what each is for. What the guide says is no longer copied there.
+  `README.md` is shorter too.
+- The error page of a new site (`internal/site/templates/error.html`)
+  lists the field errors of a refused input (`.Errors`); a project of
+  v0.7.0 adds the block of [Server-rendered pages](docs/pages.md#errors)
+  to its own. The comment on `New` of a generated module says how it takes
+  the logger of the application (`Init`, "The logger of a module").
+- `.env.example` of a new project sets only what local development
+  changes; a variable whose default fits (`APP__ENV`, `WEB__TRUST_PROXY`,
+  `DATABASE__SSLMODE`, `DATABASE__MIGRATE`, `BROKER__PREFIX`, …) is listed
+  commented out with its default, as `gosei env --write` lists every
+  variable.
 
 ### Fixed
 

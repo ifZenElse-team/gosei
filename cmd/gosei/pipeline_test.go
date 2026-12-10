@@ -34,7 +34,7 @@ func TestGenPipelineModuleWithoutAQueue(t *testing.T) {
 			dir := t.TempDir()
 			e, out := testEnv(dir)
 			ctx := context.Background()
-			if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--db", db, "--frontend", "none", "--no-tidy", "--git=false"}, e); err != nil {
+			if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--db", db, "--frontend", "none", "--no-tidy", "--git=false"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			root := filepath.Join(dir, "shop")
@@ -78,7 +78,7 @@ func TestGenPipelineModuleRefusesOtherShapes(t *testing.T) {
 	dir := t.TempDir()
 	e, out := testEnv(dir)
 	ctx := context.Background()
-	if err := run(ctx, []string{"new", "shop", "--frontend", "none", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--frontend", "none", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	project, _ := testEnv(filepath.Join(dir, "shop"))
@@ -114,7 +114,7 @@ func wireQueue(t *testing.T, root, db string) {
 	}
 	edit("main.go",
 		"import (\n", "import (\n\t\""+queuePath+"\"\n",
-		"\t// Modules are registered in dependency order", "\t"+create+"\n\n\t// Modules are registered in dependency order",
+		"\tapp.Use(\n", "\t"+create+"\n\n\tapp.Use(\n",
 		"adds new modules above this line\n\t)\n", "adds new modules above this line\n\t)\n\n\tapp.Use(queue)\n",
 	)
 	edit("config.go",
@@ -147,7 +147,7 @@ func TestPipelineModulePassesItsTests(t *testing.T) {
 			dir := t.TempDir()
 			e, out := testEnv(dir)
 			ctx := context.Background()
-			if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--db", db, "--frontend", "none", "--local", repo, "--git=false"}, e); err != nil {
+			if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--db", db, "--frontend", "none", "--local", repo, "--git=false"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			root := filepath.Join(dir, "shop")

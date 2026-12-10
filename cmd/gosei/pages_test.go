@@ -22,8 +22,13 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	// The shell of the site.
 	has(t, root, "internal/site/site.go", "//go:embed templates static", "func Files() fs.FS", `r.Fiber().Get("/", m.home)`, "gosei.HealthChecker")
 	has(t, root, "internal/site/templates/layout.html", `{{asset "htmx.min.js"}}`, `{{block "content" .}}`, "{{range nav}}", "{{liveReload}}")
-	has(t, root, "internal/site/templates/home.html", `{{asset "gosei.svg"}}`, "gosei logo", `hx-get="/status"`, "{{range .Checks}}", `hx-trigger="load"`)
-	has(t, root, "internal/site/templates/error.html", "{{.Status}}", "{{.Detail}}")
+	home := has(t, root, "internal/site/templates/home.html", "<h1>{{appName}}</h1>", "internal/site/templates/home.html", "{{range .Checks}}")
+	for _, demo := range []string{"logo", "Try it", `hx-get="/status"`, "{{range nav}}"} {
+		if strings.Contains(home, demo) {
+			t.Errorf("the start page has %q:\n%s", demo, home)
+		}
+	}
+	has(t, root, "internal/site/templates/error.html", "{{.Status}}", "{{.Detail}}", "{{with .Errors}}")
 	for _, file := range []string{"internal/site/static/htmx.min.js", "internal/site/static/app.css", "internal/site/static/gosei.svg", "internal/site/static/favicon.svg"} {
 		if info, err := os.Stat(filepath.Join(root, file)); err != nil || info.Size() == 0 {
 			t.Errorf("%s: %v", file, err)
@@ -37,9 +42,9 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 		`huma.Get(api, "", m.handler.List,`) // the API is still there
 	has(t, root, "migrations/00001_create_orders.sql", "CREATE TABLE orders")
 	has(t, root, "internal/orders/internal/core/pages.go", `view.Fragment(c, "orders/index", "panel")`, `c.FormValue("name")`, "fiber.StatusSeeOther", "h.service.Create")
-	page := has(t, root, "internal/orders/templates/index.html", `{{define "panel"}}`, `hx-post="/orders"`, `method="post" action="/orders"`, `hx-target="#orders-panel"`, "rows of the <code>orders</code> table")
-	if strings.Contains(page, "kept in memory") || strings.Contains(page, "<%") {
-		t.Errorf("the page of a module with a database:\n%s", page)
+	page := has(t, root, "internal/orders/templates/index.html", `{{define "panel"}}`, `hx-post="/orders"`, `method="post" action="/orders"`, `hx-target="#orders-panel"`)
+	if strings.Contains(page, "Try it") || strings.Contains(page, "<%") {
+		t.Errorf("the page of a module:\n%s", page)
 	}
 	has(t, root, "internal/orders/internal/core/pages_test.go", "view.New(view.Config{}, site.Files())", "web.WithViews(engine)", "datatest.DB(t, migrations.Files())", `"shop/migrations"`)
 
@@ -51,8 +56,9 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	}
 	has(t, root, "config.go", "view.Config")
 	has(t, root, ".env", "VIEW__LIVE_RELOAD=true")
-	has(t, root, "README.md", "Go templates and htmx", "internal/site")
-	has(t, root, "AGENTS.md", "**Pages**", "Every form works without JavaScript", `c.Render(view.Fragment(c, "orders/index", "panel"), data)`, "`pages.md`", "internal/site")
+	has(t, root, "README.md", "Go templates + htmx", "the site, and the API")
+	has(t, root, "AGENTS.md", "`pages.md`", "internal/site", "**Forms carry no token**")
+	has(t, root, "main_test.go", `c.Get("/").RequireStatus(http.StatusOK)`)
 
 	// No Node.js anywhere.
 	for _, file := range []string{"frontend", "internal/frontend"} {
@@ -70,19 +76,18 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 		}
 	}
 
-	// A module added later has pages too; in a project without a database
-	// its page says where the data lives.
+	// A module added later has pages too.
 	project, _ := r.env(root)
 	if err := run(ctx, []string{"gen", "module", "notes", "--db", "none"}, project); err != nil {
 		t.Fatal(err)
 	}
-	has(t, root, "internal/notes/templates/index.html", `hx-post="/notes"`, "kept in memory")
+	has(t, root, "internal/notes/templates/index.html", `hx-post="/notes"`)
 	has(t, root, "internal/notes/internal/core/pages.go", `"notes/index"`)
 	has(t, root, "main.go", "notes.New(),")
 
 	// A project without pages gets none in its modules.
 	e, _ = r.env(dir)
-	if err := run(ctx, []string{"new", "api", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "api", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range []string{"internal/site", "internal/hello/internal/core/pages.go", "internal/hello/internal/core/pages_test.go", "internal/hello/templates"} {
@@ -114,7 +119,7 @@ func TestAddServerRenderedPages(t *testing.T) {
 			t.Errorf("%s: the setting must be added once:\n%s", file, env)
 		}
 	}
-	has(t, root, "AGENTS.md", "**Pages**")
+	has(t, root, "AGENTS.md", "`pages.md`", "**Forms carry no token**")
 	r.ran(t)
 	for _, want := range []string{"✔ Wrote the site", "✔ Wired it into main.go and config.go", "Without pages  hello — existing modules are not rewritten", "creates them with pages"} {
 		if !strings.Contains(out.String(), want) {
@@ -196,7 +201,7 @@ func TestServerRenderedProjectPassesItsTests(t *testing.T) {
 			dir := t.TempDir()
 			ctx := context.Background()
 			e, out := testEnv(dir)
-			if err := run(ctx, []string{"new", "shop", "--frontend", "templates", "--db", db, "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
+			if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--frontend", "templates", "--db", db, "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			project, _ := testEnv(filepath.Join(dir, "shop"))

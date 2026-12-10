@@ -120,6 +120,9 @@ type projectState struct {
 	migrations bool
 	// It has the Dockerfile of its image (ship.go).
 	docker bool
+	// main.go assembles the application in a function the tests of
+	// main_test.go run too (assembled).
+	assembled bool
 }
 
 func inspectProject(dir string) (projectState, error) {
@@ -162,7 +165,16 @@ func inspectProject(dir string) (projectState, error) {
 		// have a contract.
 		contracts: exists(filepath.Join(dir, "architecture_test.go")),
 		docker:    exists(filepath.Join(dir, dockerfile)),
+		assembled: assembled(dir),
 	}, nil
+}
+
+// assembled reports whether main.go of the project assembles the
+// application in func assemble and main_test.go runs it: the shape of a
+// project generated since that function came. It is read, never stored.
+func assembled(dir string) bool {
+	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
+	return err == nil && bytes.Contains(main, []byte("\nfunc assemble(")) && exists(filepath.Join(dir, "main_test.go"))
 }
 
 // projectFrontend tells which frontend framework the project uses, by the
@@ -208,6 +220,7 @@ func (p projectState) data() templateData {
 		// tells which ones a project without the marker has.
 		Events:     true,
 		Docker:     p.docker,
+		Assembled:  p.assembled,
 		GoVersion:  goDirective(p.dir),
 		ProjectDir: p.dir,
 	}
@@ -473,10 +486,9 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 	before := state.data()
 	after := before
 	after.Frontend, after.FrontendName, after.FSD = o.Variant, frontendLabel(o.Variant), o.FSD
-	// The start page calls the API of a module, when the project has one
-	// that still looks the way the generator wrote it.
+	// A module of the project that still looks the way the generator wrote
+	// it gets its API in the frontend, and its page.
 	after = after.withDemo(demoModule(e.dir, o.FSD))
-	after.DemoInMemory = inMemory(e.dir, after.FirstModule)
 
 	err := u.step("Writing the frontend", "Wrote the frontend · "+frontendDir+"/", func() (string, error) {
 		if err := renderFrontend(e.dir, after); err != nil {
@@ -553,9 +565,11 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 
 	facts := [][2]string{{"Frontend", devServerURL(o.Variant) + "  (" + frontendSummary(o.Variant, o.FSD) + ", in " + frontendDir + "/)"}}
 	if after.FirstModule != "" {
-		facts = append(facts, [2]string{"Start page", "calls the API of the " + after.FirstModule + " module"})
-	} else {
-		facts = append(facts, [2]string{"Start page", "shows the state of the backend; no module with the generated API was found to call"})
+		module := "the API of " + after.FirstModule + " in the frontend"
+		if after.Vite() {
+			module += ", and its page"
+		}
+		facts = append(facts, [2]string{"Module", module})
 	}
 	remember(e, e.dir)
 	u.outro("The frontend is added", []string{
@@ -693,7 +707,7 @@ func wirePages(dir, module string) error {
 	if main, err = addImport(main, module+"/internal/site", module+"/"); err != nil {
 		return fmt.Errorf("main.go: %w", err)
 	}
-	if main, err = addAfterAssignment(main, "gosei", "New", statements); err != nil {
+	if main, err = addToAssembly(main, statements); err != nil {
 		return fmt.Errorf("main.go: %w", err)
 	}
 	if main, err = addCallArgument(main, "web", "New", "web.WithViews(pages)"); err != nil {
@@ -879,7 +893,7 @@ func wireDatabase(dir, module, variant string) error {
 	if main, err = addImport(main, module+"/"+migrationsDir, module+"/"); err != nil {
 		return fmt.Errorf("main.go: %w", err)
 	}
-	if main, err = addAfterAssignment(main, "gosei", "New", statements); err != nil {
+	if main, err = addToAssembly(main, statements); err != nil {
 		return fmt.Errorf("main.go: %w", err)
 	}
 	if main, err = formatted(main); err != nil {
@@ -899,7 +913,33 @@ func wireDatabase(dir, module, variant string) error {
 	if err := os.WriteFile(configFile, config, 0o644); err != nil {
 		return err
 	}
-	return os.WriteFile(mainFile, main, 0o644)
+	if err := os.WriteFile(mainFile, main, 0o644); err != nil {
+		return err
+	}
+	testDatabase(dir)
+	return nil
+}
+
+// testDatabase gives the application that main_test.go runs a database of
+// its own, when the project has the file as gosei wrote it. A test file
+// changed beyond that is the project's: its test then fails, naming the
+// database it lacks.
+func testDatabase(dir string) {
+	file := filepath.Join(dir, "main_test.go")
+	src, err := os.ReadFile(file)
+	if err != nil || bytes.Contains(src, []byte("datatest.Config(t)")) {
+		return
+	}
+	src, err = addImport(src, dataPath+"/datatest", corePath)
+	if err == nil {
+		src, err = addBeforeAssemble(src, "\tcfg.Database = datatest.Config(t)\n")
+	}
+	if err == nil {
+		src, err = formatted(src)
+	}
+	if err == nil {
+		_ = os.WriteFile(file, src, 0o644)
+	}
 }
 
 // modulesInMemory lists the modules of the project that still keep their
@@ -1135,7 +1175,7 @@ func wireAuth(dir string, state projectState, variant string, pages bool) error 
 		return fmt.Errorf("main.go: %w", err)
 	}
 	if variant == authGateway {
-		main, err = addAfterAssignment(main, "gosei", "New", gatewayStatements)
+		main, err = addToAssembly(main, gatewayStatements)
 	} else {
 		if declares(main, "userAccounts") {
 			return errors.New(`main.go already declares a variable named "userAccounts"`)

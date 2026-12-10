@@ -3,13 +3,12 @@
 Instructions for AI coding agents working on this project. `CLAUDE.md` and
 `GEMINI.md` are symlinks to this file.
 
-`<%.App%>` is a modular monolith built with
-[gosei](https://github.com/ifzenelse-team/gosei).
+`<%.App%>` is <% if .Service %>a service<% else %>an application<% end %> built with
+[gosei](https://github.com/ifzenelse-team/gosei), a Go framework for modular
+monoliths. This file holds what is particular to this project. How gosei
+works is in its guide (below): read the page before guessing.
 
 ## Stack
-
-The choices the project was created with; `gosei add` keeps this list
-current when it adds something.
 
 | Choice | |
 |---|---|
@@ -20,1032 +19,204 @@ current when it adds something.
 | gRPC | <% if .GRPC %>yes, on port <%.GRPCPort%><% else %>no<% end %> |
 | Broker | <% if .NATS %>NATS JetStream (`events/nats`), fed by the outbox<% else %>none<% end %> |
 
-These are the person's decisions, not yours. When you are asked to add a
-part of the stack — a database, a frontend, authentication, gRPC, a broker
-— ask which variant they want (`gosei add --help` lists them) instead of
-choosing one, then add it with `gosei add`, which updates this table.
-
-## Framework documentation
-
-Read the guide of the framework before guessing how something works. It
-ships inside the Go module, so it is on this machine, offline, and matches
-the exact version this project uses:
-
-```sh
-ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
-```
-
-| File in that directory | Read it when you |
-|------------------------|------------------|
-| `README.md` | need the overall shape of an application |
-| `application.md` | touch `main.go`, the lifecycle of a module, commands, logging |
-<%- if .ModuleContracts %>
-| `modules.md` | let one module use another, add a table, or wonder where code goes |
-<%- end %>
-<%- if .ModuleContracts %>
-| `events.md` | let modules react to what happens in another: events, the outbox, idempotent handlers |
-| `broker.md` | announce events to other services, or react to theirs: the broker, the envelope, the inbox |
-| `jobs.md` | do work outside a request: background jobs, limits, delays, schedules, the durable queue |
-<%- end %>
-| `configuration.md` | add or change a setting |
-| `http.md` | add a route, an error, a rate limit, a webhook (signed requests), pagination, middleware |
-| `sign.md` | put a link into an e-mail, a confirmation or a download: signed tokens without storage |
-| `httpclient.md` | call another service over HTTP |
-| `grpc.md` | serve gRPC, or call another service over gRPC |
-| `cache.md` | cache a query, a computed value or the answer of another service |
-| `auth.md` | sign users in, declare who may call an operation or open a page, refer to a user |
-| `data.md` | write a query, a migration or a transaction |
-| `testing.md` | write a test |
-| `frontend.md` | work on a JavaScript frontend (React, Vue, Svelte, Astro), or on how it is served and built |
-| `pages.md` | work on server-rendered pages: templates, htmx, the site shell |
-| `cli.md` | use the `gosei` command |
-| `deployment.md` | ship it: the image, the settings and secrets of a deployment, probes, shutdown, several instances |
-
-The API reference is the Go documentation, also offline:
-
-```sh
-go doc github.com/ifzenelse-team/gosei/web            # a package
-go doc github.com/ifzenelse-team/gosei/web.Problem    # one identifier
-<%- if ne .DB "none" %>
-go doc github.com/ifzenelse-team/gosei/data.DB.Tx
-<%- end %>
-gosei <command> --help                                # the CLI
-```
-
-The same guide online, for the latest version:
-https://github.com/ifzenelse-team/gosei/tree/main/docs
-
-## Commands
-
-```sh
-gosei dev                 # run everything; rebuilds and restarts on changes
-go test ./...             # tests
-go vet ./... && test -z "$(gofmt -l .)" # must pass before a commit
-gosei routes              # list the API operations
-gosei openapi             # print the OpenAPI document
-gosei env --check         # .env.example matches the Config struct (--write rewrites it)
-gosei env --check .env    # .env: no misspelt, missing or refused variable
-gosei docs                # refresh README.md, AGENTS.md, the files of shipping<% if .Skeleton %>, the framework's files of the frontend<% end %> after moving to a new gosei
-gosei gen module <name>   # add a module<% if .Pages %>, with its pages<% end %>
-gosei pin <version>       # require gosei at another release or commit (every module)
-<%- if .ModuleContracts %>
-gosei modules             # the modules, what each depends on, its tables
-gosei modules --check     # the module boundaries (the architecture test does it too)
-<%- end %>
-<%- if or (eq .DB "none") (eq .Frontend "none") %>
-gosei add                 # add what the project was created without:<% if eq .DB "none" %> a database<% end %><% if and (eq .DB "none") (eq .Frontend "none") %>,<% end %><% if eq .Frontend "none" %> a frontend<% end %>
-<%- end %>
-<%- if ne .DB "none" %>
-<%- if .ProjectMigrations %>
-gosei gen migration <name> # add the next SQL migration to migrations/
-gosei migrate status      # the migrations and their state
-<%- else %>
-gosei migrate status      # migrations of every module and their state
-<%- end %>
-gosei db up               # start the development database (gosei dev does it too)
-gosei db psql             # open psql in it
-gosei db reset --yes      # delete it with its data and start an empty one
-<%- end %>
-<%- if .AuthSession %>
-gosei users create <email> --role admin  # a user; the password is printed once
-gosei users list          # the users (also: disable, enable, set-password, set-roles)
-<%- end %>
-<%- if .Docker %>
-gosei build --image       # the image, from the Dockerfile
-<%- end %>
-<%- if .JSFrontend %>
-gosei build               # the frontend, then one binary that embeds it
-(cd frontend && npm run check)   # type-check the frontend
-<%- if .Skeleton %>
-(cd frontend && npm test)        # the tests of the frontend (Vitest)
-<%- end %>
-<%- if .FSD %>
-(cd frontend && npm run lint:fsd)  # check the layers of the frontend (Steiger)
-<%- end %>
-<%- end %>
-```
-
-`gosei dev` runs <% if ne .DB "none" %>the database (started with Docker from `compose.yaml` when it
-does not answer), <% end %>the API on port <%.Port%><% if .JSFrontend %> and the frontend dev server on
-<%.DevServerURL%><% end %>. It keeps running until interrupted, so start it in the
-background or in a separate terminal, and do not start a second one: the
-port would be taken.
-<% if ne .DB "none" %>
-Database tests need `GOSEI_TEST_DATABASE_URL` and are **skipped** without it
-— a green run may have tested nothing. Set it before running tests:
-
-```sh
-export GOSEI_TEST_DATABASE_URL='postgres://<%.DBName%>:<%.DBName%>@127.0.0.1:<%.DBPort%>/<%.DBName%>?sslmode=disable'
-```
-<% end %>
-<%- if .Pages %>
-The site is at http://127.0.0.1:<%.Port%>: the application renders its pages
-itself. Saving a template or a static file restarts the application and the
-page in the browser reloads.
-<%- end %>
-The API is at http://127.0.0.1:<%.Port%><% if .Pages %>/v1/…<% end %>, its documentation at `/docs`.
-<%- if .JSFrontend %>
-In development open the frontend at <%.DevServerURL%>, not on the API
-port: the API port serves pages only from a built frontend.
-<%- end %>
-
-This file and `README.md` are written by gosei and end with its marker:
-`gosei docs` rewrites them for a new gosei while they are unchanged. What
-is particular to this project — its domain, its rules, where to look —
-goes between the two `gosei:project` lines at the end of each: gosei
-carries that text over when it rewrites the rest. An edit anywhere else
-makes the file the project's, left alone from then on.
-
-The files that ship the project — <% if .Docker %>`Dockerfile`, `.dockerignore`<% else %>none yet (`gosei add docker`)<% end %> — are generated like this
-file and end with the same kind of marker: `gosei add` and `gosei docs`
-regenerate them for a new shape of the project while they are unchanged.
-Edit one only when the project needs it to differ; it is the project's
-from then on. A new setting needs no change to them: the image takes its
-settings from the environment. gosei writes no pipeline of a CI and no
-manifests of a deployment: those are the project's own files.
+These are the person's decisions, not yours. To add a part of the stack,
+ask which variant they want (`gosei add --help`), then run `gosei add`,
+which also updates this table.
 
 ## Layout
 
 ```
-main.go          the whole wiring: modules in dependency order
-config.go        the Config struct; one section per part of the application
-.env.example     every configuration variable, with comments
+<%- if .Assembled %>
+main.go          assemble: every module, in dependency order
+main_test.go     run(t): the application as main.go assembles it, for tests across modules
+<%- else %>
+main.go          the wiring: every module, in dependency order
+<%- end %>
+config.go        the Config struct; .env.example is written from it
 <%- if .ProjectMigrations %>
 migrations/      the SQL migrations of the whole project, one numbered sequence
 <%- end %>
 <%- if .ModuleContracts %>
-architecture_test.go  the boundaries between the modules (package archtest)
+architecture_test.go  the boundaries between the modules
 <%- if .HasAuth %>
-internal/access  the roles of the application (access.Admin): names only, not a module
+internal/access  the names of the roles (access.Admin): not a module
 <%- end %>
 internal/<name>  a module
-  module.go        the assembly: New, its name, its routes
+  module.go        New, Name, Routes<% if .Pages %>, Templates, Nav<% end %>
   api.go           its contract: what other modules may use
 <%- if .Pages %>
-  templates/       the templates of its pages (html/template)
+  templates/       its pages
 <%- end %>
-  internal/core/   everything else, closed to other modules by the compiler
-    dto.go           the HTTP API: request and response types
-    handler.go       HTTP handlers, error mapping
-<%- if .Pages %>
-    pages.go         the handlers of its pages
-<%- end %>
-    service.go       logic, and the interfaces it needs (Repository, …)
-    repository.go    storage behind that interface
-    handler_test.go  tests through the HTTP API
-<%- if .Pages %>
-    pages_test.go    tests of the pages
-<%- end %>
+  internal/core/   the rest, closed to other modules: dto.go, handler.go,
+                   <% if .Pages %>pages.go, <% end %>service.go (its errors), repository.go, tests
 <%- else %>
-internal/<name>  a module
-  module.go        its name, routes and dependencies
-  dto.go           the API contract: request and response types
-  handler.go       HTTP handlers, error mapping
-  service.go       logic, and the Repository interface it needs
-  repository.go    storage behind that interface
-<%- if .OwnMigrations %>
-  migrations/      SQL migrations of the tables this module owns
-<%- end %>
-  handler_test.go  tests through the HTTP API
-<%- if .Pages %>
-  pages.go         the pages of the module: handlers that render templates
-  templates/       their templates (html/template)
-  pages_test.go    tests of the pages
-<%- end %>
+internal/<name>  a module: module.go, dto.go, handler.go, service.go, repository.go<% if .OwnMigrations %>,
+                 migrations/<% end %><% if .Pages %>, pages.go, templates/<% end %>
 <%- end %>
 <%- if .Pages %>
-internal/site    the shell of the site
-  templates/       layout.html, home.html, error.html, partials/
-  static/          app.css, htmx.min.js, images — served at /static
+internal/site    the shell of the site: templates/ (layout, home, error), static/
 <%- end %>
-<%- if and .FSD .Skeleton %>
-frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript,
-                 laid out by Feature-Sliced Design (see "Frontend layers" below)
-  src/app/         the entry point, the router; routes.ts lists the pages
-  src/widgets/     shell/: the bar with the navigation around every page
-  src/pages/       a slice per page: home/, not-found/<% if .AuthSession %>, sign-in/<% end %>, one per module
-  src/features/    a slice per user action, grouped by entity: <entity>/save/ (the
-                   form), <entity>/delete/
-  src/entities/    a slice per business entity: its queries and mutations (api/),
-                   the UI that shows one (ui/)
-  src/shared/      what has no business meaning
-    api/             the client for the backend; every request goes through it
-      schema.d.ts      the types of the API, generated: never edit it
-      client.ts        the client, ApiError, readiness()
-      query.ts         queryOptions, mutationOptions: the query layer
-      errors.ts        formErrors, userMessage: the errors of the backend for people
-      paging.ts        pageOf, withPage: the page of a list in the URL
-      index.ts         the public API of the segment: import from '@/shared/api'
-    ui/              Pager
-  steiger.config.ts the linter of the layer rules (npm run lint:fsd)
-  vite.config.ts   the dev proxy to the backend, the @/ alias of src/, the build
-                   output directory
-internal/frontend  embeds the built frontend (dist/) into the Go binary
-<%- else if .Skeleton %>
-frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript
-  src/routes.ts    the pages: path, label in the navigation<% if .AuthSession %>, who may open it<% end %>
-  src/router.*     the router made of them<% if .AuthSession %>, with the guards<% end %>
-  src/pages/       a component per page
-  src/components/  the shell around every page, the pager, the parts of pages
-  src/api/         the client for the backend; every request goes through it
-    schema.d.ts      the types of the API, generated: never edit it
-    client.ts        the client, ApiError, readiness()
-    query.ts         queryOptions, mutationOptions: the query layer
-    errors.ts        formErrors, userMessage: the errors of the backend for people
-    paging.ts        pageOf, withPage: the page of a list in the URL
-    <module>.ts      the type, the queries and the mutations of a module
-  vite.config.ts   the dev proxy to the backend and the build output directory
-internal/frontend  embeds the built frontend (dist/) into the Go binary
-<%- else if .FSD %>
-frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript,
-                 laid out by Feature-Sliced Design (see "Frontend layers" below)
-  src/app/         the entry point, the root component, the global styles
-  src/pages/       a slice per page; home/ is the start page
-  src/features/    a slice per user action, such as <entity>/create/: a form
-  src/entities/    a slice per business entity: its calls (api/) and its UI (ui/)
-  src/shared/      what has no business meaning
-    api/             the client for the backend; every request goes through it
-      schema.d.ts      the types of the API, generated: never edit it
-      client.ts        the client, ApiError, describeError, readiness()
-      index.ts         the public API of the segment: import from '@/shared/api'
-  steiger.config.ts the linter of the layer rules (npm run lint:fsd)
-  vite.config.ts   the dev proxy to the backend, the @/ alias of src/, the build
-                   output directory
-internal/frontend  embeds the built frontend (dist/) into the Go binary
-<%- else if .Vite %>
-frontend/        the single-page application: <%.FrontendName%>, Vite, TypeScript
-  src/api/         the client for the backend; every request goes through it
-    schema.d.ts      the types of the API, generated: never edit it
-    client.ts        the client, ApiError, describeError, readiness()
-    <module>.ts      the calls of a module
-  src/App.*        the start page
-  vite.config.ts   the dev proxy to the backend and the build output directory
-internal/frontend  embeds the built frontend (dist/) into the Go binary
+<%- if .GRPC %>
+proto/<name>/v1  the gRPC contracts, with their generated *.pb.go
+<%- end %>
+<%- if .Vite %>
+frontend/        <%.FrontendName%>, Vite, TypeScript<% if .FSD %>, laid out by Feature-Sliced Design<% end %>
+<%- if .Skeleton %>
+  <% if .FSD %>src/app/<% else %>src/<% end %>routes.ts<% if not .FSD %>   <% end %> the pages: path, label in the navigation<% if .AuthSession %>, access<% end %>
+<%- end %>
+  <%.APIDir%>/<% if not .FSD %>        <% else %> <% end %> the client of the API
 <%- else if .JSFrontend %>
-frontend/        the static site: <%.FrontendName%>, TypeScript
-  src/api/         the client for the backend; every request goes through it
-    schema.d.ts      the types of the API, generated: never edit it
-    client.ts        the client, ApiError, describeError, readiness()
-    <module>.ts      the calls of a module
-  src/pages/       a page per file: index.astro is the start page, 404.astro
-                   the page for paths that do not exist
-  src/layouts/     the shell every page is rendered into
-  astro.config.mjs the dev proxy to the backend and the build output directory
-internal/frontend  embeds the built frontend (dist/) into the Go binary
+frontend/        <%.FrontendName%>, TypeScript: a page per file in src/pages
+  src/api/         the client of the API
+<%- end %>
+<%- if .JSFrontend %>
+internal/frontend  embeds the built frontend (dist/) into the binary
 <%- end %>
 ```
 
-## Rules
+## Commands
 
-**Modules**
-<% if .ModuleContracts %>
-- One module per directory in `internal/`. A module owns its routes, its
-  logic and its data.
-<%- if .HasAuth %>
-  `internal/access`, the names of the roles, is the one package there that
-  is not a module.
+```sh
+gosei dev                  # run everything; restarts on changes (keep one, in the background)
+gosei gen module <name>    # a module, registered in main.go<% if .Pages %>, with its page<% end %><% if .JSFrontend %>, its API in the frontend<% end %>
+<%- if ne .DB "none" %>
+<%- if .ProjectMigrations %>
+gosei gen migration <name> # the next SQL migration in migrations/
 <%- end %>
-- The root package of a module holds only `module.go` (`New`, `Name`,
-  `Routes`) and `api.go`, its contract. All other code — handlers, DTOs,
-  the service, the repository — goes into `internal/<name>/internal/core/`.
-<%- if .Pages %>
-- The templates of the pages stay next to `module.go`, in `templates/`:
-  `module.go` embeds them and hands them to the view engine (`Templates`);
-  the page handlers are in `internal/core/pages.go`.
+gosei db psql              # psql in the development database (also: up, down, reset)
 <%- end %>
-- A module gets what it needs through its constructor, in `main.go`. No
-  globals, no service locator, no `init()` wiring.
-- **Never import another module's `internal/`** (the compiler refuses it
-  anyway). To use module B from module A: declare what A may see in B's
-  `api.go` — contract types and methods of B's `Module` that map from the
-  service — then in A declare an interface with only the methods it uses,
-  take it in A's `New`, and pass B in `main.go`. A's import of B's root
-  package is the dependency; Go refuses cycles.
-- Modules never call each other over HTTP.
-- **Contract or event.** Call another module's contract when you need an
-  answer now. When other modules must react to what happened in a module,
-  and the module must not know them, publish an event (`events.md`):
-  - an event is a value type with a stable `EventName()`
-    (`"orders.created"`, a fact in the past tense) in the `api.go` of the
-    module that publishes it. It carries IDs and the data subscribers need,
-    and only ever gains fields; never change its name;
-  - the publisher takes an `events.Publisher` in `New` and publishes in the
-    transaction of its change (`db.Tx`, `orm.Tx`), so that the event is stored with
-    the change or not at all;
-  - a subscriber implements `Subscribe(s *events.Subscriptions)` and
-    registers its handlers with `events.On`. It imports the publisher's root
-    package, never the other way round;
-  - **handlers must be idempotent**: an event may be delivered more than
-    once. Store `events.DeliveryFrom(ctx).ID` with the effect, under a
-    unique key — one key per effect: a handler that makes several calls
-    keys each by the ID and what tells the calls apart (`d.ID + ":" +
-    recipient`);
-  - `gosei modules` shows who publishes and who subscribes to every event.
-    An event nobody subscribes to is delivered to nobody — not to a
-    subscriber added later — and is logged as `events.unheard`. When a
-    subscriber comes after its publisher, the events published before it
-    is deployed never reach it: say so at the rollout;
-  - a handler's work is its own transaction. **Never publish from inside
-    another module's transaction.**
-- **Event or job.** An event says what happened, and the subscribers
-  decide what to do. Work that must be done outside the request — slow,
-  retried, limited, at a time or on a schedule — is a job (`jobs.md`): it
-  says what to do, and one handler does it. **Never do slow work in a
-  request** (sending mail, calling a slow service, going through many
-  rows): enqueue a job and answer.
-  - a job is a value type with a stable `JobName()` (`"campaigns.send"`),
-    declared by the module that executes it — in its `api.go` when other
-    modules enqueue it. It carries IDs and only ever gains fields;
-  - that module implements `Jobs(r *jobs.Registry)`: `jobs.On` registers
-    the handler, with `jobs.Rate` and `jobs.Concurrency` for the limits of
-    what it calls, and `jobs.Every` its schedules;
-  - whoever asks takes a `jobs.Enqueuer` in `New` and enqueues in the
-    transaction of its change; `jobs.Unique` for work that must not be
-    asked for twice;
-  - work split into many jobs (a campaign's messages) goes into a group,
-    `jobs.Group("<module>.<kind>", id)`, owned by the module that
-    enqueues: it reads the progress (`jobs.Tracker`), pauses, resumes and
-    cancels the group in the transaction of its own state change
-    (`jobs.Groups`; never a state row read by every job), seals it after
-    the last enqueue (`SealGroup`), and reacts when it is done with
-    `jobs.OnGroupDone` (never a counter row updated by every job);
-  - a schedule a user chooses (a newsletter's time) is a dynamic schedule,
-    `jobs.Scheduler.Schedule(ctx, "<module>.<name>-<id>", spec, zone,
-    job)` in the transaction that stores its owner, `Unschedule` with its
-    deletion — never a chain of `jobs.At`;
-  - **job handlers must be idempotent** too: a job may run more than
-    once. Store `jobs.InfoFrom(ctx).ID` (a UUID string, like an event ID)
-    with the effect, under a unique key;
-  - enqueue a fan-out with `EnqueueMany`, one `jobs.Item` per job, not
-    `Enqueue` in a loop.
-- **Events between services** (`broker.md`), with a broker in `main.go`:
-  - an event leaves the application only when `main.go` lists it in
-    `outbox.WithBroker`. Its name, its JSON and the envelope are a
-    contract with services you do not deploy: it only gains fields; any
-    other change is a new event name;
-  - to react to another service's event, declare the event in the
-    module's `internal/core` (its name and the fields you read) and
-    subscribe with `events.OnExternal`, never `events.On`; never import
-    the other service's packages;
-  - these handlers are idempotent like any other, by
-    `events.DeliveryFrom(ctx).ID`.
-- Registration order in `main.go` is dependency order: the database first,
-  then the modules others depend on, the HTTP server last.
-- Add a module with `gosei gen module <name>` rather than by copying a
-  directory: it also registers the module in `main.go`. A module without
-  storage and routes — one that reacts to events, executes jobs or calls
-  another service — is `gosei gen module <name> --bare`; a pipeline — one
-  job per item of work, a table of the items, no routes — is
-  `gosei gen module <name> --pipeline`.
-- A flat module (code next to `module.go`, no `internal/core`) predates
-  this layout; to move one, follow "Moving a flat module" in `modules.md`.
-- Run `go test ./...`: `architecture_test.go` checks these rules.
-  `gosei modules --check` prints what breaks them.
-<% else %>
-- One module per directory in `internal/`. A module owns its routes, its
-  logic and its data.
-- A module gets what it needs through its constructor, in `main.go`. No
-  globals, no service locator, no `init()` wiring.
-- A module never imports the internals of another module and never reads
-  another module's tables. When module A needs something from module B, A
-  declares a small interface for it, B offers a method that fits, and
-  `main.go` passes B to A's constructor.
-- Registration order in `main.go` is dependency order: the database first,
-  the HTTP server last.
-- Add a module with `gosei gen module <name>` rather than by copying a
-  directory: it also registers the module in `main.go`.
-<% end %>
-**Layers inside a module**
-<% if .ModuleContracts %>
-- `api.go` is the contract with other modules: plain types and methods of
-  `Module`, mapped from the service. Expose only what another module uses;
-  never a type of `internal/core` (no aliases of them either).
-- `internal/core/dto.go` is the HTTP API: request bodies
-  (`Create…Request`), responses (`…Response`), the input and output structs
-  of the operations, and the conversions from domain types (`toResponse`).
-  The OpenAPI document is generated from it.
-<%- else %>
-- `dto.go` is the API contract: request bodies (`Create…Request`), responses
-  (`…Response`), the input and output structs of the operations, and the
-  conversions from domain types (`toResponse`). The OpenAPI document is
-  generated from it.
-<%- end %>
-- `handler.go` knows HTTP and nothing about storage. It calls the service,
-  converts with the functions of `dto.go` and maps errors with `mapErr`.
-- `service.go` knows neither HTTP nor SQL. It works with domain types and
-  the `Repository` interface it declares.
-- `repository.go` does I/O only — no decisions.
-- API types live in `dto.go` and are separate from domain types. Never
-  return a domain struct from a handler, and never accept one as a body.
-
-**HTTP**
-
-- Register operations in `Routes` with `huma.Get/Post/Put/Patch/Delete` on
-  `r.Group("/v1/<module>")`.
-- Describe inputs with struct tags (`path`, `query`, `header`, `json`,
-  `minLength`, `maximum`, `enum`, …); do not validate by hand what a tag can
-  express.
-- Return errors with `web.NotFound(code, detail)`, `web.Conflict`,
-  `web.BadRequest`, `web.Forbidden`, `web.Unauthorized` or
-  `web.Error(status, code, detail)`. `code` is a stable snake_case
-  identifier (`order_not_found`); clients branch on it, so never rename one
-  that is in use.
-- Add every new service error to `mapErr`. An error that is not mapped
-  becomes a 500 with its text hidden from the client — correct for
-  unexpected failures, wrong for expected ones.
-- Invalid input that no tag can express (a format with a business meaning,
-  "at least one of", a rule across fields) is
-  `web.Invalid(web.FieldError("body.slug", message, value), …)`: 422
-  `invalid_argument` with `errors[]`, the same answer as a failed tag.
-  Errors collected in a slice: `web.InvalidAll(errs)` (nil when empty).
-  Never give invalid input a code of your own; a code of your own is for
-  refusing a valid request (`web.Conflict("no_changes", …)`).
-- When one member can break several rules, give each field error the
-  stable code of its rule — `web.FieldError(…).WithCode("duplicate_key")`
-  — and declare the codes where the operation is registered:
-  `web.FieldCodes(http.StatusUnprocessableEntity, core.RuleDuplicateKey)`.
-  Clients branch on `errors[].code`, never on the message.
-- A refusal about one member of the request (one entry of a list) names
-  it with field errors: `web.Conflict(code, detail, web.FieldError(location,
-  message, value))`. Never put a location into `detail`.
-- Declare the codes an operation answers with where it is registered:
-  `web.ErrorCodes(http.StatusNotFound, core.CodeNotFound)` after the
-  function that sets its ID. Keep each code as a constant next to
-  `mapErr`. Invalid input and internal errors are declared by the
-  framework; a code that is returned but not declared is missing from the
-  types of every client.
-- Lists take `web.PageQuery` and return `web.Page[T]`.
-- A module from `gosei gen module` is a complete resource: list (newest
-  first), get, create, update (`PATCH`, partial: an absent member is left as
-  it is; one without any member is 409 `no_changes`) and delete (soft, 204).
-  Its key is a `uuid.UUID`: a string of format `uuid` in the API, checked
-  by the framework (a malformed one is 422 at `path.id`) — no `format` tag
-  needed. Keep new operations of a module in that style.
-- A slice in a DTO is never `null`: a required list refuses `null`, and a
-  nil slice in a response is sent as `[]`. Tag a member `nullable:"true"`
-  only when `null` means something. `omitempty` leaves out an empty slice
-  as well as a nil one; where absent and empty differ, tag it `omitzero`
-  (nil is left out, empty is `[]`).
-- An object that may be `null` says so in its struct, with the field
-  ``_ struct{} `nullable:"true"` `` (`http.md`, "An object that may be
-  null"); `nullable:"true"` on a member whose type is a struct stops the
-  start.
-- A query parameter the operation does not declare is refused (422 at
-  `query.<name>`): add a `query` field for every parameter a client may
-  send.
-- Call other services only through the framework's client
-  (`httpclient.md`): one `httpclient.New("<service>", cfg.<Service>)` per
-  service in `main.go`, registered with `app.Use` and passed to the
-  modules that call it, each of which declares an interface with what it
-  uses. Never `http.DefaultClient`, `http.Get` or an `http.Client` of your
-  own: they forward no request ID and have no timeout. Test the calls
-  against `httpclienttest.New(t)` (`OnFunc` for a fake that answers by the
-  request). A service that takes its idempotency key in the body is called
-  with `httpclient.Idempotent(ctx)`, so that the client may retry it.
-- **A public endpoint that changes something or costs work declares a
-  rate limit** next to its access — a form, a sign-up, a link in an
-  e-mail, a webhook, a search: `web.Public(), web.RateLimit(10,
-  time.Minute, web.ByIP())` (`http.md`, "Rate limits"). Never
-  count requests yourself, and never read `X-Forwarded-For` or `X-Real-Ip`:
-  `web.ClientIP(ctx)` is the client address, behind the proxies the
-  configuration trusts.
-- **A webhook or any call another system signs is `web.Signed`**:
-  `web.Signed(web.HMAC{Secret: cfg.WebhookSecret})`, or a
-  `web.VerifierFunc` for a provider's own scheme (`http.md`, "Signed
-  requests"). The framework checks it before the body is decoded; the
-  handler declares `Body` and `RawBody []byte` to have both. Never check a
-  signature in the handler, never compare one with `==`, never tag
-  `RawBody` with a content type, and take each event once by its ID (a
-  unique key): a provider retries, and a request may be replayed within
-  the tolerance. Test it with `c.SignedWith(hook)`.
-- **A link in an e-mail, a confirmation or a download carries a token of
-  `sign`** (`sign.md`): `signer.Issue("<module>.<what>", payload)` or the
-  typed `sign.Compact[T]` (IDs, numbers) or `sign.Of[T]` (JSON), verified by the same purpose; never
-  an ID alone, never a token of your own with `crypto/hmac`, and never a
-  secret in the payload, which anyone holding the link can read.
-- Cache only through the framework's cache (`cache.md`): one store in
-  `main.go`, a `cache.Of[T](store, "<module>", ttl)` view per module built
-  in its constructor, `GetOrLoad` to read (`GetOrLoadMany` for a page of
-  keys, one load for the missing ones). Never a map with a mutex of
-  your own. The database stays the source of truth: never cache what must
-  be exact (a balance, stock, a permission checked for a write), never
-  fill the cache inside a transaction, and delete what a write changes
-  with `db.AfterCommit` (`orm.AfterCommit` with GORM) — never before the
-  commit. Every entry has a time to live. Never cache per-user data under
-  a key that lacks the user, and never put a secret in a key or a value.
-<%- if .HasAuth %>
-- **Access** (`auth.md`). Every operation and every page declares who may
-  call it, where it is registered, next to its error codes: `web.Public()`,
-  `web.SignedIn()` or `web.Role(access.Admin)` (any of the roles). One that
-  declares nothing is for signed-in users — never rely on that: declare it.
-  The framework checks it before the handler and answers 401
-  `unauthenticated` / 403 `forbidden` itself.
-- The roles are constants of `internal/access` (`access.Admin`), the one
-  place the application names them; never a role as a string literal in a
-  module. A new role is a constant there. The package is not a module and
-  holds role names only — no code.
-<%- if .AuthGateway %>
-  The gateway's own role names are mapped to these by the deployment
-  (`GATEWAY__ROLE_MAP=system_user:admin`), never written in a module.
-<%- end %>
-- Who is calling comes from the context: `auth.From(ctx)` or
-  `auth.Require(ctx)` / `auth.RequireRole(ctx, access.Admin)` in the service.
-<%- if .AuthGateway %>
-  Never read `X-User-ID`, `X-User-Roles` or any identity header yourself:
-  the gateway authenticator checks that they come from the gateway.
-<%- else %>
-  Never read the session cookie or any header to find the user yourself.
-<%- end %>
-- Refer to a user by `auth.Identity.UserID`, a UUID, in a `uuid` column.
 <%- if .AuthSession %>
-  A table may have a foreign key to `gosei_auth_users (id)` (RESTRICT or
-  NO ACTION only); never query a `gosei_*` table: get users through the
-  accounts module (`userAccounts.User(ctx, id)`), passed to your module.
-<%- end %>
-- Never store, log or return a password, a session ID or a token, and
-  never put one into an error or an event.
-- Event handlers and jobs run as the system: `auth.From` is empty there.
-  Take the user from the event (`logger.UserID(ctx)` is for logs only).
-- Tests act as a user without signing in: `webtest.Auth()` among the
-  modules, then `c.As(userID, "role")`; check refusals with
-  `RequireUnauthenticated()` and `RequireForbidden()`.
-<%- if .AuthSession %>
-  Act as a real user of the accounts: `sessiontest.User(t, c.App, "role")`
-  creates one (the accounts module among the modules, as in `client(t)` of
-  a generated module); a made-up ID breaks a foreign key to
-  `gosei_auth_users`.
-<%- end %>
+gosei users create <email> --role admin   # a user; the password is printed once
 <%- end %>
 <%- if .GRPC %>
-
-**gRPC** (`grpc.md`)
-
-- A module serves gRPC by its `Services(r *rpc.Registrar)` method
-  (`internal/<name>/grpc.go`), which registers the handler of
-  `internal/<name>/internal/core/grpc.go`. The handler calls the same
-  service as the HTTP handler and returns the same errors (`mapErr`,
-  `web.Invalid`); never put logic into it, and never map an error to a
-  gRPC status by hand.
-- The contract of a module is `proto/<name>/v1/<name>.proto`. After
-  changing a `.proto`, run `gosei gen proto` and commit the `.proto` and
-  the generated `*.pb.go` together; never edit generated code. `buf lint`
-  must pass; a change that breaks clients is a new version
-  (`proto/<name>/v2`), never an edit of `v1`.
-- A message has no struct tags: check in the handler what the tags of
-  `dto.go` check for HTTP, with `web.Invalid(web.FieldError("<field>", …))`,
-  named after the field of the message.
-- Call other services over gRPC only through `rpc.NewClient("<service>",
-  cfg.<Service>)`, registered in `main.go` with `app.Use` and passed to
-  the modules as the generated client (`<x>v1.New<X>ServiceClient(client)`).
-  Branch on `rpc.Problem(err).Code`, the errorCode, never on the message.
-  Test the calls against `rpctest.NewFake(t)`, and a module's own service
-  with `rpctest.New(t, modules)`.
-<%- if .HasAuth %>
-- Every gRPC service declares its access where it is registered:
-  `r.With(rpc.SignedIn(), rpc.Method("Get", rpc.Public()), …)`, mirroring
-  the operations of its HTTP API. The identity comes from the same
-  authenticators as for HTTP, from the metadata of the call<% if .AuthSession %>; own
-  accounts sign in with a cookie, which gRPC calls do not carry, so a
-  method for signed-in callers needs another way of signing in (the
-  gateway)<% end %>. Test as a user with `rpctest.Auth()` and
-  `c.ConnAs(userID, "role")`.
-- A call to another service carries no identity by itself: pass the user
-  in the request when the other service needs it.
+gosei gen proto            # the Go code of the contracts in proto/ (needs buf)
 <%- end %>
-<%- end %>
-<% if ne .DB "none" %>
-**Data**
-<% if eq .DB "gorm" %>
-- Every query goes through `orm.Conn(ctx)`. It returns the transaction the
-  context carries when one is running.
-- The schema is changed by SQL migrations only. Never call `AutoMigrate`.
-- The storage struct (`row`, with `TableName`) is separate from the domain
-  struct; convert in the repository.
-- A write answers with the stored row: `Clauses(clause.Returning{})` on
-  `Create` and `Updates`, as the generated repository does. Never answer
-  with a time the struct got before the write: PostgreSQL keeps
-  microseconds, the clock of Linux has nanoseconds.
-- Transactions are opened in the service with
-  `orm.Tx(ctx, func(ctx context.Context) error { … })`; use the `ctx` the
-  function receives. Repositories never begin or commit.
-<%- else %>
-- Every query goes through `db.Conn(ctx)`. It returns the transaction the
-  context carries when one is running, and the pool otherwise.
-- Always pass query values as arguments (`$1`, `$2`); never build SQL by
-  concatenating input.
-- A write answers with the stored row: `INSERT … RETURNING`,
-  `UPDATE … RETURNING`, as the generated repository does. Never answer with
-  a time taken in the application: PostgreSQL keeps microseconds, the
-  clock of Linux has nanoseconds.
-- Transactions are opened in the service with
-  `db.Tx(ctx, func(ctx context.Context) error { … })`; use the `ctx` the
-  function receives. Repositories never begin or commit.
-<%- end %>
-<%- if .ProjectMigrations %>
-- The migrations of every module are in `migrations/` at the root, one
-  sequence for the whole project: `00001_create_orders.sql`,
-  `00002_add_status_to_orders.sql`, … in the goose format (`-- +goose Up` /
-  `-- +goose Down`). To change the schema, run
-  `gosei gen migration <name>`: it creates the next numbered file with an
-  empty skeleton and prints its path. `gosei gen module` adds the migration
-  of a new module's table the same way.
-- **Never edit a migration that has been applied anywhere.** Add a new one.
-  Your own development database does not count: a migration nobody else
-  has applied yet — the first one of a new module, before you push it — is
-  edited in place, then `gosei db reset --yes` and `gosei dev` apply it
-  again. Never start a module's life with a migration that reshapes its
-  first one.
-- **Keys and soft delete.** A table of a generated module has
-  `id uuid PRIMARY KEY DEFAULT gen_random_uuid()`, `created_at`,
-  `updated_at` and `deleted_at`. A delete sets `deleted_at`; every query
-  considers live rows only (<% if eq .DB "gorm" %>the row embeds `gormdb.Model`, and GORM adds
-  `deleted_at IS NULL`<% else %>`WHERE … deleted_at IS NULL` in every statement<% end %>). A column
-  that must be unique gets a partial unique index,
-  `CREATE UNIQUE INDEX … WHERE deleted_at IS NULL`, and the repository
-  turns its refusal into an error of the service (409). Lists are ordered
-  `created_at DESC, id DESC`. A module generated before (integer keys, no
-  `deleted_at`) keeps its kind; do not convert it unless asked.
-<%- if .ModuleContracts %>
-- **A table belongs to the module it is named after**: `orders` or
-  `orders_<anything>`. A migration changes the tables of one module. Name
-  every new table so; a table of no module fails the architecture test.
-- A module reads and writes only its own tables: no query and no join on
-  another module's table. It keeps the ID of another module's row and gets
-  its data through that module's contract.
-- **A foreign key to another module's table** is allowed only when this
-  module depends on that one (imports its root package), and only with
-  `ON DELETE RESTRICT` / `NO ACTION` (or no action at all) — never
-  `CASCADE`, `SET NULL` or `SET DEFAULT`. Foreign keys inside a module are
-  free.
-- A transaction stays inside one module. When another module must react to the
-  change, publish an event in the transaction (`events.md`).
-<%- else %>
-- A migration changes the tables of one module. Modules refer to each
-  other's rows by ID and never query each other's tables.
-<%- end %>
-- Two files with the same number — two branches each added one — stop the
-  application at startup. Renumber the newer one to the next free number.
-- Migrations are applied at startup. Keep each one compatible with the
-  previous version of the code.
-<%- else %>
-- To change the schema, add a file to the module's `migrations/`:
-  `00002_add_status.sql`, in the goose format (`-- +goose Up` /
-  `-- +goose Down`). Never edit a migration that has been applied anywhere.
-- Migrations are applied at startup. Keep each one compatible with the
-  previous version of the code.
-<%- end %>
-<% end %>
 <%- if .JSFrontend %>
-**Frontend**
-
-- The frontend talks to the backend only through `frontend/<%.APIDir%>/`, with
-  relative paths (`/v1/…`). Never hard-code a host or a port: in development
-  the <% if .Vite %>Vite<% else %><%.FrontendName%><% end %> dev server proxies those paths to the backend, in production the
-  backend serves the built frontend itself — one origin either way, no CORS.
-- A new API path prefix (say `/v2`) must be added to the proxy list in
-  `frontend/<% if .Vite %>vite.config.ts<% else %>astro.config.mjs<% end %>`, or requests to it reach the dev server instead
-  of the backend.
-<%- if .Skeleton %>
-- Errors of the backend arrive as `ApiError` carrying a `Problem`. A form
-  shows them with `formErrors(error, ['name', …])`: the message of each
-  field under that field (from `errors[].location`: `body.name` is `name`),
-  the rest once (`message`). Anywhere else show `userMessage(error)`. Branch
-  on the code (`errorCode(error)`; the codes an operation declares are
-  `ErrorCode<'patch', '/v1/orders/{id}'>`), and per field on the code of
-  the rule it breaks (`errors.rules.name`, typed by
-  `FieldCode<'post', '/v1/orders'>`); never parse the text. A refusal
-  about one field (409 `email_taken`) names it in the backend —
-  `web.Conflict(code, detail, web.FieldError("body.email", …))` — and
-  `formErrors` puts it under the field. Do not
-  repeat in the frontend the validation the backend does: send the form and
-  show what it answers. Over a rate limit (429 `rate_limited`) `message`
-  already says how long to wait; the seconds are `errors.retryAfter`
-  (`waitInWords` for a message of your own).
-<%- else %>
-- Errors of the backend arrive as `ApiError` carrying a `Problem`. Branch on
-  `problem.errorCode`, show `describeError(e)`; do not parse the text.
+gosei gen api              # frontend/<%.APIDir%>/schema.d.ts from the API (gosei dev does it)
 <%- end %>
-- The types of requests and responses come from the backend:
-  `frontend/<%.APIDir%>/schema.d.ts` is generated from the OpenAPI document,
-  which is generated from the `dto.go` of the modules<% if .ModuleContracts %>
-  (`internal/<name>/internal/core/dto.go`)<% end %>. Never write a request
-  or response type by hand — derive it from the schema
-  (`MethodResponse<typeof client, 'get', '/v1/orders/{id}'>`, or
-  `components['schemas'][…]`) — and never edit `schema.d.ts`.
-- After changing a `dto.go`, regenerate the types: `gosei dev` does it on
-  every rebuild, `gosei gen api` does it by hand. Commit `schema.d.ts` with
-  the change. Then run `npm run check` in `frontend/`: what the change broke
-  in the frontend shows up there, and a frontend that does not type-check
-  is not finished.
-<%- if .Skeleton %>
-- Every call of the API goes through the query layer (TanStack Query) of
-  `<%.APIDir%>/query.ts`: `queryOptions('/v1/orders', { params })` for a
-  GET, `postQueryOptions('/v1/templates/preview', { body })` for a POST
-  that changes nothing (a preview, a lookup by a token),
-  `mutationOptions('post', '/v1/orders')` for the rest, typed by
-  `schema.d.ts`. The queries and mutations of a module are in
-  <% if .FSD %>its entity slice, `frontend/src/entities/<entity>/api/<module>.ts`,
-  exported by the `index.ts` of the slice<% else %>`frontend/src/api/<module>.ts`<% end %>; an operation added to the module
-  gets its line there. Never write a `fetch` call, a query key or a wrapper
-  of your own: the key is the path and the parameters, and after a mutation
-  every query of its module refetches by itself; a mutation whose change
-  shows in other modules names them:
-  `mutationOptions('post', '/v1/subscribers', { invalidates: ['/v1/lists'] })`.
-- The pages are listed in `frontend/<% if .FSD %>src/app/<% else %>src/<% end %>routes.ts`: path, label in the
-  navigation<% if .AuthSession %>, access<% end %>, and the component, loaded when the page is first
-  opened; `shell: false` draws a page without the shell (a public page
-  opened from a mail). A new page is a component in `<% if .FSD %>src/pages/<page>/ui/` with its
-  `index.ts`<% else %>src/pages/`<% end %> and a line there. `gosei gen module` writes the page of a new
-  module — a list with pages, a form, a delete button — and its line
-  (`--no-page` for none); keep the line `// gosei:pages` where new pages go.
-<%- if .AuthSession %>
-- A page that needs a signed-in user says so in `routes.ts`:
-  `access: { signedIn: true }`, or `{ roles: ['admin'] }`. The router sends
-  a visitor to `/sign-in?next=<the page>` and back afterwards; a call
-  refused with 401 `unauthenticated` (the session ended) does the same.
-  Who is signed in is `meQuery`; never ask `/v1/auth/me` yourself. A
-  button only some roles may use is shown by
-  `mayDo(user, { roles: ['operator'] })`; the backend still checks.
+gosei routes               # the operations, their access and limits
+<%- if .ModuleContracts %>
+gosei modules              # the modules, their dependencies, tables and events
 <%- end %>
-- A list shows one page of the API (`web.Page`): the page is in the URL
-  (`?page=2`, read with `pageOf`), so a reload and the back button keep it;
-  `Pager` shows the pages.
-- The logic of the frontend — what is not a component — has tests next to
-  it (`*.test.ts`, Vitest): `npm test` in `frontend/`.
-- `frontend/<%.APIDir%>/` but `schema.d.ts`<% if not .FSD %> and the modules' files<% end %>, and
-  `<% if .FSD %>src/app/<% else %>src/<% end %>router.<% if eq .Frontend "react" %>tsx<% else %>ts<% end %>`, are the framework's files: they end with a
-  `// gosei:generated` marker, and `gosei docs` (and `gosei add`) bring
-  them to a new gosei while they are unchanged. Never edit them: an edited
-  one is the project's and stops getting the framework's fixes (`gosei docs`
-  writes gosei's new text next to it, `<name>.gosei`, when it changes). Other behaviour goes
-  into a file of the project — a wrapper of `client` or of the options of
-  `queryOptions`, the defaults of the query client set in the entry point,
-  a helper in <% if .FSD %>`src/shared/lib/`<% else %>`src/lib/`<% end %>, `access` or `shell: false` in
-  `routes.ts` —, and what every project should have is an issue of gosei
-  ("The framework's files" in `frontend.md`). Keep them out of a formatter
-  with other settings: a reformatted file is an edited one. When
-  `gosei docs` reports a library of `package.json` older than they are
-  written for, run the `npm install` it prints.
-- What the generated page does not show — the classes the components
-  expect, a form in steps, a live preview with debounce, large texts — is
-  in the "Recipes" of `frontend.md`: follow them before inventing a way.
-<%- else if .FSD %>
-- The calls of a module are in its entity slice,
-  `frontend/src/entities/<entity>/api/<module>.ts`, made with `client` and
-  `unwrap` from `@/shared/api`, and exported by the `index.ts` of the slice.
-  `gosei gen module` writes the slice of a new module, with its calls only:
-  give it a `ui/` segment when a page shows the entity.
-<%- else %>
-- The calls of a module are in `frontend/src/api/<module>.ts`, made with
-  `client` and `unwrap` from `client.ts`. `gosei gen module` writes the file
-  for a new module.
+gosei env                  # every setting; --write updates .env.example from Config
+gosei docs                 # this file, README.md and the generated files, for a new gosei
+```
+
+Before a commit, all of these pass:
+
+```sh
+gofmt -l .                 # lists nothing (it succeeds even when it lists files)
+go vet ./...
+go test ./...              # the architecture test included
+gosei env --check          # .env.example is what Config writes
+gosei docs --check         # the generated files are current
+<%- if .JSFrontend %>
+gosei gen api --check      # schema.d.ts is what the API produces
+(cd frontend && npm run check<% if .Skeleton %> && npm test<% end %><% if .FSD %> && npm run lint:fsd<% end %>)
 <%- end %>
-- CI runs `gosei gen api --check`: it fails when `schema.d.ts` is not what
-  the backend produces.
-- `internal/frontend/dist` is build output: never edit it and never commit
-  it (only its `.gitkeep` is tracked). `frontend/go.mod` exists only to keep
-  the Go tools out of `node_modules`; leave it alone.
-<%- if .Vite %>
-- Client-side routes work in production without extra setup: a page
-  navigation to a path that is not a file gets `index.html`. API paths and
-  missing assets still answer 404.
-<%- if .FSD %>
-
-**Frontend layers**
-
-The frontend follows Feature-Sliced Design (https://feature-sliced.design).
-The code is split into layers, from top to bottom: `app`, `pages`,
-`features`, `entities`, `shared`. Each layer but `app` and `shared` is split
-into slices — one per page, user action or business entity — and every
-slice into segments by purpose: `ui`, `api`, `model`, `lib`, `config`.
-
-- **A module imports only from the layers strictly below its own**, and
-  never from another slice of its own layer. A page may use features,
-  entities and shared; an entity may use shared only. `app` and `shared`
-  have no slices: their segments import each other freely.
-- Every slice has a public API, its `index.ts`. From outside the slice,
-  import only from it, through the `@/` alias of `src/`:
-  `import { createOrder } from '@/entities/order'`, never
-  `'@/entities/order/api/orders'`. Inside a slice, import by relative paths.
-  Each segment of `shared` has an `index.ts` of its own: `@/shared/api`.
-- Where new code goes:
-<%- if .Skeleton %>
-  - a page — `src/pages/<page>/` with `ui/` and `index.ts`, listed in
-    `src/app/routes.ts`;
-  - what surrounds every page (the bar, the navigation) — `src/widgets/shell/`;
-<%- else %>
-  - a page — `src/pages/<page>/` with `ui/` and `index.ts`, rendered from
-    `src/app/` (a router goes there once there is a second page);
-<%- end %>
-  - a block of one page only — stays in `ui/` of that page;
-  - a user action that changes something (create, edit, delete, log in) —
-    `src/features/<entity>/<verb>/`, in the group of its entity (a folder
-    without segments, as `gosei gen module` writes `save` and `delete`):
-    Steiger refuses more than 20 ungrouped slices in a layer
-    (`fsd/excessive-slicing`); an action of no one entity is a slice of
-    its own (`src/features/sign-in/`). The slices of a group are still
-    slices: they never import each other;
-  - a business entity, its calls and the UI that shows one —
-    `src/entities/<entity>/`;
-  - code with no business meaning (the API client, UI kit, helpers) —
-    `src/shared/<segment>/`, with an `index.ts`.
-- Segment names say what the code is for, not what it is: no
-  `components/`, `hooks/`, `types/`, `assets/`. Images go next to the
-  component that shows them.
-- After changing the structure run `npm run lint:fsd` in `frontend/`: the
-  Steiger linter checks these rules, and a frontend that fails it is not
-  finished. `steiger.config.ts` turns off one rule, `fsd/insignificant-slice`,
-  with the reason next to it; do not turn off others to make the check pass —
-  move the code instead.
-<%- end %>
-<%- else %>
-- A page is a file in `frontend/src/pages/`: `about.astro` is `/about`. In
-  production the backend serves `/about` and `/about/` from
-  `about/index.html` of the build, and a page navigation to a path that is
-  not a page gets `404.html` (`src/pages/404.astro`) with status 404. API
-  paths and missing assets answer 404 in the usual error shape.
-- The pages are static: they are built once, by `gosei build`. Data from
-  the backend is fetched in the browser, in a `<script>` of the page that
-  calls `src/api/`. Do not give a page a path the backend owns (`/v1`,
-  `/docs`, `/healthz`, `/readyz`, `/metrics`): the backend wins.
-- Run the dev server through `gosei dev`. Started by hand by an AI agent,
-  `astro dev` detaches into the background; `npx astro dev stop` in
-  `frontend/` ends it.
-<%- end %>
-<% end %>
-<%- if .Pages %>
-**Pages**
-
-Pages are rendered on the server with `html/template` and made interactive
-with htmx. There is no JavaScript build and no `node_modules`.
-
-<% if .ModuleContracts -%>
-- A module owns its pages as it owns its API: handlers in
-  `internal/core/pages.go`, templates in `templates/` next to `module.go`
-  (`module.go` embeds them). `internal/orders/templates/index.html` is the
-  page `orders/index`.
-<%- else -%>
-- A module owns its pages as it owns its API: handlers in `pages.go`,
-  templates in `templates/`. `templates/index.html` of the module `orders`
-  is the page `orders/index`.
-<%- end %>
-- A handler renders with `c.Render("orders/index", data)`. A page defines the
-  blocks `title` and `content`; the layout (`internal/site/templates/layout.html`)
-  lays them out.
-- For htmx, give the part of the page that changes a block of its own
-  (`{{define "panel"}}…{{end}}`) and render with
-  `c.Render(view.Fragment(c, "orders/index", "panel"), data)`: a person
-  opening the page gets the page, htmx gets the block alone.
-- **Every form works without JavaScript.** It has `method` and `action`,
-  plus `hx-post` and `hx-target`. The handler answers a plain form with a
-  redirect (303) after success and with the page again, status 422, after a
-  refusal; it answers htmx with the block, status 200, the message inside.
-  A form with a rate limit says how it shows a refusal of its guard
-  (`web.OnRefusal`, `pages.md`, "Errors"); without it, the browser gets
-  `templates/error.html` with the status.
-- Page handlers call the same service as the API handlers. No logic in
-  templates and none in page handlers: validation of what a person typed,
-  conversion, then the service.
-- `html/template` escapes values for the place they are put in. Never build
-  HTML by concatenating strings, and never mark input as `template.HTML`.
-- Static files go to `internal/site/static` and are referenced with
-  `{{asset "app.css"}}`, which adds a version to the URL: the file is cached
-  for good and replaced the moment it changes.
-- Shared pieces of markup go to `internal/site/templates/partials/` as
-  `{{define "name"}}` blocks; every page can `{{template "name" .}}` them.
-- To put a page into the navigation, return it from `Nav()` of the module.
-- Return errors as `web.NotFound(code, detail)` and friends: a browser gets
-  `templates/error.html`, a program gets the problem.
-- A broken template stops the application at startup, with the name of the
-  page: run `go test ./...` or start the application to check an edit.
-- Forms are not protected against cross-site request forgery because there
-  are no sessions yet. The moment authentication with cookies is added, a
-  CSRF token must be added to every form.
-<% end %>
-**Configuration**
-
-- A new setting is a field of `Config` (or of a section struct), with
-  `default`, `required`, `secret` and `doc` tags; then run
-  `gosei env --write`, which writes it into `.env.example` with its
-  description. Change a description or a default in the struct, a local
-  value in `.env.example`; `gosei env --check` fails when they disagree.
-  Nothing reads `os.Getenv` outside `main.go`.
-- A setting of a framework section that this application needs (the base
-  URL of a client) is required on the field:
-  ``Notifier httpclient.Config `required:"BASE_URL"` ``. What the
-  application says about it goes on the same field:
-  `doc.BASE_URL:"…"`, `example.BASE_URL:"http://notifier:8080"` — never a
-  comment written into `.env.example`, which `gosei env --write` rewrites.
-- An optional service is off when its base URL is empty — never a sentinel
-  such as `off`: `main.go` then registers no client and the module's form
-  that does nothing (`httpclient.md`, "An optional service").
-- A `Validate` checks the shape of what is given and reports a problem of
-  one field with `config.Invalid("Field", "message")`, so that the error
-  names the variable. What a module needs only to serve is checked in its
-  `Start`, never in `Init` or `Validate`: the commands run without it.
-- `App.Name` is `APP__NAME`; sections are joined with a double underscore.
-- Never commit `.env`; never put a real secret into `.env.example`.
-
-**Logging**
-
-- Take the logger from the application (`app.Logger()`), pass it through
-  constructors, and log with the `…Context` methods so that the request id
-  is attached: `log.InfoContext(ctx, "order.created", "order_id", id)`.
-- The message is a dotted event name (`order.payment.failed`); details go
-  into attributes. Never log secrets or whole request bodies.
-
-**Tests**
-
-- Test a module through its HTTP API with `webtest`: see
-  `internal/*/<% if .ModuleContracts %>internal/core/<% end %>handler_test.go` for the pattern.
-- Assert on `errorCode`, not on the error text. A failing test prints the
-  log of the application, and an unexpected 5xx shows what was logged for
-  its request: read it before guessing.
+```
 <%- if ne .DB "none" %>
-- Prove that what a request writes in a transaction is rolled back
-  together (the row, its event, its job) with
-  `datatest.FailNextCommit(t, db, "<table>")` before the request: it
-  answers 500, and nothing of it may be stored or delivered. Never copy a
-  module's adapter into a test.
-<%- end %>
-- No mocking libraries. For a unit test of a service, write a small
-  in-memory fake of its `Repository` interface.
-- A change is not finished until `go vet ./...` and `go test ./...` pass
-  and `gofmt -l .` lists nothing: it succeeds even when it lists files.
-  `gofmt -w .` formats them.
 
-## Recipes
+Tests that need PostgreSQL are **skipped** without a server to create
+their databases on — a green run may have tested nothing:
 
-<% if .ModuleContracts -%>
-**Add an endpoint**: in `internal/<name>/internal/core/`: the request,
-response, input and output types in `dto.go`; the handler, a method of
-`Handler`, in `handler.go`; the logic in `service.go`; a method on
-`Repository` and its implementation if it needs data. Register it in
-`Routes` in `module.go`; add its errors to `mapErr`; add a test. Check it
-with `gosei routes`.
-
-**Let module A use module B**: in `internal/b/api.go`, declare what A needs
-— a plain type and a method of `Module` that maps from the service (give
-`Module` the service in `New`). In A's `internal/core/`, declare an
-interface with only that method, keep it in the service and take it in A's
-`New`; in `main.go`, create B first and pass it to A. Last, in A's
-`module.go`, assert that B satisfies the interface:
-`var _ core.B = (*b.Module)(nil)`. It checks the interface where it is
-declared, and its import of B's root package is what declares the
-dependency — the only import of B when the methods of the interface name no
-type of B; without it the architecture test refuses a foreign key from A's
-tables to B's. A test of A passes a stub of the interface. See `modules.md`
-for the full example.
-
-**Let other modules react to module B**: declare the event in
-`internal/b/api.go` (a type and its `EventName`); take an
-`events.Publisher` in B's `New` and publish in the transaction of the
-change.<% if .NATS %> In `main.go`, pass B the outbox, `box`.<% else %> In `main.go`, create the publisher — `outbox.New(db, cfg.Events)`
-with a database, `events.NewBus(cfg.Events)` without — pass it to B, and
-register it after the modules and before the HTTP server (`app.Use(bus)`);
-add `Events outbox.Config` to `Config`.<% end %> In each reacting module, implement
-`Subscribe` and an idempotent handler, and test it with `eventstest`.
-`gosei events status` shows the deliveries. See `events.md`.
-<%- if .NATS %>
-
-**Announce an event to other services**: declare it like any event, in the
-`api.go` of the module that publishes it, with `json` tags on its fields.
-Then list it in `main.go`, in `outbox.WithBroker(broker, …)`: only the
-events listed there leave the service. From then on it is a contract with
-services you do not deploy: it only gains fields. Test it with
-`events.NewMemoryBroker` in place of the broker (`broker.md`, "Testing").
-
-**React to another service's event**: declare the event in the module's
-`internal/core` — its name and the fields you read — and subscribe with
-`events.OnExternal`. See `broker.md`.
+```sh
+export GOSEI_TEST_DATABASE_URL='postgres://<%.DBName%>:<%.DBName%>@127.0.0.1:<%.DBPort%>/<%.DBName%>?sslmode=disable'
+```
 <%- end %>
 
-**Do work in the background**: declare the job in the module that executes
-it and register an idempotent handler in its `Jobs` method; take a
-`jobs.Enqueuer` in the `New` of whoever asks and enqueue in the
-transaction of the change. In `main.go`, create the queue —
-`jobqueue.New(db, cfg.Jobs)` with a database, `jobs.NewRunner(cfg.Jobs)`
-without — pass it on, and register it after the modules and before the
-HTTP server (`app.Use(queue)`); add `Jobs jobqueue.Config` to `Config`.
-Test with `jobstest`. `gosei jobs status` shows the queue. See `jobs.md`.
-<%- else -%>
-**Add an endpoint**: the request, response, input and output types in
-`dto.go`; the handler in `handler.go`; the logic in `service.go`; a method on `Repository` and its
-implementation if it needs data; register it in `Routes`; add its errors to
-`mapErr`; add a test. Check it with `gosei routes`.
+The API is at http://127.0.0.1:<%.Port%><% if .Pages %>/v1/… (the site at /)<% end %>, its documentation at `/docs`.<% if .JSFrontend %>
+In development the frontend is at <%.DevServerURL%>.<% end %>
 
-**Let one module use another**: in the consumer, declare an interface with
-only the methods it needs and take it in `New`; in `main.go`, pass the
-provider module. Do not import the provider's package for its types — pass
-plain values or types the consumer declares.
+## Rules the checks enforce
+<% if .ModuleContracts %>
+- **A module is a directory of `internal/`.** Its root package holds
+  `module.go` and `api.go`<% if .Pages %>, and `templates/`<% end %>; everything else goes into
+  `internal/<name>/internal/core/`, which the compiler closes to other
+  modules. Another module uses only what `api.go` declares — taken in
+  its `New`, through an interface of its own, and passed in `main.go`.
+  Registration order in `main.go` is dependency order; Go refuses cycles.
+  A package of `internal/` without `Name`<% if .HasAuth %> (`internal/access`)<% end %> is not
+  a module: it owns no table and calls no module.
+<%- if ne .DB "none" %>
+- **A table belongs to the module it is named after** (`orders`,
+  `orders_lines`), and only that module queries it. A foreign key to
+  another module's table needs that dependency and never cascades.
+<%- end %>
+- `go test ./...` runs `architecture_test.go`; `gosei modules --check`
+  says what breaks these rules. `modules.md` is the guide to them.
+<%- else %>
+- **A module is a directory of `internal/`**. It never imports the
+  internals of another module and never reads its tables: when module A
+  needs B, A declares a small interface, and `main.go` passes B to A's
+  `New`.
+<%- end %>
+- **Never edit what is generated**: `Dockerfile`, `.dockerignore`<% if .GRPC %>,
+  `*.pb.go`<% end %><% if .JSFrontend %>,
+  `frontend/<%.APIDir%>/schema.d.ts`, `internal/frontend/dist`<% end %><% if .Skeleton %>,
+  the files of the frontend that end with a `gosei:generated` marker<% end %>,
+  and this file and `README.md` outside the section between the
+  `gosei:project` lines at the end. `gosei docs` keeps them current; an
+  edited one stops getting gosei's changes.
+<%- if .ProjectMigrations %>
+- **Never edit a migration applied anywhere** but in your own development
+  database: add the next one (`gosei gen migration`).
+<%- else if .OwnMigrations %>
+- **Never edit a migration applied anywhere**: add the next file to the
+  SQL migrations of the tables the module owns, its `migrations/`
+  (`00002_add_status.sql`).
+<%- end %>
+- **A new setting is a field of `Config`** with its tags, then
+  `gosei env --write`; never `os.Getenv` in a module.
+<%- if .FSD %>
+- **The frontend is laid out by Feature-Sliced Design**: a slice imports
+  only from the layers strictly below its own, and only through their
+  `index.ts` (`'@/entities/order'`); `npm run lint:fsd` (Steiger) checks
+  it (`frontend.md`, "Two layouts").
+<%- end %>
+<%- if .Pages %>
+- **Forms carry no token** against cross-site request forgery: <% if .AuthSession %>the
+  session is a cookie, so the framework refuses an unsafe request another
+  site sends<% else %>where a
+  cookie signs users in, the framework refuses an unsafe request another
+  site sends<% end %> (`auth.md`, "Cross-site requests").
 <%- end %>
 
-**Add a background task**: implement `Run(ctx context.Context) error` on the
-module; it is started after every module's `Start` and must return when
-`ctx` is cancelled.
+## The guide
 
-**Add a readiness check**: implement `CheckHealth(ctx) error` on the module;
-it appears in `/readyz` under the module name.
+It ships inside the Go module, at the version this project uses:
+
+```sh
+ls "$(go list -m -f '{{.Dir}}' github.com/ifzenelse-team/gosei)/docs"
+go doc github.com/ifzenelse-team/gosei/web.Errors   # the API, one identifier
+```
+
+| Page | Read it when you |
+|---|---|
+| `README.md` | need the shape of an application |
+| `application.md` | touch `main.go`, the lifecycle of a module, commands, logging |
+<%- if .ModuleContracts %>
+| `modules.md` | let one module use another, add a table, publish an event, or wonder where code goes |
+| `events.md` | let modules react to what happens in another: events, the outbox, idempotent handlers |
+| `broker.md` | announce events to other services, or react to theirs |
+| `jobs.md` | do work outside a request: jobs, limits, delays, schedules, the durable queue |
+<%- end %>
+| `configuration.md` | add or change a setting |
+| `http.md` | add an operation, a route, an error, a rate limit, a webhook, pagination, a download or a stream |
+| `auth.md` | sign users in, declare who may call an operation or open a page |
+| `data.md` | write a query, a migration or a transaction; times are UTC |
+| `testing.md` | write a test |
+| `sign.md` | put a link into an e-mail, a confirmation or a download |
+| `httpclient.md` | call another service over HTTP |
+| `grpc.md` | serve gRPC, or call another service over gRPC |
+| `cache.md` | cache a query, a value or the answer of another service |
+| `frontend.md` | work on a JavaScript frontend, or on how it is served and built |
+| `pages.md` | work on server-rendered pages: templates, htmx, forms |
+| `cli.md` | use the `gosei` command |
+| `deployment.md` | ship it: the image, settings and secrets, probes, several instances |
+
+The same guide online, for the latest version:
+https://github.com/ifzenelse-team/gosei/tree/main/docs
 
 <!-- gosei:project — the project's own section goes between this line and the next: gosei docs and gosei add keep it when they rewrite the rest -->
 <!-- /gosei:project -->

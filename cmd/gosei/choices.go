@@ -360,12 +360,12 @@ func newChoices() []*choice {
 		},
 		{
 			Name: "first-module", Flag: "first-module", Title: "First module", Label: "First module",
-			Help: "the name of a working example module in internal/<name>; empty for none",
+			Help: "the name of the first module, in internal/<name>: a resource with its API, storage and tests; empty for none",
 			Description: func(*newOptions) string {
-				return "A working example of a module — routes, handlers, a service, tests —\nin internal/<name>. Leave empty to start without one."
+				return "The first module of the application, named after what it holds\n(orders): a resource with its API, its storage and its tests, in\ninternal/<name>. Leave empty to start without one."
 			},
 			Type: answerText, Kinds: bothKinds(),
-			def:     func(*newOptions) string { return "hello" },
+			def:     func(*newOptions) string { return "" },
 			get:     func(o *newOptions) string { return o.FirstModule },
 			set:     func(o *newOptions, v string) error { o.FirstModule = strings.TrimSpace(v); return nil },
 			display: func(o *newOptions) string { return o.FirstModule },

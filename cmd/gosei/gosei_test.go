@@ -87,7 +87,7 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 	if !strings.Contains(service, "package core") || !strings.Contains(service, "type Order struct") || strings.Contains(service, "<%") {
 		t.Errorf("service.go:\n%s", service)
 	}
-	if people := read(t, filepath.Join(dir, "internal", "people", "internal", "core", "handler.go")); !strings.Contains(people, `"person_not_found"`) {
+	if people := read(t, filepath.Join(dir, "internal", "people", "internal", "core", "service.go")); !strings.Contains(people, `"person_not_found"`) {
 		t.Errorf("-entity is not applied:\n%s", people)
 	}
 	// The API types live in dto.go, and only there.
@@ -108,7 +108,7 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 	// contract starts empty, saying what goes there.
 	module := read(t, filepath.Join(dir, "internal", "orders", "module.go"))
 	for _, want := range []string{"package orders", `"example.com/shop/internal/orders/internal/core"`, "core.NewService(core.NewRepository())", "core.NewHandler(service)", "m.handler.List",
-		`huma.Patch(api, "/{id}", m.handler.Update`, `"orders-update"`, "web.ErrorCodes(http.StatusConflict, core.CodeNoChanges)",
+		`huma.Patch(api, "/{id}", m.handler.Update`, `"orders-update"`, "web.Errors(core.ErrBlankName, core.ErrNotFound, core.ErrNoChanges)",
 		`huma.Delete(api, "/{id}", m.handler.Delete`, `"orders-delete"`, "op.DefaultStatus = http.StatusNoContent"} {
 		if !strings.Contains(module, want) {
 			t.Errorf("module.go lacks %q:\n%s", want, module)
@@ -131,9 +131,9 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 	}
 	formtypes := filepath.Join(dir, "internal", "formtypes", "internal", "core")
 	for file, wants := range map[string][]string{
-		"handler.go":      {`"form_type_not_found"`, `"no such form type"`, "[]FormTypeResponse"},
-		"handler_test.go": {"core.CodeNotFound", "core.FormTypeResponse"},
-		"service.go":      {`"formtypes: form type not found"`, "type FormType struct"},
+		"handler.go":      {"[]FormTypeResponse"},
+		"handler_test.go": {`"form_type_not_found"`, "core.FormTypeResponse"},
+		"service.go":      {`problem.NotFound("form_type_not_found", "no such form type")`, "type FormType struct"},
 		"dto.go":          {`doc:"Name of the form type"`, "type CreateFormTypeRequest struct"},
 	} {
 		got := read(t, filepath.Join(formtypes, file))
@@ -216,7 +216,7 @@ func TestNewRefusesNonEmptyDirectory(t *testing.T) {
 	write(t, filepath.Join(dir, "shop", "notes.txt"), "mine")
 	e, _ := testEnv(dir)
 
-	err := run(context.Background(), []string{"new", "shop", "--no-tidy"}, e)
+	err := run(context.Background(), []string{"new", "--first-module", "hello", "shop", "--no-tidy"}, e)
 	if err == nil || !strings.Contains(err.Error(), "not empty") {
 		t.Fatalf("got %v", err)
 	}
@@ -240,7 +240,7 @@ func TestNewProjectBuildsAndPassesItsTests(t *testing.T) {
 	e, out := testEnv(dir)
 	ctx := context.Background()
 
-	if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--local", repo, "--port", "9191"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--local", repo, "--port", "9191"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	project, _ := testEnv(filepath.Join(dir, "shop"))
@@ -793,7 +793,7 @@ func TestNewFromWizardAndFromFlags(t *testing.T) {
 
 	// --yes silences the wizard even in a terminal.
 	e, out = wizardEnv(dir)
-	if err := run(context.Background(), []string{"new", "quiet", "--yes", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(context.Background(), []string{"new", "--first-module", "hello", "quiet", "--yes", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if strings.Contains(out.String(), "Project directory") {
@@ -818,7 +818,7 @@ func TestNewWithADatabase(t *testing.T) {
 			dir := t.TempDir()
 			e, out := testEnv(dir)
 			ctx := context.Background()
-			if err := run(ctx, []string{"new", "my-shop", "--db", db, "--db-port", "5544", "--no-tidy", "--git=false"}, e); err != nil {
+			if err := run(ctx, []string{"new", "--first-module", "hello", "my-shop", "--db", db, "--db-port", "5544", "--no-tidy", "--git=false"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			root := filepath.Join(dir, "my-shop")
@@ -859,10 +859,10 @@ func TestNewWithADatabase(t *testing.T) {
 			// The application name is not a valid identifier; the database name is.
 			contains(".env", []string{"DATABASE__PORT=5544", "DATABASE__NAME=my_shop", "DATABASE__USER=my_shop"})
 			contains("compose.yaml", []string{"image: postgres:18", "${DATABASE__PORT:-5544}:5432", "POSTGRES_DB: ${DATABASE__NAME:-my_shop}"})
-			contains("README.md", []string{"started with Docker from `compose.yaml`", "GOSEI_TEST_DATABASE_URL", "gosei migrate status", "gosei db psql"})
-			contains("AGENTS.md", []string{"gosei db", "migrations/      the SQL migrations of the whole project", "gosei gen migration <name>", "Never edit a migration", constructorArg(db) + ".Conn(ctx)", constructorArg(db) + ".Tx(ctx"})
-			lacks("AGENTS.md", "# migrations of every module and their state", "SQL migrations of the tables this module owns")
-			contains("README.md", []string{"migrations/      the SQL migrations of the project", "gosei gen migration add_status_to_orders"})
+			contains("README.md", []string{"PostgreSQL (from `compose.yaml`", "GOSEI_TEST_DATABASE_URL", "gosei gen migration add_status_to_orders"})
+			contains("AGENTS.md", []string{"gosei db psql", "migrations/      the SQL migrations of the whole project", "gosei gen migration <name>", "Never edit a migration", "GOSEI_TEST_DATABASE_URL"})
+			lacks("AGENTS.md", "SQL migrations of the tables this module owns")
+			contains("main_test.go", []string{"cfg.Database = datatest.Config(t)"})
 			if !strings.Contains(out.String(), "start PostgreSQL, run the API; restart on changes") {
 				t.Errorf("the summary must say what gosei dev starts:\n%s", out)
 			}
@@ -894,7 +894,7 @@ func TestNewWithADatabase(t *testing.T) {
 	// Without a database there is nothing about one.
 	dir := t.TempDir()
 	e, _ := testEnv(dir)
-	if err := run(context.Background(), []string{"new", "plain", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(context.Background(), []string{"new", "--first-module", "hello", "plain", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range []string{"compose.yaml", "migrations", "internal/hello/migrations"} {
@@ -917,7 +917,7 @@ func TestNewWithADatabase(t *testing.T) {
 	if !strings.Contains(out.String(), `declares no "db" variable`) || !strings.Contains(out.String(), "app.Use(orders.New(db))") {
 		t.Errorf("the user must be told what to add by hand:\n%s", out)
 	}
-	if err := run(context.Background(), []string{"new", "bad", "--db", "mysql", "--no-tidy"}, e); err == nil || !strings.Contains(err.Error(), "want none, pgx or gorm") {
+	if err := run(context.Background(), []string{"new", "--first-module", "hello", "bad", "--db", "mysql", "--no-tidy"}, e); err == nil || !strings.Contains(err.Error(), "want none, pgx or gorm") {
 		t.Errorf("got %v", err)
 	}
 }
@@ -950,7 +950,7 @@ func TestNewProjectWithADatabasePassesItsTests(t *testing.T) {
 			dir := t.TempDir()
 			e, out := testEnv(dir)
 			ctx := context.Background()
-			if err := run(ctx, []string{"new", "shop", "--db", db, "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
+			if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--db", db, "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			root := filepath.Join(dir, "shop")
@@ -1151,7 +1151,7 @@ func TestFrameworkPins(t *testing.T) {
 func TestNewReportsItsStepsInPlainText(t *testing.T) {
 	dir := t.TempDir()
 	e, out := testEnv(dir)
-	if err := run(context.Background(), []string{"new", "shop", "--db", "pgx", "--port", "9000", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(context.Background(), []string{"new", "--first-module", "hello", "shop", "--db", "pgx", "--port", "9000", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	for _, want := range []string{
@@ -1195,7 +1195,7 @@ func TestNewShowsToolOutputOnlyOnFailure(t *testing.T) {
 	dir := t.TempDir()
 	e, out := testEnv(dir)
 	// A checkout that does not exist makes "go mod tidy" fail.
-	err := run(context.Background(), []string{"new", "shop", "--local", filepath.Join(dir, "no-such-checkout"), "--git=false"}, e)
+	err := run(context.Background(), []string{"new", "--first-module", "hello", "shop", "--local", filepath.Join(dir, "no-such-checkout"), "--git=false"}, e)
 	if err == nil {
 		t.Fatalf("want an error\n%s", out)
 	}
@@ -1227,7 +1227,7 @@ func TestNewMakesTheFirstCommit(t *testing.T) {
 	}}
 	dir := t.TempDir()
 	e, out := r.env(dir)
-	if err := run(ctx, []string{"new", "shop", "--no-tidy"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--no-tidy"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	r.ran(t,
@@ -1246,7 +1246,7 @@ func TestNewMakesTheFirstCommit(t *testing.T) {
 	r = &recorder{}
 	dir = t.TempDir()
 	e, out = r.env(dir)
-	if err := run(ctx, []string{"new", "shop", "--no-tidy"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--no-tidy"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	r.ran(t,
@@ -1269,7 +1269,7 @@ func TestNewMakesTheFirstCommit(t *testing.T) {
 	}
 	dir = t.TempDir()
 	e, out = r.env(dir)
-	if err := run(ctx, []string{"new", "shop", "--no-tidy"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--no-tidy"}, e); err != nil {
 		t.Fatalf("a failed commit must not fail the command: %v\n%s", err, out)
 	}
 	if !strings.Contains(out.String(), "the repository has no commit yet") || !strings.Contains(out.String(), "gpg failed to sign") {
@@ -1284,7 +1284,7 @@ func TestNewMakesTheFirstCommit(t *testing.T) {
 		return nil
 	}}
 	e, out = r.env(t.TempDir())
-	if err := run(ctx, []string{"new", "shop", "--no-tidy"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--no-tidy"}, e); err != nil {
 		t.Fatal(err)
 	}
 	r.ran(t, "[shop] git rev-parse --is-inside-work-tree")
@@ -1319,7 +1319,7 @@ func TestNewMakesTheFirstCommitWithGit(t *testing.T) {
 	write(t, config, "[user]\n\tname = Ada Lovelace\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n")
 	dir := t.TempDir()
 	e, out := testEnv(dir)
-	if err := run(ctx, []string{"new", "shop", "--no-tidy", "--frontend", "vue", "--no-install"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--no-tidy", "--frontend", "vue", "--no-install"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	project := filepath.Join(dir, "shop")
@@ -1338,7 +1338,7 @@ func TestNewMakesTheFirstCommitWithGit(t *testing.T) {
 	write(t, config, "[init]\n\tdefaultBranch = main\n")
 	dir = t.TempDir()
 	e, out = testEnv(dir)
-	if err := run(ctx, []string{"new", "shop", "--no-tidy"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--no-tidy"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	project = filepath.Join(dir, "shop")
@@ -1370,7 +1370,7 @@ func TestLocalPointsTheModulesInUseAtTheCheckout(t *testing.T) {
 		dir := t.TempDir()
 		r := &recorder{}
 		e, out := r.env(dir)
-		args := append([]string{"new", "shop", "--module", "example.com/acme/shop", "--git=false", "--frontend", "none", "--local", "/checkout"}, tc.args...)
+		args := append([]string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--git=false", "--frontend", "none", "--local", "/checkout"}, tc.args...)
 		if err := run(context.Background(), args, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
@@ -1403,7 +1403,7 @@ func TestGenBareModule(t *testing.T) {
 	dir := t.TempDir()
 	e, out := testEnv(dir)
 	ctx := context.Background()
-	if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--db", "pgx", "--frontend", "none", "--local", repo, "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--db", "pgx", "--frontend", "none", "--local", repo, "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	root := filepath.Join(dir, "shop")

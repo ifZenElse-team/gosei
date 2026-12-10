@@ -16,9 +16,9 @@ import (
 // This file serves the module over gRPC: the contract is
 // proto/<%.Name%>/v1/<%.Name%>.proto at the root of the project. Like
 // handler.go it holds no logic: it calls the same service and answers
-// with the same errors (mapErr), which the gRPC server turns into
-// statuses — web.NotFound is NOT_FOUND with its errorCode, the refusal of
-// an update without changes FAILED_PRECONDITION with no_changes. It is the
+// with the same errors, which the gRPC server turns into statuses —
+// ErrNotFound is NOT_FOUND with its errorCode, the refusal of an update
+// without changes (ErrNoChanges) FAILED_PRECONDITION with no_changes. It is the
 // one place that maps between the messages of the contract and the domain
 // model.
 //
@@ -55,7 +55,7 @@ func (g *GRPCHandler) List(ctx context.Context, in *<%.Name%>v1.ListRequest) (*<
 	query := web.PageQuery{Page: int(in.GetPage()), PageSize: int(in.GetPageSize())}
 	items, total, err := g.service.List(ctx, query.Limit(), query.Offset())
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, err
 	}
 	page := web.NewPage(items, total, query)
 	out := &<%.Name%>v1.ListResponse{Total: total, Page: int32(page.Page), PageSize: int32(page.PageSize)}
@@ -73,7 +73,7 @@ func (g *GRPCHandler) Get(ctx context.Context, in *<%.Name%>v1.GetRequest) (*<%.
 	}
 	item, err := g.service.Get(ctx, id)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, err
 	}
 	return &<%.Name%>v1.GetResponse{Item: toMessage(item)}, nil
 }
@@ -85,7 +85,7 @@ func (g *GRPCHandler) Create(ctx context.Context, in *<%.Name%>v1.CreateRequest)
 	}
 	item, err := g.service.Create(ctx, in.GetName())
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, err
 	}
 	return &<%.Name%>v1.CreateResponse{Item: toMessage(item)}, nil
 }
@@ -107,7 +107,7 @@ func (g *GRPCHandler) Update(ctx context.Context, in *<%.Name%>v1.UpdateRequest)
 	}
 	item, err := g.service.Update(ctx, id, changes)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, err
 	}
 	return &<%.Name%>v1.UpdateResponse{Item: toMessage(item)}, nil
 }
@@ -119,7 +119,7 @@ func (g *GRPCHandler) Delete(ctx context.Context, in *<%.Name%>v1.DeleteRequest)
 		return nil, err
 	}
 	if err := g.service.Delete(ctx, id); err != nil {
-		return nil, mapErr(err)
+		return nil, err
 	}
 	return &<%.Name%>v1.DeleteResponse{}, nil
 }
@@ -143,7 +143,7 @@ func checkName(name string) error {
 	case n > 200:
 		return web.Invalid(web.FieldError("name", "expected length <= 200", name))
 	case strings.TrimSpace(name) == "":
-		return web.Invalid(web.FieldError("name", "must not be blank", nil).WithCode(RuleBlank))
+		return web.Invalid(web.FieldError("name", "must not be blank", nil).WithCode("blank"))
 	}
 	return nil
 }

@@ -1,28 +1,17 @@
 ---
-// The start page. The page itself is static, built once; what it shows of
-// the backend is fetched in the browser by the scripts below.
+// The start page. The page itself is static, built once; whether the
+// backend answers is asked in the browser by the script below.
 import Layout from '../layouts/Layout.astro';
 <%- if .AuthSession %>
 import Account from '../components/Account.astro';
 <%- end %>
-import goseiLogo from '../assets/gosei.svg';
-import astroLogo from '../assets/astro.svg';
 ---
 
 <Layout>
   <header>
-    <div class="logos">
-      <a href="https://github.com/ifzenelse-team/gosei" target="_blank" rel="noreferrer">
-        <img src={goseiLogo.src} alt="gosei logo" />
-      </a>
-      <span class="plus">+</span>
-      <a href="https://astro.build" target="_blank" rel="noreferrer">
-        <img src={astroLogo.src} alt="Astro logo" />
-      </a>
-    </div>
-    <h1><span>gosei</span> + Astro</h1>
+    <h1><%.App%></h1>
     <p class="lead">
-      Edit <code>frontend/src/pages/index.astro</code> and save: the page updates in place.
+      This is the start page, <code>frontend/src/pages/index.astro</code>: a page per file in <code>src/pages</code>.
     </p>
   </header>
 <%- if .AuthSession %>
@@ -31,10 +20,6 @@ import astroLogo from '../assets/astro.svg';
 <%- end %>
 
   <section class="card">
-    <h2>Backend</h2>
-    <p class="hint">
-      Read from <code>GET /readyz</code>, the endpoint an orchestrator probes.
-    </p>
     <div class="status">
       <span id="api-dot" class="dot"></span>
       <span class="name">API</span>
@@ -48,39 +33,18 @@ import astroLogo from '../assets/astro.svg';
     </div>
 <%- end %>
   </section>
-<% if .FirstModule %>
-  <section class="card">
-    <h2>Try the API</h2>
-    <p class="hint">
-      The form sends <code>POST /v1/<%.FirstModule%></code>; the list is <code>GET /v1/<%.FirstModule%></code>.
-<%- if .DemoInMemory %>
-      Items are kept in memory: restart the backend and they are gone.
-<%- else %>
-      Items are rows of the <code><%.FirstModule%></code> table in PostgreSQL.
-<%- end %>
-      Submit an empty name to see how the backend reports a validation error.
-    </p>
-    <form id="create">
-      <input name="name" placeholder="Name" aria-label="Name" />
-      <button type="submit">Add</button>
-    </form>
-    <p id="error" class="error" hidden></p>
-    <ul id="items" class="items" hidden></ul>
-    <p id="summary" class="empty">Nothing yet. Add the first one.</p>
-  </section>
-<% end %>
+
   <footer>
     <a href="/docs">API documentation</a>
     <a href="https://github.com/ifzenelse-team/gosei/tree/main/docs" target="_blank" rel="noreferrer">
       gosei guide
     </a>
-    <a href="https://astro.build" target="_blank" rel="noreferrer">Astro</a>
   </footer>
 </Layout>
 
 <script>
-  // Asks the backend whether it is ready, every few seconds.
-  import { type Readiness, readiness } from '../api/client.ts';
+  // Asks the backend whether it is ready.
+  import { readiness } from '../api/client.ts';
 
   const api = document.getElementById('api')!;
   const apiDot = document.getElementById('api-dot')!;
@@ -89,19 +53,15 @@ import astroLogo from '../assets/astro.svg';
   const databaseDot = document.getElementById('db-dot')!;
 <%- end %>
 
-  function code(text: string): HTMLElement {
-    const element = document.createElement('code');
-    element.textContent = text;
-    return element;
-  }
-
-  function show(ready: Readiness) {
+  readiness().then((ready) => {
     const reachable = ready.status !== 'unreachable';
     apiDot.className = `dot ${reachable ? 'up' : 'down'}`;
     if (reachable) {
       api.textContent = 'running';
     } else {
-      api.replaceChildren('not reachable — is ', code('gosei dev'), ' running?');
+      const code = document.createElement('code');
+      code.textContent = 'gosei dev';
+      api.replaceChildren('not reachable — is ', code, ' running?');
     }
 <%- if ne .DB "none" %>
 
@@ -110,77 +70,10 @@ import astroLogo from '../assets/astro.svg';
     if (!db) {
       database.textContent = 'unknown';
     } else if (db.status === 'up') {
-      database.textContent = `PostgreSQL connected · ${db.latencyMs} ms`;
+      database.textContent = 'connected';
     } else {
       database.textContent = `not connected: ${db.error}`;
     }
 <%- end %>
-  }
-
-  const check = () => readiness().then(show);
-  check();
-  setInterval(check, 5000);
-</script>
-<% if .FirstModule %>
-<script>
-  // Calls the API of the <%.FirstModule%> module: creates items and lists the newest.
-  import { describeError } from '../api/client.ts';
-  import { type <%.Entity%>, create<%.Entity%>, latest<%.Entity%>s } from '../api/<%.FirstModule%>.ts';
-
-  const form = document.getElementById('create') as HTMLFormElement;
-  const input = form.elements.namedItem('name') as HTMLInputElement;
-  const button = form.querySelector('button')!;
-  const error = document.getElementById('error')!;
-  const list = document.getElementById('items')!;
-  const summary = document.getElementById('summary')!;
-
-  function showError(e: unknown) {
-    error.textContent = describeError(e);
-    error.hidden = false;
-  }
-
-  function item({ id, name, createdAt }: <%.Entity%>): HTMLElement {
-    const li = document.createElement('li');
-    const label = document.createElement('span');
-    label.textContent = name;
-    const meta = document.createElement('span');
-    meta.className = 'meta';
-    meta.title = id;
-    meta.textContent = `${id.slice(0, 8)} · ${new Date(createdAt).toLocaleTimeString()}`;
-    li.append(label, meta);
-    return li;
-  }
-
-  async function load() {
-    try {
-      const { items, total } = await latest<%.Entity%>s(5);
-      list.replaceChildren(...items.map(item));
-      list.hidden = items.length === 0;
-      summary.textContent =
-        items.length === 0
-          ? 'Nothing yet. Add the first one.'
-          : `${total} in total${total > items.length ? `, the newest ${items.length} shown` : ''}.`;
-      error.hidden = true;
-    } catch (e) {
-      showError(e);
-    }
-  }
-
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    button.disabled = true;
-    try {
-      await create<%.Entity%>(input.value);
-      input.value = '';
-      await load();
-    } catch (e) {
-      // The backend validates the request; its answer is shown as it is.
-      showError(e);
-    } finally {
-      button.disabled = false;
-    }
   });
-
-  load();
 </script>
-<% end -%>

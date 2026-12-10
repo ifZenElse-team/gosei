@@ -157,7 +157,7 @@ func (g *GRPCHandler) Get(ctx context.Context, in *ordersv1.GetRequest) (*orders
 	}
 	item, err := g.service.Get(ctx, id)
 	if err != nil {
-		return nil, mapErr(err) // the mapErr of handler.go: web.NotFound(CodeNotFound, …)
+		return nil, err // the errors of the service carry their answer: ErrNotFound is NOT_FOUND
 	}
 	return &ordersv1.GetResponse{Item: toMessage(item)}, nil
 }
@@ -175,9 +175,9 @@ func (g *GRPCHandler) Update(ctx context.Context, in *ordersv1.UpdateRequest) (*
 		}
 		changes.Name = in.Name
 	}
-	item, err := g.service.Update(ctx, id, changes) // ErrNoChanges → mapErr → no_changes
+	item, err := g.service.Update(ctx, id, changes) // ErrNoChanges: no_changes
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, err
 	}
 	return &ordersv1.UpdateResponse{Item: toMessage(item)}, nil
 }

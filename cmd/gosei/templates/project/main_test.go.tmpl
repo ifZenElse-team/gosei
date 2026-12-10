@@ -1,0 +1,73 @@
+package main
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/config"
+<%- if ne .DB "none" %>
+	"github.com/ifzenelse-team/gosei/data/datatest"
+<%- end %>
+	"github.com/ifzenelse-team/gosei/goseitest"
+	"github.com/ifzenelse-team/gosei/web"
+	"github.com/ifzenelse-team/gosei/web/webtest"
+)
+
+// TestTheApplicationStarts runs the application as main.go assembles it:
+// every module starts<% if ne .DB "none" %>, the migrations apply<% end %>, and it answers.
+func TestTheApplicationStarts(t *testing.T) {
+	c := run(t)
+	c.Get("/readyz").RequireStatus(http.StatusOK)
+<%- if .Pages %>
+	c.Get("/").RequireStatus(http.StatusOK)
+<%- if .AuthSession %>
+	c.Get("/sign-in").RequireStatus(http.StatusOK)
+<%- end %>
+<%- end %>
+}
+
+// run runs the application as main.go assembles it — every module, in its
+// order, with the settings below and the defaults of the rest — and
+// returns an HTTP client for it. A test across modules starts here: the
+// wiring is main.go's, never a copy of it.
+<%- if ne .DB "none" %>
+//
+// The database is a fresh one of the test; without
+// GOSEI_TEST_DATABASE_URL the test is skipped.
+<%- end %>
+<%- if .HasAuth %>
+//
+// c.As(userID, roles...) acts as a user (webtest.Auth).
+<%- end %>
+func run(t *testing.T) *webtest.Client {
+	t.Helper()
+	var cfg Config
+	err := config.Load(&cfg, config.WithFiles(), config.WithLookup(func(name string) (string, bool) {
+		value, ok := testSettings[name]
+		return value, ok
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+<%- if ne .DB "none" %>
+	cfg.Database = datatest.Config(t)
+<%- end %>
+	app := goseitest.New()
+<%- if .HasAuth %>
+	app.Use(webtest.Auth())
+<%- end %>
+	assemble(app, cfg)
+	return webtest.Run(t, app, gosei.Find[*web.Server](app)[0])
+}
+
+// testSettings are the settings of the tests: servers on free local ports.
+// A setting of a part the application does not have is ignored.
+var testSettings = map[string]string{
+	"APP__NAME":                  "<%.App%>",
+	"WEB__HOST":                  "127.0.0.1",
+	"WEB__PORT":                  "0",
+	"GRPC__HOST":                 "127.0.0.1",
+	"GRPC__PORT":                 "0",
+	"GATEWAY__TRUSTED_NETWORKS":  "127.0.0.1/32,::1/128",
+}

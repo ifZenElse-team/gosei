@@ -1,11 +1,18 @@
 {{/* An error, as a visitor sees it. The data is the problem the API would
-     have answered with: .Status, .Title, .Detail, .Code, .RequestID. */}}
+     have answered with: .Status, .Title, .Detail, .Code, .RequestID, and
+     .Errors, the field errors of a refused input (.Location, .Message,
+     .Code). */}}
 {{define "title"}}{{.Status}} · {{appName}}{{end}}
 
 {{define "content"}}
 <header class="hero">
   <h1><span>{{.Status}}</span> {{.Title}}</h1>
   <p class="lead">{{.Detail}}</p>
+  {{with .Errors}}
+  <ul class="errors">
+    {{range .}}<li>{{.Message}}</li>{{end}}
+  </ul>
+  {{end}}
   <p class="hint"><a href="/">Back to the start page</a></p>
   {{if .RequestID}}<p class="hint">Request <code>{{.RequestID}}</code></p>{{end}}
 </header>

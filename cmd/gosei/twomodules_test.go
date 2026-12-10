@@ -138,15 +138,16 @@ func TestTwoModules(t *testing.T) {
 	}
 	steps[1].apply(t, root)
 	replace(t, root, "internal/orders/internal/core/service.go",
-		"type Service struct {\n\trepo  Repository\n\tusers Users\n}", "type Service struct {\n\trepo   Repository\n\tusers  Users\n\ttx     Transactor\n\tevents Events\n}",
+		"\t\"github.com/ifzenelse-team/gosei/problem\"\n)", "\t\"github.com/ifzenelse-team/gosei/events\"\n\t\"github.com/ifzenelse-team/gosei/problem\"\n)",
+		"type Service struct {\n\trepo  Repository\n\tusers Users\n}", "type Service struct {\n\trepo   Repository\n\tusers  Users\n\ttx     Transactor\n\tevents events.Publisher\n}",
 		"func NewService(repo Repository, users Users) *Service {\n\treturn &Service{repo: repo, users: users}\n}",
-		"func NewService(repo Repository, users Users, tx Transactor, events Events) *Service {\n\treturn &Service{repo: repo, users: users, tx: tx, events: events}\n}",
+		"func NewService(repo Repository, users Users, tx Transactor, publisher events.Publisher) *Service {\n\treturn &Service{repo: repo, users: users, tx: tx, events: publisher}\n}",
 		"// Create stores a new order. The name is stored without the spaces\n// around it; ErrBlankName when nothing else is left.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\tname, err := cleanName(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\titem := &Order{Name: name}\n\tif err := s.repo.Create(ctx, item); err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}",
-		"// Create stores a new order and announces it, in one transaction.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\tname, err := cleanName(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\titem := &Order{Name: name}\n\terr = s.tx.Tx(ctx, func(ctx context.Context) error {\n\t\tif err := s.repo.Create(ctx, item); err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn s.events.OrderCreated(ctx, item)\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}")
+		"// Create stores a new order and announces it, in one transaction.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\tname, err := cleanName(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\titem := &Order{Name: name}\n\terr = s.tx.Tx(ctx, func(ctx context.Context) error {\n\t\tif err := s.repo.Create(ctx, item); err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn s.events.Publish(ctx, Created{ID: item.ID, Name: item.Name})\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}")
 	replace(t, root, "internal/orders/module.go",
 		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/events\"\n",
 		"func New(db *data.DB, users core.Users) *Module {\n\tservice := core.NewService(core.NewRepository(db), users)",
-		"func New(db *data.DB, users core.Users, publisher events.Publisher) *Module {\n\tservice := core.NewService(core.NewRepository(db), users, db, announcer{publisher})")
+		"func New(db *data.DB, users core.Users, publisher events.Publisher) *Module {\n\tservice := core.NewService(core.NewRepository(db), users, db, publisher)")
 	replace(t, root, "internal/orders/internal/core/users_test.go",
 		"core.NewService(nil, stubUsers{})", "core.NewService(nil, stubUsers{}, nil, nil)")
 	replace(t, root, "internal/orders/internal/core/handler_test.go",
@@ -159,7 +160,7 @@ func TestTwoModules(t *testing.T) {
 		"func NewService(repo Repository) *Service {\n\treturn &Service{repo: repo}\n}",
 		"func NewService(repo Repository, tx Transactor, queue jobs.Enqueuer) *Service {\n\treturn &Service{repo: repo, tx: tx, queue: queue}\n}")
 	replace(t, root, "internal/notifications/internal/core/service.go",
-		"\t\"github.com/google/uuid\"\n)", "\t\"github.com/google/uuid\"\n\n\t\"github.com/ifzenelse-team/gosei/jobs\"\n)")
+		"\t\"github.com/ifzenelse-team/gosei/problem\"\n)", "\t\"github.com/ifzenelse-team/gosei/jobs\"\n\t\"github.com/ifzenelse-team/gosei/problem\"\n)")
 	replace(t, root, "internal/notifications/internal/core/handler_test.go",
 		"\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n", "\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n\t\"github.com/ifzenelse-team/gosei/jobs/jobstest\"\n",
 		"notifications.New(db)", "notifications.New(db, &jobstest.Recorder{})")

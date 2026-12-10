@@ -65,7 +65,7 @@ func TestAFailureOfTheRealBinaryIsReportedOnce(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()
 	e, out := testEnv(dir)
-	if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--local", repo, "--git=false", "--auth", "gateway"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--local", repo, "--git=false", "--auth", "gateway"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	root := filepath.Join(dir, "shop")

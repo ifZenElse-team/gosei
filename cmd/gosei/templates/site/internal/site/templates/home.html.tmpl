@@ -1,78 +1,35 @@
 {{define "content"}}
 <header class="hero">
-  <div class="logos">
-    <a href="https://github.com/ifzenelse-team/gosei"><img src="{{asset "gosei.svg"}}" alt="gosei logo" /></a>
-    <span class="plus">+</span>
-    <span class="badge">html/template<br />htmx</span>
-  </div>
-  <h1><span>gosei</span> + Go templates</h1>
-  <p class="lead">
-    Edit <code>internal/site/templates/home.html</code> and save: the page reloads by itself.
-  </p>
+  <h1>{{appName}}</h1>
+  <p class="lead">This is the start page, <code>internal/site/templates/home.html</code>. The pages of the modules are in the navigation above.</p>
 </header>
 
-{{template "status" .}}
+<section class="card">
+  <div class="status"><span class="dot up"></span><span class="name">Application</span><span>running</span></div>
+  {{range .Checks}}
+  <div class="status">
+    <span class="dot {{if .Up}}up{{else}}down{{end}}"></span>
+    <span class="name">{{.Label}}</span>
+    <span>{{if .Up}}connected{{else}}not connected: {{.Error}}{{end}}</span>
+  </div>
+  {{end}}
+</section>
 <%- if .AuthSession %>
 
-{{/* Who is signed in. Signing out is a form: a request that changes
-     something is never a link. */}}
+{{/* Signing out is a form: a request that changes something is never a
+     link. */}}
 <section class="card">
-  <h2>Account</h2>
   {{with .User}}
   <p>Signed in as <strong>{{or .Email .UserID}}</strong>{{if .Roles}} · roles: {{range $i, $r := .Roles}}{{if $i}}, {{end}}{{$r}}{{end}}{{end}}</p>
   <form method="post" action="/sign-out"><button type="submit">Sign out</button></form>
   {{else}}
-  <p class="hint">The pages of the modules are for signed-in users. <a href="/sign-in">Sign in</a></p>
+  <p><a href="/sign-in">Sign in</a>. The first administrator: <code>gosei users create you@example.com --role admin</code>.</p>
   {{end}}
 </section>
-
-{{/* The panels of the modules are for signed-in users. */}}
-{{if .User}}
-{{range nav}}
-<section class="card" hx-get="{{.Path}}" hx-trigger="load" hx-swap="outerHTML">
-  <h2>{{.Title}}</h2>
-  <p class="hint"><a href="{{.Path}}">Open {{.Title}}</a></p>
-</section>
-{{end}}
-{{end}}
-<%- else %>
-
-{{/* Every module with pages puts itself into the navigation. Its panel is
-     loaded here by htmx; without JavaScript the link still works. */}}
-{{range nav}}
-<section class="card" hx-get="{{.Path}}" hx-trigger="load" hx-swap="outerHTML">
-  <h2>{{.Title}}</h2>
-  <p class="hint"><a href="{{.Path}}">Open {{.Title}}</a></p>
-</section>
-{{end}}
 <%- end %>
 
 <footer>
   <a href="/docs">API documentation</a>
   <a href="https://github.com/ifzenelse-team/gosei/tree/main/docs">gosei guide</a>
-  <a href="https://htmx.org">htmx</a>
 </footer>
-{{end}}
-
-{{/* A block of its own, so that htmx can ask for it alone: GET /status. */}}
-{{define "status"}}
-<section class="card" id="status" hx-get="/status" hx-trigger="every 5s" hx-swap="outerHTML">
-  <h2>Backend</h2>
-  <p class="hint">
-    Rendered on the server from the health checks of the modules — what <code>/readyz</code> reports.
-    This block refreshes itself every few seconds.
-  </p>
-  <div class="status">
-    <span class="dot up"></span>
-    <span class="name">Application</span>
-    <span>running</span>
-  </div>
-  {{range .Checks}}
-  <div class="status">
-    <span class="dot {{if .Up}}up{{else}}down{{end}}"></span>
-    <span class="name">{{.Label}}</span>
-    <span>{{if .Up}}connected · {{.LatencyMs}} ms{{else}}not connected: {{.Error}}{{end}}</span>
-  </div>
-  {{end}}
-</section>
 {{end}}

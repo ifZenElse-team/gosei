@@ -154,7 +154,7 @@ func TestUpdate(t *testing.T) {
 	// An update that gives nothing to change is refused, and changes
 	// nothing. A member that is null is absent.
 	for _, body := range []map[string]any{{}, {"name": nil}} {
-		c.Patch(path, body).RequireProblem(http.StatusConflict, core.CodeNoChanges)
+		c.Patch(path, body).RequireProblem(http.StatusConflict, "no_changes")
 	}
 	c.Get(path).RequireStatus(http.StatusOK).JSON(&got)
 	if !same(got, updated) {
@@ -171,11 +171,11 @@ func TestUpdate(t *testing.T) {
 	// A name of spaces only breaks a rule of the service, reported like a
 	// failed tag, with the code of the rule.
 	p := c.Patch(path, map[string]any{"name": "   "}).RequireProblem(http.StatusUnprocessableEntity, web.CodeInvalidArgument)
-	if len(p.Errors) != 1 || p.Errors[0].Location != "body.name" || p.Errors[0].Code != core.RuleBlank {
+	if len(p.Errors) != 1 || p.Errors[0].Location != "body.name" || p.Errors[0].Code != "blank" {
 		t.Fatalf("a blank name: %+v", p)
 	}
 
-	c.Patch("/v1/<%.Name%>/"+uuid.NewString(), map[string]any{"name": "x"}).RequireProblem(http.StatusNotFound, core.CodeNotFound)
+	c.Patch("/v1/<%.Name%>/"+uuid.NewString(), map[string]any{"name": "x"}).RequireProblem(http.StatusNotFound, "<%.EntitySnake%>_not_found")
 }
 
 func TestDeleteIsSoft(t *testing.T) {
@@ -195,7 +195,7 @@ func TestDeleteIsSoft(t *testing.T) {
 	for _, res := range []*webtest.Response{
 		c.Get(path), c.Patch(path, map[string]any{"name": "x"}), c.Delete(path),
 	} {
-		res.RequireProblem(http.StatusNotFound, core.CodeNotFound)
+		res.RequireProblem(http.StatusNotFound, "<%.EntitySnake%>_not_found")
 	}
 	var page web.Page[core.<%.Entity%>Response]
 	c.Get("/v1/<%.Name%>").RequireStatus(http.StatusOK).JSON(&page)
@@ -218,7 +218,7 @@ func TestDeleteIsSoft(t *testing.T) {
 func TestErrors(t *testing.T) {
 	c := client(t)
 
-	c.Get("/v1/<%.Name%>/" + uuid.NewString()).RequireProblem(http.StatusNotFound, core.CodeNotFound)
+	c.Get("/v1/<%.Name%>/" + uuid.NewString()).RequireProblem(http.StatusNotFound, "<%.EntitySnake%>_not_found")
 
 	// Invalid input is reported at its location.
 	for path, location := range map[string]string{
@@ -236,7 +236,7 @@ func TestErrors(t *testing.T) {
 	// location with the code of the rule, and a name is stored without the
 	// spaces around it.
 	p := c.Post("/v1/<%.Name%>", map[string]any{"name": " \t "}).RequireProblem(http.StatusUnprocessableEntity, web.CodeInvalidArgument)
-	if len(p.Errors) != 1 || p.Errors[0].Location != "body.name" || p.Errors[0].Code != core.RuleBlank {
+	if len(p.Errors) != 1 || p.Errors[0].Location != "body.name" || p.Errors[0].Code != "blank" {
 		t.Fatalf("a blank name: %+v", p)
 	}
 	var created core.<%.Entity%>Response

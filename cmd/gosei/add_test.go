@@ -16,7 +16,7 @@ func plainProject(t *testing.T, extra ...string) (root string, r *recorder) {
 	dir := t.TempDir()
 	r = &recorder{}
 	e, out := r.env(dir)
-	args := append([]string{"new", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--port", "9200"}, extra...)
+	args := append([]string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--port", "9200"}, extra...)
 	if err := run(context.Background(), args, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -137,12 +137,13 @@ func TestAddFrontend(t *testing.T) {
 	if strings.Count(ignore, "# Editors and OS") != 1 {
 		t.Errorf("only the frontend section is appended to .gitignore:\n%s", ignore)
 	}
-	// The start page calls the module the project has, and tells the truth
-	// about where its data lives.
-	page := has(t, root, "frontend/src/pages/HomePage.tsx", "/v1/hello", "kept in memory")
+	// The module the project has gets its API and its page; the start
+	// page says whether the backend answers, and nothing of a database the
+	// project does not have.
+	page := has(t, root, "frontend/src/pages/HomePage.tsx", "readiness()", "<h1>shop</h1>")
 	has(t, root, "frontend/src/pages/HelloPage.tsx", "helloQueries.page")
 	has(t, root, "frontend/src/routes.ts", "path: '/hello'")
-	if strings.Contains(page, "PostgreSQL") {
+	if strings.Contains(page, "Database") {
 		t.Errorf("a project without a database:\n%s", page)
 	}
 	// The documents the generator wrote are regenerated for the new shape.
@@ -150,7 +151,7 @@ func TestAddFrontend(t *testing.T) {
 	has(t, root, "AGENTS.md", "frontend/src/api/", "schema.d.ts", "gosei gen api", "npm run check")
 
 	r.ran(t, "[frontend] npm install")
-	for _, want := range []string{"✔ Wrote the frontend", "✔ Wired it into main.go", "✔ Updated README.md and AGENTS.md", "✔ Installed frontend dependencies", "calls the API of the hello module"} {
+	for _, want := range []string{"✔ Wrote the frontend", "✔ Wired it into main.go", "✔ Updated README.md and AGENTS.md", "✔ Installed frontend dependencies", "the API of hello in the frontend, and its page"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
@@ -190,19 +191,21 @@ func TestAddAstroFrontend(t *testing.T) {
 	}
 	has(t, root, "main.go", `"example.com/acme/shop/internal/frontend"`, "web.WithFrontend(frontend.Dist())")
 	has(t, root, ".gitignore", "node_modules/", "!/internal/frontend/dist/.gitkeep")
-	// The start page calls the module the project has.
-	page := has(t, root, "frontend/src/pages/index.astro", "createHello", "POST /v1/hello", "kept in memory")
-	if strings.Contains(page, "PostgreSQL") {
+	// The module the project has gets its calls; the start page says
+	// whether the backend answers.
+	has(t, root, "frontend/src/api/hello.ts", "createHello")
+	page := has(t, root, "frontend/src/pages/index.astro", "readiness()")
+	if strings.Contains(page, "Database") {
 		t.Errorf("a project without a database:\n%s", page)
 	}
 	// The documents are regenerated for an Astro project.
-	if readme := has(t, root, "README.md", "http://localhost:4321", "gosei build", "src/pages"); readme == before || strings.Contains(readme, "5173") {
+	if readme := has(t, root, "README.md", "http://localhost:4321", "gosei build"); readme == before || strings.Contains(readme, "5173") {
 		t.Errorf("README.md:\n%s", readme)
 	}
-	has(t, root, "AGENTS.md", "http://localhost:4321", "astro.config.mjs", "npm run check")
+	has(t, root, "AGENTS.md", "http://localhost:4321", "npm run check")
 
 	r.ran(t, "[frontend] npm install")
-	for _, want := range []string{"✔ Wrote the frontend", "✔ Wired it into main.go", "✔ Updated README.md and AGENTS.md", "Frontend       http://localhost:4321  (Astro, in frontend/)", "calls the API of the hello module"} {
+	for _, want := range []string{"✔ Wrote the frontend", "✔ Wired it into main.go", "✔ Updated README.md and AGENTS.md", "Frontend       http://localhost:4321  (Astro, in frontend/)", "the API of hello in the frontend"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
@@ -267,15 +270,15 @@ func TestAddLeavesReworkedFilesAlone(t *testing.T) {
 		"web.New(cfg.Web, web.WithFrontend(frontend.Dist()))",
 		"– README.md · edited by hand, left as it is",
 		"✔ Updated AGENTS.md",
-		"no module with the generated API was found to call",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
 	}
-	// The frontend itself is written all the same, without the demo.
-	if page := has(t, root, "frontend/src/pages/HomePage.vue", "BackendStatus"); strings.Contains(page, "Try the API") {
-		t.Errorf("no module to call, yet the page has the demo:\n%s", page)
+	// The frontend itself is written all the same, without the module.
+	has(t, root, "frontend/src/pages/HomePage.vue", "readiness()")
+	if exists(filepath.Join(root, "frontend/src/api/hello.ts")) || strings.Contains(out.String(), "the API of hello") {
+		t.Errorf("a module whose API is not the generated one is left out of the frontend:\n%s", out)
 	}
 
 	// For the database: a variable named db already taken.
@@ -329,8 +332,11 @@ func TestAddDatabase(t *testing.T) {
 				t.Error(".env.local is the user's and must not be touched")
 			}
 			has(t, root, "compose.yaml", "image: postgres:18", "${DATABASE__PORT:-5599}:5432")
-			has(t, root, "README.md", "PostgreSQL", "gosei db psql")
-			has(t, root, "AGENTS.md", "migrations/      the SQL migrations of the whole project", "gosei gen migration <name>", constructorArg(variant)+".Conn(ctx)")
+			has(t, root, "README.md", "PostgreSQL", "GOSEI_TEST_DATABASE_URL")
+			has(t, root, "AGENTS.md", "migrations/      the SQL migrations of the whole project", "gosei gen migration <name>", "gosei db psql")
+			// The application of the tests of main_test.go gets a database of
+			// its own.
+			has(t, root, "main_test.go", `"github.com/ifzenelse-team/gosei/data/datatest"`, "\tcfg.Database = datatest.Config(t)\n\tassemble(app, cfg)")
 			has(t, root, "README.md", "gosei gen migration")
 			has(t, root, "migrations/migrations.go", "package migrations", "//go:embed *", "func Files() fs.FS")
 
@@ -472,7 +478,7 @@ func TestAddToARealProject(t *testing.T) {
 			dir := t.TempDir()
 			ctx := context.Background()
 			e, out := testEnv(dir)
-			if err := run(ctx, []string{"new", "shop", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
+			if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			project, out := testEnv(filepath.Join(dir, "shop"))

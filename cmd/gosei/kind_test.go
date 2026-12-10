@@ -154,7 +154,7 @@ func TestNewWithAKind(t *testing.T) {
 		dir := t.TempDir()
 		r := &recorder{}
 		e, out := r.env(dir)
-		err := run(ctx, append([]string{"new", "svc", "--module", "example.com/acme/svc", "--git=false", "--no-install"}, args...), e)
+		err := run(ctx, append([]string{"new", "--first-module", "hello", "svc", "--module", "example.com/acme/svc", "--git=false", "--no-install"}, args...), e)
 		return filepath.Join(dir, "svc"), out.String(), r, err
 	}
 
@@ -282,8 +282,8 @@ func TestNewWithAKind(t *testing.T) {
 			"outbox.WithBroker(broker, orders.Created{})", "\t)\n\n\t// The relay of events goes after the modules whose handlers it runs, so\n\t// that it stops before them.\n\tapp.Use(box)")
 		has(t, root, "config.go", "Events   outbox.Config", "Broker   nats.Config")
 		has(t, root, ".env", "BROKER__PREFIX=events", "BROKER__NATS__URLS=nats://127.0.0.1:4222")
-		has(t, root, "AGENTS.md", "| Broker | NATS JetStream (`events/nats`), fed by the outbox |", "**Announce an event to other services**", "In `main.go`, pass B the outbox, `box`.")
-		has(t, root, "README.md", "- **Broker:** NATS JetStream", "docker run --rm -p 127.0.0.1:4222:4222 nats:2 -js")
+		has(t, root, "AGENTS.md", "| Broker | NATS JetStream (`events/nats`), fed by the outbox |", "| `broker.md` |")
+		has(t, root, "README.md", "- **Broker:** NATS JetStream", "(`docker run --rm -p 127.0.0.1:4222:4222\nnats:2 -js`)")
 		if !strings.Contains(out, "Broker         NATS JetStream") {
 			t.Errorf("the summary does not name the broker:\n%s", out)
 		}
@@ -580,7 +580,7 @@ func TestNewServicePassesItsTests(t *testing.T) {
 	dir := t.TempDir()
 	e, out := testEnv(dir)
 	ctx := context.Background()
-	args := []string{"new", "orders", "--explicit", "--kind", "service", "--db", "pgx", "--auth", "gateway", "--grpc", "--broker", "nats",
+	args := []string{"new", "--first-module", "hello", "orders", "--explicit", "--kind", "service", "--db", "pgx", "--auth", "gateway", "--grpc", "--broker", "nats",
 		"--module", "example.com/acme/orders", "--local", repo, "--git=false"}
 	if err := run(ctx, args, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
