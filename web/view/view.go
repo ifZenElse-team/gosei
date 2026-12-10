@@ -29,6 +29,11 @@
 // page on its own, without the layout: what a request made by htmx wants in
 // return. Fragment picks the name for a handler that serves both kinds of
 // request.
+//
+// The request. Every template — the layout, a page, a fragment, the error
+// page — is rendered with the request at hand: the functions user, can,
+// nav, path and link answer for it, and so does a function of WithFuncs
+// whose first parameter is a fiber.Ctx. A page's data is its own.
 package view
 
 import (
@@ -43,13 +48,18 @@ import (
 	"io/fs"
 	"log/slog"
 	"mime"
+	"net/http"
+	"net/url"
 	"path"
+	"reflect"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/auth"
 	"github.com/ifzenelse-team/gosei/web"
 )
 
@@ -85,7 +95,9 @@ type Link struct {
 
 // NavProvider is implemented by modules that want their pages in the
 // navigation. The layout lists the links of all modules with the "nav"
-// template function, in module registration order.
+// template function, in module registration order: those the user of the
+// request may follow (web.Allowed), so that a link to a page for a role
+// is not shown to whom it would refuse.
 type NavProvider interface {
 	Nav() []Link
 }
@@ -103,7 +115,19 @@ const layoutName = "layout"
 // Option customises an Engine.
 type Option func(*Engine)
 
-// WithFuncs adds template functions, available in every template.
+// WithFuncs adds template functions, available in every template. A
+// function whose first parameter is a fiber.Ctx is given the request the
+// template is rendered for, and is called in the template without it: the
+// place of what every page shows of its request — the language and the
+// time zone of the user, say:
+//
+//	view.WithFuncs(template.FuncMap{
+//		"lang": func(c fiber.Ctx) string { return prefs(c).Lang },               // {{lang}}
+//		"when": func(c fiber.Ctx, t time.Time) string { return prefs(c).Time(t) }, // {{when .CreatedAt}}
+//	})
+//
+// Such a function is given a nil fiber.Ctx when a page is rendered outside
+// a request (Render of fiber.Views, called directly).
 func WithFuncs(funcs template.FuncMap) Option {
 	return func(e *Engine) {
 		for name, fn := range funcs {
@@ -122,7 +146,7 @@ type Engine struct {
 	log    *slog.Logger
 	app    string
 	boot   string // changes with every start of the application
-	pages  map[string]*template.Template
+	pages  map[string]*page
 	nav    []Link
 	static fs.FS
 	hashes map[string]string // static file → hash of its content
@@ -167,7 +191,7 @@ func (e *Engine) Init(app *gosei.App) error {
 	if err != nil {
 		return err
 	}
-	e.pages = map[string]*template.Template{}
+	e.pages = map[string]*page{}
 
 	// Pages of the shell: every template at the top of templates/ but the
 	// layout itself.
@@ -230,12 +254,16 @@ func templatesDir(fsys fs.FS) (fs.FS, bool) {
 func (e *Engine) base() (*template.Template, error) {
 	funcs := template.FuncMap{
 		"appName": func() string { return e.app },
-		"nav":     func() []Link { return e.nav },
 		"asset":   e.asset,
 		// liveReload goes at the end of the layout's body.
 		"liveReload": e.liveReloadScript,
 	}
 	for name, fn := range e.funcs {
+		funcs[name] = fn
+	}
+	// The functions of the request: placeholders of the right type, for
+	// the parser; each copy of a page that renders gets its own.
+	for name, fn := range e.requestFuncs(&instance{}) {
 		funcs[name] = fn
 	}
 
@@ -264,6 +292,28 @@ func (e *Engine) base() (*template.Template, error) {
 	return base, nil
 }
 
+// page is a page: its templates as parsed, which are never executed, and
+// the copies of them that render, one request at a time each.
+//
+// html/template knows its functions when it parses, and they are the same
+// for every execution. The functions of the request differ from one
+// request to the next, so a page renders with a copy of its templates
+// whose functions are bound to a slot the request is put into for the
+// duration of the rendering. Copies are kept for the next request: a copy
+// costs as much as rendering the page once more, a request that finds one
+// nothing.
+type page struct {
+	parsed *template.Template
+	copies sync.Pool // *instance
+}
+
+// instance is a copy of the templates of a page and the request it is
+// rendering, nil between two.
+type instance struct {
+	t *template.Template
+	c fiber.Ctx
+}
+
 func (e *Engine) addPage(base *template.Template, fsys fs.FS, file, name string) error {
 	if _, dup := e.pages[name]; dup {
 		return fmt.Errorf("view: the page %q is defined twice", name)
@@ -272,17 +322,32 @@ func (e *Engine) addPage(base *template.Template, fsys fs.FS, file, name string)
 	if err != nil {
 		return err
 	}
-	page, err := base.Clone()
+	parsed, err := base.Clone()
 	if err != nil {
 		return err
 	}
 	// The page defines the blocks the layout lays out; parsing it into the
 	// clone overrides the defaults of the layout for this page alone.
-	if _, err := page.New(name).Parse(string(content)); err != nil {
+	if _, err := parsed.New(name).Parse(string(content)); err != nil {
 		return fmt.Errorf("view: page %q: %w", name, err)
 	}
-	e.pages[name] = page
+	e.pages[name] = &page{parsed: parsed}
 	return nil
+}
+
+// instance returns a copy of the page to render with, a new one when no
+// copy is free.
+func (e *Engine) instance(p *page) (*instance, error) {
+	if inst, ok := p.copies.Get().(*instance); ok {
+		return inst, nil
+	}
+	t, err := p.parsed.Clone()
+	if err != nil {
+		return nil, err
+	}
+	inst := &instance{t: t}
+	t.Funcs(e.requestFuncs(inst))
+	return inst, nil
 }
 
 // Load implements fiber.Views. The templates are parsed in Init.
@@ -290,27 +355,42 @@ func (e *Engine) Load() error { return nil }
 
 // Render implements fiber.Views: it writes the page called name, inside the
 // layout, or — for a name like "orders/index#list" — one block of it on its
-// own. Handlers call it through c.Render.
+// own, outside a request: the functions of the request answer for nobody.
+// Handlers render through c.Render, which the web module passes to
+// RenderRequest.
 func (e *Engine) Render(out io.Writer, name string, data any, _ ...string) error {
+	return e.RenderRequest(nil, out, name, data)
+}
+
+// RenderRequest implements web.RequestViews: Render, for the request c.
+func (e *Engine) RenderRequest(c fiber.Ctx, out io.Writer, name string, data any) error {
 	pageName, fragment, _ := strings.Cut(name, "#")
-	page, ok := e.pages[pageName]
+	p, ok := e.pages[pageName]
 	if !ok {
 		return fmt.Errorf("view: no page %q; there are: %s", pageName, strings.Join(e.Pages(), ", "))
 	}
 	block := layoutName
 	if fragment != "" {
-		if page.Lookup(fragment) == nil {
+		if p.parsed.Lookup(fragment) == nil {
 			return fmt.Errorf("view: page %q has no block %q", pageName, fragment)
 		}
 		block = fragment
 	}
+	inst, err := e.instance(p)
+	if err != nil {
+		return err
+	}
 	// Rendered to memory first: a template that fails halfway must not
 	// leave half a page in the response.
 	var buf bytes.Buffer
-	if err := page.ExecuteTemplate(&buf, block, data); err != nil {
+	inst.c = c
+	err = inst.t.ExecuteTemplate(&buf, block, data)
+	inst.c = nil
+	p.copies.Put(inst)
+	if err != nil {
 		return fmt.Errorf("view: %s: %w", name, err)
 	}
-	_, err := out.Write(buf.Bytes())
+	_, err = out.Write(buf.Bytes())
 	return err
 }
 
@@ -328,6 +408,131 @@ func (e *Engine) Pages() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// --- the functions of the request ----------------------------------------
+
+var ctxType = reflect.TypeFor[fiber.Ctx]()
+
+// requestFuncs are the functions of the request rendered by inst: those of
+// the engine and those of WithFuncs that take a fiber.Ctx.
+func (e *Engine) requestFuncs(inst *instance) template.FuncMap {
+	funcs := template.FuncMap{
+		// user is who is signed in, nil for nobody.
+		"user": func() *auth.Identity {
+			if inst.c == nil {
+				return nil
+			}
+			if id, ok := auth.From(inst.c.Context()); ok {
+				return &id
+			}
+			return nil
+		},
+		// can reports whether the user may call a route: "/people" (GET)
+		// or "POST /issues/42/delete".
+		"can": func(route string) bool {
+			if inst.c == nil {
+				return false
+			}
+			method, target, ok := strings.Cut(route, " ")
+			if !ok {
+				method, target = http.MethodGet, route
+			}
+			return web.Allowed(inst.c, method, strings.TrimSpace(target))
+		},
+		// nav is the links of the modules the user may follow.
+		"nav": func() []Link {
+			if inst.c == nil {
+				return e.nav
+			}
+			links := make([]Link, 0, len(e.nav))
+			for _, l := range e.nav {
+				if web.Allowed(inst.c, http.MethodGet, l.Path) {
+					links = append(links, l)
+				}
+			}
+			return links
+		},
+		// path is the path of the request.
+		"path": func() string {
+			if inst.c == nil {
+				return ""
+			}
+			return inst.c.Path()
+		},
+		// link is the URL of the request with the query parameters given
+		// in pairs set — an empty value removes one — and the others kept:
+		// a page of a list, its order, with its filters.
+		"link": func(pairs ...any) (string, error) {
+			if inst.c == nil {
+				return "", errors.New("link: no request")
+			}
+			return QueryLink(inst.c, pairs...)
+		},
+	}
+	for name, fn := range e.funcs {
+		v := reflect.ValueOf(fn)
+		t := v.Type()
+		if t.Kind() != reflect.Func || t.NumIn() == 0 || t.In(0) != ctxType {
+			continue
+		}
+		in := make([]reflect.Type, t.NumIn()-1)
+		for i := range in {
+			in[i] = t.In(i + 1)
+		}
+		out := make([]reflect.Type, t.NumOut())
+		for i := range out {
+			out[i] = t.Out(i)
+		}
+		bound := reflect.FuncOf(in, out, t.IsVariadic())
+		funcs[name] = reflect.MakeFunc(bound, func(args []reflect.Value) []reflect.Value {
+			c := reflect.Zero(ctxType)
+			if inst.c != nil {
+				c = reflect.ValueOf(inst.c)
+			}
+			if t.IsVariadic() {
+				return v.CallSlice(append([]reflect.Value{c}, args...))
+			}
+			return v.Call(append([]reflect.Value{c}, args...))
+		}).Interface()
+	}
+	return funcs
+}
+
+// QueryLink returns the URL of the request c with the query parameters given in
+// pairs — name, value, name, value — set, and its other parameters kept; a
+// value that is "" or nil removes the parameter. It is the "link" template
+// function: the pager and the headers of a list keep its filters.
+//
+//	<a href="{{link "page" .List.Next}}">Next</a>
+//	<a href="{{link "sort" "title" "page" ""}}">Title</a>
+func QueryLink(c fiber.Ctx, pairs ...any) (string, error) {
+	if len(pairs)%2 != 0 {
+		return "", errors.New("link: give the parameters in pairs, name then value")
+	}
+	q := url.Values{}
+	for k, v := range c.Request().URI().QueryArgs().All() {
+		q.Add(string(k), string(v))
+	}
+	for i := 0; i < len(pairs); i += 2 {
+		name, ok := pairs[i].(string)
+		if !ok {
+			return "", fmt.Errorf("link: the name of a parameter is a string, not %T", pairs[i])
+		}
+		value := ""
+		if pairs[i+1] != nil {
+			value = fmt.Sprint(pairs[i+1])
+		}
+		if value == "" {
+			q.Del(name)
+		} else {
+			q.Set(name, value)
+		}
+	}
+	if len(q) == 0 {
+		return c.Path(), nil
+	}
+	return c.Path() + "?" + q.Encode(), nil
 }
 
 // IsHTMX reports whether the request was made by htmx, which wants a
