@@ -40,7 +40,6 @@ type captured struct {
 	Tags       map[string]string `json:"tags,omitempty"`
 	Count      int               `json:"count,string"`
 	Internal   string            `json:"-"`
-	hidden     string
 }
 
 func (captured) EventName() string { return "payments.captured" }

@@ -196,14 +196,14 @@ func TestAServiceCallsWithItsKey(t *testing.T) {
 	server, serverLogs := app(t, rpc.Config{},
 		servicekey.New(servicekey.Config{Keys: []string{"orders:" + ordersKey, "shipping:" + shippingKey}}), who)
 
-	call := func(key string) (error, *logBuffer) {
+	call := func(key string) (*logBuffer, error) {
 		client := rpc.NewClient("billing", rpc.ClientConfig{Target: server.Addr(), Insecure: true, Key: key})
 		logs := runApp(t, client)
 		_, err := testpb.NewTestServiceClient(client).UnaryCall(context.Background(), &testpb.SimpleRequest{})
-		return err, logs
+		return logs, err
 	}
 
-	err, clientLogs := call(ordersKey)
+	clientLogs, err := call(ordersKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestAServiceCallsWithItsKey(t *testing.T) {
 		"":          codes.Unauthenticated,  // no key
 		strings.Replace(ordersKey, "orders", "ORDERS", 1): codes.Unauthenticated, // a key nobody has
 	} {
-		if err, _ := call(key); status.Code(err) != want {
+		if _, err := call(key); status.Code(err) != want {
 			t.Errorf("with the key of %.8q…: %v, want %v", key, err, want)
 		}
 	}

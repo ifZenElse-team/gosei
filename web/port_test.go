@@ -15,7 +15,7 @@ func TestATakenPortSaysWhatToSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	a := goseitest.New()
 	a.Use(web.New(web.Config{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port}))
 	if err := a.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "is taken") || !strings.Contains(err.Error(), "WEB__PORT") {
