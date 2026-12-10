@@ -6,7 +6,7 @@ go 1.27.0
 
 require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
-	github.com/ifzenelse-team/gosei v0.5.0
+	github.com/ifzenelse-team/gosei v0.7.0
 	github.com/ifzenelse-team/gosei/cache/redis v0.5.0
 	github.com/ifzenelse-team/gosei/data v0.5.0
 	github.com/ifzenelse-team/gosei/events/nats v0.5.0
@@ -45,8 +45,8 @@ require (
 	github.com/valyala/fasthttp v1.79.0 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
