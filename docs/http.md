@@ -634,6 +634,77 @@ c.With("X-Forwarded-For", "198.51.100.1, 203.0.113.7").Post("/v1/newsletter/subs
 c.With("X-Forwarded-For", "203.0.113.8").Post("/v1/newsletter/subscribe", body).RequireStatus(http.StatusAccepted)
 ```
 
+### Idempotency-Key
+
+A client that sends a `POST` and does not get the answer — a timeout, a
+broken connection, a crash of the instance — does not know whether it was
+applied. With an `Idempotency-Key` it sends it again: an operation declared
+`web.Idempotent` applies a request with a key once, and answers a repeat
+with the first answer.
+
+```go
+import "github.com/ifzenelse-team/gosei/data/idemstore"
+
+// main.go: the answers are kept in PostgreSQL
+app.Use(db, idemstore.New(db))
+```
+
+```go
+// module.go
+huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "orders-create", "Place an order"
+	op.DefaultStatus = http.StatusCreated
+}, web.SignedIn(), web.Idempotent(24*time.Hour))
+```
+
+```http
+POST /v1/orders
+Idempotency-Key: 7c1f0e7e-5d2a-4a59-9b0e-2f3f6d1c9a40
+
+201 Created                       ← applied
+201 Created                       ← the same request again: not applied, the first answer
+Idempotency-Replayed: true
+```
+
+| Request | Answer |
+|---|---|
+| no `Idempotency-Key` | the operation runs, as any other |
+| a new key | the operation runs; a 2xx answer is kept for the TTL |
+| the key again, the same request (method, path, query, body) | the kept answer, with `Idempotency-Replayed: true`; the handler does not run |
+| the key again, another request | 422 `idempotency_key_reused` |
+| the key again while the first has not ended | 409 `idempotency_key_in_use`: repeat it later |
+| the key again after an answer that is not a 2xx | the operation runs again: nothing was kept |
+
+- **A key is the caller's.** It is kept per signed-in user (per client
+  address for an anonymous caller) and per operation: no caller ever gets
+  the answer kept for another.
+- **The answer is kept with the effect.** `idemstore` runs the handler in
+  a transaction that what it writes through the database module joins —
+  `db.Tx`, `db.Conn`, the outbox, the queue of jobs —, and records the
+  answer in it before the commit: after a crash, a repeat gets the answer
+  if and only if the effect is there. An answer other than a 2xx rolls the
+  transaction back. With GORM, `idemstore.New(db, idemstore.WithTx(orm.Tx))`.
+  The transaction lasts as long as the handler, calls to other services
+  included: keep them within their timeouts.
+- Without `idemstore` each instance keeps the answers in its memory, after
+  the effect — the start says so (`web.idempotency.local`); right for
+  tests and an application without a database.
+- **The key of the effect goes on.** A handler that asks another service
+  for an effect makes the key of that request from `web.IdempotencyKey(ctx)`
+  and the caller, so that a repeat after a crash, which runs the handler
+  again, asks for the same effect:
+
+  ```go
+  key := "orders:" + customer + ":" + web.IdempotencyKey(ctx) // "" without a key: use the ID of the order
+  auth, err := m.billing.Authorize(ctx, &billingv1.AuthorizeRequest{IdempotencyKey: key, …})
+  ```
+
+It is checked after the rate limits and the access, before the input is
+read; the header and the refusals are in the OpenAPI document. A streamed
+answer is not kept: do not declare it on a streaming operation. The HTTP
+client of gosei retries a request with an `Idempotency-Key` whatever its
+method ([Calling other services](httpclient.md)).
+
 ### Signed requests: webhooks
 
 A request from another system that proves a shared secret — the webhook of

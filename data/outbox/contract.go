@@ -33,6 +33,13 @@ func (o *Outbox) contract(out io.Writer, args []string) error {
 		return errors.New("events contract: --write or --check, not both")
 	}
 	if o.broker == nil || len(o.public) == 0 {
+		if *check {
+			if _, err := os.Stat(file); err == nil {
+				return fmt.Errorf("events contract: the application publishes no event to a broker, and %s says it does; remove it, or list the public events in main.go", file)
+			}
+			fmt.Fprintln(out, "the application publishes no event to a broker: no contract")
+			return nil
+		}
 		return errors.New("events contract: the application publishes no event to a broker; list its public events in main.go, outbox.WithBroker(broker, orders.Created{}, …)")
 	}
 	contract, err := events.Contract(o.app, o.public...)

@@ -110,6 +110,9 @@ go vet ./...
 go test ./...              # the architecture test included
 gosei env --check          # .env.example is what Config writes
 gosei docs --check         # the generated files are current
+<%- if .NATS %>
+gosei events contract --check  # events.json is the contract of the public events
+<%- end %>
 <%- if .JSFrontend %>
 gosei gen api --check      # schema.d.ts is what the API produces
 (cd frontend && npm run check<% if .Skeleton %> && npm test<% end %><% if .FSD %> && npm run lint:fsd<% end %>)
@@ -198,17 +201,17 @@ go doc github.com/ifzenelse-team/gosei/web.Errors   # the API, one identifier
 <%- if .ModuleContracts %>
 | `modules.md` | let one module use another, add a table, publish an event, or wonder where code goes |
 | `events.md` | let modules react to what happens in another: events, the outbox, idempotent handlers |
-| `broker.md` | announce events to other services, or react to theirs |
+| `broker.md` | announce events to other services, or react to theirs; their contract (`events.json`) |
 | `jobs.md` | do work outside a request: jobs, limits, delays, schedules, the durable queue |
 <%- end %>
 | `configuration.md` | add or change a setting |
-| `http.md` | add an operation, a route, an error, a rate limit, a webhook, pagination, a download or a stream |
-| `auth.md` | sign users in, declare who may call an operation or open a page |
+| `http.md` | add an operation, a route, an error, a rate limit, an `Idempotency-Key`, a webhook, pagination, a download or a stream |
+| `auth.md` | sign users in, let another service call this one, declare who may call an operation or open a page |
 | `data.md` | write a query, a migration or a transaction; times are UTC |
-| `testing.md` | write a test |
+| `testing.md` | write a test, of this service or of several |
 | `sign.md` | put a link into an e-mail, a confirmation or a download |
 | `httpclient.md` | call another service over HTTP |
-| `grpc.md` | serve gRPC, or call another service over gRPC |
+| `grpc.md` | serve gRPC, or call another service over gRPC: retries, its errors, sharing a proto |
 | `cache.md` | cache a query, a value or the answer of another service |
 | `frontend.md` | work on a JavaScript frontend, or on how it is served and built |
 | `pages.md` | work on server-rendered pages: templates, htmx, forms |

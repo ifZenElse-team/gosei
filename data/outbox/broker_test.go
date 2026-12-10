@@ -812,6 +812,10 @@ func TestTheContractOfThePublicEventsIsWrittenAndChecked(t *testing.T) {
 	broker := events.NewMemoryBroker(events.BrokerConfig{})
 	_, box, _ := app(t, "orders", datatest.Config(t), fast, []outbox.Option{outbox.WithBroker(broker, Created{}, Cancelled{})})
 
+	_, none, _ := app(t, "shop", datatest.Config(t), fast, []outbox.Option{outbox.WithBroker(broker)})
+	if out, err := command(t, none, "contract", "--check"); err != nil || !strings.Contains(out, "no contract") {
+		t.Fatalf("check without public events: %v %q", err, out)
+	}
 	if _, err := command(t, box, "contract", "--check"); err == nil || !strings.Contains(err.Error(), "events.json does not exist") {
 		t.Fatalf("check without a file: %v", err)
 	}

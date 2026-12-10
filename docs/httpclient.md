@@ -88,6 +88,7 @@ input of a request.
 | `NOTIFIER__BASE_URL` | none | base URL of the service: `http` or `https`, a host, at most a path |
 | `NOTIFIER__TIMEOUT` | `10s` | total time of one call: every attempt, the waits between them, reading the answer |
 | `NOTIFIER__MAX_ATTEMPTS` | `3` | attempts of a call that is safe to retry; `1` turns retries off |
+| `NOTIFIER__KEY` | none | the key of this application at the service (secret), sent in `X-Service-Key` to the base URL only ([Calls between services](auth.md#calls-between-services)) |
 
 The zero value takes these defaults, so a test can pass
 `httpclient.Config{BaseURL: …}`.
