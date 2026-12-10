@@ -53,10 +53,54 @@ minor version may change the API.
   ([Shutdown](docs/deployment.md#shutdown)).
 - `gosei db reset`, `down` and `psql` refuse a database that gosei did not
   start; manage it with its own tools, as the message says.
+- **Server-rendered pages: the navigation follows the access of the
+  routes.** `{{range nav}}` lists only the links whose route lets the user
+  of the request in: a link to a page for a role is no longer shown to the
+  others, with no change to the project. A page that should be in the
+  navigation of everybody declares `web.Public()`.
+- The templates of a site are rendered with the request, so a template
+  function of `view.WithFuncs` whose first parameter is a `fiber.Ctx` is
+  now given the request (it was called with the first argument of the
+  template). A function of the project named `user`, `can`, `path` or
+  `link` keeps its meaning, in place of the engine's.
+- To have htmx swap a refused form (409, 422) as the generated pages do,
+  add to the `<head>` of `internal/site/templates/layout.html` the
+  `<meta name="htmx-config">` of a new site
+  ([The layout and the request](docs/pages.md#the-layout-and-the-request));
+  the layout of a new site also shows who is signed in and the sign-out
+  form, which the start page no longer does. The pages of a module of
+  v0.7.0 keep working as they are; `view.Submit` and `web.Bind` are there
+  to move them to ([A form](docs/pages.md#a-form)).
 
 
 ### Added
 
+- **A form of a page is the input of an operation.** `web.Bind(c, &in)`
+  reads a form (urlencoded, multipart or JSON), the query and the path into
+  the input type of an operation and validates it with the same schema:
+  the same 422, locations and messages as the API, each rule written once.
+  `view.Submit` is the whole of a form: bind, call the service,
+  Post/Redirect/Get on success, the form again with what was typed and
+  why on a refusal (422, 409 — of the tags or of the service), with and
+  without htmx; `view.Form` (`.Value`, `.Values`, `.Has`, `.Error`,
+  `.Message`) is the form in the template, `view.FormOf` fills it to edit
+  an item ([A form](docs/pages.md#a-form)).
+- **A list is declared once**, as the input of its operation: its page
+  binds the same `ListInput` with `web.Bind`; `{{link "page" 2}}` is the
+  URL of the request with a parameter changed and the others kept;
+  `web.Page` has `Pages`, `Prev` and `Next` for the pager. The guide shows
+  the storage side — optional conditions with `pgx.NamedArgs`, the orders a
+  list offers as a map, an index per order, full-text search — without a
+  query builder ([A list](docs/pages.md#a-list)).
+- **The layout knows the request.** Every template is rendered with it:
+  `{{user}}`, `{{can "POST /orders/42/delete"}}` (what the access declared
+  on the route says of this user), `{{nav}}` (only the links the user may
+  follow), `{{path}}`, `{{link …}}`; a function of `view.WithFuncs` whose
+  first parameter is a `fiber.Ctx` is given the request — where a project
+  hangs its language and time zone ([The layout and the
+  request](docs/pages.md#the-layout-and-the-request)). In Go,
+  `web.Allowed(c, method, path)` answers what `can` does.
+- `webtest`: `PostForm(path, url.Values)` posts a form as a browser does.
 - `web.Errors(core.ErrNotFound, core.ErrNoChanges)` declares the errors an
   operation answers with by the errors themselves — their status, code and
   the codes of their field errors, as `web.ErrorCodes` and
@@ -85,16 +129,23 @@ minor version may change the API.
 - The guide shows the import paths in the first example of every page
   (and in the wiring of the outbox and the queue), and how to write a
   link with a query in a server-rendered page without `template.URL`
-  ([Links with a query](docs/pages.md#links-with-a-query)).
+  ([A list](docs/pages.md#a-list)).
 
 
 ### Changed
 
+- **The page of a generated module is built on the inputs of its API**:
+  the form binds `CreateInput` (`view.Submit`), the list binds `ListInput`
+  and pages through all of it, newest first, with a pager that keeps its
+  query; a refused form is 422 with or without htmx. The layout of a site
+  lists the navigation the user may follow, who is signed in and the
+  sign-out form; the start page no longer carries the user. The module's
+  template is shorter (1,217 lines, from 1,276).
 - **A new project carries nothing to delete.** No module unless
   `--first-module` names one (the default was `hello`); the start page —
   of the site and of the React, Vue, Svelte and Astro frontends — says
-  whether the application and its database answer, and who is signed in
-  with own accounts: no logos, no "Try it" panels of a module, no status
+  whether the application and its database answer — who is signed in is
+  in the layout of a site, and on the start page of the frontends: no logos, no "Try it" panels of a module, no status
   refreshed every five seconds. The page of a generated module is its
   form and its list, without the text of a demo, and its tests assert what
   it does, not its markup.

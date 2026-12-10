@@ -1,81 +1,48 @@
 package core
 
 import (
-	"context"
-	"strings"
-	"unicode/utf8"
-
 	"github.com/gofiber/fiber/v3"
 
+	"github.com/ifzenelse-team/gosei/web"
 	"github.com/ifzenelse-team/gosei/web/view"
 )
 
 // The pages of the module: what a person sees in the browser. They are
 // rendered on the server from the templates of the module
-// (internal/<%.Name%>/templates, embedded by module.go), call the same service
-// as the API handlers, and hold no logic of their own.
+// (internal/<%.Name%>/templates, embedded by module.go), read the inputs of
+// the operations of the API (dto.go) with their rules, and call the same
+// service.
 
 // pageData is what templates/index.html is rendered with.
 type pageData struct {
-	Items []*<%.Entity%> // the newest, newest first
-	Total int64
-
-	Name  string // what was typed into the form, kept when it is refused
-	Error string
+	// List is one page of the list, newest first.
+	List web.Page[*<%.Entity%>]
+	// Form is the form that adds one: empty, or refused.
+	Form view.Form
 }
 
-const shown = 5
+// Page shows a page of the list — or, when htmx asks, only its panel.
+func (h *Handler) Page(c fiber.Ctx) error { return h.page(c, view.Form{}) }
 
-func (h *Handler) pageData(ctx context.Context) (pageData, error) {
-	// The list is newest first: its first page is the newest.
-	items, total, err := h.service.List(ctx, shown, 0)
-	if err != nil {
-		return pageData{}, err
-	}
-	return pageData{Items: items, Total: total}, nil
-}
-
-// Page shows the page — or, when htmx asks, only its panel.
-func (h *Handler) Page(c fiber.Ctx) error {
-	data, err := h.pageData(c.Context())
-	if err != nil {
-		return err
-	}
-	return c.Render(view.Fragment(c, "<%.Name%>/index", "panel"), data)
-}
-
-// Submit handles the form. With htmx it answers with the panel, which htmx
-// swaps in place; without JavaScript it redirects back to the page, so that
-// a reload does not send the form again.
+// Submit adds a <%.EntityWords%> from the form, which is the input of the
+// operation that creates one. Accepted, it sends the browser back to the
+// list; refused, it shows the form again with what was typed and why.
 func (h *Handler) Submit(c fiber.Ctx) error {
-	name := strings.TrimSpace(c.FormValue("name"))
+	return view.Submit(c, func(in *CreateInput) (string, error) {
+		_, err := h.service.Create(c.Context(), in.Body.Name)
+		return "/<%.Name%>", err
+	}, func(form view.Form) error { return h.page(c, form) })
+}
 
-	refused := ""
-	switch {
-	case name == "":
-		refused = "Enter a name."
-	case utf8.RuneCountInString(name) > 200:
-		refused = "The name must not be longer than 200 characters."
-	default:
-		if _, err := h.service.Create(c.Context(), name); err != nil {
-			return err
-		}
+func (h *Handler) page(c fiber.Ctx, form view.Form) error {
+	var in ListInput // the query of the list operation: page, pageSize
+	if err := web.Bind(c, &in); err != nil {
+		return err
 	}
-	if refused == "" && !view.IsHTMX(c) {
-		return c.Redirect().Status(fiber.StatusSeeOther).To("/<%.Name%>")
-	}
-
-	data, err := h.pageData(c.Context())
+	items, total, err := h.service.List(c.Context(), in.Limit(), in.Offset())
 	if err != nil {
 		return err
 	}
-	if refused != "" {
-		data.Name, data.Error = name, refused
-		if !view.IsHTMX(c) {
-			// htmx swaps only successful responses, so it gets a 200 with
-			// the message inside; a plain form gets the honest status.
-			c.Status(fiber.StatusUnprocessableEntity)
-		}
-	}
+	data := pageData{List: web.NewPage(items, total, in.PageQuery), Form: form}
 	return c.Render(view.Fragment(c, "<%.Name%>/index", "panel"), data)
 }

@@ -7,29 +7,12 @@ import (
 	"testing"
 
 	"github.com/ifzenelse-team/gosei"
-<%- if .AuthSession %>
-	"github.com/ifzenelse-team/gosei/auth/session"
-	"github.com/ifzenelse-team/gosei/auth/session/sessiontest"
-<%- end %>
-<%- if .OwnMigrations %>
-	"github.com/ifzenelse-team/gosei/data"
-<%- end %>
-<%- if ne .DB "none" %>
-	"github.com/ifzenelse-team/gosei/data/datatest"
-<%- end %>
-<%- if eq .DB "gorm" %>
-	"github.com/ifzenelse-team/gosei/data/gormdb"
-<%- end %>
 	"github.com/ifzenelse-team/gosei/web"
 	"github.com/ifzenelse-team/gosei/web/view"
 	"github.com/ifzenelse-team/gosei/web/webtest"
 
-	"<%.Module%>/internal/<%.Name%>"
 	"<%.Module%>/internal/<%.Name%>/internal/core"
 	"<%.Module%>/internal/site"
-<%- if .ProjectMigrations %>
-	"<%.Module%>/migrations"
-<%- end %>
 )
 
 // pages runs the module with the view engine and the shell of the site, the
@@ -38,63 +21,49 @@ import (
 func pages(t *testing.T) *webtest.Client {
 	t.Helper()
 	engine := view.New(view.Config{}, site.Files())
-<%- if eq .DB "pgx" %>
-<%- if .ProjectMigrations %>
-	db := datatest.DB(t, migrations.Files())
-<%- else %>
-	db := data.New(datatest.Config(t))
-<%- end %>
-	modules := []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>engine, db, <%.Name%>.New(db)}
-<%- else if eq .DB "gorm" %>
-<%- if .ProjectMigrations %>
-	db := datatest.DB(t, migrations.Files())
-<%- else %>
-	db := data.New(datatest.Config(t))
-<%- end %>
-	orm := gormdb.New(db)
-	modules := []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>engine, db, orm, <%.Name%>.New(orm)}
-<%- else %>
-	modules := []gosei.Module{<% if .HasAuth %>webtest.Auth(), <% end %>engine, <%.Name%>.New()}
-<%- end %>
-<%- if .AuthSession %>
-	modules = append(modules, session.New(db, session.Config{}))
-	c := webtest.New(t, modules, web.WithViews(engine))
-	return c.As(sessiontest.User(t, c.App).ID)
-<%- else %>
-	return webtest.New(t, modules, web.WithViews(engine))<% if .HasAuth %>.As(testUser)<% end %>
-<%- end %>
+	return start(t, []gosei.Module{engine}, web.WithViews(engine))
 }
 
-func form(name string) string {
-	return url.Values{"name": {name}}.Encode()
-}
+func form(name string) url.Values { return url.Values{"name": {name}} }
 
 func TestPage(t *testing.T) {
-	c := pages(t).With("Content-Type", "application/x-www-form-urlencoded")
+	c := pages(t)
 	c.Get("/<%.Name%>").RequireStatus(http.StatusOK)
 
 	// A plain form: the server redirects back to the page, which shows the
 	// new item inside the layout of the site.
-	page := string(c.Post("/<%.Name%>", form("Lamp")).RequireStatus(http.StatusOK).Body)
+	page := string(c.PostForm("/<%.Name%>", form("Lamp")).RequireStatus(http.StatusOK).Body)
 	if !strings.Contains(page, "Lamp") || !strings.Contains(page, "<!doctype html>") {
 		t.Fatalf("after the form:\n%s", page)
 	}
 
-	// htmx: the answer is the panel alone, to be swapped in place, newest
-	// first.
-	panel := string(c.With("HX-Request", "true").Post("/<%.Name%>", form("Chair")).RequireStatus(http.StatusOK).Body)
+	// htmx follows the redirect too, and the page answers it with the
+	// panel alone, to be swapped in place, newest first.
+	panel := string(c.With("HX-Request", "true").PostForm("/<%.Name%>", form("Chair")).RequireStatus(http.StatusOK).Body)
 	if strings.Contains(panel, "<!doctype html>") || !strings.Contains(panel, "Chair") || strings.Index(panel, "Chair") > strings.Index(panel, "Lamp") {
 		t.Fatalf("the panel:\n%s", panel)
 	}
+
+	// The page of the list is the one of the API, and the pager keeps
+	// its query.
+	page = string(c.Get("/<%.Name%>?pageSize=1").RequireStatus(http.StatusOK).Body)
+	if !strings.Contains(page, "Chair") || strings.Contains(page, "Lamp") || !strings.Contains(page, `href="/<%.Name%>?page=2&amp;pageSize=1"`) {
+		t.Fatalf("the first page of one:\n%s", page)
+	}
 }
 
-func TestPageRefusesAnEmptyName(t *testing.T) {
-	c := pages(t).With("Content-Type", "application/x-www-form-urlencoded")
+func TestPageRefusesABlankName(t *testing.T) {
+	c := pages(t)
 
-	// With htmx the refusal comes inside the panel; a plain form gets the
-	// page again, with the honest status.
-	c.With("HX-Request", "true").Post("/<%.Name%>", form("  ")).RequireStatus(http.StatusOK)
-	c.Post("/<%.Name%>", form("")).RequireStatus(http.StatusUnprocessableEntity)
+	// The form again, with what was typed and why — the whole page, or
+	// the panel for htmx.
+	page := string(c.PostForm("/<%.Name%>", form("  ")).RequireStatus(http.StatusUnprocessableEntity).Body)
+	panel := string(c.With("HX-Request", "true").PostForm("/<%.Name%>", form("  ")).RequireStatus(http.StatusUnprocessableEntity).Body)
+	for _, html := range []string{page, panel} {
+		if !strings.Contains(html, `value="  "`) || !strings.Contains(html, "must not be blank") {
+			t.Fatalf("the refused form:\n%s", html)
+		}
+	}
 
 	// Nothing was stored.
 	var list web.Page[core.<%.Entity%>Response]

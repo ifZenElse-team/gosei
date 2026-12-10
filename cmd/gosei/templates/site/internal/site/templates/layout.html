@@ -6,13 +6,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{block "title" .}}{{appName}}{{end}}</title>
     <link rel="stylesheet" href="{{asset "app.css"}}" />
+    {{/* htmx swaps a refused form (409, 422) as it swaps a success. */}}
+    <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"409|422","swap":true},{"code":"[45]..","swap":false,"error":true}]}' />
     <script src="{{asset "htmx.min.js"}}" defer></script>
   </head>
   <body>
+    {{/* The template functions answer for the request: nav lists the links
+         the user may follow, user is who is signed in, can asks the access
+         a route declares. */}}
     <nav class="top">
       <a class="brand" href="/"><img src="{{asset "gosei.svg"}}" alt="" /> {{appName}}</a>
-      {{range nav}}<a href="{{.Path}}">{{.Title}}</a>{{end}}
+      {{range nav}}<a href="{{.Path}}"{{if eq .Path path}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}
       <a href="/docs">API</a>
+      {{with user}}
+      <span class="who">{{or .Email .UserID}}</span>
+      {{if can "POST /sign-out"}}<form method="post" action="/sign-out"><button type="submit" class="link">Sign out</button></form>{{end}}
+      {{else}}{{if can "/sign-in"}}<a href="/sign-in">Sign in</a>{{end}}{{end}}
     </nav>
     <main>
       {{block "content" .}}{{end}}

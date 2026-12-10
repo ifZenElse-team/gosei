@@ -1,7 +1,7 @@
 {{define "content"}}
 <header class="hero">
   <h1>{{appName}}</h1>
-  <p class="lead">This is the start page, <code>internal/site/templates/home.html</code>. The pages of the modules are in the navigation above.</p>
+  <p class="lead">This is the start page, <code>internal/site/templates/home.html</code>. The pages of the modules you may open are in the navigation above.</p>
 </header>
 
 <section class="card">
@@ -14,19 +14,6 @@
   </div>
   {{end}}
 </section>
-<%- if .AuthSession %>
-
-{{/* Signing out is a form: a request that changes something is never a
-     link. */}}
-<section class="card">
-  {{with .User}}
-  <p>Signed in as <strong>{{or .Email .UserID}}</strong>{{if .Roles}} · roles: {{range $i, $r := .Roles}}{{if $i}}, {{end}}{{$r}}{{end}}{{end}}</p>
-  <form method="post" action="/sign-out"><button type="submit">Sign out</button></form>
-  {{else}}
-  <p><a href="/sign-in">Sign in</a>. The first administrator: <code>gosei users create you@example.com --role admin</code>.</p>
-  {{end}}
-</section>
-<%- end %>
 
 <footer>
   <a href="/docs">API documentation</a>

@@ -14,7 +14,7 @@ for sites and back offices where pages, forms and lists are the product,
 and a single-page application where the interface is an application of its
 own.
 
-## Layout
+## Where things are
 
 ```
 internal/site/              the shell of the site — what belongs to no module
@@ -86,36 +86,22 @@ func (m *Module) Templates() fs.FS { return templates }
 The view engine reads a file system that holds nothing but a directory
 `templates` from that directory — the embedded `templates/` as it is; one
 with the `.html` files at its root (`fs.Sub(templates, "templates")`) is
-read as it is.
-
-registers plain routes for them, next to its API routes:
+read as it is. The module registers plain routes for its pages, next to
+its operations, and renders by name:
 
 ```go
 func (m *Module) Routes(r *web.Router) {
 	…
-	r.Fiber().Get("/orders", m.handler.Page)
-	r.Fiber().Post("/orders", m.handler.Submit)
+	r.Fiber().Get("/orders", web.SignedIn(), m.handler.Page)
+	r.Fiber().Post("/orders", web.SignedIn(), m.handler.Submit)
 }
-```
 
-and renders by name:
-
-```go
 // internal/orders/internal/core/pages.go
 func (h *Handler) Page(c fiber.Ctx) error {
-	data, err := h.pageData(c.Context())
-	if err != nil {
-		return err
-	}
+	…
 	return c.Render("orders/index", data)
 }
 ```
-
-The page of a generated module lists the newest five items — the first
-page of the service's list, which is newest first — and has the form that
-creates one. An item shows the start of its UUID, the whole of it in the
-`title` (`{{printf "%.8s" .ID}}`). It neither updates nor deletes; the API
-of the module does both (`PATCH` and `DELETE /v1/orders/{id}`).
 
 **Names.** `templates/index.html` of the module `orders` is the page
 `orders/index`. A template of the shell is named after its file:
@@ -138,63 +124,14 @@ The layout declares blocks — `{{block "title" .}}`, `{{block "content" .}}`
 {{end}}
 ```
 
-**Template functions**, available everywhere:
-
-| Function | Result |
-|----------|--------|
-| `{{appName}}` | the name of the application |
-| `{{asset "app.css"}}` | the URL of a static file, versioned by its content |
-| `{{range nav}}` | the navigation links of the modules: `.Title`, `.Path` |
-| `{{liveReload}}` | in development, the script that reloads the page; put it at the end of the layout's body |
-
-`view.WithFuncs` adds your own. Files under `templates/partials/` of the
-shell are parsed into every page: define shared markup there as
-`{{define "name"}}…{{end}}` and use it with `{{template "name" .}}`.
-
-**Navigation.** A module puts its pages into the navigation by implementing
-`view.NavProvider`:
-
-```go
-func (m *Module) Nav() []view.Link {
-	return []view.Link{{Title: "Orders", Path: "/orders"}}
-}
-```
+Files under `templates/partials/` of the shell are parsed into every page:
+define shared markup there as `{{define "name"}}…{{end}}` and use it with
+`{{template "name" .}}`.
 
 `html/template` escapes every value for the place it is put in. Do not build
 HTML by concatenating strings and do not mark input as `template.HTML`.
 
-### Links with a query
-
-`html/template` escapes a value by where it stands. A link with a query —
-a filter, a page of a list — is written either with each value in its
-place, or whole:
-
-```html
-<a href="/issues?status={{.Status}}&q={{.Search}}&page={{.Next}}">Next</a>
-<a href="{{.NextLink}}">Next</a>
-```
-
-```go
-import (
-	"net/url"
-	"strconv"
-)
-
-// NextLink is the link of the next page, with the filters of this one.
-func (p IssuesPage) NextLink() string {
-	q := url.Values{"status": {p.Status}, "q": {p.Search}, "page": {strconv.Itoa(p.Next)}}
-	return "/issues?" + q.Encode()
-}
-```
-
-Both come out right: each value is encoded once, and a link given whole
-keeps its `?`, `=` and `&`. What does not work is a query string encoded
-in Go and put *after* the `?` in the template (`href="/issues?{{.Query}}"`):
-the template takes it for one value and encodes its `=` and `&` again.
-Never reach for `template.URL` to get around it — it switches off the
-check that keeps `javascript:` out of a link.
-
-## htmx: a part of a page
+### htmx: a part of a page
 
 htmx sends a request and swaps the answer into the page. The answer it wants
 is not a page but a piece of one. Give that piece a block of its own and
@@ -205,61 +142,138 @@ c.Render("orders/index#list", data)     // the block "list" alone, no layout
 ```
 
 One handler usually serves both a person opening the page and htmx
-updating a part of it; `view.Fragment` picks the name:
+updating a part of it; `view.Fragment` picks the name, and `view.IsHTMX(c)`
+tells the two kinds of request apart:
 
 ```go
 return c.Render(view.Fragment(c, "orders/index", "list"), data)
 ```
 
-`view.IsHTMX(c)` tells the two kinds of request apart.
+Other htmx attributes are the page's choice: `hx-get` with
+`hx-trigger="load"` loads a block after the page, `hx-trigger="every 5s"`
+refreshes one, `hx-boost` on a pager swaps the next page of a list in place.
 
-### Forms that work either way
+## A form
 
-```html
-<form method="post" action="/orders"
-      hx-post="/orders" hx-target="#orders-panel" hx-swap="outerHTML">
-  <input name="name" value="{{.Name}}" />
-  <button type="submit">Add</button>
-</form>
-```
-
-With htmx the form is sent in the background and the block is swapped;
-without JavaScript it is an ordinary form. The handler answers each in its
-own way:
-
-| | plain form | htmx |
-|---|---|---|
-| accepted | `303` redirect to the page — a reload does not send the form again | `200`, the block |
-| refused | `422`, the page again with the message and what was typed | `200`, the block with the message — htmx swaps only successful answers |
+A form of a page is the input of an operation of the API: the page binds
+what the browser sends into the same type and validates it with the same
+rules — the tags of the type, then the errors of the service — so that
+each rule is written once and the JSON API and the HTML form refuse alike.
 
 ```go
-func (m *Module) submit(c fiber.Ctx) error {
-	name := strings.TrimSpace(c.FormValue("name"))
-	refused := validate(name)
-	if refused == "" {
-		if _, err := m.service.Create(c.Context(), name); err != nil {
-			return err
-		}
-		if !view.IsHTMX(c) {
-			return c.Redirect().Status(fiber.StatusSeeOther).To("/orders")
-		}
-	}
-	data, err := m.pageData(c.Context())
-	…
-	data.Name, data.Error = name, refused
-	if refused != "" && !view.IsHTMX(c) {
-		c.Status(fiber.StatusUnprocessableEntity)
-	}
+// dto.go: the input of the operation that creates an order, and of its form
+type CreateOrderRequest struct {
+	Name  string `json:"name" minLength:"1" maxLength:"200"`
+	Count int    `json:"count" minimum:"1" maximum:"99"`
+}
+
+type CreateInput struct {
+	Body CreateOrderRequest
+}
+
+// service.go: a rule the tags cannot express, at the member it is about
+var ErrBlankName = problem.Invalid(problem.FieldError("body.name", "must not be blank", nil).WithCode("blank"))
+
+// pages.go
+func (h *Handler) Submit(c fiber.Ctx) error {
+	return view.Submit(c, func(in *CreateInput) (string, error) {
+		_, err := h.service.Create(c.Context(), in.Body.Name, in.Body.Count)
+		return "/orders", err // where the browser goes when it succeeded
+	}, func(form view.Form) error {
+		return h.page(c, form) // the page again, with the form as it was sent
+	})
+}
+
+func (h *Handler) page(c fiber.Ctx, form view.Form) error {
+	data := pageData{Form: form}
+	… // the rest of the page
 	return c.Render(view.Fragment(c, "orders/index", "panel"), data)
 }
 ```
 
-Page handlers call the same service as the API handlers of the module. They
-validate what a person typed and convert it; decisions stay in the service.
+```html
+{{define "panel"}}
+<section id="orders-panel">
+  <form method="post" action="/orders" hx-post="/orders" hx-target="#orders-panel" hx-swap="outerHTML">
+    {{with .Form.Message}}<p class="error">{{.}}</p>{{end}}
+    <input name="name" value="{{.Form.Value "name"}}" required maxlength="200">
+    {{with .Form.Error "name"}}<p class="error">{{.}}</p>{{end}}
+    <input name="count" type="number" value="{{.Form.Value "count"}}">
+    {{with .Form.Error "count"}}<p class="error">{{.}}</p>{{end}}
+    <button type="submit">Add</button>
+  </form>
+  …
+</section>
+{{end}}
+```
 
-Other htmx attributes are the page's choice: `hx-get` with
-`hx-trigger="load"` loads a block after the page, `hx-trigger="every 5s"`
-refreshes one.
+`view.Submit` does what every form does, one way:
+
+| | plain form | htmx |
+|---|---|---|
+| accepted | `303` to the path `do` returns — a reload does not post again (Post/Redirect/Get) | the same `303`: htmx follows it with its headers, and the page answers with its fragment |
+| refused: invalid input (422) or a conflict (409), of the binding or of the service | the page again, with that status, what was typed and why | the fragment again, with that status — the layout tells htmx to swap 409 and 422 |
+| any other error | the error page | the error page |
+
+The redirect goes to a path of this site only (`web.LocalPath`); a value
+that is not one sends to `/`. The messages are those of the API: of a tag
+(`expected length >= 1`) and of the service (`must not be blank`). The
+browser's own checks (`required`, `maxlength`) come first and catch most;
+a page that wants other words writes them beside `{{if .Form.Error "name"}}`.
+
+`view.Form` is the form as it is shown: `.Form.Value "name"` (what was
+typed, or what `FormOf` filled in), `.Form.Values "tags"` (a field sent more
+than once), `.Form.Has "tags" "red"` (whether an option is selected or a box
+ticked), `.Form.Error "name"` (the message of the refusal of that member),
+`.Form.Message` (what a refusal that is about no field says, such as a
+conflict) and `.Form.Refused`. The zero `Form` is an empty form; the form
+that edits an item is filled from it, by the JSON names of its members —
+the input, or the response of the API, which has the same names:
+
+```go
+func (h *Handler) Edit(c fiber.Ctx) error {
+	item, err := h.service.Get(c.Context(), id)
+	…
+	return h.editPage(c, item, view.FormOf(toResponse(item)))
+}
+
+func (h *Handler) Update(c fiber.Ctx) error {
+	return view.Submit(c, func(in *UpdateInput) (string, error) { // ID `path:"id"`, Body UpdateOrderRequest
+		_, err := h.service.Update(c.Context(), in.ID, in.Body.changes())
+		return "/orders/" + in.ID.String(), err
+	}, func(form view.Form) error { … })
+}
+```
+
+### What a form binds to
+
+`view.Submit` reads the request with `web.Bind`, which a handler may call
+itself ([HTTP](http.md#the-input-of-an-operation-on-a-page)). The fields of
+a form are the members of the body by their JSON names; what a browser
+sends is turned into what the schema of the member says:
+
+| The member | The form | Bound |
+|---|---|---|
+| `string` | a text field, a `<select>` | the text; an empty field is `""` |
+| `int`, `float64` | `<input type="number">` | the number; empty is absent; not a number is refused at the member |
+| `bool` | `<input type="checkbox">` | ticked (`on`, `true`, `1`) is `true`; a box not ticked sends nothing: `false` when the member is required |
+| `[]string`, `[]int` | `<select multiple>`, boxes of one name | every value sent; nothing chosen is `[]` when the member is required |
+| `time.Time` | `<input type="datetime-local">`, `type="date"` | read in UTC (a date is its midnight) |
+| `uuid.UUID`, a string with a `format` | a `<select>` | empty is absent |
+| a struct | fields named `member.inner` | its members, the same way |
+| `*T` (`omitempty`) | | absent is `nil`: an update leaves the member as it is |
+
+A member the form leaves out is absent — the form of an update changes the
+members it shows and leaves the others. A box of an optional member
+(`*bool`) is turned off with a hidden field before it:
+`<input type="hidden" name="done" value="false"><input type="checkbox" name="done" value="true">`
+— of a name sent twice, the last value counts. A field the schema does not
+know (a button, a hidden `next`) is ignored. A multipart form binds the
+same way; its files are not bound — read them with `c.FormFile` (and take
+them in the API with `huma.MultipartFormFiles`). Times are stored in UTC:
+a page that shows them in the zone of the user does that with a function
+of its own (below, "The layout and the request"); reading what a user
+types in their zone is the handler's.
 
 **Cross-site request forgery.** Where a cookie signs users in (own
 accounts), every form that posts is protected without a token: an unsafe
@@ -274,6 +288,251 @@ link. See [Authentication](auth.md#cross-site-requests-csrf).
 to the sign-in page, and comes back after signing in; own accounts serve
 that page (`session.WithPages`, the template `sign-in` of the site). See
 [Authentication](auth.md#pages).
+
+## A list
+
+A list is declared once, as the input of its operation: the query
+parameters with their rules. The page of the list binds the same input, so
+a filter, an order or a page the API refuses, the page refuses too, and
+the page links to itself with `link`, which keeps the parameters of the
+request.
+
+```go
+// dto.go
+type ListInput struct {
+	web.PageQuery                                                        // page, pageSize
+	Status string `query:"status" enum:"open,done"`                       // a filter
+	Q      string `query:"q" maxLength:"200"`                             // a search
+	Sort   string `query:"sort" enum:"created,-created,name,-name" default:"-created"` // the orders offered
+}
+
+func (in ListInput) filter() Filter {
+	return Filter{Status: in.Status, Query: in.Q, Sort: in.Sort, Limit: in.Limit(), Offset: in.Offset()}
+}
+
+// handler.go: the operation
+func (h *Handler) List(ctx context.Context, in *ListInput) (*ListOutput, error) {
+	items, total, err := h.service.List(ctx, in.filter())
+	…
+	return &ListOutput{Body: web.NewPage(out, total, in.PageQuery)}, nil
+}
+
+// pages.go: the page
+func (h *Handler) ListPage(c fiber.Ctx) error {
+	var in ListInput
+	if err := web.Bind(c, &in); err != nil {
+		return err // 422, the error page — the same refusal as the API's
+	}
+	items, total, err := h.service.List(c.Context(), in.filter())
+	if err != nil {
+		return err
+	}
+	data := listPage{In: in, List: web.NewPage(items, total, in.PageQuery)}
+	return c.Render(view.Fragment(c, "orders/list", "results"), data)
+}
+```
+
+```html
+{{define "content"}}
+<form method="get" action="/orders" hx-get="/orders" hx-target="#results" hx-swap="outerHTML"
+      hx-push-url="true" hx-trigger="change, keyup changed delay:300ms from:input[name=q], submit">
+  <input type="hidden" name="sort" value="{{.In.Sort}}">
+  <input type="search" name="q" value="{{.In.Q}}">
+  <select name="status"><option value="">Any</option>
+    {{range .Statuses}}<option {{if eq . $.In.Status}}selected{{end}}>{{.}}</option>{{end}}</select>
+  <noscript><button>Filter</button></noscript>
+</form>
+{{template "results" .}}
+{{end}}
+
+{{define "results"}}
+<section id="results" hx-boost="true" hx-target="#results" hx-swap="outerHTML">
+  <table>
+    <tr><th><a href="{{link "sort" "name" "page" ""}}">Name</a></th><th>Status</th></tr>
+    {{range .List.Items}}<tr><td>{{.Name}}</td><td>{{.Status}}</td></tr>{{end}}
+  </table>
+  <nav class="pager">
+    {{with .List.Prev}}<a href="{{link "page" .}}">← Previous</a>{{end}}
+    Page {{.List.Page}} of {{.List.Pages}} · {{.List.Total}} in all
+    {{with .List.Next}}<a href="{{link "page" .}}">Next →</a>{{end}}
+  </nav>
+  <a href="{{link "/orders/export.csv" "page" ""}}" hx-boost="false">CSV</a>
+</section>
+{{end}}
+```
+
+`link` is the URL of the request with the parameters given set — an empty
+value removes one — and the others kept, empty ones left out; a path
+first makes it the same query on another page. A link with a query is
+given whole like that, or with each value in its place
+(`href="/orders?status={{.In.Status}}"`); a query encoded in Go and put
+after a `?` in the template is encoded twice, and `template.URL` would
+switch off the check that keeps `javascript:` out of a link. `.List` is the `web.Page` the API answers with, with
+`Pages`, `Prev` and `Next` (0 where there is none). The filters work with
+and without JavaScript: a GET form is a link.
+
+**The storage stays the application's.** gosei has no query builder: the
+repository turns the filter into SQL. An optional filter is a condition
+when it is given; the order is looked up in a map whose keys are the
+values the input declares — the one place a key of a request becomes SQL,
+so no column and no fragment a client sends ever reaches a query. With
+pgx, named arguments spare the numbering:
+
+```go
+// orders are the orders of the list, by the keys of ListInput.Sort; the ID
+// breaks ties, so that a page is the same on every request.
+var orders = map[string]string{
+	"created": "created_at, id", "-created": "created_at DESC, id DESC",
+	"name": "lower(name), id", "-name": "lower(name) DESC, id DESC",
+}
+
+func (r *repository) List(ctx context.Context, f Filter) ([]*Order, int64, error) {
+	order, ok := orders[f.Sort]
+	if !ok {
+		return nil, 0, fmt.Errorf("orders: no order %q", f.Sort) // the input and the map disagree: a bug
+	}
+	where := []string{"deleted_at IS NULL"}
+	args := pgx.NamedArgs{"status": f.Status, "q": f.Query, "limit": f.Limit, "offset": f.Offset}
+	if f.Status != "" {
+		where = append(where, "status = @status")
+	}
+	if f.Query != "" {
+		where = append(where, "search @@ websearch_to_tsquery('simple', @q)")
+	}
+	cond := " WHERE " + strings.Join(where, " AND ")
+	var total int64
+	if err := r.db.Conn(ctx).QueryRow(ctx, "SELECT count(*) FROM orders"+cond, args).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.db.Conn(ctx).Query(ctx,
+		"SELECT "+columns+" FROM orders"+cond+" ORDER BY "+order+" LIMIT @limit OFFSET @offset", args)
+	…
+}
+```
+
+With GORM the same map gives `.Order(order)`, and each filter a
+`.Where("status = ?", f.Status)` when it is given; a filter several lists
+share is a scope (`db.Scopes(live, byStatus(s))`). sqlc cannot leave a
+condition out; a list with optional filters is written by hand next to the
+queries sqlc generates.
+
+**Search.** Full-text search is PostgreSQL's: a generated `tsvector`
+column with a GIN index, in the module's migration, and
+`websearch_to_tsquery` (quotes, `or`, `-word`) in the condition above:
+
+```sql
+ALTER TABLE orders ADD COLUMN search tsvector GENERATED ALWAYS AS (
+    setweight(to_tsvector('simple', name), 'A') ||
+    setweight(to_tsvector('simple', note), 'B')) STORED;
+CREATE INDEX orders_search ON orders USING gin (search);
+```
+
+**Deep pages.** A list pages with `LIMIT` and `OFFSET` and counts with
+`count(*)`. Both stay fast when every order the list offers is an index
+with the condition of the list — the generated migration has the one of
+newest first, `(created_at DESC, id DESC) WHERE deleted_at IS NULL`; an
+order by name needs `(lower(name), id) WHERE deleted_at IS NULL`. With
+100,000 rows, the page 2,000 of the generated module's list answers in
+about 11 ms (3.7 ms of query, 7 ms of count), the last page in 22 ms. An
+order without its index sorts the whole table on every page: 370 ms for
+the same page by title in a tracker of 100,000 issues, 23 ms with the
+index. For millions of rows or an endless feed, page by the last key seen
+(`WHERE (created_at, id) < (@at, @id)`) instead of a number — the API then
+carries that key instead of `page`.
+
+## The layout and the request
+
+Every template — the layout, a page, a fragment for htmx, the error page —
+is rendered with the request it answers. The data of a page is its own;
+what every page shows of the request comes from functions:
+
+| Function | Result |
+|---|---|
+| `{{appName}}` | the name of the application |
+| `{{asset "app.css"}}` | the URL of a static file, versioned by its content |
+| `{{liveReload}}` | in development, the script that reloads the page; at the end of the layout's body |
+| `{{user}}` | who is signed in (`*auth.Identity`: `.UserID`, `.Email`, `.Roles`, `.HasRole "admin"`), nil for nobody |
+| `{{range nav}}` | the links of the modules (`view.NavProvider`) the user may follow: `.Title`, `.Path` |
+| `{{can "/people"}}`, `{{can "POST /orders/42/delete"}}` | whether the user may call that route: what its declared access says |
+| `{{path}}` | the path of the request |
+| `{{link "page" 2}}` | the URL of the request with those query parameters ("A list" above) |
+
+A module puts its pages into the navigation:
+
+```go
+func (m *Module) Nav() []view.Link {
+	return []view.Link{{Title: "People", Path: "/people"}}
+}
+```
+
+and `nav` lists a link only to a user its route lets in — `/people`
+declared `web.Role("admin")` is not shown to a member, who would be
+refused. `can` asks the same of any route, so a button is shown where it
+works, from the access declared once on the route
+([HTTP](http.md#what-a-page-may-show)). Neither decides anything: the
+route checks its access when it is called, whatever a page shows.
+
+The layout of a generated site:
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    …
+    <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"409|422","swap":true},{"code":"[45]..","swap":false,"error":true}]}' />
+    <script src="{{asset "htmx.min.js"}}" defer></script>
+  </head>
+  <body>
+    <nav class="top">
+      <a class="brand" href="/">{{appName}}</a>
+      {{range nav}}<a href="{{.Path}}"{{if eq .Path path}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}
+      {{with user}}
+      <span class="who">{{or .Email .UserID}}</span>
+      {{if can "POST /sign-out"}}<form method="post" action="/sign-out"><button type="submit" class="link">Sign out</button></form>{{end}}
+      {{else}}{{if can "/sign-in"}}<a href="/sign-in">Sign in</a>{{end}}{{end}}
+    </nav>
+    <main>{{block "content" .}}{{end}}</main>
+    {{liveReload}}
+  </body>
+</html>
+```
+
+`htmx-config` makes htmx swap a refused form (409, 422) as it swaps a
+success; without it, htmx swaps no answer of an error status.
+
+**Your own values of the request.** `view.WithFuncs` adds template
+functions. A function whose first parameter is a `fiber.Ctx` is given the
+request the template is rendered for, and is called without it — the
+place where a project hangs what every page shows of its user, such as
+their language and their time zone. gosei ships no translations; this is
+where they go:
+
+```go
+// main.go
+pages := view.New(cfg.View, site.Files(), view.WithFuncs(template.FuncMap{
+	"lang": func(c fiber.Ctx) string { return viewer(c).Lang },                          // <html lang="{{lang}}">
+	"t":    func(c fiber.Ctx, s string, args ...any) string { return viewer(c).T(s, args...) }, // {{t "Orders"}}, {{t .Title}}
+	"when": func(c fiber.Ctx, at time.Time) string { return viewer(c).When(at) },        // {{when .CreatedAt}}
+}))
+
+// viewer finds the language and the zone of the user once per request.
+func viewer(c fiber.Ctx) View {
+	if v, ok := c.Locals(viewerKey{}).(View); ok {
+		return v
+	}
+	v := people.ViewOf(c.Context()) // their profile, or Accept-Language; English and UTC for nobody
+	c.Locals(viewerKey{}, v)
+	return v
+}
+```
+
+A function of the request is given a nil `fiber.Ctx` only when a page is
+rendered outside a request (`Render` of `fiber.Views`, called directly);
+pages a handler renders with `c.Render` always have one. A page renders
+with a copy of its templates bound to its request, kept for the next one:
+the functions of the request cost nothing once the page has been shown
+(about 1% of rendering a page of 25 rows, against a third for copying the
+templates for every request).
 
 ## Static files
 
@@ -335,8 +594,8 @@ r.Fiber().Post("/subscribe", web.Public(), web.RateLimit(5, time.Minute, web.ByI
 	}), h.Subscribe)
 ```
 
-Errors of the handler itself (a 422 of the form) are the handler's to
-render, as the generated module's page does. The sign-in form of own
+Errors of the handler itself — invalid input, a conflict — are shown in
+the form by `view.Submit` (above). The sign-in form of own
 accounts uses `OnRefusal`: over its limit, it is the sign-in page again
 with "Too many sign-ins from this address. Try again in 45 seconds."
 ([Authentication](auth.md#pages)).
@@ -362,25 +621,27 @@ A page test runs the module with the view engine and the shell, as `main.go`
 does, and reads HTML. It lives next to the page handlers, in
 `internal/core/pages_test.go` (package `core_test`), and builds the module
 with its `New` from the root package — which hands the templates to the
-engine, so the test needs no path to them:
+engine, so the test needs no path to them. The generated one starts the
+module as `handler_test.go` does, with the engine first:
 
 ```go
 func pages(t *testing.T) *webtest.Client {
 	engine := view.New(view.Config{}, site.Files())
-	db := data.New(datatest.Config(t))
-	return webtest.New(t, []gosei.Module{engine, db, orders.New(db)}, web.WithViews(engine))
+	return start(t, []gosei.Module{engine}, web.WithViews(engine)) // start: handler_test.go
 }
 
 func TestPage(t *testing.T) {
-	c := pages(t).With("Content-Type", "application/x-www-form-urlencoded")
+	c := pages(t)
 
-	page := string(c.Post("/orders", "name=first").RequireStatus(http.StatusOK).Body) // follows the redirect
-	panel := string(c.With("HX-Request", "true").Post("/orders", "name=second").Body)   // the block alone
+	page := string(c.PostForm("/orders", url.Values{"name": {"first"}}).RequireStatus(http.StatusOK).Body) // follows the redirect
+	panel := string(c.With("HX-Request", "true").PostForm("/orders", url.Values{"name": {"second"}}).Body) // the block alone
+	refused := string(c.PostForm("/orders", url.Values{"name": {"  "}}).RequireStatus(http.StatusUnprocessableEntity).Body)
 	…
 }
 ```
 
-Check both ways a form is used: plain, and with the `HX-Request` header.
+`PostForm` sends a form as a browser does. Check both ways a form is used:
+plain, and with the `HX-Request` header.
 
 ## Giving a module pages
 
@@ -390,13 +651,13 @@ pages:
 1. Generate a reference: `gosei gen module scratch` creates a module with
    `internal/core/pages.go`, `templates/index.html` and
    `internal/core/pages_test.go`.
-2. Copy those three to the same places in your module and rename `scratch`
-   to its name; make `pageData` and the template show your entity. (A
-   module generated by v0.5.0 or earlier lists oldest first and has
-   integer IDs: take the newest from the end of its list, and show the ID
-   as it is.) (In a
-   flat module, put `pages.go` and `pages_test.go` next to `module.go`, as
-   methods of `Module`.)
+2. Copy those three to the same places in your module, with `start` of
+   its `internal/core/handler_test.go`, and rename `scratch` to its name;
+   make `pageData` and the template show your entity; the form binds the
+   `CreateInput` of your `dto.go`, the list its `ListInput`. (A module
+   generated by v0.5.0 or earlier lists oldest first and has integer IDs:
+   its page does the same.) (In a flat module, put `pages.go` and
+   `pages_test.go` next to `module.go`, as methods of `Module`.)
 3. In `module.go`: embed `templates/*.html` and add `Templates()`, `Nav()`
    and the two page routes, as `internal/scratch/module.go` does.
 4. Remove `internal/scratch` and its line in `main.go`.

@@ -1087,7 +1087,7 @@ func writeSessionPieces(e env, u *ui, state projectState, data templateData) ([]
 			return nil, err
 		}
 		u.done("Wrote the sign-in page · internal/site/templates/sign-in.html")
-		facts = append(facts, [2]string{"Start page", "internal/site is not rewritten: to show who is signed in and a sign-out form, see \"Pages\" in the auth guide"})
+		facts = append(facts, [2]string{"Layout", "internal/site is not rewritten: its layout shows who is signed in and the sign-out form when it asks user and can (\"The layout and the request\" in the pages guide)"})
 	case usesVite(state.frontend) && frontendSkeleton(e.dir, state.fsd):
 		return sessionInSkeleton(e.dir, u, state.data(), data)
 	case isJSFrontend(state.frontend):

@@ -100,7 +100,10 @@ The repository holds several Go modules, tied together by `go.work`.
   server, `gosei build`; `usesVite` (`.Vite`) what only Vite brings.
   `templates/site` is the shell of a site with server-rendered pages; its
   `.html` files are Go templates of the *generated project* (`{{ }}`), which
-  is exactly why the generator uses other delimiters. A file named `dot_x`
+  is exactly why the generator uses other delimiters. Its `layout.html` is
+  the same for every project: what differs by the choices (sign-in,
+  sign-out) it asks at run time with `user` and `can`, so that
+  `gosei add auth session` needs no edit of it. A file named `dot_x`
   is written as `.x`: files starting with a dot are not embedded.
   A project with a database has two layouts of migrations. The current one
   (`.ProjectMigrations`) keeps them in `migrations/` at the root, one
@@ -126,7 +129,11 @@ The repository holds several Go modules, tied together by `go.work`.
   are declared in `core`, where its service publishes or enqueues them, and
   the contract names them by a type alias (`type Created = core.Created`),
   which `archtest` reads as the module's event; the alias is for messages
-  only, never for the domain model. The templates of the pages stay at
+  only, never for the domain model. The page of a module (`pages.go`) is
+  built on the inputs of its operations — the form on `CreateInput` with
+  `view.Submit`, the list on `ListInput` with `web.Bind` — so that it has
+  no rule of its own; its test (`pages_test.go`) starts the module with
+  `start` of `handler_test.go`. The templates of the pages stay at
   the root on purpose: they are edited all the time and are found in the
   same place in every module and in `internal/site`. A project generated
   before this shape has flat modules; the CLI never stores the shape and
@@ -312,7 +319,12 @@ The repository holds several Go modules, tied together by `go.work`.
   (`web.Public`, `SignedIn`, `Role`), documents it in OpenAPI and refuses
   cross-site requests where a cookie authenticates; `auth/gateway` (core)
   and `auth/session` (its own Go module) are the two ways of signing in.
-  `docs/auth.md` is their guide. Every route a module registers goes
+  `docs/auth.md` is their guide.
+  `web.Allowed` (`web/views.go`, `can` and `nav` of the templates) answers
+  from the rules recorded where routes are registered — `recordRoute` in
+  `guardedRouter.handlers` and in `operationGuard`: a new way to register
+  a route records its rule there too. It decides what a page shows, never
+  what a route lets through. Every route a module registers goes
   through `guardedRouter` (`web.Router.Fiber()`), every operation through
   `operationGuard` in the Huma adapter, before its input is read. This is
   security-sensitive code; the rules a change must keep, each with its
@@ -407,6 +419,16 @@ The repository holds several Go modules, tied together by `go.work`.
 - `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
   by gosei v0.4.0. Never regenerate them with the current CLI: they are the
   proof that projects of the old layout keep working.
+- `web/view` renders every template with the request: `c.Render` of a
+  handler goes to `RenderRequest` (`web.RequestViews`) through the
+  server's context (`serverCtx.Render`, and `Status`, which returns it so
+  that `c.Status(…).Render(…)` does too). The functions of the request are
+  bound to a copy of the templates of a page (`instance`), kept in a pool
+  for the next request: `html/template` fixes its functions at parse time
+  and cannot clone a template it has executed, so `page.parsed` is never
+  executed. `web.Bind` (`web/bind.go`) reads inputs for pages with schemas
+  of a registry of its own, so a type only pages read stays out of the
+  OpenAPI document.
 - `docs/` — the guide. `examples/` — runnable examples of the core.
 
 ## Commands

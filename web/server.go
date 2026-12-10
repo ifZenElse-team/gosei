@@ -157,6 +157,8 @@ type Server struct {
 	limiter        *limiter
 	limited        bool          // a route or an operation declares a rate limit
 	signed         []signedRoute // the routes and operations declared Signed
+	routeRules     []routeRule   // the access of every route and operation, in the order of registration
+	binder         *binder
 
 	log             *slog.Logger
 	app             *fiber.App
@@ -200,11 +202,12 @@ func (s *Server) Init(app *gosei.App) error {
 		return fmt.Errorf("web: WithSignInPage(%q): the sign-in page must be a path of this site, like /sign-in", s.signInPage)
 	}
 	s.limiter, s.limited, s.signed = newLimiter(app, s.now), false, nil
+	s.binder, s.routeRules = newBinder(), nil
 	if cc := newCacheCollector(app, serviceLabels(name)); cc != nil {
 		s.metrics.registry.MustRegister(cc)
 	}
 
-	s.app = fiber.NewWithCustomCtx(newServerCtx, fiber.Config{
+	s.app = fiber.NewWithCustomCtx(s.newServerCtx, fiber.Config{
 		AppName:      name,
 		ReadTimeout:  s.cfg.ReadTimeout,
 		WriteTimeout: s.cfg.WriteTimeout,

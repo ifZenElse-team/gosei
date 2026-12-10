@@ -34,6 +34,7 @@ import (
 	"net/http/cookiejar"
 	"net/netip"
 	"net/textproto"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -204,6 +205,15 @@ func (c *Client) Delete(path string) *Response { return c.Do(http.MethodDelete, 
 
 // Post sends a POST request with body encoded as JSON.
 func (c *Client) Post(path string, body any) *Response { return c.Do(http.MethodPost, path, body) }
+
+// PostForm sends a POST request with the values as a form, as a browser
+// sends a form without files (application/x-www-form-urlencoded).
+//
+//	c.PostForm("/orders", url.Values{"name": {"Lamp"}})
+func (c *Client) PostForm(path string, values url.Values) *Response {
+	c.t.Helper()
+	return c.send(http.MethodPost, path, strings.NewReader(values.Encode()), "application/x-www-form-urlencoded")
+}
 
 // Put sends a PUT request with body encoded as JSON.
 func (c *Client) Put(path string, body any) *Response { return c.Do(http.MethodPut, path, body) }

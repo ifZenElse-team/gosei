@@ -8,20 +8,22 @@
 {{template "panel" .}}
 {{end}}
 
-{{/* A block of its own: after the form, htmx asks for it alone and swaps
-     it in place. */}}
+{{/* A block of its own: htmx asks for it alone — after the form, from the
+     pager — and swaps it in place. link keeps the query of the page. */}}
 {{define "panel"}}
 <section class="card" id="<%.Name%>-panel">
   <form method="post" action="/<%.Name%>" hx-post="/<%.Name%>" hx-target="#<%.Name%>-panel" hx-swap="outerHTML">
-    <input name="name" value="{{.Name}}" placeholder="Name" aria-label="Name" />
+    <input name="name" value="{{.Form.Value "name"}}" placeholder="Name" aria-label="Name" required maxlength="200" />
     <button type="submit">Add</button>
   </form>
-  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
-  {{if .Items}}
-  <ul class="items">
-    {{range .Items}}<li>{{.Name}}</li>{{end}}
-  </ul>
-  <p class="empty">{{.Total}} in total{{if gt .Total (len .Items)}}, the newest {{len .Items}} shown{{end}}.</p>
+  {{with .Form.Error "name"}}<p class="error">{{.}}</p>{{end}}
+  {{if .List.Items}}
+  <ul class="items">{{range .List.Items}}<li>{{.Name}}</li>{{end}}</ul>
+  <nav class="pager" hx-boost="true" hx-target="#<%.Name%>-panel" hx-swap="outerHTML">
+    <span>{{with .List.Prev}}<a href="{{link "page" .}}">← Newer</a>{{end}}</span>
+    <span>{{.List.Total}} in total · page {{.List.Page}} of {{.List.Pages}}</span>
+    <span>{{with .List.Next}}<a href="{{link "page" .}}">Older →</a>{{end}}</span>
+  </nav>
   {{else}}
   <p class="empty">Nothing yet.</p>
   {{end}}
