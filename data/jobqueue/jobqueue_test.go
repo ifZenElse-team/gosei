@@ -941,3 +941,65 @@ func crashingInstance(url string) {
 	})
 	_ = app.Run(context.Background())
 }
+
+// TestAJobCutByTheShutdownIsReleased stops an application whose job does
+// not finish before the deadline: the handler is cut, and the job given
+// back — the attempt not counted, due at once on the clock of the queue —
+// so that another instance runs it now, not after the lease. A job
+// running at the shutdown that finishes in time is recorded as done.
+func TestAJobCutByTheShutdownIsReleased(t *testing.T) {
+	cfg := datatest.Config(t)
+	cfg.MaxConns = 4
+	t0 := time.Date(2026, 12, 14, 5, 0, 0, 0, time.UTC)
+	clock := jobstest.NewClock(t0)
+	taken := make(chan int, 2)
+	release := make(chan struct{})
+	db := data.New(cfg)
+	// A lease of two hours on the clock, which the other instance must not wait for.
+	q := jobqueue.New(db, jobqueue.Config{Workers: 2}, jobqueue.WithClock(clock))
+	a := gosei.New(gosei.Config{Name: "shop", ShutdownTimeout: 2 * time.Second}, gosei.WithLogger(logger.Discard()))
+	a.Use(db, handles(func(ctx context.Context, s Send) error {
+		taken <- s.Batch
+		if s.Batch == 1 {
+			<-release // finishes during the shutdown
+			return nil
+		}
+		<-ctx.Done() // does not finish
+		return ctx.Err()
+	}, jobs.Timeout(time.Hour)), q)
+	a.OnStart("enqueue", func(context.Context) error {
+		go func() {
+			_ = q.Enqueue(context.Background(), Send{Batch: 1})
+			_ = q.Enqueue(context.Background(), Send{Batch: 2})
+		}()
+		return nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- a.Run(ctx) }()
+	<-taken
+	<-taken
+	cancel()
+	close(release)
+	if err := <-stopped; err == nil || !strings.Contains(err.Error(), "released") {
+		t.Errorf("the shutdown returned %v; want the job cut and released", err)
+	}
+
+	got := newRecord()
+	other, q2 := start(t, cfg, jobqueue.Config{PollInterval: time.Hour}, []jobqueue.Option{jobqueue.WithClock(clock)}, handles(got.handle))
+	wait(t, q2)
+	if n := count(t, other, "SELECT count(*) FROM gosei_jobs WHERE state = 'done'"); n != 2 {
+		t.Errorf("%d jobs done; want both, the one that finished during the shutdown and the one released", n)
+	}
+	got.mu.Lock()
+	defer got.mu.Unlock()
+	if len(got.got) != 1 {
+		t.Fatalf("the other instance ran %+v; want the released job only", got.got)
+	}
+	for _, infos := range got.got {
+		if len(infos) != 1 || infos[0].Attempt != 1 {
+			t.Errorf("the released job ran as %+v; want its first attempt", infos)
+		}
+	}
+}

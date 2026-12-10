@@ -284,6 +284,47 @@ func TestDBCommands(t *testing.T) {
 	}
 }
 
+// A database that answers where .env points and is not run by compose.yaml
+// — the person's own server — is not gosei's: db reset, down and psql say
+// so before they do anything, with what to run instead; db up has nothing
+// to start.
+func TestDBCommandsLeaveADatabaseOfOneselfAlone(t *testing.T) {
+	open, _ := ports(t)
+	ctx := context.Background()
+	for _, args := range [][]string{{"db", "reset", "--yes"}, {"db", "down"}, {"db", "psql"}} {
+		r := &recorder{}
+		e, _ := r.env(projectWithDatabase(t, open))
+		err := run(ctx, args, e)
+		if err == nil || !strings.Contains(err.Error(), "127.0.0.1:"+open+" answers, and it is not the one of compose.yaml") ||
+			!strings.Contains(err.Error(), "psql --host 127.0.0.1 --port "+open+" --username shop --dbname shop_db") {
+			t.Errorf("%v: got %v", args, err)
+		}
+		r.ran(t, "docker compose ps --all --quiet") // nothing else
+	}
+	r := &recorder{}
+	e, out := r.env(projectWithDatabase(t, open))
+	if err := run(ctx, []string{"db", "up"}, e); err != nil {
+		t.Fatal(err)
+	}
+	r.ran(t, "docker compose ps --all --quiet")
+	if !strings.Contains(out.String(), "answers already, and it is not the one of compose.yaml: nothing to start") {
+		t.Errorf("got:\n%s", out)
+	}
+
+	// The compose database, running: the commands are run.
+	r = &recorder{onRun: func(c command) error {
+		if c.String() == "docker compose ps --all --quiet" {
+			fmt.Fprintln(c.stdout, "4f2a9c")
+		}
+		return nil
+	}}
+	e, _ = r.env(projectWithDatabase(t, open))
+	if err := run(ctx, []string{"db", "reset", "--yes"}, e); err != nil {
+		t.Fatal(err)
+	}
+	r.ran(t, "docker compose ps --all --quiet", "docker compose down --volumes", "docker compose up --detach --wait")
+}
+
 func TestBuild(t *testing.T) {
 	ctx := context.Background()
 	project := func(frontend bool) string {

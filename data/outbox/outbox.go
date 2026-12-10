@@ -138,10 +138,11 @@ type Outbox struct {
 	wake    *relay.Signal
 	unheard events.Unheard
 
-	mu      sync.Mutex
-	stop    context.CancelFunc // ends the loops of the relay
-	cancel  context.CancelFunc // ends the handlers still running
-	running sync.WaitGroup
+	mu       sync.Mutex
+	stop     context.CancelFunc // ends the loops of the relay
+	cancel   context.CancelFunc // ends the handlers still running
+	handlers context.Context    // the work in hand: cancelled by cancel
+	running  sync.WaitGroup
 }
 
 var (
@@ -338,7 +339,7 @@ func (o *Outbox) Start(context.Context) error {
 	defer o.mu.Unlock()
 	loops, stop := context.WithCancel(context.Background())
 	handlers, cancel := context.WithCancel(context.Background())
-	o.stop, o.cancel = stop, cancel
+	o.stop, o.cancel, o.handlers = stop, cancel, handlers
 
 	o.running.Go(func() { o.clean(loops) })
 	if len(o.names) == 0 && len(o.toBroker) == 0 {
@@ -346,7 +347,7 @@ func (o *Outbox) Start(context.Context) error {
 	}
 	o.running.Go(func() { o.listen(loops) })
 	if o.broker != nil {
-		o.startBroker(loops)
+		o.startBroker(loops, handlers)
 	}
 	for range o.cfg.Workers {
 		o.running.Go(func() { o.work(loops, handlers) })
@@ -354,9 +355,15 @@ func (o *Outbox) Start(context.Context) error {
 	return nil
 }
 
-// Stop stops claiming deliveries and waits for the handlers that are
-// running until ctx ends; then their context is cancelled. A delivery whose
-// handler did not finish is delivered again later.
+// Stop stops taking work — claiming deliveries, receiving from the
+// broker — and lets the work in hand finish: the handlers that are
+// running, an event being stored or relayed. What has not finished a
+// moment before the deadline of ctx (a fifth of the time left, at most a
+// second) is cut, and released for another instance: a cut delivery is
+// due again at once, with the attempt given back, and a message of the
+// broker is handed back to it. Then the relays of the other instances are
+// woken, so that they take what this one leaves without waiting for their
+// next poll.
 func (o *Outbox) Stop(ctx context.Context) error {
 	o.mu.Lock()
 	stop, cancel := o.stop, o.cancel
@@ -365,16 +372,31 @@ func (o *Outbox) Stop(ctx context.Context) error {
 		return nil
 	}
 	stop()
+	defer o.wakeOthers()
 	done := make(chan struct{})
 	go func() { o.running.Wait(); close(done) }()
+	cut, cancelCut := relay.Cut(ctx)
+	defer cancelCut()
 	select {
 	case <-done:
 		cancel()
 		return nil
+	case <-cut.Done():
+	}
+	cancel()
+	select {
+	case <-done:
+		return errors.New("outbox: handlers were still running at the shutdown deadline; they were cancelled and their deliveries released for another instance")
 	case <-ctx.Done():
-		cancel()
 		return errors.New("outbox: handlers were still running at the shutdown deadline and were cancelled; their deliveries will be retried")
 	}
+}
+
+// wakeOthers wakes the relays of every instance.
+func (o *Outbox) wakeOthers() {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, _ = o.db.Pool().Exec(ctx, notify)
 }
 
 // Wait returns when no delivery to a subscriber of the application is

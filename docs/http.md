@@ -4,6 +4,9 @@ Module `github.com/ifzenelse-team/gosei/web`: a server built on
 [Fiber v3](https://gofiber.io) and [Huma v2](https://huma.rocks).
 
 ```go
+// main.go
+import "github.com/ifzenelse-team/gosei/web"
+
 app.Use(orders.New(db), users.New(db))
 app.Use(web.New(cfg.Web, web.WithVersion("1.4.0")))   // last
 ```
@@ -258,6 +261,13 @@ What the client gets in each case:
 | unknown route / wrong method | 404 / 405 | `not_found` / `method_not_allowed` |
 | any other error returned by a handler | 500 | `internal_error` |
 | panic in a handler | 500 | `internal_error` |
+
+The codes derived from a status are constants: `web.CodeUnauthenticated`
+(401), `web.CodeForbidden` (403), `web.CodeNotFound` (404),
+`web.CodeConflict`, `web.CodeTooManyRequests`, `web.CodeInternalError` and
+the others — the same in package `problem`, for code that does not import
+`web` — so that a client or a test compares with a name:
+`res.RequireProblem(http.StatusForbidden, web.CodeForbidden)`.
 
 For 5xx responses the cause is written to the log (with the request id) and
 never sent to the client.
@@ -835,10 +845,13 @@ production unless the API is public.
 
 In this order:
 
-1. **Request id.** `X-Request-Id` from the client is kept when it is 8–128
-   characters of letters, digits, `-` and `_`; otherwise one is generated.
-   It is in the response header, in the context (so in every log record) and
-   in error bodies. The trace ID of a valid W3C `traceparent` goes into the
+1. **Request id.** `X-Request-Id` from the client is kept when it is 1–128
+   characters of ASCII letters, digits, `-` and `_` (`saga-1`); otherwise
+   one is generated, and the first replacement of each instance is logged
+   (`http.request_id.replaced`, with the reason, never the value the client
+   sent — what a log record never carries). The ID in use is in the
+   response header, in the context (so in every log record) and in error
+   bodies. The trace ID of a valid W3C `traceparent` goes into the
    context as well (`trace_id`); without one the request has no trace ID.
    A call to another service through [the client](httpclient.md) forwards
    both.
@@ -986,6 +999,122 @@ c.Upload("/v1/imports", map[string]string{"listId": id},
 	webtest.File{Field: "file", Name: "people.csv", ContentType: "text/csv", Content: []byte("a@example.com\n")}).
 	RequireStatus(http.StatusOK)
 ```
+
+## Streaming responses
+
+A response that is large, or long — an export of every row, a download of
+a stored file, a stream of events — is written while it is sent, not built
+in memory first. On a plain route, the handler sets the body with
+`c.SendStreamWriter` (a function writing to a `*bufio.Writer`) or
+`c.SendStream` (an `io.Reader`) and returns; the server runs the writer or
+reads the reader *after* the handler has returned, while it sends the
+response:
+
+```go
+// internal/issues/internal/core/pages.go
+import (
+	"bufio"
+	"encoding/csv"
+
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/ifzenelse-team/gosei/web"
+)
+
+func (p *Pages) Export(c fiber.Ctx) error {
+	// The writer runs after the handler has returned, when c is no longer
+	// valid: take what it needs from c before — here the context, with the
+	// request ID and the identity of the caller.
+	ctx := c.Context()
+	web.Attachment(c, "issues.csv")
+	return c.SendStreamWriter(func(w *bufio.Writer) {
+		out := csv.NewWriter(w)
+		err := p.service.EachIssue(ctx, func(i Issue) error {
+			if err := out.Write([]string{i.ID.String(), i.Title}); err != nil {
+				return err
+			}
+			out.Flush()
+			return out.Error() // the client went away: stop reading rows
+		})
+		if err != nil {
+			p.log.WarnContext(ctx, "issues.export.failed", "err", err)
+		}
+	})
+}
+```
+
+- **Rows as they come.** Read the rows with a cursor — pgx's `Query`
+  and `rows.Next()`, or GORM's `Rows()` —, not into a slice: the memory of
+  the instance stays flat whatever the size of the export.
+- **The status and headers are sent first.** Once the first bytes are
+  out, an error cannot become a problem response any more: check what can
+  fail (access, input, that the thing exists) before `SendStreamWriter`,
+  and log what fails later. A write that fails — the client went away —
+  returns an error to the writer: stop there.
+- **The write timeout** (`WEB__WRITE_TIMEOUT`, 30 s) bounds how long one
+  write of the stream may stall, not the whole response: a download that
+  keeps sending runs as long as it needs.
+- **The log and the metrics** follow the stream: the record
+  `http.request.completed` is written when the stream ends, with the whole
+  duration, the bytes sent, `streamed=true` and, when the stream was cut
+  short, `stream_error`; the request is in `http_requests_in_flight` until
+  then. A stream set on fasthttp's response directly
+  (`c.Response().SetBodyStream`) is not followed: it is logged when the
+  handler returns, with `bytes=-1`, and must be sent within the write
+  timeout — use the methods of `c`.
+
+**Downloads.** `web.Attachment(c, name)` makes the response a download:
+`Content-Disposition: attachment` with the name reduced to its base and
+encoded, the `Content-Type` of its extension (set another after it when the
+application knows better), and the two headers that keep a browser from
+running what it downloads — `X-Content-Type-Options: nosniff` and
+`Content-Security-Policy: sandbox`. A file the users uploaded is always
+sent so: an HTML file shown inline would run in the origin of the site.
+
+```go
+web.Attachment(c, a.Filename)
+c.Set(fiber.HeaderContentType, a.ContentType)
+return c.SendStream(bytes.NewReader(a.Data), len(a.Data)) // or an io.Reader of a store, with its size or -1
+```
+
+**Server-sent events.** An operation sends a stream of events with Huma's
+`sse` package; each event goes out when it is sent, and the access log
+records the stream when it ends:
+
+```go
+// internal/notifications/module.go
+import (
+	"context"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/sse"
+
+	"github.com/ifzenelse-team/gosei/web"
+)
+
+func (m *Module) Routes(r *web.Router) {
+	op := huma.Operation{
+		OperationID: "notifications-stream", Method: http.MethodGet, Path: "/stream",
+		Summary: "The notifications of the user, as they come",
+	}
+	web.SignedIn()(&op) // sse.Register takes no options: declare the access on the operation
+	sse.Register(r.Group("/v1/notifications"), op, map[string]any{"notification": core.Notification{}},
+		func(ctx context.Context, _ *struct{}, send sse.Sender) {
+			for n := range m.service.Follow(ctx) { // ends when the client goes away
+				if send.Data(n) != nil {
+					return
+				}
+			}
+		})
+}
+```
+
+The connection stays open for as long as the stream does; behind a proxy,
+turn its buffering off for the path (`X-Accel-Buffering: no` for nginx)
+and let its read timeout exceed the time between two events. A page that
+only needs a counter every few seconds is simpler with htmx polling
+(`hx-trigger="every 10s"`), which needs nothing of the server.
 
 ## Path parameters
 

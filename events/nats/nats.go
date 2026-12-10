@@ -525,9 +525,11 @@ const fetchWait = 5 * time.Second
 // Consume implements events.Broker. It pulls up to ten messages at a time
 // and handles them one after the other: a handler that returns nil
 // acknowledges its message (and waits for the server to confirm it), one
-// that fails has it delivered again after c.RetryDelay; a message whose
-// handler is still running when the process dies is delivered again after
-// AckWait.
+// that fails has it delivered again after c.RetryDelay. When ctx ends, the
+// message in hand is finished and the others of the batch are handed back
+// at once (a negative acknowledgement without delay), so that another
+// instance gets them; a message whose handler is still running when the
+// process dies is delivered again after AckWait.
 func (b *Broker) Consume(ctx context.Context, c events.BrokerConsumer, handle func(context.Context, events.BrokerMessage) error) error {
 	cons, err := b.declare(ctx, c)
 	if err != nil {
@@ -549,13 +551,20 @@ func (b *Broker) Consume(ctx context.Context, c events.BrokerConsumer, handle fu
 			}
 			return fmt.Errorf("events/nats: fetch from %q: %w", c.Subject, err)
 		}
+		// The message in hand is finished when ctx ends (see
+		// events.Broker); the ones after it are handed back.
+		hctx := context.WithoutCancel(ctx)
 		for msg := range batch.Messages() {
+			if ctx.Err() != nil {
+				_ = msg.Nak()
+				continue
+			}
 			m := events.BrokerMessage{ID: msg.Headers().Get(jetstream.MsgIDHeader), Subject: msg.Subject(), Data: msg.Data()}
-			if err := handle(ctx, m); err != nil {
+			if err := handle(hctx, m); err != nil {
 				_ = msg.NakWithDelay(c.RetryDelay)
 				continue
 			}
-			actx, acancel := context.WithTimeout(context.WithoutCancel(ctx), b.cfg.NATS.Timeout)
+			actx, acancel := context.WithTimeout(hctx, b.cfg.NATS.Timeout)
 			// A lost acknowledgement only means a redelivery, which the
 			// receiver recognises by the event ID.
 			_ = msg.DoubleAck(actx)

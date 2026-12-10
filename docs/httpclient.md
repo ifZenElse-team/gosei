@@ -30,6 +30,14 @@ modules that call the service:
 
 ```go
 // config.go
+import (
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/data/outbox"
+	"github.com/ifzenelse-team/gosei/httpclient"
+	"github.com/ifzenelse-team/gosei/web"
+)
+
 type Config struct {
 	App      gosei.Config
 	Web      web.Config

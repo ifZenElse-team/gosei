@@ -38,6 +38,8 @@ When other modules enqueue it, the contract names it too —
 `type Send = core.Send` in `api.go`:
 
 ```go
+// internal/campaigns/api.go — a job is a plain type; its handlers use "github.com/ifzenelse-team/gosei/jobs"
+
 // Send sends one batch of a campaign.
 type Send struct {
 	Campaign int64 `json:"campaign"`
@@ -594,6 +596,12 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 With the durable queue:
 
 ```go
+// main.go
+import (
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/data/jobqueue"
+)
+
 db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 app.Use(db)
 
@@ -628,10 +636,13 @@ register the outbox and the queue together after the modules:
 `app.Use(bus, queue)`.
 
 On shutdown the HTTP server stops first; then the queue stops claiming
-and waits for the running jobs up to `APP__SHUTDOWN_TIMEOUT`, then
-cancels their context. A job that did not finish runs again when its lease
-runs out (the durable queue) or is lost (the runner, which logs
-`jobs.lost` with the number of queued jobs).
+and lets the running jobs finish up to `APP__SHUTDOWN_TIMEOUT`. A job that
+has not finished a moment before the deadline (a fifth of the time left,
+at most a second) has its context cancelled; the durable queue then gives
+it back — due at once, the attempt not counted, `jobs.released` in the
+log — and wakes the other instances, which run it without waiting for its
+lease; the runner loses it (and logs `jobs.lost` with the number of queued
+jobs). Only a process that dies leaves its jobs to their lease.
 
 ### Configuration
 
@@ -802,6 +813,7 @@ the payload:
 | `jobs.group.paused`, `jobs.group.resumed`, `jobs.group.cancelled` | info | the durable queue steered a group |
 | `jobs.schedule.stored` | info | the durable queue stored a dynamic schedule |
 | `jobs.parked` | error | a job failed for the last time; it waits for `jobs retry` |
+| `jobs.released` | info | the durable queue stopped before a claimed job finished: the job is due again at once, the attempt not counted, with the `reason` |
 | `jobs.reclaimed` | warn | the durable queue took back a job whose lease ran out — the instance that ran it died, or its handler outlived the lease — with `lease_ended`; the attempt it logs is the new one |
 | `jobs.scheduled` | info | a schedule enqueued a tick |
 | `jobs.schedule.missed` | warn | a schedule skipped ticks missed while no instance ran |

@@ -103,7 +103,9 @@ func (q *Queue) fetch(loops, handlers context.Context) {
 			}
 			continue
 		}
-		res, err := q.claim(loops, free)
+		// A claim is not cut by the stop: one cancelled after the database
+		// committed it would hold its jobs for a lease.
+		res, err := q.claim(handlers, free)
 		if err != nil {
 			if loops.Err() != nil {
 				return
@@ -111,6 +113,12 @@ func (q *Queue) fetch(loops, handlers context.Context) {
 			q.log.WarnContext(loops, "jobs.queue.failed", "err", err)
 			relay.Sleep(loops, min(q.cfg.PollInterval, time.Second))
 			continue
+		}
+		if loops.Err() != nil {
+			for _, c := range res.jobs {
+				q.release(handlers, c, "the instance stopped before the handler ran")
+			}
+			return
 		}
 		for _, c := range res.jobs {
 			q.running.Add(1)
@@ -326,6 +334,11 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 			ID: c.uid, Kind: k.Name, Attempt: c.attempt, Group: c.group, RunAt: c.scheduledAt, EnqueuedAt: c.enqueuedAt,
 		}, c.payload)
 		cancel()
+		if err != nil && handlers.Err() != nil {
+			// Cut by the shutdown: not a failure of the handler.
+			q.release(ctx, c, "the instance stopped during the handler: "+relay.FirstLine(err.Error()))
+			return
+		}
 	}
 
 	o := &outcome{id: c.id, attempt: c.attempt, at: q.clock.Now(), attrs: attrs, grouped: c.group != (jobs.GroupID{}),
@@ -347,6 +360,25 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 		q.log.WarnContext(ctx, "jobs.retry", append(attrs, "retry_in", wait, "err", err)...)
 	}
 	q.outcomes <- o
+}
+
+// release gives back a claimed job whose handler did not run or was cut
+// by the shutdown: the attempt does not count, and the job is due at once
+// — for another instance, which the commit wakes.
+func (q *Queue) release(ctx context.Context, c *claimed, why string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	_, err := q.db.Pool().Exec(ctx, `WITH r AS (
+		UPDATE gosei_jobs SET state = 'pending', attempts = attempts - 1, run_at = $3
+		WHERE id = $1 AND attempts = $2 AND state = 'running' RETURNING 1
+	) SELECT pg_notify('`+notifyChannel+`', '') FROM r`, c.id, c.attempt, q.clock.Now())
+	attrs := []any{"kind", c.kind.Name, "job_id", c.uid}
+	if err != nil {
+		// The lease runs out, and another instance takes it then.
+		q.log.ErrorContext(ctx, "jobs.queue.failed", append(attrs, "err", wrap("release a job at shutdown", err))...)
+		return
+	}
+	q.log.InfoContext(ctx, "jobs.released", append(attrs, "reason", why)...)
 }
 
 // clean deletes finished jobs older than the retention, at start and then

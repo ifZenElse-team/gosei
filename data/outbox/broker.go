@@ -106,9 +106,9 @@ func (o *Outbox) checkBroker(app *gosei.App, subs []*events.Subscription) error 
 // external event. It declares the consumer groups first, so that a message
 // published once Start has returned is kept for the application; a broker
 // that does not answer is logged and does not fail the start.
-func (o *Outbox) startBroker(loops context.Context) {
+func (o *Outbox) startBroker(loops, handlers context.Context) {
 	if len(o.toBroker) > 0 {
-		o.running.Go(func() { o.relayToBroker(loops) })
+		o.running.Go(func() { o.relayToBroker(loops, handlers) })
 	}
 	if len(o.foreign) == 0 {
 		return
@@ -162,11 +162,12 @@ type outgoing struct {
 	publishedAt time.Time
 }
 
-func (o *Outbox) relayToBroker(ctx context.Context) {
+func (o *Outbox) relayToBroker(ctx, handlers context.Context) {
 	failures := 0
 	for ctx.Err() == nil {
 		wake := o.wake.Wait()
-		n, busy, err := o.relayBatch(ctx)
+		// A batch under way when the application stops is finished.
+		n, busy, err := o.relayBatch(handlers)
 		switch {
 		case err != nil:
 			if ctx.Err() != nil {
@@ -329,8 +330,16 @@ const storeReceived = `WITH event AS (
 SELECT count(*) FROM event`
 
 // receive stores a message of the broker. It returns an error — the
-// broker delivers the message again — only when the database fails.
+// broker delivers the message again — only when the database fails. A
+// message in hand when the application stops is stored, whatever the
+// broker does with ctx: only the cut of the shutdown (the handlers'
+// context) or the timeout ends it.
 func (o *Outbox) receive(ctx context.Context, m events.BrokerMessage) error {
+	o.mu.Lock()
+	handlers := o.handlers
+	o.mu.Unlock()
+	ctx, cancel := relay.Bound(ctx, handlers, o.cfg.Timeout)
+	defer cancel()
 	env, subs, reason := o.accept(m)
 	if reason != "" {
 		return o.reject(ctx, m, env, reason)

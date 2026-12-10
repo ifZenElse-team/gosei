@@ -19,6 +19,17 @@ to run on every save.
 // internal/orders/internal/core/handler_test.go
 package core_test
 
+import (
+	"net/http"
+	"testing"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/web/webtest"
+
+	"example.com/shop/internal/orders"
+	"example.com/shop/internal/orders/internal/core"
+)
+
 func TestCreateOrder(t *testing.T) {
 	c := webtest.New(t, []gosei.Module{orders.New()})
 

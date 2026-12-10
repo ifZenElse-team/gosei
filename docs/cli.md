@@ -338,6 +338,9 @@ that feeds it, `config.go` their sections (`Events outbox.Config`,
 `Broker nats.Config`) and `.env` the `BROKER__…` settings:
 
 ```go
+// main.go — the imports it gains: "github.com/ifzenelse-team/gosei/data/outbox",
+// "github.com/ifzenelse-team/gosei/events/nats"
+
 // Events between services. The broker goes before the outbox: it is
 // started before it and stopped after it.
 broker := nats.New(cfg.Broker)
@@ -1123,6 +1126,16 @@ A failure to generate does not stop anything: it is reported once, and
 again only after the generation has worked in between.
 
 - The application is stopped with an interrupt, so it shuts down gracefully.
+- **An application that ends on its own** — it panicked, called `os.Exit`,
+  was killed — is reported with how it ended (`exit status 2`,
+  `signal: killed`). It is not started again at once: a crash at the start
+  would loop and scroll its own explanation away. The next save of a
+  watched file starts it, even a save that changes nothing.
+- A burst of events — one save writes, renames and touches — is one
+  rebuild, when the events stop coming for 150 ms. Events that arrive
+  later for files whose content is what it was at that rebuild do not make
+  a second one; a file saved again unchanged does not restart a running
+  application.
 - **A build that fails leaves the previous process running.** The compiler
   errors are printed and the command waits for the next change.
 - Test files, `.env.example`, editor temporary files and the directories
@@ -1171,6 +1184,13 @@ The development database: the services of `compose.yaml`, run by Docker.
 
 After `gosei db reset` the migrations are applied again the next time the
 application starts.
+
+**A database of your own is not gosei's.** When the database `.env` points
+to answers and Docker has no container of the project's `compose.yaml` —
+a PostgreSQL started some other way — `gosei db reset`, `down` and `psql`
+refuse before they do anything, and say what to run instead (`psql` against
+that server, `DROP DATABASE`/`CREATE DATABASE` to empty it); `gosei db up`
+says there is nothing to start. `gosei dev` uses such a database as it is.
 
 ## Commands of the application
 

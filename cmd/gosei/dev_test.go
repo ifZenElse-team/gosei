@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -334,5 +335,56 @@ func TestDevInterruptedWhileStartingIsNotAFailure(t *testing.T) {
 	}
 	if err := run(ctx, []string{"dev"}, e); err != nil {
 		t.Errorf("an interrupted gosei dev must succeed, got %v\n%s", err, out)
+	}
+}
+
+// An application that ends on its own — it exits, or is killed — after it
+// listened is reported with how it ended and what gosei dev does next; one
+// replaced by a new build, or stopped with gosei dev, is not.
+func TestDevReportsAnApplicationThatEndsOnItsOwn(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	for _, tc := range []struct {
+		name, script, want string
+		stop               bool
+	}{
+		{"exits", "exit 3", "exited on its own (exit status 3)", false},
+		{"killed", "kill -9 $$", "exited on its own (signal: killed)", false},
+		{"stopped", "exec sleep 30", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			e, out := testEnv(dir)
+			u := newUI(e)
+			log := newAppLog(func(listening) {})
+			app := e
+			var appOut bytes.Buffer
+			app.stdout, app.stderr = log.writer(&appOut), log.writer(&appOut)
+			p, err := start("sh", []string{"-c", "echo 'level=INFO msg=web.listening address=127.0.0.1:18090 docs=false'; " + tc.script}, app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() { awaitListening(context.Background(), u, log, p); close(done) }()
+			if tc.stop {
+				<-log.found
+				p.stop()
+			}
+			<-done
+			if p.running() {
+				t.Error("the process still runs")
+			}
+			got := out.String()
+			if tc.want == "" {
+				if got != "" {
+					t.Errorf("a stop asked for is not reported, got:\n%s", got)
+				}
+				return
+			}
+			if !strings.Contains(got, tc.want) || !strings.Contains(got, "starts again at the next save") {
+				t.Errorf("got:\n%s", got)
+			}
+		})
 	}
 }

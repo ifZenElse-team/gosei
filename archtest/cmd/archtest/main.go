@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -59,7 +60,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case *check:
 		writeCheck(stdout, p)
 	default:
-		writeDescription(stdout, p)
+		writeDescription(stdout, dir, p)
 	}
 	if *check && len(p.Violations) > 0 {
 		return 1
@@ -67,8 +68,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// writeDescription prints the modules of the project.
-func writeDescription(w io.Writer, p *archtest.Project) {
+// writeDescription prints the modules of the project in dir.
+func writeDescription(w io.Writer, dir string, p *archtest.Project) {
 	if len(p.Modules) == 0 {
 		fmt.Fprintln(w, "No modules in internal/.")
 	}
@@ -76,7 +77,12 @@ func writeDescription(w io.Writer, p *archtest.Project) {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		shape := "contract in api.go, the rest closed in internal/"
+		// The contract is the root package; the generated modules keep it
+		// in api.go, which is named only where it exists.
+		shape := "contract in the root package, the rest closed in internal/"
+		if _, err := os.Stat(filepath.Join(dir, "internal", m.Name, "api.go")); err == nil {
+			shape = "contract in api.go, the rest closed in internal/"
+		}
 		if m.Shape == archtest.Flat {
 			shape = "flat: everything it exports is reachable"
 		}
@@ -101,6 +107,9 @@ func writeDescription(w io.Writer, p *archtest.Project) {
 	}
 	if len(unowned) > 0 {
 		fmt.Fprintf(w, "\nTables of no module: %s\n", strings.Join(unowned, ", "))
+	}
+	if len(p.Packages) > 0 {
+		fmt.Fprintf(w, "\nPackages of internal/ that are not modules (not checked): %s\n", strings.Join(p.Packages, ", "))
 	}
 	fmt.Fprintln(w)
 	switch n := len(p.Violations); n {

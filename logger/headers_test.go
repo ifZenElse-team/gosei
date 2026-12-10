@@ -53,7 +53,9 @@ func TestValidRequestID(t *testing.T) {
 	for id, want := range map[string]bool{
 		"req-0001":               true,
 		"A_b-1234":               true,
-		"short":                  false,
+		"saga-1":                 true, // short is the client's choice
+		"7":                      true,
+		"":                       false,
 		strings.Repeat("a", 129): false,
 		"has space 1":            false,
 		"new\nline1":             false,

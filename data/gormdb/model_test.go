@@ -60,6 +60,11 @@ func TestModel(t *testing.T) {
 	if first.ID == uuid.Nil || first.ID.Version() != 4 || first.CreatedAt.IsZero() || first.UpdatedAt.IsZero() {
 		t.Fatalf("created: %+v", first)
 	}
+	// The times GORM sets, and those it reads, are in UTC: an API answers
+	// them so, whatever the zone of the server.
+	if first.CreatedAt.Location() != time.UTC || first.UpdatedAt.Location() != time.UTC {
+		t.Errorf("created at %v, updated at %v; want times in UTC", first.CreatedAt, first.UpdatedAt)
+	}
 
 	time.Sleep(2 * time.Millisecond)
 	if err := orm.Conn(ctx).Model(&tagRow{}).Where("id = ?", first.ID).Updates(map[string]any{"name": "golang"}).Error; err != nil {
@@ -71,6 +76,9 @@ func TestModel(t *testing.T) {
 	}
 	if got.Name != "golang" || !got.UpdatedAt.After(got.CreatedAt) {
 		t.Fatalf("updated: %+v", got)
+	}
+	if got.CreatedAt.Location() != time.UTC {
+		t.Errorf("read created at %v; want a time in UTC", got.CreatedAt)
 	}
 
 	if err := orm.Conn(ctx).Create(&tagRow{Name: "golang"}).Error; !errors.Is(err, gorm.ErrDuplicatedKey) {

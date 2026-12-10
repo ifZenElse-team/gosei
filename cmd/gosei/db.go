@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 
@@ -21,7 +22,9 @@ func newDBCommand(e env) *cobra.Command {
 		Use:   "db",
 		Short: "Manage the database of the project in development",
 		Long: `Manage the PostgreSQL of the project in development: the services described
-in compose.yaml, run by Docker.
+in compose.yaml, run by Docker. A database of your own — answering where .env
+points, with no container of the project — is not gosei's: the commands say
+so and what to run instead, before they do anything.
 
 "gosei dev" starts the database by itself when it does not answer; these
 commands are for doing it by hand.`,
@@ -56,7 +59,7 @@ migrations are applied again the next time the application starts.`,
 			Short: "Stop the database; the data is kept",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
-				if err := requireCompose(e); err != nil {
+				if err := requireOwnDatabase(cmd.Context(), e, "stop"); err != nil {
 					return err
 				}
 				return composeStep(cmd.Context(), e, newUI(e), "Stopping the database", "Stopped the database; the data is kept", "down")
@@ -115,15 +118,72 @@ func composeStep(ctx context.Context, e env, u *ui, doing, done string, args ...
 	return err
 }
 
+// foreignDatabase returns the address of the database the project is
+// configured to use when it answers and is not run by compose.yaml —
+// Docker has no container of the project: a server of the person's own,
+// which gosei did not start and does not manage. It returns "" otherwise,
+// or when it cannot tell.
+func foreignDatabase(ctx context.Context, e env) string {
+	addr := databaseAddr(e.dir)
+	if addr == "" || !answers(addr) {
+		return ""
+	}
+	var out, errs bytes.Buffer
+	if err := e.exec(ctx, command{dir: e.dir, name: "docker", args: []string{"compose", "ps", "--all", "--quiet"}, stdout: &out, stderr: &errs}); err != nil {
+		return ""
+	}
+	if strings.TrimSpace(out.String()) != "" {
+		return ""
+	}
+	return addr
+}
+
+// requireOwnDatabase checks, before anything is done, that the database the
+// project uses is the one of compose.yaml; one that answers and is not is
+// not gosei's to stop, delete or open.
+func requireOwnDatabase(ctx context.Context, e env, what string) error {
+	if err := requireCompose(e); err != nil {
+		return err
+	}
+	addr := foreignDatabase(ctx, e)
+	if addr == "" {
+		return nil
+	}
+	return fmt.Errorf("the database at %s answers, and it is not the one of %s (Docker has no container of this project): "+
+		"gosei did not start it, so it does not %s it.\n\n%s", addr, composeFile, what, foreignHint(e, addr))
+}
+
+// foreignHint says what to run on a database of one's own instead.
+func foreignHint(e env, addr string) string {
+	get := projectEnv(e.dir)
+	host, port, _ := net.SplitHostPort(addr)
+	user, name := get("DATABASE__USER"), get("DATABASE__NAME")
+	if user == "" {
+		user = "postgres"
+	}
+	if name == "" {
+		name = "<database>"
+	}
+	conn := fmt.Sprintf("psql --host %s --port %s --username %s", host, port, user)
+	return fmt.Sprintf("Manage it the way it was started. With psql:\n"+
+		"  %s --dbname %s                     open it\n"+
+		"  %s --dbname postgres --command 'DROP DATABASE %s' --command 'CREATE DATABASE %s'   empty it; the migrations are applied again at the next start\n"+
+		"To have gosei manage the database instead, stop that server and run \"gosei db up\".", conn, name, conn, name, name)
+}
+
 func dbUp(ctx context.Context, e env, u *ui) error {
 	if err := requireCompose(e); err != nil {
 		return err
+	}
+	if addr := foreignDatabase(ctx, e); addr != "" {
+		u.note("The database at " + addr + " answers already, and it is not the one of " + composeFile + ": nothing to start.")
+		return nil
 	}
 	return composeStep(ctx, e, u, "Starting the database", "Started the database", "up", "--detach", "--wait")
 }
 
 func dbReset(ctx context.Context, e env, u *ui, yes bool) error {
-	if err := requireCompose(e); err != nil {
+	if err := requireOwnDatabase(ctx, e, "delete"); err != nil {
 		return err
 	}
 	if !yes {
@@ -151,7 +211,7 @@ func dbReset(ctx context.Context, e env, u *ui, yes bool) error {
 }
 
 func dbPsql(ctx context.Context, e env, args []string) error {
-	if err := requireCompose(e); err != nil {
+	if err := requireOwnDatabase(ctx, e, "open"); err != nil {
 		return err
 	}
 	get := projectEnv(e.dir)

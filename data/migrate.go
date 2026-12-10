@@ -1,8 +1,11 @@
 package data
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +17,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/database"
@@ -218,6 +222,15 @@ func (db *DB) migrateUp(ctx context.Context) error {
 		if err != nil {
 			return ms.wrap(err)
 		}
+		changed, err := db.syncChecksums(ctx, p, ms)
+		if err != nil {
+			return ms.wrap(err)
+		}
+		for _, c := range changed {
+			db.log.WarnContext(ctx, "db.migration.changed", "migrations", ms.name(), "version", c.version, "file", c.path,
+				"detail", "the file differs from the one applied; the database has the schema of the old file. "+
+					"Never edit an applied migration: put the change into a new one (in development: \"migrate down\" before the edit, then \"migrate up\")")
+		}
 		version, _ := p.GetDBVersion(ctx)
 		if ms.module == "" {
 			db.log.InfoContext(ctx, "db.migrated", "migrations", "project", "applied", len(results), "version", version)
@@ -226,6 +239,129 @@ func (db *DB) migrateUp(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// The checksums of the applied migrations.
+//
+// goose records which versions are applied, not what their files held. So
+// that an applied migration whose file was edited (or renumbered) afterwards
+// is not reported as applied as if nothing happened, gosei records the
+// SHA-256 of every applied file in a table of its own, per set: when it
+// first sees the version applied — the start that applied it, or, for a
+// database migrated before the checksums, the first start with them — and
+// forgets it when the version is rolled back. A file that differs from its
+// record is reported (db.migration.changed at the start, "file changed" in
+// "migrate status"); it is not refused: the schema is what the old file
+// made, and the remedy — a new migration, or down and up in development —
+// is the person's.
+
+// checksumTable records the checksums. Its name cannot be the bookkeeping
+// table of a module (gosei_migrations_<module>).
+const checksumTable = "gosei_migration_checksums"
+
+const createChecksums = `CREATE TABLE IF NOT EXISTS ` + checksumTable + ` (
+	migrations text NOT NULL,
+	version bigint NOT NULL,
+	sha256 text NOT NULL,
+	recorded_at timestamptz NOT NULL DEFAULT now(),
+	PRIMARY KEY (migrations, version)
+)`
+
+// changedMigration is an applied migration whose file is not the one
+// applied.
+type changedMigration struct {
+	version int64
+	path    string
+}
+
+// sum returns the SHA-256 of a migration file, or "" when it cannot be
+// read. Line ends are taken as LF, so that a checkout with CRLF (Git on
+// Windows) is the same file.
+func (ms migrationSet) sum(path string) string {
+	data, err := fs.ReadFile(ms.fsys, path)
+	if err != nil {
+		return ""
+	}
+	h := sha256.Sum256(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")))
+	return hex.EncodeToString(h[:])
+}
+
+// syncChecksums records the checksums of the applied migrations of ms that
+// have none, forgets those of versions no longer applied, and returns the
+// applied ones whose file differs from its record. It holds the lock of
+// the migrations meanwhile.
+func (db *DB) syncChecksums(ctx context.Context, p *goose.Provider, ms migrationSet) ([]changedMigration, error) {
+	statuses, err := p.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var changed []changedMigration
+	err = pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", migrationLockID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, createChecksums); err != nil {
+			return err
+		}
+		recorded, err := readChecksums(ctx, tx, ms.table)
+		if err != nil {
+			return err
+		}
+		for _, s := range statuses {
+			old, ok := recorded[s.Source.Version]
+			if s.State != goose.StateApplied {
+				if ok {
+					if _, err := tx.Exec(ctx, `DELETE FROM `+checksumTable+` WHERE migrations = $1 AND version = $2`, ms.table, s.Source.Version); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			sum := ms.sum(s.Source.Path)
+			switch {
+			case sum == "":
+			case !ok:
+				if _, err := tx.Exec(ctx, `INSERT INTO `+checksumTable+` (migrations, version, sha256) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+					ms.table, s.Source.Version, sum); err != nil {
+					return err
+				}
+			case old != sum:
+				changed = append(changed, changedMigration{s.Source.Version, s.Source.Path})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("record the checksums of the migrations: %w", err)
+	}
+	return changed, nil
+}
+
+// readChecksums returns the checksums recorded for a set, by version; none
+// when the table does not exist yet.
+func readChecksums(ctx context.Context, q Querier, table string) (map[int64]string, error) {
+	var exists bool
+	if err := q.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, checksumTable).Scan(&exists); err != nil {
+		return nil, err
+	}
+	out := map[int64]string{}
+	if !exists {
+		return out, nil
+	}
+	rows, err := q.Query(ctx, `SELECT version, sha256 FROM `+checksumTable+` WHERE migrations = $1`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v int64
+		var sum string
+		if err := rows.Scan(&v, &sum); err != nil {
+			return nil, err
+		}
+		out[v] = sum
+	}
+	return out, rows.Err()
 }
 
 // Commands implements gosei.CommandProvider.
@@ -297,6 +433,7 @@ func (db *DB) migrateStatus(ctx context.Context, out io.Writer) error {
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "MODULE\tVERSION\tMIGRATION\tSTATE")
+	changed := 0
 	for _, ms := range db.migrations {
 		p, err := ms.provider(sqlDB, false)
 		if errors.Is(err, goose.ErrNoMigrations) {
@@ -309,15 +446,33 @@ func (db *DB) migrateStatus(ctx context.Context, out io.Writer) error {
 		if err != nil {
 			return ms.wrap(err)
 		}
+		recorded, err := readChecksums(ctx, db.pool, ms.table)
+		if err != nil {
+			return ms.wrap(err)
+		}
 		for _, s := range statuses {
 			state := "pending"
 			if s.State == goose.StateApplied {
 				state = "applied " + s.AppliedAt.UTC().Format("2006-01-02 15:04:05")
+				if old, ok := recorded[s.Source.Version]; ok {
+					if sum := ms.sum(s.Source.Path); sum != "" && sum != old {
+						state += ", file changed since"
+						changed++
+					}
+				}
 			}
 			fmt.Fprintf(w, "%s\t%d\t%s\t%s\n", ms.name(), s.Source.Version, s.Source.Path, state)
 		}
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if changed > 0 {
+		fmt.Fprintf(out, "\n%d applied migration(s) changed after they were applied: the database has the schema of the old file.\n"+
+			"Never edit an applied migration; put the change into a new one. In development, restore the file, run \"migrate down\"\n"+
+			"until it is pending, edit it, and run \"migrate up\" (or empty the database).\n", changed)
+	}
+	return nil
 }
 
 // migrateDown rolls back the most recently applied migration of one set:
@@ -355,6 +510,9 @@ func (db *DB) migrateDown(ctx context.Context, out io.Writer, module string) err
 				"restore the file (from version control) to roll it back", version, ms.table))
 		}
 		if err != nil {
+			return ms.wrap(err)
+		}
+		if _, err := db.syncChecksums(ctx, p, ms); err != nil {
 			return ms.wrap(err)
 		}
 		fmt.Fprintf(out, "%s: rolled back %s\n", subject, result.Source.Path)

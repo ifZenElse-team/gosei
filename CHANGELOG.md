@@ -30,6 +30,26 @@ minor version may change the API.
   a project generated with the same choices.
 - `gosei new` without `--first-module` creates no module (it was `hello`):
   a script that relied on `internal/hello` passes `--first-module hello`.
+- **A broker adapter of the application's own** (an `events.Broker` other
+  than `events/nats`) follows the stop that `eventstest.RunBrokerTests`
+  now checks: when the context of `Consume` ends, the handler of the
+  message in hand gets a context that is not cancelled with it, and the
+  messages received and not handled are handed back at once
+  ([Another broker](docs/broker.md#another-broker)).
+- The first start records the checksums of the migrations applied so far,
+  in a new table `gosei_migration_checksums`: the files as they are then
+  count as the ones applied.
+- **Times read from the database are UTC.** A page that formats a time
+  read from PostgreSQL with `Format` shows it in UTC now, not in the zone
+  of the server's machine: convert it to the user's zone there
+  ([Times are UTC](docs/data.md#times-are-utc)).
+- The record `http.request.completed` of a streamed response comes when
+  the stream ends, with its whole duration: a dashboard of `latency_ms`
+  or `http_request_duration_seconds` sees downloads and event streams as
+  long as they are.
+- `gosei db reset`, `down` and `psql` refuse a database that gosei did not
+  start; manage it with its own tools, as the message says.
+
 
 ### Added
 
@@ -49,6 +69,20 @@ minor version may change the API.
   ([Testing](docs/testing.md#the-whole-application));
   `TestTheApplicationStarts` is its first test. `gosei add db` gives it
   its database.
+- `web.Attachment(c, name)` makes a response a download with the headers
+  of a safe one (`Content-Disposition: attachment`, `nosniff`, a sandbox
+  CSP), and the guide has a section on [streaming
+  responses](docs/http.md#streaming-responses): exports, downloads,
+  server-sent events.
+- **The errorCodes derived from a status are constants**:
+  `web.CodeUnauthenticated`, `web.CodeForbidden`, `web.CodeNotFound` and
+  the others, the same in `problem` ([Errors](docs/http.md#errors)); only
+  `CodeInvalidArgument` had one.
+- The guide shows the import paths in the first example of every page
+  (and in the wiring of the outbox and the queue), and how to write a
+  link with a query in a server-rendered page without `template.URL`
+  ([Links with a query](docs/pages.md#links-with-a-query)).
+
 
 ### Changed
 
@@ -81,6 +115,75 @@ minor version may change the API.
   `DATABASE__SSLMODE`, `DATABASE__MIGRATE`, `BROKER__PREFIX`, …) is listed
   commented out with its default, as `gosei env --write` lists every
   variable.
+
+### Fixed
+
+- **A stopping instance hands its events and jobs over at once.** An
+  event received from the broker while the application stopped failed
+  with `outbox: store an event received from the broker: context
+  canceled` and came again only after the ack wait (30 s); a delivery or a
+  job whose handler was cut at the deadline waited for its lease (twice
+  the timeout, a minute by default), with an empty last error in `events
+  status`. Now the work in hand finishes, what is cut a moment before the
+  deadline is released — due at once, the attempt not counted
+  (`events.released`, `jobs.released`) — and the other instances are
+  woken; the NATS consumer hands back the messages it pulled and did not
+  store ([Shutdown](docs/deployment.md#shutdown)).
+- The error page of a site receives the field errors of a refused form
+  (`.Errors`), which [Server-rendered pages](docs/pages.md#errors) now
+  documents with the lines that show them; the `error.html` of a project
+  shows `.Detail` only — add them there.
+- **A request ID of fewer than 8 characters is kept** (`X-Request-Id:
+  saga-1`), by the HTTP and the gRPC server and in a received event: the
+  shape is 1–128 ASCII letters, digits, `-` and `_`. One that is not a
+  request ID is still replaced, and the first replacement of an instance is
+  logged (`http.request_id.replaced`, with the reason and without the
+  value) instead of passing unnoticed.
+- The guide says how a module gets the logger — in `Init`, from
+  `app.Logger()`, the way that works in tests too — and that
+  `slog.Default()` is not it ([The logger of a
+  module](docs/modules.md#the-logger-of-a-module)).
+- **A streamed response is logged when it ends.** The access log wrote
+  the record of `c.SendStream`/`c.SendStreamWriter` (and of an SSE of
+  Huma) when the handler returned — `latency_ms=6 bytes=-1` for a 5 s
+  download — and the metrics counted it then. Now the record comes when
+  the stream ends, with its whole duration, the bytes sent, `streamed=true`
+  and `stream_error` when it was cut short; the request stays in
+  `http_requests_in_flight` until then. `WEB__WRITE_TIMEOUT` bounds a
+  write of such a stream that stalls, not the whole download, which it
+  used to cut after 30 s.
+- **Times read from the database are in UTC**, so an API answers
+  `2026-12-10T17:22:30Z` rather than the zone of the server's machine
+  (`2026-12-11T01:22:30+08:00`): the database module reads `timestamptz`
+  in UTC through pgx and `database/sql` (GORM), and GORM's clock is UTC
+  ([Times are UTC](docs/data.md#times-are-utc)). The instants are the
+  same; what changes is how they print — a page that formats a time with
+  `Format` now shows it in UTC: convert it to the user's zone there.
+- **An applied migration whose file changed is reported**: gosei records
+  the SHA-256 of every applied migration (`gosei_migration_checksums`);
+  at the start a changed file is logged (`db.migration.changed`) and
+  `migrate status` shows `file changed since` with what to do. It said
+  `applied` as if nothing had changed ([Data](docs/data.md#a-migration-changed-after-it-was-applied)).
+- **`gosei dev` reports an application that ends on its own** — a panic,
+  `os.Exit`, a kill — with how it ended, and says that the next save
+  starts it again (also a save that changes nothing); it stayed silent
+  ([CLI](docs/cli.md#gosei-dev)).
+- `gosei dev` rebuilds once per save when the events of the save arrive
+  late: a burst whose files have the content of the last rebuild is
+  dropped; a directory created with files in it (a package copied in) is
+  a change. Its test no longer depends on the speed of the machine (#113).
+- **`gosei db reset`, `down` and `psql` leave a database of one's own
+  alone**: when the database of `.env` answers and Docker has no container
+  of the project's `compose.yaml`, they say that gosei did not start it and
+  what to run instead, before doing anything; `gosei db up` has nothing to
+  start. `gosei db reset` ran `docker compose` and failed on an unrelated
+  error of Docker ([CLI](docs/cli.md#gosei-db)).
+- `gosei modules` says "contract in api.go" only for a module that has an
+  `api.go` ("contract in the root package" otherwise), and lists the
+  packages of `internal/` that are not modules, which the check does not
+  look into; the JSON has them as `packages`. The guide said
+  `internal/access` was the only such package; `internal/frontend` is one
+  too, and a project may have its own ([Modules](docs/modules.md)).
 
 ## [v0.7.0] — 2026-12-10
 

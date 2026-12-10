@@ -159,6 +159,10 @@ type Project struct {
 	Violations []Violation `json:"violations"`
 	Notes      []Note      `json:"notes"`
 	Events     []Event     `json:"events"` // the events the modules declare in their contracts, by name
+	// Packages are the directories of internal/ with Go code that are not
+	// modules (no Name method), sorted: internal/access, internal/frontend,
+	// a project's helpers. The check does not look into them.
+	Packages []string `json:"packages"`
 }
 
 // Module is one module of the project.
@@ -317,6 +321,7 @@ type analysis struct {
 	modulePath string
 	modules    map[string]*moduleInfo
 	names      []string // of the modules, sorted
+	packages   []string // the directories of internal/ with Go code that are not modules, sorted
 
 	imports []importRef
 	refs    []goRef
@@ -365,6 +370,9 @@ func (a *analysis) findModules() error {
 			return err
 		}
 		if nameFile == "" {
+			if hasGoCode(dir) {
+				a.packages = append(a.packages, e.Name())
+			}
 			continue
 		}
 		m := &moduleInfo{name: e.Name(), dir: dir, shape: Flat, deps: map[string]bool{}, nameFile: nameFile, nameLine: nameLine}
@@ -393,7 +401,26 @@ func (a *analysis) findModules() error {
 		a.names = append(a.names, m.name)
 	}
 	slices.Sort(a.names)
+	slices.Sort(a.packages)
 	return nil
+}
+
+// hasGoCode reports whether dir or a directory under it holds Go files.
+func hasGoCode(dir string) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || found {
+			return filepath.SkipDir
+		}
+		if d.IsDir() && p != dir && skipDir(d.Name()) {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && strings.HasSuffix(d.Name(), ".go") {
+			found = true
+		}
+		return nil
+	})
+	return found
 }
 
 // declaresName finds the method named Name — the method of gosei.Module —
@@ -1022,7 +1049,7 @@ func (a *analysis) result() *Project {
 	}
 
 	events := a.events()
-	p := &Project{Dir: a.root, Module: a.modulePath, Tables: tables, Events: events}
+	p := &Project{Dir: a.root, Module: a.modulePath, Tables: tables, Events: events, Packages: orEmpty(a.packages)}
 	if p.Tables == nil {
 		p.Tables = []Table{}
 	}
