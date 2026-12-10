@@ -55,6 +55,7 @@ import (
 
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/auth"
+	"github.com/ifzenelse-team/gosei/idempotency"
 )
 
 // RouteProvider is implemented by modules that have HTTP routes.
@@ -155,8 +156,12 @@ type Server struct {
 	cookieAuth     bool     // an authenticator reads a cookie
 	docsPaths      []string // the routes Huma registers for the documentation
 	limiter        *limiter
-	limited        bool          // a route or an operation declares a rate limit
-	signed         []signedRoute // the routes and operations declared Signed
+	limited        bool // a route or an operation declares a rate limit
+
+	idempotency       idempotency.Store // the store of the answers of idempotent operations
+	idempotencyShared bool              // a module of the application, not the memory of this instance
+	idempotentOps     bool              // an operation is declared Idempotent
+	signed            []signedRoute     // the routes and operations declared Signed
 
 	log             *slog.Logger
 	app             *fiber.App
@@ -200,6 +205,8 @@ func (s *Server) Init(app *gosei.App) error {
 		return fmt.Errorf("web: WithSignInPage(%q): the sign-in page must be a path of this site, like /sign-in", s.signInPage)
 	}
 	s.limiter, s.limited, s.signed = newLimiter(app, s.now), false, nil
+	s.idempotency, s.idempotencyShared = findIdempotencyStore(app, s.now)
+	s.idempotentOps = false
 	if cc := newCacheCollector(app, serviceLabels(name)); cc != nil {
 		s.metrics.registry.MustRegister(cc)
 	}
@@ -243,7 +250,7 @@ func (s *Server) Init(app *gosei.App) error {
 
 	humaCfg := s.humaConfig()
 	s.docsPaths = []string{humaCfg.DocsPath, humaCfg.OpenAPIPath, humaCfg.SchemasPath}
-	s.api = newHumaAPI(s.app, humaCfg, s.operationGuard)
+	s.api = newHumaAPI(s.app, humaCfg, s.operationGuard, s.idempotent)
 	documentProblem(s.api.OpenAPI())
 	s.documentSchemes(s.api.OpenAPI())
 	s.api.OpenAPI().OnAddOperation = append(s.api.OpenAPI().OnAddOperation, s.documentErrors)
@@ -347,6 +354,10 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 	s.ln = ln
 	s.log.InfoContext(ctx, "web.listening", "address", ln.Addr().String(), "docs", s.cfg.Docs)
+	if s.idempotentOps && !s.idempotencyShared {
+		s.log.WarnContext(ctx, "web.idempotency.local",
+			"message", "the application has no idempotency store: the answers of the operations declared web.Idempotent are kept in the memory of each instance, after their effect; register the store on PostgreSQL (data/idemstore) to keep them with it")
+	}
 	if s.limited && s.limiter.shared == nil {
 		s.log.WarnContext(ctx, "web.ratelimit.local",
 			"message", "the application has no cache store: rate limits are counted in the memory of each instance, so their limits are per instance; register a cache store (the Redis store for several instances) to share them")
