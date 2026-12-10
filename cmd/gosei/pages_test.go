@@ -28,7 +28,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 			t.Errorf("the start page has %q:\n%s", demo, home)
 		}
 	}
-	has(t, root, "internal/site/templates/error.html", "{{.Status}}", "{{.Detail}}")
+	has(t, root, "internal/site/templates/error.html", "{{.Status}}", "{{.Detail}}", "{{with .Errors}}")
 	for _, file := range []string{"internal/site/static/htmx.min.js", "internal/site/static/app.css", "internal/site/static/gosei.svg", "internal/site/static/favicon.svg"} {
 		if info, err := os.Stat(filepath.Join(root, file)); err != nil || info.Size() == 0 {
 			t.Errorf("%s: %v", file, err)

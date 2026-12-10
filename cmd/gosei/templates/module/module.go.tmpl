@@ -59,7 +59,9 @@ type Module struct {
 	handler *core.Handler
 }
 
-// New creates the module.
+// New creates the module. To log, take the application's logger in Init
+// (gosei.Initializer) and build the service there with app.Logger():
+// "The logger of a module" in the guide (docs/modules.md).
 <%- if eq .DB "pgx" %>
 func New(db *data.DB) *Module {
 	service := core.NewService(core.NewRepository(db))

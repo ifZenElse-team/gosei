@@ -110,6 +110,11 @@ minor version may change the API.
   before a commit, the rules its checks enforce, and the pages of the guide
   with what each is for. What the guide says is no longer copied there.
   `README.md` is shorter too.
+- The error page of a new site (`internal/site/templates/error.html`)
+  lists the field errors of a refused input (`.Errors`); a project of
+  v0.7.0 adds the block of [Server-rendered pages](docs/pages.md#errors)
+  to its own. The comment on `New` of a generated module says how it takes
+  the logger of the application (`Init`, "The logger of a module").
 - `.env.example` of a new project sets only what local development
   changes; a variable whose default fits (`APP__ENV`, `WEB__TRUST_PROXY`,
   `DATABASE__SSLMODE`, `DATABASE__MIGRATE`, `BROKER__PREFIX`, …) is listed

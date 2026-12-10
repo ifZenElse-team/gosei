@@ -135,8 +135,9 @@ In development the frontend is at <%.DevServerURL%>.<% end %>
   `internal/<name>/internal/core/`, which the compiler closes to other
   modules. Another module uses only what `api.go` declares — taken in
   its `New`, through an interface of its own, and passed in `main.go`.
-  Registration order in `main.go` is dependency order; Go refuses cycles.<% if .HasAuth %>
-  `internal/access` is not a module: it holds the names of the roles.<% end %>
+  Registration order in `main.go` is dependency order; Go refuses cycles.
+  A package of `internal/` without `Name`<% if .HasAuth %> (`internal/access`)<% end %> is not
+  a module: it owns no table and calls no module.
 <%- if ne .DB "none" %>
 - **A table belongs to the module it is named after** (`orders`,
   `orders_lines`), and only that module queries it. A foreign key to
@@ -201,9 +202,9 @@ go doc github.com/ifzenelse-team/gosei/web.Errors   # the API, one identifier
 | `jobs.md` | do work outside a request: jobs, limits, delays, schedules, the durable queue |
 <%- end %>
 | `configuration.md` | add or change a setting |
-| `http.md` | add an operation, a route, an error, a rate limit, a webhook, pagination |
+| `http.md` | add an operation, a route, an error, a rate limit, a webhook, pagination, a download or a stream |
 | `auth.md` | sign users in, declare who may call an operation or open a page |
-| `data.md` | write a query, a migration or a transaction |
+| `data.md` | write a query, a migration or a transaction; times are UTC |
 | `testing.md` | write a test |
 | `sign.md` | put a link into an e-mail, a confirmation or a download |
 | `httpclient.md` | call another service over HTTP |

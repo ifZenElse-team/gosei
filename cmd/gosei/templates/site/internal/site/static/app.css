@@ -173,6 +173,16 @@ button:disabled {
   font-size: 0.9rem;
 }
 
+ul.errors {
+  display: inline-block;
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem 0.5rem 1.75rem;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  color: var(--bad);
+  text-align: left;
+}
+
 ul.items {
   margin: 0;
   padding: 0;
