@@ -3,6 +3,7 @@ package jobqueue
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math/rand/v2"
 	"time"
 
@@ -27,6 +28,13 @@ import (
 // new attempt, when the lease ended). Since the attempt is counted at the claim, a
 // job that kills the process every time is parked like any other failure.
 //
+// An instance never takes back a row it holds (relay.Held): from its claim
+// until its outcome is written — its handler running, or returned with the
+// outcome waiting for the recorder — the row is the instance's, however
+// long that takes, and its claims leave it alone. Another instance takes
+// it once the lease has run out, as at least once wants; the outcome of
+// the first, written late, then changes nothing (see record.go).
+//
 // A kind with a concurrency or rate limit is claimed in a transaction of
 // its own that first locks the row of the kind in gosei_jobs_limits: the
 // instances apply the limit one after another, so it holds across all of
@@ -35,17 +43,17 @@ import (
 // it still counts in the row. A finished job of a kind with a concurrency
 // limit wakes the other instances.
 
-// claimDue claims due jobs of the kinds $2, of groups that are active. It
-// locks the row of the group of every job it takes, skipping a group whose
-// row is being changed: a pause or a cancellation waits for the claims
-// that took jobs of its group, and the claims after it see it. A job of a
-// group without a row (enqueued by a version before groups were steered)
-// is claimed; that is asked row by row (a count, which the planner does
-// not turn into a scan of every group) and only when the group is not
-// found active.
+// claimDue claims due jobs of the kinds $2, of groups that are active,
+// except the rows $5 the instance holds. It locks the row of the group of
+// every job it takes, skipping a group whose row is being changed: a pause
+// or a cancellation waits for the claims that took jobs of its group, and
+// the claims after it see it. A job of a group without a row (enqueued by
+// a version before groups were steered) is claimed; that is asked row by
+// row (a count, which the planner does not turn into a scan of every
+// group) and only when the group is not found active.
 const claimDue = `WITH due AS (
 	SELECT id, group_key, state, run_at FROM gosei_jobs j
-	WHERE state IN ('pending', 'running') AND run_at <= $1 AND kind = ANY($2)
+	WHERE state IN ('pending', 'running') AND run_at <= $1 AND kind = ANY($2) AND id <> ALL($5::bigint[])
 		AND NOT EXISTS (SELECT 1 FROM gosei_jobs_groups g WHERE g.group_key = j.group_key AND g.state <> 'active')
 	ORDER BY run_at, id
 	LIMIT $3
@@ -168,7 +176,7 @@ func (q *Queue) claim(ctx context.Context, free int) (claimResult, error) {
 	}
 	if free > 0 && len(q.free) > 0 {
 		var got []*claimed
-		err := q.unflushed(ctx, claimDue, []any{q.clock.Now(), q.free, free, q.freeLeases}, func(rows pgx.Rows) (err error) {
+		err := q.unflushed(ctx, claimDue, []any{q.clock.Now(), q.free, free, q.freeLeases, q.held.IDs()}, func(rows pgx.Rows) (err error) {
 			got, err = q.scan(rows)
 			return err
 		})
@@ -204,11 +212,14 @@ func (q *Queue) claimLimited(ctx context.Context, k *jobs.Kind, free int) (got [
 		// for the lock must not record starts before those of the instance
 		// it waited for.
 		now := q.clock.Now()
+		held := q.held.IDs()
 		allowed := free
 		if k.Concurrency > 0 {
+			// A row this instance holds counts even past its lease: no
+			// claim takes it back, and its handler may still run.
 			var running int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM gosei_jobs WHERE kind = $1 AND state = 'running' AND run_at > $2`,
-				k.Name, now).Scan(&running); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM gosei_jobs WHERE kind = $1 AND state = 'running' AND (run_at > $2 OR id = ANY($3))`,
+				k.Name, now, held).Scan(&running); err != nil {
 				return err
 			}
 			allowed = min(allowed, k.Concurrency-running)
@@ -219,7 +230,7 @@ func (q *Queue) claimLimited(ctx context.Context, k *jobs.Kind, free int) (got [
 			blocked, next = true, at
 			return nil
 		}
-		rows, err := tx.Query(ctx, claimDue, now, []string{k.Name}, allowed, []int64{q.lease(k).Milliseconds()})
+		rows, err := tx.Query(ctx, claimDue, now, []string{k.Name}, allowed, []int64{q.lease(k).Milliseconds()}, held)
 		if err != nil {
 			return err
 		}
@@ -268,7 +279,8 @@ func (q *Queue) scan(rows pgx.Rows) ([]*claimed, error) {
 // nextDue is until when the loop waits when it found less than it could
 // take: until the next job falls due (or a lease runs out), or the rate of
 // a kind allows one again, at most PollInterval from now. Kinds blocked by
-// a limit are left out: a finished job wakes the loop.
+// a limit are left out: a finished job wakes the loop. So are the rows the
+// instance holds, which its claims leave alone.
 func (q *Queue) nextDue(ctx context.Context, res claimResult) time.Time {
 	at := q.clock.Now().Add(q.cfg.PollInterval)
 	if !res.rateNext.IsZero() && res.rateNext.Before(at) {
@@ -287,9 +299,10 @@ func (q *Queue) nextDue(ctx context.Context, res claimResult) time.Time {
 	// that is not active are skipped from the front, not all counted.
 	var next time.Time
 	err := q.db.Pool().QueryRow(ctx, `SELECT run_at FROM gosei_jobs j WHERE state IN ('pending', 'running') AND kind = ANY($1)
+		AND id <> ALL($2::bigint[])
 		AND NOT EXISTS (SELECT 1 FROM gosei_jobs_groups g WHERE g.group_key = j.group_key AND g.state <> 'active')
 		ORDER BY run_at LIMIT 1`,
-		open).Scan(&next)
+		open, q.held.IDs()).Scan(&next)
 	if err != nil || !next.Before(at) {
 		return at // none (pgx.ErrNoRows), or later
 	}
@@ -345,23 +358,24 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 		}
 	}
 
-	o := &outcome{id: c.id, attempt: c.attempt, at: q.clock.Now(), attrs: attrs, grouped: c.group != (jobs.GroupID{}),
+	o := &outcome{id: c.id, attempt: c.attempt, at: q.clock.Now(), ctx: ctx, attrs: attrs, grouped: c.group != (jobs.GroupID{}),
 		// A finished job of a kind with a concurrency limit frees a place:
 		// the other instances are told.
 		notify: k.Concurrency > 0}
+	// Logged by the recorder, once the outcome is written.
 	switch {
 	case err == nil:
 		o.state = "done"
-		q.log.InfoContext(ctx, "jobs.done", append(attrs, "duration", time.Since(started))...)
+		o.level, o.msg, o.extra = slog.LevelInfo, "jobs.done", []any{"duration", time.Since(started)}
 	case c.attempt >= maxAttempts:
 		msg := relay.FirstLine(err.Error())
 		o.state, o.err = "failed", &msg
-		q.log.ErrorContext(ctx, "jobs.parked", append(attrs, "err", err)...)
+		o.level, o.msg, o.extra = slog.LevelError, "jobs.parked", []any{"err", err}
 	default:
 		msg := relay.FirstLine(err.Error())
 		wait := jobs.Backoff(q.cfg.MinBackoff, q.cfg.MaxBackoff, c.attempt, rand.Float64)
 		o.state, o.err, o.at = "pending", &msg, o.at.Add(wait)
-		q.log.WarnContext(ctx, "jobs.retry", append(attrs, "retry_in", wait, "err", err)...)
+		o.level, o.msg, o.extra = slog.LevelWarn, "jobs.retry", []any{"retry_in", wait, "err", err}
 	}
 	q.outcomes <- o
 }
@@ -465,33 +479,17 @@ func (q *Queue) prune(ctx context.Context) {
 // disk. Enqueue does not use it: it writes in the caller's transaction.
 const unflushedCommit = "SET LOCAL synchronous_commit = off"
 
-// unflushedExec runs the statements in a transaction of its own with
-// unflushedCommit, in one round trip.
-func (q *Queue) unflushedExec(ctx context.Context, stmts ...statement) error {
-	b := &pgx.Batch{}
-	b.Queue("BEGIN")
-	b.Queue(unflushedCommit)
-	for _, st := range stmts {
-		b.Queue(st.sql, st.args...)
-	}
-	b.Queue("COMMIT")
-	br := q.db.Pool().SendBatch(ctx, b)
-	for range len(stmts) + 3 {
-		if _, err := br.Exec(); err != nil {
-			_ = br.Close()
-			return err
-		}
-	}
-	return br.Close()
-}
-
-// unflushed runs sql in a transaction of its own with unflushedCommit, in
-// one round trip, and hands its rows to scan (which may be nil).
-func (q *Queue) unflushed(ctx context.Context, sql string, args []any, scan func(pgx.Rows) error) error {
+// unflushed runs sql, then the statements after, in a transaction of its
+// own with unflushedCommit, in one round trip, and hands the rows of sql
+// to scan (which may be nil).
+func (q *Queue) unflushed(ctx context.Context, sql string, args []any, scan func(pgx.Rows) error, after ...statement) error {
 	b := &pgx.Batch{}
 	b.Queue("BEGIN")
 	b.Queue(unflushedCommit)
 	b.Queue(sql, args...)
+	for _, st := range after {
+		b.Queue(st.sql, st.args...)
+	}
 	b.Queue("COMMIT")
 	br := q.db.Pool().SendBatch(ctx, b)
 	defer func() { _ = br.Close() }()
@@ -514,8 +512,10 @@ func (q *Queue) unflushed(ctx context.Context, sql string, args []any, scan func
 	if err != nil {
 		return err
 	}
-	if _, err := br.Exec(); err != nil {
-		return err
+	for range len(after) + 1 { // and the commit
+		if _, err := br.Exec(); err != nil {
+			return err
+		}
 	}
 	return br.Close()
 }
