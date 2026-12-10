@@ -205,12 +205,15 @@ func quiet(t *testing.T, impl Implementation, m *suiteModule, key string, starte
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
+		// The attempts first: one counted has been claimed, so the
+		// progress read after it shows it running or recorded.
+		n := m.started()
 		c := progress(t, impl, key)
-		if m.started() >= started && c.Pending == 0 && c.Running == 0 {
+		if n >= started && c.Pending == 0 && c.Running == 0 {
 			return c
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("group %s: %d of %d attempts started, progress %+v", key, m.started(), started, c)
+			t.Fatalf("group %s: %d of %d attempts started, progress %+v", key, n, started, c)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
