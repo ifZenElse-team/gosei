@@ -16,7 +16,25 @@ minor version may change the API.
   messages received and not handled are handed back at once
   ([Another broker](docs/broker.md#another-broker)).
 
+### Added
+
+- `web.Attachment(c, name)` makes a response a download with the headers
+  of a safe one (`Content-Disposition: attachment`, `nosniff`, a sandbox
+  CSP), and the guide has a section on [streaming
+  responses](docs/http.md#streaming-responses): exports, downloads,
+  server-sent events.
+
 ### Fixed
+
+- **A streamed response is logged when it ends.** The access log wrote
+  the record of `c.SendStream`/`c.SendStreamWriter` (and of an SSE of
+  Huma) when the handler returned — `latency_ms=6 bytes=-1` for a 5 s
+  download — and the metrics counted it then. Now the record comes when
+  the stream ends, with its whole duration, the bytes sent, `streamed=true`
+  and `stream_error` when it was cut short; the request stays in
+  `http_requests_in_flight` until then. `WEB__WRITE_TIMEOUT` bounds a
+  write of such a stream that stalls, not the whole download, which it
+  used to cut after 30 s.
 
 - **Times read from the database are in UTC**, so an API answers
   `2026-12-10T17:22:30Z` rather than the zone of the server's machine

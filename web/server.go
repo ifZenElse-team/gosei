@@ -202,7 +202,7 @@ func (s *Server) Init(app *gosei.App) error {
 		s.metrics.registry.MustRegister(cc)
 	}
 
-	s.app = fiber.New(fiber.Config{
+	s.app = fiber.NewWithCustomCtx(newServerCtx, fiber.Config{
 		AppName:      name,
 		ReadTimeout:  s.cfg.ReadTimeout,
 		WriteTimeout: s.cfg.WriteTimeout,

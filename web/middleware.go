@@ -65,6 +65,11 @@ func validRequestID(s string) bool {
 // handler, rather than after the chain unwinds: the record then carries the
 // status and the size of the response the client gets. The error is still
 // logged, and nothing outside the access log (the request id) acts on it.
+//
+// A streamed response (stream.go) is logged when its stream ends: its
+// latency is the whole of it, its bytes those sent, and the error that cut
+// it short, if one did — not when the handler returns, before a byte of
+// the body is written.
 func (s *Server) accessLog() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if isBuiltinPath(c.Path()) {
@@ -76,42 +81,57 @@ func (s *Server) accessLog() fiber.Handler {
 		if err != nil {
 			answerErr = s.errorHandler(c, err)
 		}
-		dur := time.Since(start)
 		status := c.Response().StatusCode()
 		if answerErr != nil {
 			// Fiber answers what the error handler could not.
 			status = responseStatus(c, answerErr)
 		}
 
+		ctx := c.Context()
 		attrs := []slog.Attr{
 			slog.String("method", c.Method()),
 			slog.String("path", c.Path()),
 			slog.Int("status", status),
-			slog.Int64("latency_ms", dur.Milliseconds()),
-			slog.Int("bytes", bodySize(c)),
+		}
+		tail := []slog.Attr{
 			slog.String("ip", s.clientIP(c)),
 			slog.String("user_agent", c.Get(fiber.HeaderUserAgent)),
 		}
-		if s.cfg.SlowThreshold > 0 && dur >= s.cfg.SlowThreshold {
-			attrs = append(attrs, slog.Bool("slow", true))
-		}
 		if err != nil {
-			attrs = append(attrs, slog.String("error", err.Error()))
+			tail = append(tail, slog.String("error", err.Error()))
 		}
-		// 4xx are the client's problem and normal under load; only 5xx are errors.
-		level := slog.LevelInfo
-		if status >= fiber.StatusInternalServerError {
-			level = slog.LevelError
+		record := func(dur time.Duration, bytes int64, more ...slog.Attr) {
+			attrs := append(attrs, slog.Int64("latency_ms", dur.Milliseconds()), slog.Int64("bytes", bytes))
+			attrs = append(append(attrs, tail...), more...)
+			if s.cfg.SlowThreshold > 0 && dur >= s.cfg.SlowThreshold {
+				attrs = append(attrs, slog.Bool("slow", true))
+			}
+			// 4xx are the client's problem and normal under load; only 5xx are errors.
+			level := slog.LevelInfo
+			if status >= fiber.StatusInternalServerError {
+				level = slog.LevelError
+			}
+			s.log.LogAttrs(ctx, level, "http.request.completed", attrs...)
 		}
-		s.log.LogAttrs(c.Context(), level, "http.request.completed", attrs...)
+		if stream := streamOf(c); stream != nil {
+			stream.whenDone(func(n int64, werr error) {
+				more := []slog.Attr{slog.Bool("streamed", true)}
+				if werr != nil {
+					more = append(more, slog.String("stream_error", werr.Error()))
+				}
+				record(time.Since(start), n, more...)
+			})
+			return answerErr
+		}
+		record(time.Since(start), int64(bodySize(c)))
 		return answerErr
 	}
 }
 
 // bodySize is the size of the body of the response as it is sent. A
-// streamed body is not read — that would hold the stream back until it
-// ends — and its size is its Content-Length, -1 when that is not known in
-// advance.
+// stream the server does not track (set on fasthttp's response directly)
+// is not read — that would hold the stream back until it ends — and its
+// size is its Content-Length, -1 when that is not known in advance.
 func bodySize(c fiber.Ctx) int {
 	res := c.Response()
 	if res.IsBodyStream() {
@@ -224,14 +244,21 @@ func (m *metrics) middleware() fiber.Handler {
 			return c.Next()
 		}
 		m.inFlight.Inc()
-		defer m.inFlight.Dec()
-
 		start := time.Now()
 		err := c.Next()
 
-		method, path := c.Method(), routePattern(c)
-		m.requestsTotal.WithLabelValues(method, path, strconv.Itoa(responseStatus(c, err))).Inc()
-		m.requestDuration.WithLabelValues(method, path).Observe(time.Since(start).Seconds())
+		method, path, status := c.Method(), routePattern(c), strconv.Itoa(responseStatus(c, err))
+		done := func() {
+			m.requestsTotal.WithLabelValues(method, path, status).Inc()
+			m.requestDuration.WithLabelValues(method, path).Observe(time.Since(start).Seconds())
+			m.inFlight.Dec()
+		}
+		// A streamed response is in flight until its stream ends.
+		if stream := streamOf(c); stream != nil && err == nil {
+			stream.whenDone(func(int64, error) { done() })
+			return nil
+		}
+		done()
 		return err
 	}
 }
