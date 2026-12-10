@@ -1,6 +1,7 @@
 package data
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -274,13 +275,14 @@ type changedMigration struct {
 }
 
 // sum returns the SHA-256 of a migration file, or "" when it cannot be
-// read.
+// read. Line ends are taken as LF, so that a checkout with CRLF (Git on
+// Windows) is the same file.
 func (ms migrationSet) sum(path string) string {
 	data, err := fs.ReadFile(ms.fsys, path)
 	if err != nil {
 		return ""
 	}
-	h := sha256.Sum256(data)
+	h := sha256.Sum256(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")))
 	return hex.EncodeToString(h[:])
 }
 
