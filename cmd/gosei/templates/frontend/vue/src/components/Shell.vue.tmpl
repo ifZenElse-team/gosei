@@ -51,7 +51,7 @@ const navigation = computed(() => props.pages.filter((page) => page.label))
 <%- if .AuthSession %>
     <div class="who">
       <template v-if="user">
-        <span>{{ user.email || user.id }}</span>
+        <span>{{ user.name || user.email || user.id }}</span>
         <button type="button" class="secondary" :disabled="signingOut" @click="signOut(undefined)">Sign out</button>
       </template>
       <RouterLink v-else :to="signInRoute">Sign in</RouterLink>
