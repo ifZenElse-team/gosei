@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -143,7 +144,9 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 		types.refresh(ctx, binary)
 	}
 
-	return watch(ctx, e.dir, func(file string) {
+	// A save restarts an application that is not running even when it
+	// changed nothing.
+	return watch(ctx, e.dir, func() bool { return !proc.running() }, func(file string) {
 		fmt.Fprintf(e.stderr, "gosei: %s changed; restarting\n", file)
 		if err := goTool(ctx, e, "build", "-o", binary+".next", "."); err != nil {
 			if ctx.Err() == nil {
@@ -162,62 +165,125 @@ const listenTimeout = 15 * time.Second
 
 // awaitListening waits until the application p has logged where it listens,
 // and lets its output through when it does not: when it exits first — what
-// it printed is the explanation — or keeps running without saying so.
+// it printed is the explanation — or keeps running without saying so. Then
+// it waits for p to end: an application that exits on its own — it
+// panicked, called os.Exit, was killed — is reported with how it ended.
+// It is not started again at once: a crash at the start would loop, and
+// what it printed would scroll away; the next change of a watched file
+// starts it, like after a failed build, and a save without a change does
+// too while it is not running.
 func awaitListening(ctx context.Context, u *ui, log *appLog, p *process) {
 	timer := time.NewTimer(listenTimeout)
 	defer timer.Stop()
+	listened := true
 	select {
 	case <-log.found:
 	case <-p.done:
-		if p.stopping.Load() {
-			// Replaced by a new build, which is awaited in turn.
-			return
-		}
+		listened = false
 		log.release()
-		if ctx.Err() == nil {
-			u.note("The application stopped before it listened; fix it and save — it restarts on every change.")
-		}
 	case <-timer.C:
 		log.giveUp()
+	case <-ctx.Done():
+		return
 	}
+	select {
+	case <-p.done:
+	case <-ctx.Done():
+		return
+	}
+	if p.stopping.Load() || ctx.Err() != nil {
+		// Replaced by a new build, which is awaited in turn, or stopped
+		// with gosei dev.
+		return
+	}
+	if !listened {
+		u.note(fmt.Sprintf("The application stopped before it listened (%s); fix it and save — it restarts on every change.", p.exit))
+		return
+	}
+	u.note(fmt.Sprintf("The application exited on its own (%s); it starts again at the next save of a watched file.", p.exit))
 }
 
 // watch calls onChange — with the path of a changed file relative to dir —
 // after watched files under dir are created, written, renamed or removed.
-// A burst of events results in one call. It returns when ctx is cancelled.
-func watch(ctx context.Context, dir string, onChange func(file string)) error {
-	w, err := fsnotify.NewWatcher()
+// A burst of events results in one call (debounced). It returns when ctx
+// is cancelled.
+//
+// A burst whose files have the content they had at the last call is
+// dropped, unless always returns true.
+func watch(ctx context.Context, dir string, always func() bool, onChange func(file string)) error {
+	w, err := newWatcher(dir)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = w.Close() }()
-	if err := addDirs(w, dir); err != nil {
-		return err
+	defer w.close()
+	changes := make(chan string)
+	errs := make(chan error, 1)
+	go func() { errs <- w.run(ctx, changes) }()
+	debounced(ctx, changes, time.After, fileFingerprint(dir), always, onChange)
+	return <-errs
+}
+
+// watcher turns the events of fsnotify under a directory into the paths
+// of changed files that matter for the build, relative to the directory.
+type watcher struct {
+	dir string
+	w   *fsnotify.Watcher
+}
+
+// newWatcher watches dir and its subdirectories; once it returns, every
+// change under them is seen.
+func newWatcher(dir string) (*watcher, error) {
+	w, err := fsnotify.NewWatcher()
+	if err != nil {
+		return nil, err
 	}
+	if err := addDirs(w, dir); err != nil {
+		_ = w.Close()
+		return nil, err
+	}
+	return &watcher{dir: dir, w: w}, nil
+}
 
-	var (
-		changed string
-		timer   = time.NewTimer(time.Hour)
-	)
-	timer.Stop()
-	defer timer.Stop()
+func (w *watcher) close() { _ = w.w.Close() }
 
+// run sends the changed files to changes until ctx ends (then it returns
+// nil) or the watcher fails; then it closes changes.
+func (w *watcher) run(ctx context.Context, changes chan<- string) error {
+	defer close(changes)
+	send := func(path string) bool {
+		rel, err := filepath.Rel(w.dir, path)
+		if err != nil {
+			rel = path
+		}
+		select {
+		case changes <- rel:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 
-		case ev, ok := <-w.Events:
+		case ev, ok := <-w.w.Events:
 			if !ok {
 				return nil
 			}
 			name := filepath.Base(ev.Name)
 			// fsnotify does not watch recursively: a directory created
-			// later has to be added, with whatever is already inside it.
+			// later has to be added, and what was written into it before
+			// it was added is a change too (a package copied in).
 			if ev.Has(fsnotify.Create) {
 				if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {
 					if !skippedDir(name) {
-						_ = addDirs(w, ev.Name)
+						_ = addDirs(w.w, ev.Name)
+						for _, f := range watchedFiles(ev.Name) {
+							if !send(f) {
+								return nil
+							}
+						}
 					}
 					continue
 				}
@@ -227,22 +293,90 @@ func watch(ctx context.Context, dir string, onChange func(file string)) error {
 			if ev.Op == fsnotify.Chmod || !watched(name) {
 				continue
 			}
-			if rel, err := filepath.Rel(dir, ev.Name); err == nil {
-				changed = rel
-			} else {
-				changed = ev.Name
+			if !send(ev.Name) {
+				return nil
 			}
-			timer.Reset(debounce)
 
-		case <-timer.C:
-			onChange(changed)
-
-		case err, ok := <-w.Errors:
+		case err, ok := <-w.w.Errors:
 			if !ok {
 				return nil
 			}
 			return err
 		}
+	}
+}
+
+// watchedFiles returns the watched files under root, skipping what addDirs
+// skips.
+func watchedFiles(root string) []string {
+	var out []string
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return nil
+		case d.IsDir() && p != root && skippedDir(d.Name()):
+			return filepath.SkipDir
+		case !d.IsDir() && watched(d.Name()):
+			out = append(out, p)
+		}
+		return nil
+	})
+	return out
+}
+
+// debounced calls onChange once the changes stop coming for debounce:
+// after(debounce) is the clock (time.After). It reports the last changed
+// file, and only when one of the files changed since the last call has
+// another content than at that call (fingerprint) — the events of one
+// save that arrive late, after the call, or a file saved again unchanged,
+// do not rebuild the application a second time — unless always returns
+// true. It returns when ctx ends or changes is closed.
+func debounced(ctx context.Context, changes <-chan string, after func(time.Duration) <-chan time.Time,
+	fingerprint func(file string) string, always func() bool, onChange func(file string)) {
+	var (
+		fire    <-chan time.Time
+		pending = map[string]bool{}
+		last    string
+		seen    = map[string]string{} // the fingerprint of a file at the last call
+	)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case file, ok := <-changes:
+			if !ok {
+				return
+			}
+			pending[file], last = true, file
+			fire = after(debounce)
+		case <-fire:
+			fire = nil
+			news := false
+			for file := range pending {
+				fp := fingerprint(file)
+				if old, ok := seen[file]; !ok || old != fp {
+					news = true
+				}
+				seen[file] = fp
+			}
+			clear(pending)
+			if news || always() {
+				onChange(last)
+			}
+		}
+	}
+}
+
+// fileFingerprint returns the fingerprint of the content of a file under
+// dir: its SHA-256, or "" when it cannot be read (removed).
+func fileFingerprint(dir string) func(file string) string {
+	return func(file string) string {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil {
+			return ""
+		}
+		sum := sha256.Sum256(data)
+		return string(sum[:])
 	}
 }
 
@@ -531,6 +665,22 @@ type process struct {
 	done chan struct{}
 	// stopping is set when stop is called: the process ends on purpose.
 	stopping atomic.Bool
+	// exit is how the process ended — "exit status 2", "signal: killed" —,
+	// set before done is closed.
+	exit string
+}
+
+// running reports whether p was started and has not ended.
+func (p *process) running() bool {
+	if p == nil {
+		return false
+	}
+	select {
+	case <-p.done:
+		return false
+	default:
+		return true
+	}
 }
 
 // start runs binary in the background, in the working directory of e and
@@ -548,7 +698,10 @@ func start(binary string, args []string, e env, environ ...string) (*process, er
 	}
 	p := &process{cmd: cmd, done: make(chan struct{})}
 	go func() {
-		_ = cmd.Wait()
+		p.exit = "exit status 0"
+		if err := cmd.Wait(); err != nil {
+			p.exit = err.Error()
+		}
 		close(p.done)
 	}()
 	return p, nil
