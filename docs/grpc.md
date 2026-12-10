@@ -464,8 +464,11 @@ cannot decide is `INTERNAL`, never anonymity. The health service and
 reflection are never checked. There is no protection against cross-site
 requests: it concerns cookies, which gRPC calls do not carry.
 
-**Calls to another service carry no identity.** The client of this package
-forwards the request ID and the trace, never the identity of the caller:
+**A call to another service carries the identity of the service, never
+the one of its user.** With `KEY` in its configuration the client signs in
+as this service ([Calls between services](auth.md#calls-between-services)),
+and the method declares `rpc.Role("service:orders")`. It forwards the
+request ID and the trace, never the identity of the caller:
 the gateway headers are trusted only from the gateway, and a service
 forwarding them would ask the next one to trust every service of the
 network as a gateway. When another service needs to know the user, pass the
