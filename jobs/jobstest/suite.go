@@ -123,6 +123,17 @@ func (m *suiteModule) issued() ([]jobs.Info, []Issue) {
 	return append([]jobs.Info(nil), m.issues...), append([]Issue(nil), m.payloads...)
 }
 
+// started returns how many attempts of messages started.
+func (m *suiteModule) started() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, a := range m.attempts {
+		n += a
+	}
+	return n
+}
+
 func (m *suiteModule) ran(n int) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -163,20 +174,46 @@ func settle(t *testing.T, impl Implementation) {
 	}
 }
 
-// drain moves the clock past the backoff of every retry until nothing is
-// left to do.
-func drain(t *testing.T, impl Implementation, clock *Clock) {
+// The clock of a suite moves only when no attempt is under way: none
+// running, none whose handler returned and whose outcome is not yet
+// recorded. A move past the lease of such an attempt would let the
+// durable queue take the job back — on a slow machine, not on a fast one.
+// settle, eventually or quiet comes before every move.
+
+// drain moves the clock past the backoff of every retry of the group key
+// until none of its jobs is left to do.
+func drain(t *testing.T, impl Implementation, clock *Clock, m *suiteModule, key string) {
 	t.Helper()
+	started := 0
 	for range 10 {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		err := impl.Wait(ctx)
-		cancel()
-		if err == nil {
+		c := quiet(t, impl, m, key, started)
+		if c.Retrying == 0 {
+			settle(t, impl)
 			return
 		}
+		// Every retry falls due: each starts an attempt.
+		started = m.started() + c.Retrying
 		clock.Advance(11 * time.Minute)
 	}
-	settle(t, impl)
+	t.Fatalf("group %s: retries left after ten moves of the clock", key)
+}
+
+// quiet waits until at least started attempts of messages have started
+// and no job of the group key is pending or running — every attempt
+// recorded —, and returns its progress.
+func quiet(t *testing.T, impl Implementation, m *suiteModule, key string, started int) jobs.Counts {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		c := progress(t, impl, key)
+		if m.started() >= started && c.Pending == 0 && c.Running == 0 {
+			return c
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("group %s: %d of %d attempts started, progress %+v", key, m.started(), started, c)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func must(t *testing.T, err error) {
@@ -244,6 +281,7 @@ func RunGroupTests(t *testing.T, start Start) {
 		must(t, impl.Enqueue(ctx, Message{N: 20}, jobs.Group(mailing, "other")))
 		must(t, impl.PauseGroup(ctx, mailing, "late"))
 		must(t, impl.PauseGroup(ctx, mailing, "late")) // idempotent
+		settle(t, impl)
 		clock.Advance(time.Minute)
 		settle(t, impl)
 		if m.ran(0)+m.ran(1)+m.ran(2)+m.ran(10)+m.ran(11) != 0 || m.ran(20) != 1 {
@@ -282,14 +320,16 @@ func RunGroupTests(t *testing.T, start Start) {
 		}
 		must(t, impl.PauseGroup(ctx, mailing, "g"))
 		close(m.release) // both attempts finish: one done, one failed
+		// Both recorded, before the clock moves.
 		eventually(t, impl, "g", jobs.Counts{Paused: 1, Done: 1})
 		clock.Advance(retry)
 		settle(t, impl)
 		if m.ran(1) != 1 {
 			t.Fatalf("a failed job of a paused group was retried: %d attempts", m.ran(1))
 		}
+		// The retry fell due while the group was paused: it runs at once.
+		// The clock stands still until it is recorded.
 		must(t, impl.ResumeGroup(ctx, mailing, "g"))
-		clock.Advance(retry)
 		settle(t, impl)
 		if m.ran(1) != 2 {
 			t.Errorf("after the resume: %d attempts, want 2", m.ran(1))
@@ -305,7 +345,7 @@ func RunGroupTests(t *testing.T, start Start) {
 		impl := start(t, clock, m)
 		// A parked job stays failed.
 		must(t, impl.Enqueue(ctx, Message{N: 50, Fail: 3}, jobs.Group(mailing, "parked")))
-		drain(t, impl, clock)
+		drain(t, impl, clock, m, "parked")
 		if c := progress(t, impl, "parked"); c != (jobs.Counts{Failed: 1}) {
 			t.Fatalf("parked: %+v", c)
 		}
@@ -353,7 +393,7 @@ func RunGroupTests(t *testing.T, start Start) {
 			{Job: Message{N: 2, Fail: 1}, Options: []jobs.Option{g}},
 			{Job: Message{N: 3, Fail: 3}, Options: []jobs.Option{g}},
 		}))
-		drain(t, impl, clock)
+		drain(t, impl, clock, m, "g")
 		if m.ended("g") != 0 {
 			t.Fatal("a group that is not sealed ended")
 		}
