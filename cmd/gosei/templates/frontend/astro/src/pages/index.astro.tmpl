@@ -8,10 +8,12 @@ import Account from '../components/Account.astro';
 ---
 
 <Layout>
-  <h1><%.App%></h1>
-  <p class="lead">
-    This is the start page, <code>frontend/src/pages/index.astro</code>: a page per file in <code>src/pages</code>.
-  </p>
+  <header>
+    <h1><%.App%></h1>
+    <p class="lead">
+      This is the start page, <code>frontend/src/pages/index.astro</code>: a page per file in <code>src/pages</code>.
+    </p>
+  </header>
 <%- if .AuthSession %>
 
   <Account />

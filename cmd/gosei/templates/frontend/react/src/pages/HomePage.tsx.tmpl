@@ -24,11 +24,13 @@ export function HomePage() {
 
   return (
     <>
-      <h1><%.App%></h1>
-      <p className="lead">
-        This is the start page, <code>frontend/<%.FrontendEntry%></code>; the pages are listed in{' '}
-        <code>frontend/<% if .FSD %>src/app/<% else %>src/<% end %>routes.ts</code>.
-      </p>
+      <header>
+        <h1><%.App%></h1>
+        <p className="lead">
+          This is the start page, <code>frontend/<%.FrontendEntry%></code>; the pages are listed in{' '}
+          <code>frontend/<% if .FSD %>src/app/<% else %>src/<% end %>routes.ts</code>.
+        </p>
+      </header>
 
       <section className="card">
         <div className="status">

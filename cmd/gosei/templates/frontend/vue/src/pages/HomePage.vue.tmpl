@@ -15,11 +15,13 @@ onMounted(async () => {
 </script>
 
 <template>
-  <h1><%.App%></h1>
-  <p class="lead">
-    This is the start page, <code>frontend/<%.FrontendEntry%></code>; the pages are listed in
-    <code>frontend/<% if .FSD %>src/app/<% else %>src/<% end %>routes.ts</code>.
-  </p>
+  <header>
+    <h1><%.App%></h1>
+    <p class="lead">
+      This is the start page, <code>frontend/<%.FrontendEntry%></code>; the pages are listed in
+      <code>frontend/<% if .FSD %>src/app/<% else %>src/<% end %>routes.ts</code>.
+    </p>
+  </header>
 
   <section class="card">
     <div class="status">
