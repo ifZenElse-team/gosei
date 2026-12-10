@@ -7,7 +7,9 @@ minor version may change the API.
 
 ## [Unreleased]
 
-### Upgrading
+## [v0.7.0] — 2026-12-10
+
+### Upgrading from v0.6.0
 
 - **`cache.Store` has `Increment`** (an atomic count with an expiry set at
   creation). A store of the application's own implements it and runs
@@ -1625,7 +1627,8 @@ The first release.
 - The guide in `docs/` and `AGENTS.md` for AI agents, in the repository and
   in every generated project.
 
-[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.7.0...HEAD
+[v0.7.0]: https://github.com/ifZenElse-team/gosei/compare/v0.6.0...v0.7.0
 [v0.6.0]: https://github.com/ifZenElse-team/gosei/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/ifZenElse-team/gosei/compare/v0.4.0...v0.5.0
 [v0.4.0]: https://github.com/ifZenElse-team/gosei/compare/v0.3.0...v0.4.0
