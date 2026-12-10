@@ -306,7 +306,12 @@ consumer** `<application>__<event>` (dots of the event name as `_`:
 | max ack pending | 1000 |
 
 A failure to store is answered with a negative acknowledgement and the
-message comes again after `EVENTS__MIN_BACKOFF`. A consumer per event, not
+message comes again after `EVENTS__MIN_BACKOFF`. When the application
+stops, the message being stored is stored and acknowledged, and the ones
+pulled with it and not yet stored are handed back at once — another
+instance gets them without waiting for the ack wait; only a message the
+server sent in the instant of the stop, or one held by a process that died,
+waits for it. A consumer per event, not
 one per application with several filter subjects, so that instances of two
 versions never rewrite each other's filters during a rolling deployment.
 
@@ -500,6 +505,12 @@ An adapter for Kafka, RabbitMQ or Redis Streams is a Go module next to
   RabbitMQ durable queue bound to the routing key, acked or nacked with a
   delayed requeue; a Redis Streams consumer group with `XACK`, `XAUTOCLAIM`
   for what a dead member left;
+- when the context of `Consume` ends, finish the message in hand — the
+  handler's context has the values of `Consume`'s and is not cancelled with
+  it — and hand back at once what was received and not handled (a
+  negative acknowledgement without delay, a requeue, a seek back), so that
+  a stopping instance does not hold messages until the acknowledgement
+  timeout;
 - its configuration embeds `events.BrokerConfig`, its own variables under
   `BROKER__<NAME>__`; secrets marked; no credentials in errors;
 - it does not fail the start when the broker is down, and logs the changes
@@ -509,7 +520,8 @@ An adapter for Kafka, RabbitMQ or Redis Streams is a Go module next to
 publish and consume, a failed handler retried after the delay, a message
 not acknowledged going to another member, a duplicate ID dropped, a group
 resuming after a restart, every group getting every message, members of a
-group sharing them. Run it against the new adapter, as `events/nats` does.
+group sharing them, a stopping member finishing the message in hand and
+handing back the others. Run it against the new adapter, as `events/nats` does.
 
 ## What is not guaranteed
 

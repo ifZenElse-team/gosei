@@ -71,7 +71,16 @@ type Broker interface {
 	// calls handle for each, one at a time, until ctx ends; then it returns
 	// nil. It returns an error when it cannot receive — the broker is
 	// unreachable, the group cannot be declared —, and the caller calls it
-	// again later. handle gets a context derived from ctx.
+	// again later.
+	//
+	// handle gets a context with the values of ctx that the end of ctx does
+	// not cancel: when ctx ends — the application stops — the message in
+	// hand is finished, and acknowledged or handed back by the outcome of
+	// handle, which bounds its own work. The messages Consume received
+	// from the broker and has not passed to handle are handed back at once
+	// (a negative acknowledgement without delay), so that another member of
+	// the group gets them without waiting for the acknowledgement timeout.
+	// Consume returns when the message in hand is settled.
 	Consume(ctx context.Context, c BrokerConsumer, handle func(ctx context.Context, m BrokerMessage) error) error
 }
 

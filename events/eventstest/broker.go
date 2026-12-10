@@ -52,6 +52,7 @@ func RunBrokerTests(t *testing.T, open func(t *testing.T) BrokerHarness) {
 		{"EveryGroupGetsEveryMessage", brokerTwoGroups},
 		{"MembersOfAGroupShare", brokerCompetingMembers},
 		{"ConsumeReturnsWhenTheContextEnds", brokerConsumeEnds},
+		{"StoppingFinishesTheMessageInHandAndHandsBackTheRest", brokerStopping},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.fn(t, open(t)) })
 	}
@@ -411,5 +412,79 @@ func brokerConsumeEnds(t *testing.T, h BrokerHarness) {
 		}
 	case <-time.After(brokerWait):
 		t.Fatal("Consume did not return when its context ended")
+	}
+}
+
+// brokerStopping stops a member while it handles the first of several
+// messages: the one in hand is finished — its handler's context is not
+// cancelled — and acknowledged; the others go to another member at once,
+// not after the acknowledgement timeout.
+func brokerStopping(t *testing.T, h BrokerHarness) {
+	first, second := h.Open(t), h.Open(t)
+	c := events.BrokerConsumer{Group: "billing", Subject: first.Subject("orders.created"), RetryDelay: h.AckWait}
+	declare(t, first, c)
+	want := bodies("n", 5)
+	publish(t, first, c.Subject, want...)
+
+	taken := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	var mu sync.Mutex
+	var handled []string
+	var cancelled error
+	stop := consume(t, first, c, func(ctx context.Context, m events.BrokerMessage) error {
+		once.Do(func() {
+			close(taken)
+			<-release
+			mu.Lock()
+			cancelled = ctx.Err()
+			mu.Unlock()
+		})
+		mu.Lock()
+		handled = append(handled, string(m.Data))
+		mu.Unlock()
+		return nil
+	})
+	select {
+	case <-taken:
+	case <-time.After(brokerWait):
+		t.Fatal("the first member received nothing")
+	}
+	stopped := make(chan struct{})
+	go func() { stop(); close(stopped) }()
+	// Consume waits for the message in hand: the stop cannot have
+	// returned before the handler is released.
+	select {
+	case <-stopped:
+		t.Fatal("Consume returned while its handler was still running")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-stopped
+	mu.Lock()
+	inHand, err := slices.Clone(handled), cancelled
+	mu.Unlock()
+	if err != nil {
+		t.Errorf("the context of the handler in hand was cancelled when Consume's ended: %v", err)
+	}
+	if len(inHand) == 0 || inHand[0] != want[0] {
+		t.Fatalf("the first member handled %q; want the first message, finished", inHand)
+	}
+
+	got := newReceived()
+	started := time.Now()
+	consume(t, second, c, func(_ context.Context, m events.BrokerMessage) error { got.add(m); return nil })
+	rest := len(want) - len(inHand)
+	if rest > 0 {
+		got.waitFor(t, "the messages the first member did not handle", count(rest))
+		if waited := time.Since(started); waited >= h.AckWait {
+			t.Errorf("the messages the first member held came after %s; they are handed back at once, before the acknowledgement timeout of %s", waited, h.AckWait)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	all := append(inHand, got.data()...)
+	slices.Sort(all)
+	if !slices.Equal(all, want) {
+		t.Errorf("first member %q, second %q; want each message once", inHand, got.data())
 	}
 }
