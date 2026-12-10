@@ -166,3 +166,24 @@ func (homeOnly) Name() string { return "home" }
 func (homeOnly) Routes(r *web.Router) {
 	r.Fiber().Get("/", func(c fiber.Ctx) error { return c.Render("home", nil) })
 }
+
+type anyPath struct{}
+
+func (anyPath) Name() string { return "any" }
+
+func (anyPath) Routes(r *web.Router) {
+	r.Fiber().Get("/*", func(c fiber.Ctx) error { return c.Render("home", nil) })
+}
+
+// A link is to this site, whatever the path of the request.
+func TestALinkStaysOnTheSite(t *testing.T) {
+	shell := fstest.MapFS{"templates/layout.html": file(`{{link "page" 2}}`), "templates/home.html": file(``)}
+	pages := view.New(view.Config{}, shell)
+	c := webtest.New(t, []gosei.Module{pages, anyPath{}}, web.WithViews(pages))
+	if got := string(c.Get("/orders?q=a").RequireStatus(http.StatusOK).Body); got != "/orders?page=2&amp;q=a" {
+		t.Errorf("got %q", got)
+	}
+	if got := string(c.Get("//evil.example/x").RequireStatus(http.StatusOK).Body); got != "/?page=2" {
+		t.Errorf("a request for //evil.example/x links to %q", got)
+	}
+}

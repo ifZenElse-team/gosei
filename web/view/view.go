@@ -544,6 +544,9 @@ func QueryLink(c fiber.Ctx, pairs ...any) (string, error) {
 			q.Set(name, value)
 		}
 	}
+	// Only a path of this site: a request for "//host/…" must not make a
+	// link to another site.
+	target = web.LocalPath(target)
 	if len(q) == 0 {
 		return target, nil
 	}
