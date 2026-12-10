@@ -3,7 +3,6 @@ package httpclient
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"math/rand/v2"
@@ -79,7 +78,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 				// log does.
 				to := *sent.URL
 				to.RawQuery = ""
-				err = fmt.Errorf("calling %s: %w", to.Redacted(), err)
+				err = &callError{to: to.Redacted(), err: err}
 			}
 			return res, err
 		}
@@ -223,4 +222,22 @@ func closeBody(req *http.Request) {
 	if req.Body != nil {
 		_ = req.Body.Close()
 	}
+}
+
+// callError names where a call went. It stays a timeout when the error it
+// wraps is one: url.Error, which http.Client puts around it, asks its Err
+// directly and does not unwrap.
+type callError struct {
+	to  string
+	err error
+}
+
+func (e *callError) Error() string { return "calling " + e.to + ": " + e.err.Error() }
+
+func (e *callError) Unwrap() error { return e.err }
+
+// Timeout reports whether the wrapped error is a timeout.
+func (e *callError) Timeout() bool {
+	var t interface{ Timeout() bool }
+	return errors.As(e.err, &t) && t.Timeout()
 }
