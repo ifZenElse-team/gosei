@@ -105,6 +105,27 @@ func TestPagesOfTheShellAndOfModulesShareTheLayout(t *testing.T) {
 	}
 }
 
+// invoices hands over its templates/ directory as it is embedded.
+type invoices struct{}
+
+func (invoices) Name() string { return "invoices" }
+
+func (invoices) Templates() fs.FS {
+	return fstest.MapFS{"templates/index.html": file(`{{define "content"}}<h1>Invoices</h1>{{end}}`)}
+}
+
+func (invoices) Routes(r *web.Router) {
+	r.Fiber().Get("/invoices", func(c fiber.Ctx) error { return c.Render("invoices/index", nil) })
+}
+
+func TestAModuleMayHandOverItsTemplatesDirectory(t *testing.T) {
+	pages := view.New(view.Config{}, shell, view.WithFuncs(template.FuncMap{"shout": strings.ToUpper}))
+	c := webtest.New(t, []gosei.Module{pages, invoices{}}, web.WithViews(pages))
+	if page := string(c.Get("/invoices").RequireStatus(http.StatusOK).Body); !strings.Contains(page, "<h1>Invoices</h1>") {
+		t.Fatalf("the page of the module:\n%s", page)
+	}
+}
+
 func TestFragmentIsOneBlockWithoutTheLayout(t *testing.T) {
 	c := site(t, view.Config{})
 	fragment := string(c.With("HX-Request", "true").Get("/orders").RequireStatus(http.StatusOK).Body)

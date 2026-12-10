@@ -65,15 +65,14 @@ type Config struct {
 
 // TemplateProvider is implemented by modules that have pages. Templates
 // returns a file system with the .html files of the module; a file
-// "index.html" of the module "orders" becomes the page "orders/index".
+// "index.html" of the module "orders" becomes the page "orders/index". A
+// file system that holds nothing but a directory templates — the module's
+// templates/ embedded as it is — is read from that directory:
 //
 //	//go:embed templates/*.html
 //	var templates embed.FS
 //
-//	func (m *Module) Templates() fs.FS {
-//		sub, _ := fs.Sub(templates, "templates")
-//		return sub
-//	}
+//	func (m *Module) Templates() fs.FS { return templates }
 type TemplateProvider interface {
 	Templates() fs.FS
 }
@@ -199,6 +198,9 @@ func (e *Engine) Init(app *gosei.App) error {
 		if fsys == nil {
 			return fmt.Errorf("view: module %q returned no templates file system", m.Name())
 		}
+		if dir, ok := templatesDir(fsys); ok {
+			fsys = dir
+		}
 		err := fs.WalkDir(fsys, ".", func(file string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(file, ".html") {
 				return err
@@ -210,6 +212,17 @@ func (e *Engine) Init(app *gosei.App) error {
 		}
 	}
 	return nil
+}
+
+// templatesDir returns the directory templates of a file system that
+// holds nothing else: what //go:embed templates/*.html embeds.
+func templatesDir(fsys fs.FS) (fs.FS, bool) {
+	entries, err := fs.ReadDir(fsys, ".")
+	if err != nil || len(entries) != 1 || !entries[0].IsDir() || entries[0].Name() != "templates" {
+		return nil, false
+	}
+	dir, err := fs.Sub(fsys, "templates")
+	return dir, err == nil
 }
 
 // base builds what every page starts from: the functions, the layout and
