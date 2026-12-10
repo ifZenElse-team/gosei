@@ -23,6 +23,9 @@ type BrokerHarness struct {
 	Open func(t *testing.T) events.Broker
 	// AckWait is the acknowledgement timeout of the broker: after it, a
 	// message whose handler did not return is delivered to another member.
+	// Give it several seconds (10 s in the tests of gosei): the suite tells
+	// a message handed back from one that timed out by arriving before it,
+	// which must not depend on the speed of the machine.
 	AckWait time.Duration
 }
 
@@ -34,7 +37,7 @@ type BrokerHarness struct {
 //	func TestBroker(t *testing.T) {
 //		eventstest.RunBrokerTests(t, func(t *testing.T) eventstest.BrokerHarness {
 //			prefix := uniquePrefix(t)
-//			return eventstest.BrokerHarness{Open: func(t *testing.T) events.Broker { return open(t, prefix) }, AckWait: time.Second}
+//			return eventstest.BrokerHarness{Open: func(t *testing.T) events.Broker { return open(t, prefix) }, AckWait: 10 * time.Second}
 //		})
 //	}
 func RunBrokerTests(t *testing.T, open func(t *testing.T) BrokerHarness) {

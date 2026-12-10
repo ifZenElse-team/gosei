@@ -138,6 +138,8 @@ type Outbox struct {
 	wake    *relay.Signal
 	unheard events.Unheard
 
+	held relay.Held[*claimed] // claimed deliveries whose outcome is not recorded
+
 	mu       sync.Mutex
 	stop     context.CancelFunc // ends the loops of the relay
 	cancel   context.CancelFunc // ends the handlers still running
@@ -356,47 +358,43 @@ func (o *Outbox) Start(context.Context) error {
 }
 
 // Stop stops taking work — claiming deliveries, receiving from the
-// broker — and lets the work in hand finish: the handlers that are
-// running, an event being stored or relayed. What has not finished a
-// moment before the deadline of ctx (a fifth of the time left, at most a
-// second) is cut, and released for another instance: a cut delivery is
-// due again at once, with the attempt given back, and a message of the
-// broker is handed back to it. Then the relays of the other instances are
-// woken, so that they take what this one leaves without waiting for their
-// next poll.
+// broker — and lets the work in hand finish until the deadline of ctx: the
+// handlers that are running, an event received being stored, a batch being
+// relayed. At the deadline it cuts what still runs (a handler that ignores
+// its cancelled context is abandoned) and releases the deliveries it holds:
+// due at once, the attempt given back. Then it wakes the relays of every
+// instance, so that another one takes them now, not after their lease.
+// The release runs past the deadline, on its own context: a stop that
+// cuts work takes at most relay.CutGrace + relay.ReleaseTimeout (3 s)
+// longer than ctx allows, and returns before the database is closed.
 func (o *Outbox) Stop(ctx context.Context) error {
 	o.mu.Lock()
 	stop, cancel := o.stop, o.cancel
+	o.stop = nil
 	o.mu.Unlock()
 	if stop == nil {
 		return nil
 	}
 	stop()
-	defer o.wakeOthers()
 	done := make(chan struct{})
 	go func() { o.running.Wait(); close(done) }()
-	cut, cancelCut := relay.Cut(ctx)
-	defer cancelCut()
+	cut := false
 	select {
 	case <-done:
+	case <-ctx.Done():
+		cut = true
 		cancel()
-		return nil
-	case <-cut.Done():
+		select {
+		case <-done:
+		case <-time.After(relay.CutGrace):
+		}
 	}
 	cancel()
-	select {
-	case <-done:
-		return errors.New("outbox: handlers were still running at the shutdown deadline; they were cancelled and their deliveries released for another instance")
-	case <-ctx.Done():
-		return errors.New("outbox: handlers were still running at the shutdown deadline and were cancelled; their deliveries will be retried")
+	released := o.releaseHeld("the instance stopped before the handler finished")
+	if cut {
+		return fmt.Errorf("outbox: handlers were still running at the shutdown deadline; they were cut and %d deliveries released for another instance", released)
 	}
-}
-
-// wakeOthers wakes the relays of every instance.
-func (o *Outbox) wakeOthers() {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	_, _ = o.db.Pool().Exec(ctx, notify)
+	return nil
 }
 
 // Wait returns when no delivery to a subscriber of the application is

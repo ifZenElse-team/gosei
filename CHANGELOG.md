@@ -47,6 +47,10 @@ minor version may change the API.
   the stream ends, with its whole duration: a dashboard of `latency_ms`
   or `http_request_duration_seconds` sees downloads and event streams as
   long as they are.
+- A shutdown that cuts deliveries or jobs takes up to 3 s each for the
+  outbox and the queue past `APP__SHUTDOWN_TIMEOUT`, to release them: give
+  the orchestrator the timeout plus 10 s
+  ([Shutdown](docs/deployment.md#shutdown)).
 - `gosei db reset`, `down` and `psql` refuse a database that gosei did not
   start; manage it with its own tools, as the message says.
 
@@ -129,11 +133,13 @@ minor version may change the API.
   canceled` and came again only after the ack wait (30 s); a delivery or a
   job whose handler was cut at the deadline waited for its lease (twice
   the timeout, a minute by default), with an empty last error in `events
-  status`. Now the work in hand finishes, what is cut a moment before the
-  deadline is released — due at once, the attempt not counted
-  (`events.released`, `jobs.released`) — and the other instances are
-  woken; the NATS consumer hands back the messages it pulled and did not
-  store ([Shutdown](docs/deployment.md#shutdown)).
+  status`. Now the work in hand finishes; at the deadline what still runs
+  is cut (a handler that ignores its cancelled context is abandoned) and
+  what the instance holds is released — due at once, the attempt not
+  counted (`events.released`, `jobs.released`) — after the deadline, on
+  its own clock of at most 3 s, before the database closes; the other
+  instances are woken. The NATS consumer hands back the messages it pulled
+  and did not store ([Shutdown](docs/deployment.md#shutdown)).
 - The error page of a site receives the field errors of a refused form
   (`.Errors`), which [Server-rendered pages](docs/pages.md#errors) now
   documents with the lines that show them; the `error.html` of a project

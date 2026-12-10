@@ -223,13 +223,15 @@ The publisher is registered after the modules and before the HTTP server.
 On shutdown the server stops first, so no request publishes any more; then
 the outbox stops taking work and lets the work in hand finish — the
 handlers that are running, an event received from a broker being stored,
-a batch being relayed to it — up to `APP__SHUTDOWN_TIMEOUT`. What has not
-finished a moment before the deadline (a fifth of the time left, at most a
-second) is cut and released: the delivery is due again at once, the
-attempt not counted (`events.released` in the log), and the relays of the
-other instances are woken to take it — not after the lease, twice
-`EVENTS__TIMEOUT`, which is what a process that dies leaves. Then the
-modules stop. The outbox is registered
+a batch being relayed to it — up to `APP__SHUTDOWN_TIMEOUT`. At the
+deadline what still runs is cut — a handler that ignores its cancelled
+context is abandoned, not waited for — and the deliveries the instance
+holds are released: due again at once, the attempt not counted
+(`events.released` in the log), and the relays of the other instances are
+woken to take them — not after the lease, twice `EVENTS__TIMEOUT`, which is
+what a process that dies leaves. The release runs after the deadline, on
+its own clock (at most 3 s), and before the database closes
+([Shutdown](deployment.md#shutdown)). Then the modules stop. The outbox is registered
 after the database too: its tables are created by its own migrations
 (`data.Migrator`) when the database starts, recorded in
 `gosei_migrations_outbox`, not in the project's `migrations/`.

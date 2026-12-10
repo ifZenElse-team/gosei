@@ -678,30 +678,30 @@ func TestAHandlerRunningAtTheShutdownFinishes(t *testing.T) {
 	}
 }
 
-// TestADeliveryCutByTheShutdownIsReleased stops an application whose
-// handler does not finish before the deadline: the handler is cut, and its
-// delivery is given back — the attempt not counted, due at once — so that
-// another instance delivers it now, not after the lease.
+// TestADeliveryCutByTheShutdownIsReleased stops the outbox at its
+// deadline while a handler runs that ignores its cancelled context: the
+// handler is abandoned, and its delivery given back — the attempt not
+// counted, due at once — before Stop returns, so that another instance
+// delivers it now, not after the lease. The deadline is a context that has
+// ended: nothing depends on how fast the machine is.
 func TestADeliveryCutByTheShutdownIsReleased(t *testing.T) {
 	cfg := datatest.Config(t)
-	taken := make(chan struct{})
-	db := data.New(cfg)
+	taken, never := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(never) })
 	// A lease of two minutes, which the other instance must not wait for.
-	box := outbox.New(db, outbox.Config{Workers: 1, Timeout: time.Minute})
-	a := gosei.New(gosei.Config{Name: "shop", ShutdownTimeout: time.Second}, gosei.WithLogger(logger.Discard()))
-	a.Use(db, &subscriber{"mail", func(ctx context.Context, e Created) error {
+	_, box := start(t, cfg, outbox.Config{Workers: 1, Timeout: time.Minute}, &subscriber{"mail", func(ctx context.Context, e Created) error {
 		close(taken)
-		<-ctx.Done()
-		return ctx.Err()
-	}}, box)
-	a.OnStart("publish", func(context.Context) error {
-		go func() { _ = box.Publish(context.Background(), Created{ID: 1}) }()
+		<-never // deaf to the cancellation
 		return nil
-	})
-	stop := running(t, a)
+	}})
+	if err := box.Publish(context.Background(), Created{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
 	<-taken
-	if err := stop(); err == nil || !strings.Contains(err.Error(), "released") {
-		t.Errorf("the shutdown returned %v; want the handlers cut and their deliveries released", err)
+	deadline, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := box.Stop(deadline); err == nil || !strings.Contains(err.Error(), "1 deliveries released") {
+		t.Errorf("the stop returned %v; want the handler cut and its delivery released", err)
 	}
 
 	conn, err := pgx.Connect(context.Background(), cfg.URL)
@@ -716,13 +716,13 @@ func TestADeliveryCutByTheShutdownIsReleased(t *testing.T) {
 		t.Fatal(err)
 	}
 	if attempts != 0 || !due {
-		t.Errorf("after the shutdown: %d attempts, due now %v; want the attempt given back and the delivery due", attempts, due)
+		t.Errorf("after the stop: %d attempts, due now %v; want the attempt given back and the delivery due", attempts, due)
 	}
 
 	got := newLog()
 	_, box2 := start(t, cfg, outbox.Config{Timeout: time.Minute, PollInterval: time.Minute}, &subscriber{"mail", got.handle})
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	ctx, cancelWait := context.WithTimeout(context.Background(), 30*time.Second) // well under the lease
+	defer cancelWait()
 	if err := box2.Wait(ctx); err != nil {
 		t.Fatalf("the other instance did not deliver the event before the lease: %v", err)
 	}

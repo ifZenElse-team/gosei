@@ -637,12 +637,14 @@ register the outbox and the queue together after the modules:
 
 On shutdown the HTTP server stops first; then the queue stops claiming
 and lets the running jobs finish up to `APP__SHUTDOWN_TIMEOUT`. A job that
-has not finished a moment before the deadline (a fifth of the time left,
-at most a second) has its context cancelled; the durable queue then gives
-it back — due at once, the attempt not counted, `jobs.released` in the
-log — and wakes the other instances, which run it without waiting for its
-lease; the runner loses it (and logs `jobs.lost` with the number of queued
-jobs). Only a process that dies leaves its jobs to their lease.
+has not finished at the deadline has its context cancelled, and is not
+waited for if it ignores it; the durable queue then gives it back — due at
+once, the attempt not counted, `jobs.released` in the log — and wakes the
+other instances, which run it without waiting for its lease. The release
+runs after the deadline, on its own clock (at most 3 s), and before the
+database closes ([Shutdown](deployment.md#shutdown)). The runner loses
+the job (and logs `jobs.lost` with the number of queued jobs). Only a
+process that dies leaves its jobs to their lease.
 
 ### Configuration
 

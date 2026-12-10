@@ -96,9 +96,9 @@ func TestBroker(t *testing.T) {
 		p := prefix(t)
 		return eventstest.BrokerHarness{
 			Open: func(t *testing.T) events.Broker {
-				return open(t, nats.Config{BrokerConfig: events.BrokerConfig{Prefix: p}, NATS: nats.Settings{AckWait: time.Second}})
+				return open(t, nats.Config{BrokerConfig: events.BrokerConfig{Prefix: p}, NATS: nats.Settings{AckWait: 10 * time.Second}})
 			},
-			AckWait: time.Second,
+			AckWait: 10 * time.Second,
 		}
 	})
 }

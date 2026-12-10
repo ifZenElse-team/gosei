@@ -942,56 +942,61 @@ func crashingInstance(url string) {
 	_ = app.Run(context.Background())
 }
 
-// TestAJobCutByTheShutdownIsReleased stops an application whose job does
-// not finish before the deadline: the handler is cut, and the job given
+// TestAJobCutByTheShutdownIsReleased stops the queue while two jobs run:
+// one finishes before the deadline and is recorded as done; the other
+// ignores its cancelled context, is abandoned at the deadline and given
 // back — the attempt not counted, due at once on the clock of the queue —
-// so that another instance runs it now, not after the lease. A job
-// running at the shutdown that finishes in time is recorded as done.
+// before Stop returns, so that another instance runs it now, not after the
+// lease. The deadline is a context the test ends: nothing depends on how
+// fast the machine is.
 func TestAJobCutByTheShutdownIsReleased(t *testing.T) {
 	cfg := datatest.Config(t)
 	cfg.MaxConns = 4
-	t0 := time.Date(2026, 12, 14, 5, 0, 0, 0, time.UTC)
-	clock := jobstest.NewClock(t0)
+	clock := jobstest.NewClock(time.Date(2026, 12, 14, 5, 0, 0, 0, time.UTC))
 	taken := make(chan int, 2)
-	release := make(chan struct{})
-	db := data.New(cfg)
+	release, never := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(never) })
 	// A lease of two hours on the clock, which the other instance must not wait for.
-	q := jobqueue.New(db, jobqueue.Config{Workers: 2}, jobqueue.WithClock(clock))
-	a := gosei.New(gosei.Config{Name: "shop", ShutdownTimeout: 2 * time.Second}, gosei.WithLogger(logger.Discard()))
-	a.Use(db, handles(func(ctx context.Context, s Send) error {
+	db, q := start(t, cfg, jobqueue.Config{Workers: 2}, []jobqueue.Option{jobqueue.WithClock(clock)}, handles(func(ctx context.Context, s Send) error {
 		taken <- s.Batch
 		if s.Batch == 1 {
-			<-release // finishes during the shutdown
+			<-release // finishes during the stop
 			return nil
 		}
-		<-ctx.Done() // does not finish
-		return ctx.Err()
-	}, jobs.Timeout(time.Hour)), q)
-	a.OnStart("enqueue", func(context.Context) error {
-		go func() {
-			_ = q.Enqueue(context.Background(), Send{Batch: 1})
-			_ = q.Enqueue(context.Background(), Send{Batch: 2})
-		}()
+		<-never // deaf to the cancellation
 		return nil
-	})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	}, jobs.Timeout(time.Hour)))
+	for _, b := range []int{1, 2} {
+		if err := q.Enqueue(context.Background(), Send{Batch: b}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-taken
+	<-taken
+	deadline, cut := context.WithCancel(context.Background())
 	stopped := make(chan error, 1)
-	go func() { stopped <- a.Run(ctx) }()
-	<-taken
-	<-taken
-	cancel()
+	go func() { stopped <- q.Stop(deadline) }()
 	close(release)
-	if err := <-stopped; err == nil || !strings.Contains(err.Error(), "released") {
-		t.Errorf("the shutdown returned %v; want the job cut and released", err)
+	for count(t, db, "SELECT count(*) FROM gosei_jobs WHERE state = 'done'") != 1 {
+		time.Sleep(10 * time.Millisecond) // until the first job is recorded
+	}
+	cut()
+	if err := <-stopped; err == nil || !strings.Contains(err.Error(), "1 released") {
+		t.Errorf("the stop returned %v; want the job cut and released", err)
+	}
+	var attempts int
+	var due bool
+	if err := db.Pool().QueryRow(context.Background(), "SELECT attempts, run_at <= $1 FROM gosei_jobs WHERE state = 'pending'", clock.Now()).
+		Scan(&attempts, &due); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 0 || !due {
+		t.Errorf("after the stop: %d attempts, due %v; want the attempt given back and the job due", attempts, due)
 	}
 
 	got := newRecord()
-	other, q2 := start(t, cfg, jobqueue.Config{PollInterval: time.Hour}, []jobqueue.Option{jobqueue.WithClock(clock)}, handles(got.handle))
+	_, q2 := start(t, cfg, jobqueue.Config{PollInterval: time.Hour}, []jobqueue.Option{jobqueue.WithClock(clock)}, handles(got.handle))
 	wait(t, q2)
-	if n := count(t, other, "SELECT count(*) FROM gosei_jobs WHERE state = 'done'"); n != 2 {
-		t.Errorf("%d jobs done; want both, the one that finished during the shutdown and the one released", n)
-	}
 	got.mu.Lock()
 	defer got.mu.Unlock()
 	if len(got.got) != 1 {
