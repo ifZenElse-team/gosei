@@ -140,6 +140,10 @@ type Outbox struct {
 
 	held relay.Held[*claimed] // claimed deliveries whose outcome is not recorded
 
+	// beforeRecord, when a test sets it, runs before the outcome of a
+	// delivery is recorded: it holds the outcome unrecorded.
+	beforeRecord func()
+
 	mu       sync.Mutex
 	stop     context.CancelFunc // ends the loops of the relay
 	cancel   context.CancelFunc // ends the handlers still running

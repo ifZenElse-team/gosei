@@ -449,7 +449,11 @@ delivery and never wait for each other. The claim counts the attempt and
 leases the delivery for twice `EVENTS__TIMEOUT`; the handler runs outside
 any transaction of the relay; the outcome is recorded afterwards. If the
 instance dies in between, nothing is recorded, the lease runs out, and
-another relay delivers the event again.
+another relay delivers the event again. An instance never takes back a
+delivery it holds — its handler running, or its outcome on the way to a
+slow database —, only another one does, after the lease; the late
+outcome of the first then changes nothing and is logged as
+`events.superseded`, not as delivered.
 
 Delivery is tracked **per subscriber**: each has its own row, state,
 attempts and error. A failing subscriber does not hold back or re-run the
@@ -508,6 +512,7 @@ subscriber and the attempt, never the payload:
 | `events.delivered` | info | a handler succeeded, with its duration |
 | `events.retry` | warn | a handler failed and will be retried, with the error and the wait |
 | `events.parked` | error | a handler failed for the last time; the delivery waits for `events retry` |
+| `events.superseded` | warn | the outcome of a delivery came after another instance took it back (or after it was changed by hand) and was not recorded; with the `outcome` it would have been |
 | `events.released` | info | the instance stopped before a claimed delivery's handler finished: the delivery is due again at once, the attempt not counted, with the `reason` |
 | `events.relay.failed` | warn | the relay could not reach the database; it tries again |
 

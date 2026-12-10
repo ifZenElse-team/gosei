@@ -136,6 +136,10 @@ type Queue struct {
 	handlers sync.WaitGroup
 	outcomes chan *outcome // to the recorder
 	recorder sync.WaitGroup
+
+	// beforeWrite, when a test sets it, runs before the recorder writes a
+	// batch: it holds the outcomes unrecorded.
+	beforeWrite func()
 }
 
 var (

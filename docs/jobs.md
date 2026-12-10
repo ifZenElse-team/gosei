@@ -689,6 +689,15 @@ kind, the job ID, the new attempt and when the lease ended. An attempt that neve
 counts, so a job that crashes the process every time is parked like any
 other failure.
 
+A job is its instance's from the claim until its outcome is written —
+its handler running, or returned with the outcome waiting for a slow
+database — and that instance **never takes it back**, however long that
+takes. Only another instance does, once the lease has run out. The
+outcome of the first, written late, then changes nothing: not the job,
+not the end of its group, which still runs once; it is logged as
+`jobs.superseded`. `jobs.done`, `jobs.retry` and `jobs.parked` are logged
+once the outcome is written, never before.
+
 Claims and outcomes are committed without waiting for the write-ahead log
 to reach the disk (`synchronous_commit = off`, for those transactions
 only). A crash of the database server may lose the last fraction of a
@@ -809,7 +818,7 @@ the payload:
 | Record | Level | |
 |---|---|---|
 | `jobs.enqueued` | debug | a job was stored (or queued), with when it is due |
-| `jobs.done` | info | a job succeeded, with its duration |
+| `jobs.done` | info | a job succeeded, with its duration; with the durable queue, once the outcome is recorded |
 | `jobs.retry` | warn | a job failed and will be retried, with the error and the wait; with the durable queue, also a failed job of a cancelled group, which is cancelled instead |
 | `jobs.cancelled` | warn | the runner: a failed job of a cancelled group was cancelled instead of retried |
 | `jobs.group.paused`, `jobs.group.resumed`, `jobs.group.cancelled` | info | the durable queue steered a group |
@@ -817,6 +826,7 @@ the payload:
 | `jobs.parked` | error | a job failed for the last time; it waits for `jobs retry` |
 | `jobs.released` | info | the durable queue stopped before a claimed job finished: the job is due again at once, the attempt not counted, with the `reason` |
 | `jobs.reclaimed` | warn | the durable queue took back a job whose lease ran out — the instance that ran it died, or its handler outlived the lease — with `lease_ended`; the attempt it logs is the new one |
+| `jobs.superseded` | warn | the durable queue: the outcome of an attempt came after another instance took the job back (or after the job was changed by hand) and was not recorded; with the `outcome` it would have been |
 | `jobs.scheduled` | info | a schedule enqueued a tick |
 | `jobs.schedule.missed` | warn | a schedule skipped ticks missed while no instance ran |
 | `jobs.queue.failed` | warn | the queue could not reach the database; it tries again |

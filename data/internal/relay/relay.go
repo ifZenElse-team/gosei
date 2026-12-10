@@ -95,6 +95,19 @@ func (h *Held[T]) Drop(id int64) {
 	delete(h.rows, id)
 }
 
+// IDs returns the IDs of the rows held, for a claim to leave alone: an
+// instance never takes back a row it holds — its handler runs, or has
+// returned and its outcome is being recorded —, however long that takes.
+func (h *Held[T]) IDs() []int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ids := make([]int64, 0, len(h.rows))
+	for id := range h.rows {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 // Take returns what is held and forgets it.
 func (h *Held[T]) Take() []T {
 	h.mu.Lock()

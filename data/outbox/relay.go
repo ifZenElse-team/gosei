@@ -3,6 +3,7 @@ package outbox
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,13 +25,20 @@ import (
 // claims it again — at least once. Since the attempt is counted at the
 // claim, an event that kills the process every time is parked like any
 // other failure.
+//
+// A relay never takes back a delivery its instance holds (relay.Held):
+// from the claim until the outcome is written — the handler running, or
+// returned with the outcome on its way to the database — the delivery is
+// the instance's, however long that takes. Another instance takes it once
+// the lease has run out; the outcome of the first, written late, then
+// changes nothing, and is logged as events.superseded, not as delivered.
 
 const claim = `UPDATE gosei_outbox_deliveries d
 SET attempts = d.attempts + 1, next_attempt_at = now() + $2 * interval '1 millisecond'
 FROM gosei_outbox_events e
 WHERE e.id = d.event_id AND d.id = (
 	SELECT id FROM gosei_outbox_deliveries
-	WHERE state = 'pending' AND next_attempt_at <= now() AND subscriber = ANY($1)
+	WHERE state = 'pending' AND next_attempt_at <= now() AND subscriber = ANY($1) AND id <> ALL($3::bigint[])
 	ORDER BY id
 	LIMIT 1
 	FOR UPDATE SKIP LOCKED
@@ -132,7 +140,7 @@ func (o *Outbox) releaseHeld(reason string) int {
 
 func (o *Outbox) claim(ctx context.Context) (*claimed, error) {
 	var d claimed
-	err := o.db.Pool().QueryRow(ctx, claim, o.names, o.cfg.lease().Milliseconds()).Scan(
+	err := o.db.Pool().QueryRow(ctx, claim, o.names, o.cfg.lease().Milliseconds(), o.held.IDs()).Scan(
 		&d.id, &d.subscriber, &d.attempt, &d.eventID, &d.event, &d.payload, &d.requestID, &d.traceID, &d.userID, &d.publishedAt, &d.source)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -144,12 +152,13 @@ func (o *Outbox) claim(ctx context.Context) (*claimed, error) {
 }
 
 // untilDue is how long a worker with nothing to do sleeps: until the next
-// retry falls due, at most PollInterval.
+// retry falls due, at most PollInterval. The deliveries the instance
+// holds, which its claims leave alone, are left out.
 func (o *Outbox) untilDue(ctx context.Context) time.Duration {
 	var seconds *float64
 	err := o.db.Pool().QueryRow(ctx,
 		`SELECT EXTRACT(EPOCH FROM min(next_attempt_at) - now())::float8 FROM gosei_outbox_deliveries
-		WHERE state = 'pending' AND subscriber = ANY($1)`, o.names).Scan(&seconds)
+		WHERE state = 'pending' AND subscriber = ANY($1) AND id <> ALL($2::bigint[])`, o.names, o.held.IDs()).Scan(&seconds)
 	if err != nil || seconds == nil {
 		return o.cfg.PollInterval
 	}
@@ -198,35 +207,49 @@ func (o *Outbox) deliver(handlers context.Context, d *claimed) {
 	}
 	defer o.held.Drop(d.id)
 
-	// Recorded even when the handlers were cancelled at shutdown.
+	// Recorded even when the handlers were cancelled at shutdown, and
+	// logged once it is.
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err == nil {
-		o.record(rctx, attrs, `UPDATE gosei_outbox_deliveries SET state = 'delivered', delivered_at = now(), last_error = NULL
+		o.record(ctx, rctx, attrs, "events.delivered", slog.LevelInfo, []any{"duration", time.Since(started)},
+			`UPDATE gosei_outbox_deliveries SET state = 'delivered', delivered_at = now(), last_error = NULL
 			WHERE id = $1 AND attempts = $2 AND state = 'pending'`, d.id, d.attempt)
-		o.log.InfoContext(ctx, "events.delivered", append(attrs, "duration", time.Since(started))...)
 		return
 	}
 	msg := relay.FirstLine(err.Error())
 	if d.attempt >= o.cfg.MaxAttempts || errors.Is(err, events.ErrUndecodable) {
 		// The last attempt, or a payload that will not decode however
 		// often it is tried.
-		o.record(rctx, attrs, `UPDATE gosei_outbox_deliveries SET state = 'failed', attempts = $2, last_error = $3
+		o.record(ctx, rctx, attrs, "events.parked", slog.LevelError, []any{"err", err},
+			`UPDATE gosei_outbox_deliveries SET state = 'failed', attempts = $2, last_error = $3
 			WHERE id = $1 AND attempts >= $2 AND state = 'pending'`, d.id, d.attempt, msg)
-		o.log.ErrorContext(ctx, "events.parked", append(attrs, "err", err)...)
 		return
 	}
 	wait := o.cfg.backoff(d.attempt)
-	o.record(rctx, attrs, `UPDATE gosei_outbox_deliveries SET next_attempt_at = now() + $3 * interval '1 millisecond', last_error = $4
+	o.record(ctx, rctx, attrs, "events.retry", slog.LevelWarn, []any{"retry_in", wait, "err", err},
+		`UPDATE gosei_outbox_deliveries SET next_attempt_at = now() + $3 * interval '1 millisecond', last_error = $4
 		WHERE id = $1 AND attempts = $2 AND state = 'pending'`, d.id, d.attempt, wait.Milliseconds(), msg)
-	o.log.WarnContext(ctx, "events.retry", append(attrs, "retry_in", wait, "err", err)...)
 }
 
-// record stores the outcome of a delivery. When it fails the lease runs
-// out and the delivery is tried again.
-func (o *Outbox) record(ctx context.Context, attrs []any, sql string, args ...any) {
-	if _, err := o.db.Pool().Exec(ctx, sql, args...); err != nil {
+// record stores the outcome of a delivery with sql, and then logs it as
+// msg. When it fails the lease runs out and the delivery is tried again.
+// When the delivery is no longer the attempt claimed — another instance
+// took it back after the lease, or it was changed by hand — nothing is
+// stored, and the outcome is logged as events.superseded.
+func (o *Outbox) record(ctx, rctx context.Context, attrs []any, msg string, level slog.Level, extra []any, sql string, args ...any) {
+	if o.beforeRecord != nil {
+		o.beforeRecord()
+	}
+	tag, err := o.db.Pool().Exec(rctx, sql, args...)
+	switch {
+	case err != nil:
 		o.log.ErrorContext(ctx, "events.relay.failed", append(attrs, "err", wrap("record the outcome of a delivery", err))...)
+	case tag.RowsAffected() == 0:
+		o.log.WarnContext(ctx, "events.superseded", append(attrs, "outcome", msg,
+			"detail", "the outcome came after the lease ran out and another instance took the delivery back, or after the delivery was changed by hand: it was not recorded")...)
+	default:
+		o.log.Log(ctx, level, msg, append(attrs, extra...)...)
 	}
 }
 

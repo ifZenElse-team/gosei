@@ -326,6 +326,20 @@ minor version may change the API.
   its own clock of at most 3 s, before the database closes; the other
   instances are woken. The NATS consumer hands back the messages it pulled
   and did not store ([Shutdown](docs/deployment.md#shutdown)).
+- **A job or a delivery is never taken back by the instance that holds
+  it** (#124). When the outcome of an attempt waited for the database past
+  the lease — a stalled database, a long batch of the recorder —, the
+  next claim of the same instance took the row back and ran it again,
+  although the instance knew it held it: a job done ran twice. Now the
+  claims of an instance leave alone what it holds; another instance takes
+  it back after the lease, as at least once wants, and the late outcome
+  of the first changes nothing — it no longer ends the group of the job a
+  second time (`OnGroupDone` ran twice), and it is logged as
+  `jobs.superseded` / `events.superseded`. `jobs.done`, `jobs.retry` and
+  `jobs.parked` are logged once the outcome is written, and
+  `events.delivered` is no longer logged for an outcome the database did
+  not take ([Jobs](docs/jobs.md#how-the-durable-queue-works)). The suites
+  of `jobstest` move the clock only once every attempt is recorded.
 - The error page of a site receives the field errors of a refused form
   (`.Errors`), which [Server-rendered pages](docs/pages.md#errors) now
   documents with the lines that show them; the `error.html` of a project

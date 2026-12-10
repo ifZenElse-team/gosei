@@ -184,7 +184,7 @@ func BenchmarkSteerAGroupOf100000Jobs(b *testing.B) {
 				if explain {
 					sql = "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF) " + sql
 				}
-				rows, err := db.Conn(ctx).Query(ctx, sql, time.Now(), []string{"campaigns.send"}, 10, []int64{120_000})
+				rows, err := db.Conn(ctx).Query(ctx, sql, time.Now(), []string{"campaigns.send"}, 10, []int64{120_000}, []int64{})
 				if err != nil {
 					return err
 				}
