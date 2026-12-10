@@ -85,7 +85,8 @@
 // (Event, Module.Publishes, Subscribes, External, Jobs), read from the
 // sources by the conventions of docs/events.md: an event — a type with a
 // method EventName returning a constant — declared in the root package of
-// a module is published by that module; a module with a method Subscribe
+// a module, or in its closed part and named in the root package by a type
+// alias (type Created = core.Created), is published by that module; a module with a method Subscribe
 // subscribes to the events its functions take the way a handler does,
 // func(ctx, E) error, and an event it declares and handles itself is one
 // of another service; main.go makes an event public by listing a value of
