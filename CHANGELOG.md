@@ -18,6 +18,14 @@ minor version may change the API.
 
 ### Fixed
 
+- **Times read from the database are in UTC**, so an API answers
+  `2026-12-10T17:22:30Z` rather than the zone of the server's machine
+  (`2026-12-11T01:22:30+08:00`): the database module reads `timestamptz`
+  in UTC through pgx and `database/sql` (GORM), and GORM's clock is UTC
+  ([Times are UTC](docs/data.md#times-are-utc)). The instants are the
+  same; what changes is how they print — a page that formats a time with
+  `Format` now shows it in UTC: convert it to the user's zone there.
+
 - **A stopping instance hands its events and jobs over at once.** An
   event received from the broker while the application stopped failed
   with `outbox: store an event received from the broker: context

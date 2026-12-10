@@ -32,9 +32,11 @@ import (
 	"io/fs"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ifzenelse-team/gosei"
@@ -193,6 +195,7 @@ func (db *DB) connect(ctx context.Context, level slog.Level) error {
 	if db.cfg.ConnectTimeout > 0 {
 		poolCfg.ConnConfig.ConnectTimeout = db.cfg.ConnectTimeout
 	}
+	poolCfg.AfterConnect = readTimesInUTC
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
@@ -207,6 +210,19 @@ func (db *DB) connect(ctx context.Context, level slog.Level) error {
 	db.log.Log(ctx, level, "db.connected",
 		"host", poolCfg.ConnConfig.Host, "port", poolCfg.ConnConfig.Port,
 		"database", poolCfg.ConnConfig.Database, "max_conns", poolCfg.MaxConns)
+	return nil
+}
+
+// readTimesInUTC makes a connection read timestamptz values in UTC, not
+// in the zone of the process (pgx's default): a time read from the
+// database is the same instant on every server and is answered by an API
+// as such — "2026-12-10T17:22:30Z" —, whatever the zone of the machine.
+// database/sql over the pool (GORM) reads through the same codec.
+func readTimesInUTC(_ context.Context, conn *pgx.Conn) error {
+	m := conn.TypeMap()
+	tz := &pgtype.Type{Name: "timestamptz", OID: pgtype.TimestamptzOID, Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC}}
+	m.RegisterType(tz)
+	m.RegisterType(&pgtype.Type{Name: "_timestamptz", OID: pgtype.TimestamptzArrayOID, Codec: &pgtype.ArrayCodec{ElementType: tz}})
 	return nil
 }
 

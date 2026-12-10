@@ -68,7 +68,8 @@ func WithSlowThreshold(d time.Duration) Option {
 // DB is the GORM module.
 //
 // The times GORM sets itself — CreatedAt and UpdatedAt on Create, Save and
-// Updates — are taken at microseconds, the precision PostgreSQL keeps, so
+// Updates — are in UTC, like those it reads, and taken at microseconds, the
+// precision PostgreSQL keeps, so
 // the struct GORM fills in holds the time that is stored and the next read
 // gives back the same value. (The clock of Linux has nanoseconds; without
 // this, the struct and the row would differ on Linux and agree on macOS.)
@@ -140,11 +141,12 @@ func (g *DB) Start(context.Context) error {
 	return nil
 }
 
-// microseconds returns the clock of GORM — now, or the local time when now
-// is nil, as GORM's own default — truncated to the precision of PostgreSQL.
+// microseconds returns the clock of GORM — now, or the time in UTC when
+// now is nil, like the times the database module reads — truncated to the
+// precision of PostgreSQL.
 func microseconds(now func() time.Time) func() time.Time {
 	if now == nil {
-		now = func() time.Time { return time.Now().Local() }
+		now = func() time.Time { return time.Now().UTC() }
 	}
 	return func() time.Time { return now().Truncate(time.Microsecond) }
 }
