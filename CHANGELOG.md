@@ -24,6 +24,11 @@ minor version may change the API.
   responses](docs/http.md#streaming-responses): exports, downloads,
   server-sent events.
 
+- **The errorCodes derived from a status are constants**:
+  `web.CodeUnauthenticated`, `web.CodeForbidden`, `web.CodeNotFound` and
+  the others, the same in `problem` ([Errors](docs/http.md#errors)); only
+  `CodeInvalidArgument` had one.
+
 ### Fixed
 
 - The error page of a site receives the field errors of a refused form

@@ -259,6 +259,13 @@ What the client gets in each case:
 | any other error returned by a handler | 500 | `internal_error` |
 | panic in a handler | 500 | `internal_error` |
 
+The codes derived from a status are constants: `web.CodeUnauthenticated`
+(401), `web.CodeForbidden` (403), `web.CodeNotFound` (404),
+`web.CodeConflict`, `web.CodeTooManyRequests`, `web.CodeInternalError` and
+the others — the same in package `problem`, for code that does not import
+`web` — so that a client or a test compares with a name:
+`res.RequireProblem(http.StatusForbidden, web.CodeForbidden)`.
+
 For 5xx responses the cause is written to the log (with the request id) and
 never sent to the client.
 

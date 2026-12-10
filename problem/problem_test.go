@@ -67,6 +67,23 @@ func TestFromAnErrorWithoutDetails(t *testing.T) {
 	}
 }
 
+func TestTheCodesOfTheStatusesAreNamed(t *testing.T) {
+	for status, want := range map[int]string{
+		400: problem.CodeBadRequest, 401: problem.CodeUnauthenticated, 403: problem.CodeForbidden,
+		404: problem.CodeNotFound, 405: problem.CodeMethodNotAllowed, 409: problem.CodeConflict, 410: problem.CodeGone,
+		413: problem.CodePayloadTooLarge, 415: problem.CodeUnsupportedMediaType, 422: problem.CodeInvalidArgument,
+		429: problem.CodeTooManyRequests, 499: problem.CodeClientClosedRequest, 500: problem.CodeInternalError,
+		503: problem.CodeUnavailable,
+	} {
+		if got := problem.CodeFor(status); got != want {
+			t.Errorf("CodeFor(%d) = %q, the constant is %q", status, got, want)
+		}
+	}
+	if problem.CodeUnauthenticated != "unauthenticated" || problem.CodeForbidden != "forbidden" {
+		t.Error("a code of a status changed: clients compare with them")
+	}
+}
+
 func TestCodeFor(t *testing.T) {
 	for status, want := range map[int]string{
 		404: "not_found", 409: "conflict", 422: "invalid_argument", 418: "http_418", 500: "internal_error", 502: "internal_error",
