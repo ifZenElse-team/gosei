@@ -1,0 +1,19 @@
+{{/* The page of the link that verifies the address of a sign-up. The link
+     only opens it — a mail scanner may open links — and the button verifies
+     (POST /verify with the token). After it, .Done. */}}
+{{define "title"}}Verify your address · {{appName}}{{end}}
+
+{{define "content"}}
+<section class="card">
+  <h2>Verify your address</h2>
+  {{if .Done}}
+  <p>Your address is verified. <a href="/sign-in">Sign in</a>.</p>
+  {{else}}
+  {{with .Form.Error "token"}}<p class="error">{{.}}</p>{{end}}
+  <form method="post" action="/verify">
+    <input type="hidden" name="token" value="{{.Form.Value "token"}}" />
+    <button type="submit">Verify my address</button>
+  </form>
+  {{end}}
+</section>
+{{end}}

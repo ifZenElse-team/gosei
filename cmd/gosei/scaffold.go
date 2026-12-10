@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -638,6 +639,18 @@ func fsdPath(rel string) (to string, keep bool) {
 	return rel, true
 }
 
+// sessionPages are the templates of the site that own accounts bring: the
+// pages session.WithPages serves.
+var sessionPages = []string{
+	"internal/site/templates/sign-in.html",
+	"internal/site/templates/account.html",
+	"internal/site/templates/sign-up.html",
+	"internal/site/templates/verify.html",
+	"internal/site/templates/invitation.html",
+	"internal/site/templates/forgot-password.html",
+	"internal/site/templates/reset-password.html",
+}
+
 // isSessionFile reports whether a file of a frontend template is there for
 // own accounts only: the session calls of the API client, who may open a
 // page and the sign-in page — or, in a frontend generated before the
@@ -978,7 +991,7 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 		}
 		// What only own accounts bring: the sign-in page of a site, the
 		// session calls and the account block of a frontend.
-		if !data.AuthSession() && (rel == "internal/site/templates/sign-in.html" || isSessionFile(rel)) {
+		if !data.AuthSession() && (slices.Contains(sessionPages, rel) || isSessionFile(rel)) {
 			return nil
 		}
 		if rel == "gitignore" || rel == "env.example" {

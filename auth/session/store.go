@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -22,8 +24,10 @@ import (
 type User struct {
 	ID        string    `json:"id" format:"uuid" doc:"The ID of the user: what the application stores to refer to them"`
 	Email     string    `json:"email" doc:"The e-mail address the user signs in with"`
+	Name      string    `json:"name" doc:"The display name the user chose; empty when they chose none"`
 	Roles     []string  `json:"roles" doc:"The roles of the user, sorted"`
 	Disabled  bool      `json:"disabled" doc:"A disabled user cannot sign in and has no session"`
+	Pending   bool      `json:"pending" doc:"An account of the open sign-up whose address is not verified yet: it cannot sign in"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -49,7 +53,22 @@ var (
 	// ErrNoAccount: the signed-in user has no account here — they signed
 	// in another way, through a gateway, say.
 	ErrNoAccount = web.Forbidden("no_account", "you signed in another way and have no password here")
+	// ErrNotVerified: the e-mail address and the password are right, but the
+	// account of the open sign-up waits for its address to be verified.
+	// Only somebody who knows the password gets it.
+	ErrNotVerified = web.Forbidden("email_not_verified", "the e-mail address is not verified yet: follow the link that was sent to it")
+	// ErrInvitationNotFound: no live invitation has the ID.
+	ErrInvitationNotFound = web.NotFound("invitation_not_found", "there is no such invitation")
 )
+
+// DisplayName is how the user is shown to others: the name they chose, or
+// their e-mail address when they chose none.
+func (u User) DisplayName() string {
+	if u.Name != "" {
+		return u.Name
+	}
+	return u.Email
+}
 
 // PasswordError is a password that the rules refuse: too short, too long.
 // Reason says why, for the person who chose it.
@@ -64,11 +83,11 @@ func (e *InputError) Error() string { return e.Field + " " + e.Reason }
 
 var errNotFound = errors.New("not found")
 
-const userColumns = `id::text, email, roles, disabled_at IS NOT NULL, created_at, updated_at`
+const userColumns = `id::text, email, name, roles, disabled_at IS NOT NULL, pending, created_at, updated_at`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.Roles, &u.Disabled, &u.CreatedAt, &u.UpdatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Roles, &u.Disabled, &u.Pending, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrUserNotFound
 	}
@@ -102,8 +121,17 @@ func invalidUUID(err error) bool {
 // password, with the roles. The address is unique among live users,
 // compared without case. It publishes UserCreated.
 func (m *Module) CreateUser(ctx context.Context, email, password string, roles []string) (User, error) {
+	return m.createUser(ctx, email, "", password, roles)
+}
+
+// createUser creates a user with a display name: CreateUser, the command
+// and the operation of the administrators.
+func (m *Module) createUser(ctx context.Context, email, name, password string, roles []string) (User, error) {
 	email, err := checkEmail(email)
 	if err != nil {
+		return User{}, err
+	}
+	if name, err = checkName(name); err != nil {
 		return User{}, err
 	}
 	if err := auth.CheckRoles(roles); err != nil {
@@ -116,24 +144,65 @@ func (m *Module) CreateUser(ctx context.Context, email, password string, roles [
 	if err != nil {
 		return User{}, err
 	}
-	now := m.now()
 	var u User
 	err = m.db.Tx(ctx, func(ctx context.Context) error {
-		u, err = scanUser(m.db.Conn(ctx).QueryRow(ctx, `INSERT INTO gosei_auth_users (email, password_hash, roles, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $4) RETURNING `+userColumns, email, hash, auth.NormalizeRoles(roles), now))
-		if uniqueViolation(err) {
-			return ErrEmailTaken
-		}
+		u, err = m.insertUser(ctx, email, name, hash, roles, false)
 		if err != nil {
 			return err
 		}
-		return m.publish(ctx, UserCreated{UserID: u.ID, Email: u.Email, Roles: u.Roles})
+		return m.publish(ctx, UserCreated{UserID: u.ID, Email: u.Email, Name: u.Name, Roles: u.Roles, Source: SourceAdmin})
 	})
 	if err != nil {
 		return User{}, err
 	}
 	m.log.InfoContext(ctx, "auth.user.created", "target_user", u.ID, "roles", u.Roles)
 	return u, nil
+}
+
+// insertUser inserts a user with a password hash: ErrEmailTaken when a
+// live user has the address.
+func (m *Module) insertUser(ctx context.Context, email, name, hash string, roles []string, pending bool) (User, error) {
+	now := m.now()
+	u, err := scanUser(m.db.Conn(ctx).QueryRow(ctx, `INSERT INTO gosei_auth_users (email, name, password_hash, roles, pending, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING `+userColumns, email, name, hash, auth.NormalizeRoles(roles), pending, now))
+	if uniqueViolation(err) {
+		return User{}, ErrEmailTaken
+	}
+	return u, err
+}
+
+// MaxNameLength is the longest display name, in characters.
+const MaxNameLength = 100
+
+// checkName returns the display name as it is stored, or why it is refused:
+// trimmed, at most MaxNameLength characters, no control characters. An
+// empty name is a user without one.
+func checkName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > MaxNameLength {
+		return "", &InputError{Field: "name", Reason: fmt.Sprintf("must be at most %d characters long", MaxNameLength)}
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return "", &InputError{Field: "name", Reason: "must not contain control characters"}
+		}
+	}
+	return name, nil
+}
+
+// SetName sets the display name of a user ("" for none). It is shown by
+// the layout (the Name of the identity) and returned by every lookup.
+func (m *Module) SetName(ctx context.Context, id, name string) (User, error) {
+	name, err := checkName(name)
+	if err != nil {
+		return User{}, err
+	}
+	u, err := scanUser(m.db.Conn(ctx).QueryRow(ctx, `UPDATE gosei_auth_users SET name = $2, updated_at = CASE WHEN name = $2 THEN updated_at ELSE $3 END
+		WHERE id = $1 AND deleted_at IS NULL RETURNING `+userColumns, id, name, m.now()))
+	if invalidUUID(err) {
+		return User{}, ErrUserNotFound
+	}
+	return u, err
 }
 
 // User returns the live user with the ID, or ErrUserNotFound.
@@ -150,6 +219,78 @@ func (m *Module) User(ctx context.Context, id string) (User, error) {
 func (m *Module) UserByEmail(ctx context.Context, email string) (User, error) {
 	return scanUser(m.db.Conn(ctx).QueryRow(ctx, `SELECT `+userColumns+` FROM gosei_auth_users WHERE lower(email) = lower($1) AND deleted_at IS NULL`, strings.TrimSpace(email)))
 }
+
+// UsersByID returns the live users with the IDs, in one query, by ID: what
+// a module shows next to the IDs it stores — the authors of a list of
+// issues — without loading anybody else. An ID that is not a live user's,
+// or not a UUID at all, is not in the map; disabled and pending users are.
+//
+//	authors, err := m.people.UsersByID(ctx, authorIDs)
+//	name := authors[issue.AuthorID].DisplayName()
+func (m *Module) UsersByID(ctx context.Context, ids []string) (map[string]User, error) {
+	valid := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if uuidPattern.MatchString(id) {
+			valid = append(valid, id)
+		}
+	}
+	out := make(map[string]User, len(valid))
+	if len(valid) == 0 {
+		return out, nil
+	}
+	rows, err := m.db.Conn(ctx).Query(ctx, `SELECT `+userColumns+` FROM gosei_auth_users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`, valid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[u.ID] = u
+	}
+	return out, rows.Err()
+}
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$`)
+
+// MaxFound is the most users FindUsers returns.
+const MaxFound = 100
+
+// FindUsers returns at most limit users (at most MaxFound; 20 when limit is
+// not positive) who can sign in — live, enabled, not pending — whose
+// display name or e-mail address contains text, without case, by display
+// name: the choices of a picker (an assignee, a reviewer), which a person
+// narrows by typing. An empty text finds the first ones. It reads at most
+// the users it returns, never everybody.
+func (m *Module) FindUsers(ctx context.Context, text string, limit int) ([]User, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	limit = min(limit, MaxFound)
+	pattern := "%" + likeEscaper.Replace(strings.ToLower(strings.TrimSpace(text))) + "%"
+	rows, err := m.db.Conn(ctx).Query(ctx, `SELECT `+userColumns+` FROM gosei_auth_users
+		WHERE deleted_at IS NULL AND disabled_at IS NULL AND NOT pending
+		  AND (lower(name) LIKE $1 OR lower(email) LIKE $1)
+		ORDER BY lower(CASE WHEN name = '' THEN email ELSE name END), id LIMIT $2`, pattern, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []User{}
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// likeEscaper escapes the wildcards of LIKE in a text searched for.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // Users returns a page of the live users, by e-mail address.
 func (m *Module) Users(ctx context.Context, q web.PageQuery) (web.Page[User], error) {
@@ -233,6 +374,9 @@ func (m *Module) SetDisabled(ctx context.Context, id string, disabled bool) (Use
 		if _, err := conn.Exec(ctx, `DELETE FROM gosei_auth_sessions WHERE user_id = $1`, id); err != nil {
 			return err
 		}
+		if err := m.dropLinks(ctx, id); err != nil {
+			return err
+		}
 		return m.publish(ctx, UserDisabled{UserID: u.ID})
 	})
 	if err == nil {
@@ -258,7 +402,14 @@ func (m *Module) setPassword(ctx context.Context, id, password string, keep []by
 	if err != nil {
 		return err
 	}
-	err = m.db.Tx(ctx, func(ctx context.Context) error {
+	return m.storePassword(ctx, id, hash, keep, byAdmin)
+}
+
+// storePassword replaces the hash, ends the sessions of the user but the one
+// whose hash is keep, and ends the links of the module's flows sent to the
+// user.
+func (m *Module) storePassword(ctx context.Context, id, hash string, keep []byte, byAdmin bool) error {
+	err := m.db.Tx(ctx, func(ctx context.Context) error {
 		conn := m.db.Conn(ctx)
 		tag, err := conn.Exec(ctx, `UPDATE gosei_auth_users SET password_hash = $2, updated_at = $3 WHERE id = $1 AND deleted_at IS NULL`, id, hash, m.now())
 		if invalidUUID(err) || err == nil && tag.RowsAffected() == 0 {
@@ -268,6 +419,10 @@ func (m *Module) setPassword(ctx context.Context, id, password string, keep []by
 			return err
 		}
 		if _, err := conn.Exec(ctx, `DELETE FROM gosei_auth_sessions WHERE user_id = $1 AND ($2::bytea IS NULL OR id_hash <> $2)`, id, keep); err != nil {
+			return err
+		}
+		// A link that sets a password dies with the password it was sent for.
+		if err := m.dropLinks(ctx, id); err != nil {
 			return err
 		}
 		return m.publish(ctx, PasswordChanged{UserID: id, ByAdmin: byAdmin})
@@ -283,6 +438,7 @@ func (m *Module) setPassword(ctx context.Context, id, password string, keep []by
 type liveSession struct {
 	userID string
 	email  string
+	name   string
 	roles  []string
 }
 
@@ -295,10 +451,10 @@ func (m *Module) liveSession(ctx context.Context, hash []byte) (liveSession, err
 		s        liveSession
 		lastSeen time.Time
 	)
-	err := m.db.Conn(ctx).QueryRow(ctx, `SELECT s.user_id::text, u.email, u.roles, s.last_seen_at
+	err := m.db.Conn(ctx).QueryRow(ctx, `SELECT s.user_id::text, u.email, u.name, u.roles, s.last_seen_at
 		FROM gosei_auth_sessions s JOIN gosei_auth_users u ON u.id = s.user_id
 		WHERE s.id_hash = $1 AND s.expires_at > $2 AND s.idle_expires_at > $2
-		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`, hash, now).Scan(&s.userID, &s.email, &s.roles, &lastSeen)
+		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND NOT u.pending`, hash, now).Scan(&s.userID, &s.email, &s.name, &s.roles, &lastSeen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return liveSession{}, errNotFound
 	}
@@ -336,11 +492,11 @@ func (m *Module) signIn(ctx context.Context, email, password string, cl client) 
 	}
 
 	var (
-		userID, hash string
-		disabled     bool
+		userID, hash      string
+		disabled, pending bool
 	)
-	err := m.db.Conn(ctx).QueryRow(ctx, `SELECT id::text, password_hash, disabled_at IS NOT NULL FROM gosei_auth_users
-		WHERE lower(email) = lower($1) AND deleted_at IS NULL`, strings.TrimSpace(email)).Scan(&userID, &hash, &disabled)
+	err := m.db.Conn(ctx).QueryRow(ctx, `SELECT id::text, password_hash, disabled_at IS NOT NULL, pending FROM gosei_auth_users
+		WHERE lower(email) = lower($1) AND deleted_at IS NULL`, strings.TrimSpace(email)).Scan(&userID, &hash, &disabled, &pending)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return User{}, "", time.Time{}, err
 	}
@@ -362,6 +518,10 @@ func (m *Module) signIn(ctx context.Context, email, password string, cl client) 
 		m.log.WarnContext(ctx, "auth.sign_in.failed", "ip", cl.ip)
 		return User{}, "", time.Time{}, ErrInvalidCredentials
 	}
+	if pending {
+		m.log.InfoContext(ctx, "auth.sign_in.not_verified", "target_user", userID, "ip", cl.ip)
+		return User{}, "", time.Time{}, ErrNotVerified
+	}
 
 	var newHash string
 	if outdated {
@@ -369,10 +529,11 @@ func (m *Module) signIn(ctx context.Context, email, password string, cl client) 
 			return User{}, "", time.Time{}, err
 		}
 	}
-	id := newSessionID()
-	now := m.now()
-	expires := now.Add(m.cfg.Lifetime)
-	var u User
+	var (
+		u       User
+		id      string
+		expires time.Time
+	)
 	err = m.db.Tx(ctx, func(ctx context.Context) error {
 		conn := m.db.Conn(ctx)
 		if _, err := conn.Exec(ctx, `DELETE FROM gosei_auth_attempts WHERE key = $1`, key); err != nil {
@@ -383,25 +544,42 @@ func (m *Module) signIn(ctx context.Context, email, password string, cl client) 
 				return err
 			}
 		}
-		if cl.previous != "" {
-			if _, err := conn.Exec(ctx, `DELETE FROM gosei_auth_sessions WHERE id_hash = $1`, hashID(cl.previous)); err != nil {
-				return err
-			}
-		}
-		if _, err := conn.Exec(ctx, `INSERT INTO gosei_auth_sessions (id_hash, user_id, created_at, last_seen_at, idle_expires_at, expires_at, user_agent, ip)
-			VALUES ($1, $2, $3, $3, $4, $5, $6, $7)`, hashID(id), userID, now, now.Add(m.cfg.IdleTimeout), expires, truncate(cl.userAgent, 512), cl.ip); err != nil {
-			return err
-		}
 		var err error
-		if u, err = scanUser(conn.QueryRow(ctx, `SELECT `+userColumns+` FROM gosei_auth_users WHERE id = $1`, userID)); err != nil {
-			return err
-		}
-		return m.publish(ctx, SignedIn{UserID: userID, IP: cl.ip, UserAgent: truncate(cl.userAgent, 512)})
+		u, id, expires, err = m.startSession(ctx, userID, cl)
+		return err
 	})
 	if err != nil {
 		return User{}, "", time.Time{}, err
 	}
 	m.log.InfoContext(ctx, "auth.sign_in.succeeded", "target_user", userID, "ip", cl.ip, "rehashed", newHash != "")
+	return u, id, expires, nil
+}
+
+// startSession starts a session of the user, in the transaction of ctx,
+// and returns the user, the session ID and its absolute expiry. The
+// session the request carried is ended (a new ID at every sign-in: no
+// fixation). It publishes SignedIn.
+func (m *Module) startSession(ctx context.Context, userID string, cl client) (User, string, time.Time, error) {
+	conn := m.db.Conn(ctx)
+	id := newSessionID()
+	now := m.now()
+	expires := now.Add(m.cfg.Lifetime)
+	if cl.previous != "" {
+		if _, err := conn.Exec(ctx, `DELETE FROM gosei_auth_sessions WHERE id_hash = $1`, hashID(cl.previous)); err != nil {
+			return User{}, "", time.Time{}, err
+		}
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO gosei_auth_sessions (id_hash, user_id, created_at, last_seen_at, idle_expires_at, expires_at, user_agent, ip)
+		VALUES ($1, $2, $3, $3, $4, $5, $6, $7)`, hashID(id), userID, now, now.Add(m.cfg.IdleTimeout), expires, truncate(cl.userAgent, 512), cl.ip); err != nil {
+		return User{}, "", time.Time{}, err
+	}
+	u, err := scanUser(conn.QueryRow(ctx, `SELECT `+userColumns+` FROM gosei_auth_users WHERE id = $1`, userID))
+	if err != nil {
+		return User{}, "", time.Time{}, err
+	}
+	if err := m.publish(ctx, SignedIn{UserID: userID, IP: cl.ip, UserAgent: truncate(cl.userAgent, 512)}); err != nil {
+		return User{}, "", time.Time{}, err
+	}
 	return u, id, expires, nil
 }
 
@@ -539,6 +717,9 @@ func (m *Module) IssueToken(ctx context.Context, userID, purpose string, ttl tim
 	if !purposePattern.MatchString(purpose) {
 		return "", fmt.Errorf("session: token purpose %q: lower-case letters, digits and _ . : -, starting with a letter", purpose)
 	}
+	if strings.HasPrefix(purpose, ownPurpose) {
+		return "", fmt.Errorf("session: token purpose %q: the purposes starting with %q are the module's own", purpose, ownPurpose)
+	}
 	if ttl <= 0 || ttl > MaxTokenLifetime {
 		return "", fmt.Errorf("session: a token lives more than nothing and at most %s, not %s", MaxTokenLifetime, ttl)
 	}
@@ -560,6 +741,9 @@ func (m *Module) IssueToken(ctx context.Context, userID, purpose string, ttl tim
 // another purpose, or its user is deleted. A token is redeemed once, also
 // when two requests race for it.
 func (m *Module) RedeemToken(ctx context.Context, purpose, token string) (string, error) {
+	if strings.HasPrefix(purpose, ownPurpose) {
+		return "", ErrInvalidToken
+	}
 	var userID string
 	now := m.now()
 	err := m.db.Conn(ctx).QueryRow(ctx, `UPDATE gosei_auth_tokens t SET used_at = $3

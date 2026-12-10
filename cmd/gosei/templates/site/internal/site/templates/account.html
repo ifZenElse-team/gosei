@@ -1,0 +1,31 @@
+{{/* The account page of own accounts, /account: the display name (POST
+     /account, as PATCH /v1/auth/me) and the password (POST
+     /account/password, as PUT /v1/auth/me/password — the other sessions
+     end). .User is the user; .Saved is "name" or "password" after a change. */}}
+{{define "title"}}Your account · {{appName}}{{end}}
+
+{{define "content"}}
+<section class="card">
+  <h2>Your account</h2>
+  <p class="hint">{{.User.Email}}</p>
+  {{if eq .Saved "name"}}<p class="ok">Your name is saved.</p>{{end}}
+  <form method="post" action="/account">
+    <input name="name" value="{{.Name.Value "name"}}" placeholder="Your name" aria-label="Name" autocomplete="name" maxlength="100" />
+    <button type="submit">Save</button>
+  </form>
+  {{with .Name.Error "name"}}<p class="error">{{.}}</p>{{end}}
+</section>
+
+<section class="card">
+  <h2>Password</h2>
+  {{if eq .Saved "password"}}<p class="ok">Your password is changed; your other sessions have ended.</p>{{end}}
+  <form method="post" action="/account/password" class="stack">
+    <input name="currentPassword" type="password" placeholder="Current password" aria-label="Current password" autocomplete="current-password" required />
+    {{with .Password.Error "currentPassword"}}<p class="error">{{.}}</p>{{end}}
+    <input name="newPassword" type="password" placeholder="New password, at least {{.MinPasswordLength}} characters" aria-label="New password" autocomplete="new-password" minlength="{{.MinPasswordLength}}" required />
+    {{with .Password.Error "newPassword"}}<p class="error">{{.}}</p>{{end}}
+    <button type="submit">Change the password</button>
+  </form>
+  {{with .Password.Message}}<p class="error">{{.}}</p>{{end}}
+</section>
+{{end}}

@@ -56,7 +56,7 @@
 <%- if .AuthSession %>
   <div class="who">
     {#if user}
-      <span>{user.email || user.id}</span>
+      <span>{user.name || user.email || user.id}</span>
       <button type="button" class="secondary" disabled={signOut.isPending} onclick={() => signOut.mutate(undefined)}>Sign out</button>
     {:else}
       <a href={signInRoute}>Sign in</a>

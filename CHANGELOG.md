@@ -71,6 +71,29 @@ minor version may change the API.
   form, which the start page no longer does. The pages of a module of
   v0.7.0 keep working as they are; `view.Submit` and `web.Bind` are there
   to move them to ([A form](docs/pages.md#a-form)).
+- **Own accounts: nothing changes until a flow is switched on.** The
+  accounts migrate their tables when the application starts: a column
+  `name` and a column `pending` on `gosei_auth_users`, a table
+  `gosei_auth_invitations`. Instances of v0.7.0 still running keep
+  working (they insert users with no name, not pending); switch
+  `AUTH__SIGN_UP=open` on only once every instance runs this version.
+  `AUTH__SIGN_UP` defaults to `closed` and `AUTH__PASSWORD_RESET` to
+  `false`: no new public operation or page until the configuration asks for
+  it. To use one: set `AUTH__BASE_URL`, give `session.New` the option
+  `session.WithSender` (or `AUTH__LOG_LINKS=true` in development), and, in
+  a site, copy the templates of its pages from a new project
+  (`internal/site/templates/sign-up.html`, `verify.html`,
+  `invitation.html`, `forgot-password.html`, `reset-password.html`) — the
+  application does not start with a flow on and its templates missing.
+  The account page (`/account`) is served once the site has
+  `account.html`; to show it and the display name, the layout of a new
+  site links `{{or .Name .Email .UserID}}` to it.
+- `session.User` has `name` and `pending` in JSON, and `UserCreated` has
+  `name` and `source`: a client that refuses unknown members, and a
+  frontend's `schema.d.ts` (`gosei gen api`), take them. The sign-in may
+  answer 403 `email_not_verified` (only with the open sign-up). The `users
+  list` command has a column `NAME`. `IssueToken` and `RedeemToken` refuse
+  the purposes starting with `auth.`, now the module's own.
 
 - **A handler that returns the error of a gRPC call as it is** now
   answers the problem of that error (`rpc.CallProblem`) instead of 500:
@@ -101,6 +124,34 @@ minor version may change the API.
 
 
 ### Added
+
+- **The account flows of own accounts** (`auth/session`): how people get
+  an account is a setting, `AUTH__SIGN_UP` — `closed` (administrators
+  create them; the default), `invitation` (administrators also invite an
+  address with roles: `POST /v1/auth/invitations`, `gosei users invite`;
+  the person sets a password and is signed in), `open` (anybody also signs
+  up, and the account signs in once the address is verified by a link) —
+  and `AUTH__PASSWORD_RESET` adds the reset of a forgotten password by a
+  link, which ends every other session. A flow that is off has no route,
+  page or line in the OpenAPI document. The links are single-use,
+  expiring, stored as SHA-256, and die when the password changes, the
+  user is disabled or another is sent; the public operations answer alike
+  for every address, with the same work, and are rate-limited by address.
+  Mail stays the application's: the links are handed to one function,
+  `session.WithSender`, in the transaction that issues them (enqueue a
+  job there), and `AUTH__LOG_LINKS` writes them to the log in development.
+  `ChangePassword(c, current, new)` changes one's password from a page;
+  every user has a display name (`User.Name`, `DisplayName()`, `PATCH
+  /v1/auth/me`, `gosei users set-name`), which the identity carries to the
+  layout's `user`. With `session.WithPages()` a site gets the account page
+  and the pages of the flows that are on, on `view.Submit`; a new site has
+  their templates. `gosei users` gains `invite`, `invitations`,
+  `uninvite`, `reset-link` (printing the links) and `set-name`
+  ([How people get an account](docs/auth.md#how-people-get-an-account)).
+- **Other modules look users up without loading everybody**:
+  `UsersByID(ctx, ids)` returns the users of a page's IDs in one query,
+  `FindUsers(ctx, text, limit)` the choices of a picker
+  ([Referring to a user from a module](docs/auth.md#referring-to-a-user-from-a-module)).
 
 - **A form of a page is the input of an operation.** `web.Bind(c, &in)`
   reads a form (urlencoded, multipart or JSON), the query and the path into

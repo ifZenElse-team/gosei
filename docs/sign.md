@@ -21,7 +21,7 @@ What it is not: a session or a password reset. A token of `sign` is valid
 for as long as its secret (or its expiry); it cannot be revoked one by one
 and can be used any number of times. For a single-use token that a user
 can end — a password reset, an invitation — store it, as `auth/session`
-does with `IssueToken`.
+does for its flows and with `IssueToken`.
 
 ## Configuration
 

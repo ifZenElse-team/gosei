@@ -16,6 +16,7 @@ import (
 	"github.com/ifzenelse-team/gosei/auth/session"
 	"github.com/ifzenelse-team/gosei/data"
 	"github.com/ifzenelse-team/gosei/data/datatest"
+	"github.com/ifzenelse-team/gosei/logger"
 	"github.com/ifzenelse-team/gosei/web"
 	"github.com/ifzenelse-team/gosei/web/view"
 	"github.com/ifzenelse-team/gosei/web/webtest"
@@ -120,4 +121,161 @@ func TestARateLimitedSignInFormIsTheSignInPage(t *testing.T) {
 	}
 	c.WithoutRedirects().With("Content-Type", "application/x-www-form-urlencoded").Post("/sign-in", body).
 		RequireStatus(http.StatusTooManyRequests)
+}
+
+// site is a shell with every template of the pages of the accounts, each
+// showing what it is given.
+func site(without ...string) fstest.MapFS {
+	shell := fstest.MapFS{
+		"templates/layout.html":          file(`{{with user}}[{{.Name}}]{{end}}{{block "content" .}}{{end}}`),
+		"templates/error.html":           file(`{{define "content"}}error {{.Status}}{{end}}`),
+		"templates/sign-in.html":         file(`{{define "content"}}sign in|{{.Email}}|{{.Error}}{{end}}`),
+		"templates/sign-up.html":         file(`{{define "content"}}sign up|{{.Sent}}|{{.Form.Value "email"}}|{{.Form.Error "password"}}|{{.MinPasswordLength}}{{end}}`),
+		"templates/verify.html":          file(`{{define "content"}}verify|{{.Form.Value "token"}}|{{.Form.Error "token"}}|{{.Done}}{{end}}`),
+		"templates/invitation.html":      file(`{{define "content"}}invitation|{{.Email}}|{{.Form.Value "name"}}|{{.Form.Error "token"}}|{{.Form.Error "password"}}{{end}}`),
+		"templates/forgot-password.html": file(`{{define "content"}}forgot|{{.Sent}}|{{.Form.Error "email"}}{{end}}`),
+		"templates/reset-password.html":  file(`{{define "content"}}reset|{{.Form.Value "token"}}|{{.Form.Error "token"}}|{{.Form.Error "password"}}{{end}}`),
+		"templates/account.html":         file(`{{define "content"}}account|{{.User.Email}}|{{.Name.Value "name"}}|{{.Name.Error "name"}}|{{.Password.Error "currentPassword"}}|{{.Password.Error "newPassword"}}|{{.Saved}}{{end}}`),
+	}
+	for _, name := range without {
+		delete(shell, "templates/"+name+".html")
+	}
+	return shell
+}
+
+// pagesOf runs the accounts with their pages on a site, the flows of cfg
+// on, and a sender that keeps the links.
+func pagesOf(t *testing.T, cfg session.Config, shell fstest.MapFS) (*webtest.Client, *session.Module, *outbox) {
+	t.Helper()
+	cfg.LocalHTTP, cfg.BaseURL = true, baseURL
+	box := &outbox{}
+	engine := view.New(view.Config{}, shell)
+	db := data.New(datatest.Config(t))
+	accounts := session.New(db, cfg, session.WithPages(), session.WithSender(box.send))
+	c := webtest.New(t, []gosei.Module{db, accounts, engine, orders{}}, web.WithViews(engine), web.WithSignInPage(session.SignInPath))
+	return c.With("Accept", "text/html").WithoutRedirects(), accounts, box
+}
+
+func body(res *webtest.Response) string { return string(res.Body) }
+
+func location(t *testing.T, res *webtest.Response, want string) {
+	t.Helper()
+	res.RequireStatus(http.StatusSeeOther)
+	if got := res.Header.Get("Location"); got != want {
+		t.Errorf("Location = %q, want %q", got, want)
+	}
+}
+
+func TestThePagesOfTheFlows(t *testing.T) {
+	c, accounts, box := pagesOf(t, session.Config{SignUp: session.SignUpOpen, PasswordReset: true}, site())
+
+	// Sign-up: refused with the form again, then the page that says a link
+	// was sent.
+	if got := body(c.PostForm("/sign-up", url.Values{"email": {"ann@example.com"}, "password": {"short"}}).RequireStatus(http.StatusUnprocessableEntity)); got != "sign up|false|ann@example.com|must be at least 15 characters long|15" {
+		t.Errorf("refused: %q", got)
+	}
+	location(t, c.PostForm("/sign-up", url.Values{"email": {"ann@example.com"}, "password": {password}, "name": {"Ann"}}), "/sign-up?sent=1")
+	if got := body(c.Get("/sign-up?sent=1").RequireStatus(http.StatusOK)); !strings.HasPrefix(got, "sign up|true|") {
+		t.Errorf("sent: %q", got)
+	}
+
+	// Verification: the link opens a form, which verifies.
+	link := box.last(t, "ann@example.com")
+	res := c.Get(strings.TrimPrefix(link.URL, baseURL)).RequireStatus(http.StatusOK)
+	if got := body(res); got != "verify|"+token(t, link)+"||false" || res.Header.Get("Referrer-Policy") != "no-referrer" || res.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("the page of the link: %q %v", got, res.Header)
+	}
+	if got := body(c.PostForm("/verify", url.Values{"token": {"made up"}}).RequireStatus(http.StatusUnprocessableEntity)); got != "verify|made up|the link is invalid or has expired|false" {
+		t.Errorf("an invalid link: %q", got)
+	}
+	location(t, c.PostForm("/verify", url.Values{"token": {token(t, link)}}), "/verify?done=1")
+	location(t, c.PostForm("/sign-in", url.Values{"email": {"ann@example.com"}, "password": {password}}), "/")
+
+	// The account page: the name and the password, each its own form.
+	if got := body(c.Get("/account").RequireStatus(http.StatusOK)); got != "[Ann]account|ann@example.com|Ann||||" {
+		t.Errorf("account: %q", got)
+	}
+	location(t, c.PostForm("/account", url.Values{"name": {"Ann Lee"}}), "/account?saved=name")
+	if got := body(c.Get("/account?saved=name")); got != "[Ann Lee]account|ann@example.com|Ann Lee||||name" {
+		t.Errorf("saved: %q", got)
+	}
+	other := c.NewBrowser()
+	location(t, other.PostForm("/sign-in", url.Values{"email": {"ann@example.com"}, "password": {password}}), "/")
+	if got := body(c.PostForm("/account/password", url.Values{"currentPassword": {"wrong"}, "newPassword": {"a new and longer passphrase"}}).RequireStatus(http.StatusUnprocessableEntity)); got != "[Ann Lee]account|ann@example.com|Ann Lee||is not your current password||" {
+		t.Errorf("a wrong current password: %q", got)
+	}
+	location(t, c.PostForm("/account/password", url.Values{"currentPassword": {password}, "newPassword": {"a new and longer passphrase"}}), "/account?saved=password")
+	c.Get("/orders").RequireStatus(http.StatusOK)           // this session stays
+	other.Get("/orders").RequireStatus(http.StatusSeeOther) // the other one ended
+
+	// Forgot password: the same page for any address; the link sets a new
+	// password and signs in.
+	anon := c.NewBrowser()
+	location(t, anon.PostForm("/forgot-password", url.Values{"email": {"nobody@example.com"}}), "/forgot-password?sent=1")
+	location(t, anon.PostForm("/forgot-password", url.Values{"email": {"ann@example.com"}}), "/forgot-password?sent=1")
+	reset := box.last(t, "ann@example.com")
+	if reset.Kind != session.LinkReset {
+		t.Fatalf("link: %+v", reset)
+	}
+	if got := body(anon.Get(strings.TrimPrefix(reset.URL, baseURL)).RequireStatus(http.StatusOK)); got != "reset|"+token(t, reset)+"||" {
+		t.Errorf("reset page: %q", got)
+	}
+	if got := body(anon.PostForm("/reset-password", url.Values{"token": {token(t, reset)}, "password": {"short"}}).RequireStatus(http.StatusUnprocessableEntity)); !strings.HasSuffix(got, "|must be at least 15 characters long") {
+		t.Errorf("weak: %q", got)
+	}
+	location(t, anon.PostForm("/reset-password", url.Values{"token": {token(t, reset)}, "password": {"reset through the page"}}), "/")
+	anon.Get("/orders").RequireStatus(http.StatusOK)
+	c.Get("/orders").RequireStatus(http.StatusSeeOther) // every other session ended
+	if got := body(anon.PostForm("/reset-password", url.Values{"token": {token(t, reset)}, "password": {"reset through the page"}}).RequireStatus(http.StatusUnprocessableEntity)); got != "[Ann Lee]reset|"+token(t, reset)+"|the link is invalid or has expired|" {
+		t.Errorf("used: %q", got)
+	}
+	if _, err := accounts.UserByEmail(context.Background(), "ann@example.com"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheInvitationPage(t *testing.T) {
+	c, accounts, box := pagesOf(t, session.Config{SignUp: session.SignUpInvitation}, site())
+	if _, err := accounts.Invite(context.Background(), "ann@example.com", "Ann", []string{"editor"}); err != nil {
+		t.Fatal(err)
+	}
+	link := box.last(t, "ann@example.com")
+	path := strings.TrimPrefix(link.URL, baseURL)
+	if got := body(c.Get(path).RequireStatus(http.StatusOK)); got != "invitation|ann@example.com|Ann||" {
+		t.Errorf("the page: %q", got)
+	}
+	if got := body(c.Get(session.InvitationPath + "?token=made-up").RequireStatus(http.StatusOK)); got != "invitation|||"+"|" {
+		t.Errorf("an invalid link: %q", got)
+	}
+	if got := body(c.PostForm("/invitation", url.Values{"token": {token(t, link)}, "name": {"Ann"}, "password": {"short"}}).RequireStatus(http.StatusUnprocessableEntity)); got != "invitation|ann@example.com|Ann||must be at least 15 characters long" {
+		t.Errorf("weak: %q", got)
+	}
+	location(t, c.PostForm("/invitation", url.Values{"token": {token(t, link)}, "name": {"Ann Lee"}, "password": {password}}), "/")
+	if got := body(c.Get("/orders").RequireStatus(http.StatusOK)); got != "orders of ann@example.com" {
+		t.Errorf("signed in: %q", got)
+	}
+	if got := body(c.NewBrowser().PostForm("/invitation", url.Values{"token": {token(t, link)}, "password": {password}}).RequireStatus(http.StatusUnprocessableEntity)); got != "invitation|||the link is invalid or has expired|" {
+		t.Errorf("used: %q", got)
+	}
+	// Signing up is not open here.
+	c.NewBrowser().Get("/sign-up").RequireStatus(http.StatusNotFound)
+}
+
+// TestPagesOfASiteWithoutTheirTemplates: a flow switched on refuses to
+// start without the templates of its pages; the account page of a site of
+// an earlier version, which has no template for it, is not served.
+func TestPagesOfASiteWithoutTheirTemplates(t *testing.T) {
+	engine := view.New(view.Config{}, site("invitation"))
+	db := data.New(datatest.Config(t))
+	accounts := session.New(db, session.Config{SignUp: session.SignUpInvitation, BaseURL: baseURL, LogLinks: true}, session.WithPages())
+	app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(logger.Discard()))
+	app.Use(db, accounts, engine, web.New(web.Config{}, web.WithViews(engine)))
+	err := app.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "templates/invitation.html") {
+		t.Errorf("err = %v", err)
+	}
+
+	c, _, _ := pagesOf(t, session.Config{}, site("account"))
+	c.Get("/sign-in").RequireStatus(http.StatusOK)
+	c.Get("/account").RequireStatus(http.StatusNotFound)
 }

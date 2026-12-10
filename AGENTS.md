@@ -384,6 +384,31 @@ The repository holds several Go modules, tied together by `go.work`.
   - a lockout never exceeds `AUTH__MAX_LOCKOUT` (`TestTheWaitGrowsAndEnds`);
     the sign-in has a rate limit by address before the password check
     (`TestSignInIsRateLimited`);
+  - the account flows (`auth/session/flows.go`) are off unless the
+    configuration switches them on, and a flow that is off has no route,
+    page or line in OpenAPI (`TestTheFlowsAreOffByDefault`); one that sends
+    links does not start without `AUTH__BASE_URL` and a sender or
+    `AUTH__LOG_LINKS` (`TestAFlowThatSendsLinksNeedsAnAddressAndASender`),
+    and a link starts with `AUTH__BASE_URL`, never with the `Host` of a
+    request;
+  - the token of a link is single-use, expiring, stored only as SHA-256,
+    bound to its purpose, and dies when the password changes, the user is
+    disabled or another link of its purpose is sent (`TestPasswordReset`,
+    `TestInvitation`, `TestSignUpAndVerification`); the purposes `auth.*`
+    are refused by `IssueToken`/`RedeemToken`
+    (`TestTheFlowsOwnTheirTokenPurposes`); an account of the sign-up
+    signs in only once its address is verified, and a second sign-up
+    never changes its password (`TestSignUpAndVerification`); an
+    invitation grants only roles the inviter has (`TestInvitation`);
+  - the public operations of the flows answer alike, with the same work,
+    for a new, a pending, an existing and a disabled address
+    (`TestThePublicFlowsAnswerAlikeWithTheSameWork`) and have rate limits
+    by address before the work (`TestTheNewPublicEndpointsAreRateLimited`);
+    a link goes to the sender and nowhere else — to the log only with
+    `AUTH__LOG_LINKS` (`TestNoSecretOfTheFlowsLeaves`,
+    `TestLinksAreLoggedOnlyWithLogLinks`); a page opened by a link is sent
+    with `Referrer-Policy: no-referrer` and redirects only to fixed paths
+    of the site (`TestThePagesOfTheFlows`);
   - the gRPC server (`rpc/auth.go`) resolves the identity with the same
     authenticators and the same rules, enforces the access declared per
     method (`Registrar.With`, `rpc.Method`) with the same default, and never
@@ -442,7 +467,13 @@ The repository holds several Go modules, tied together by `go.work`.
   The session module owns `gosei_auth_*` through its own migrations
   (`data.BaseMigrator`: applied before the project's, so a project table may
   refer to `gosei_auth_users (id)`); a change to them is a new migration
-  there. `archtest` allows exactly that reference (rule
+  there, compatible with the instances of the previous version still
+  running (`TestAUserOfThePreviousVersionSignsIn`). The templates of the
+  pages of `session.WithPages` are the site's (`sessionPages` in
+  `cmd/gosei/scaffold.go`, which `gosei add auth session` writes too); a
+  page the module adds needs its template there, and the account page is
+  served only where the site has it, so that a site of an earlier version
+  still starts. `archtest` allows exactly that reference (rule
   `framework-table`). In the templates, everything authentication adds is
   behind `.HasAuth`, `.AuthGateway` or `.AuthSession`, so a project
   without it renders as before; `projectAuth` reads the way of signing in
