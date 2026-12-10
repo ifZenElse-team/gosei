@@ -114,11 +114,11 @@ func (q *Queue) fetch(loops, handlers context.Context) {
 			relay.Sleep(loops, min(q.cfg.PollInterval, time.Second))
 			continue
 		}
+		for _, c := range res.jobs {
+			q.held.Hold(c.id, c)
+		}
 		if loops.Err() != nil {
-			for _, c := range res.jobs {
-				q.release(handlers, c, "the instance stopped before the handler ran")
-			}
-			return
+			return // held: Stop releases them
 		}
 		for _, c := range res.jobs {
 			q.running.Add(1)
@@ -330,13 +330,17 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 		c.attempt = maxAttempts
 	default:
 		hctx, cancel := context.WithTimeout(ctx, q.timeout(k))
-		err = k.Run(hctx, jobs.Info{
-			ID: c.uid, Kind: k.Name, Attempt: c.attempt, Group: c.group, RunAt: c.scheduledAt, EnqueuedAt: c.enqueuedAt,
-		}, c.payload)
+		var finished bool
+		finished, err = relay.Run(handlers, func() error {
+			return k.Run(hctx, jobs.Info{
+				ID: c.uid, Kind: k.Name, Attempt: c.attempt, Group: c.group, RunAt: c.scheduledAt, EnqueuedAt: c.enqueuedAt,
+			}, c.payload)
+		})
 		cancel()
-		if err != nil && handlers.Err() != nil {
-			// Cut by the shutdown: not a failure of the handler.
-			q.release(ctx, c, "the instance stopped during the handler: "+relay.FirstLine(err.Error()))
+		if !finished || err != nil && handlers.Err() != nil {
+			// Cut by the shutdown — the handler abandoned if it did not
+			// return —: not a failure of the handler. The job stays held,
+			// and Stop releases it.
 			return
 		}
 	}
@@ -362,23 +366,50 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 	q.outcomes <- o
 }
 
-// release gives back a claimed job whose handler did not run or was cut
-// by the shutdown: the attempt does not count, and the job is due at once
-// — for another instance, which the commit wakes.
-func (q *Queue) release(ctx context.Context, c *claimed, why string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	_, err := q.db.Pool().Exec(ctx, `WITH r AS (
-		UPDATE gosei_jobs SET state = 'pending', attempts = attempts - 1, run_at = $3
-		WHERE id = $1 AND attempts = $2 AND state = 'running' RETURNING 1
-	) SELECT pg_notify('`+notifyChannel+`', '') FROM r`, c.id, c.attempt, q.clock.Now())
-	attrs := []any{"kind", c.kind.Name, "job_id", c.uid}
-	if err != nil {
-		// The lease runs out, and another instance takes it then.
-		q.log.ErrorContext(ctx, "jobs.queue.failed", append(attrs, "err", wrap("release a job at shutdown", err))...)
-		return
+// releaseHeld gives back what the instance holds at its stop — jobs
+// claimed whose outcome is not recorded: their handler was cut, or never
+// ran. The attempt does not count, and the job is due at once on the clock
+// of the queue; the queues of every instance are woken, so that another
+// one runs it now, not after the lease. It runs past the deadline of the
+// shutdown, on its own context (relay.ReleaseTimeout). It returns how many
+// it released.
+func (q *Queue) releaseHeld(reason string) int {
+	held := q.held.Take()
+	ids, attempts := make([]int64, len(held)), make([]int32, len(held))
+	for i, c := range held {
+		ids[i], attempts[i] = c.id, int32(c.attempt)
 	}
-	q.log.InfoContext(ctx, "jobs.released", append(attrs, "reason", why)...)
+	ctx, cancel := context.WithTimeout(context.Background(), relay.ReleaseTimeout)
+	defer cancel()
+	var released []int64
+	err := pgx.BeginFunc(ctx, q.db.Pool(), func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE gosei_jobs j SET state = 'pending', attempts = j.attempts - 1, run_at = $3
+			FROM unnest($1::bigint[], $2::integer[]) AS h(id, attempt)
+			WHERE j.id = h.id AND j.attempts = h.attempt AND j.state = 'running'
+			RETURNING j.id`, ids, attempts, q.clock.Now())
+		if err != nil {
+			return err
+		}
+		if released, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `SELECT pg_notify('`+notifyChannel+`', '')`) // delivered at the commit
+		return err
+	})
+	if err != nil {
+		// Their leases run out, and another instance takes them then.
+		q.log.Error("jobs.queue.failed", "held", len(held), "err", wrap("release the jobs held at the stop", err))
+		return 0
+	}
+	byID := make(map[int64]*claimed, len(held))
+	for _, c := range held {
+		byID[c.id] = c
+	}
+	for _, id := range released {
+		c := byID[id]
+		q.log.Info("jobs.released", "kind", c.kind.Name, "job_id", c.uid, "reason", reason)
+	}
+	return len(released)
 }
 
 // clean deletes finished jobs older than the retention, at start and then

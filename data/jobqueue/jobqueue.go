@@ -129,8 +129,9 @@ type Queue struct {
 	running atomic.Int32
 
 	mu       sync.Mutex
-	stop     context.CancelFunc // ends the loops
-	cancel   context.CancelFunc // ends the handlers still running
+	stop     context.CancelFunc   // ends the loops
+	cancel   context.CancelFunc   // ends the handlers still running
+	held     relay.Held[*claimed] // claimed jobs whose outcome is not recorded
 	loops    sync.WaitGroup
 	handlers sync.WaitGroup
 	outcomes chan *outcome // to the recorder
@@ -421,21 +422,23 @@ func (q *Queue) Start(context.Context) error {
 	return nil
 }
 
-// Stop stops claiming jobs and lets the running ones finish. A job that
-// has not finished a moment before the deadline of ctx (a fifth of the
-// time left, at most a second) is cut and released for another instance:
-// due again at once, with the attempt given back. Then the queues of the
-// other instances are woken, so that they take what this one leaves
-// without waiting for their next poll.
+// Stop stops claiming jobs and lets the running ones finish until the
+// deadline of ctx. At the deadline it cuts what still runs (a handler that
+// ignores its cancelled context is abandoned) and releases the jobs it
+// holds: due at once, the attempt given back. Then it wakes the queues of
+// every instance, so that another one runs them now, not after their
+// lease. The release runs past the deadline, on its own context: a stop
+// that cuts work takes at most relay.CutGrace + relay.ReleaseTimeout (3 s)
+// longer than ctx allows, and returns before the database is closed.
 func (q *Queue) Stop(ctx context.Context) error {
 	q.mu.Lock()
 	stop, cancel := q.stop, q.cancel
+	q.stop = nil
 	q.mu.Unlock()
 	if stop == nil {
 		return nil
 	}
 	stop()
-	defer q.wakeOthers()
 	done := make(chan struct{})
 	go func() {
 		q.loops.Wait()
@@ -444,28 +447,23 @@ func (q *Queue) Stop(ctx context.Context) error {
 		q.recorder.Wait()
 		close(done)
 	}()
-	cut, cancelCut := relay.Cut(ctx)
-	defer cancelCut()
+	cut := false
 	select {
 	case <-done:
+	case <-ctx.Done():
+		cut = true
 		cancel()
-		return nil
-	case <-cut.Done():
+		select {
+		case <-done:
+		case <-time.After(relay.CutGrace):
+		}
 	}
 	cancel()
-	select {
-	case <-done:
-		return errors.New("jobqueue: jobs were still running at the shutdown deadline; they were cancelled and released for another instance")
-	case <-ctx.Done():
-		return errors.New("jobqueue: jobs were still running at the shutdown deadline and were cancelled; they will be retried")
+	released := q.releaseHeld("the instance stopped before the job finished")
+	if cut {
+		return fmt.Errorf("jobqueue: jobs were still running at the shutdown deadline; they were cut and %d released for another instance", released)
 	}
-}
-
-// wakeOthers wakes the queues of every instance.
-func (q *Queue) wakeOthers() {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	_, _ = q.db.Pool().Exec(ctx, `SELECT pg_notify('`+notifyChannel+`', '')`)
+	return nil
 }
 
 // Wait returns when no job of a kind of the application is running, due

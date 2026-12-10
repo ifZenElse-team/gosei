@@ -773,8 +773,11 @@ nothing and that somebody else's files at the same path survive.
   ends. Set a streamed body through `c`, never on fasthttp's response.
 - The loops of the outbox and the queue never claim with the context
   their stop cancels: a claim cancelled after the database committed it
-  holds its rows for a lease. Work in hand runs on the context of the
-  handlers, which `Stop` cancels at `relay.Cut`; what it cuts is released.
+  holds its rows for a lease. What a loop claims is in `relay.Held` until
+  its outcome is recorded; at the deadline `Stop` cuts the handlers
+  (`relay.Run` abandons one that does not return) and releases what is
+  held on a context of its own, after the deadline — never by racing it.
+  Test a stop with a context the test ends, not with a short timeout.
 - `go test ./...` in the root covers only the core module. Use `make test`.
 - A command (`openapi`, `migrate`, …) runs after `Init` and **without**
   `Start`: do not rely on a started resource there.
