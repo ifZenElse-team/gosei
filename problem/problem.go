@@ -78,8 +78,43 @@ func From(err error) (Details, bool) {
 	return c.ProblemDetails(), true
 }
 
-// CodeInvalidArgument is the errorCode of invalid input (see Invalid).
-const CodeInvalidArgument = "invalid_argument"
+// The errorCodes derived from a status (CodeFor): what an error without a
+// code of its own is reported with, and what a client or a test compares
+// a refusal with.
+const (
+	// CodeInvalidArgument is the errorCode of invalid input (see Invalid):
+	// status 422.
+	CodeInvalidArgument = "invalid_argument"
+	// CodeBadRequest is the errorCode of status 400.
+	CodeBadRequest = "bad_request"
+	// CodeUnauthenticated is the one errorCode of status 401: the caller has
+	// no identity, or one that could not be established.
+	CodeUnauthenticated = "unauthenticated"
+	// CodeForbidden is the errorCode of status 403.
+	CodeForbidden = "forbidden"
+	// CodeNotFound is the errorCode of status 404.
+	CodeNotFound = "not_found"
+	// CodeMethodNotAllowed is the errorCode of status 405.
+	CodeMethodNotAllowed = "method_not_allowed"
+	// CodeConflict is the errorCode of status 409.
+	CodeConflict = "conflict"
+	// CodeGone is the errorCode of status 410.
+	CodeGone = "gone"
+	// CodePayloadTooLarge is the errorCode of status 413.
+	CodePayloadTooLarge = "payload_too_large"
+	// CodeUnsupportedMediaType is the errorCode of status 415.
+	CodeUnsupportedMediaType = "unsupported_media_type"
+	// CodeTooManyRequests is the errorCode of status 429.
+	CodeTooManyRequests = "too_many_requests"
+	// CodeClientClosedRequest is the errorCode of status 499: the client
+	// went away before the answer.
+	CodeClientClosedRequest = "client_closed_request"
+	// CodeInternalError is the errorCode of a status 5xx without a name of
+	// its own.
+	CodeInternalError = "internal_error"
+	// CodeUnavailable is the errorCode of status 503.
+	CodeUnavailable = "unavailable"
+)
 
 // New returns an error with the given HTTP status, errorCode and detail,
 // and the field errors the refusal is about, if any: the members of the
@@ -175,36 +210,36 @@ const StatusClientClosedRequest = 499
 func CodeFor(status int) string {
 	switch status {
 	case http.StatusBadRequest:
-		return "bad_request"
+		return CodeBadRequest
 	case http.StatusUnauthorized:
 		// The one code of 401: the caller has no identity, or one that
 		// could not be established (package auth answers with it too).
-		return "unauthenticated"
+		return CodeUnauthenticated
 	case http.StatusForbidden:
-		return "forbidden"
+		return CodeForbidden
 	case http.StatusNotFound:
-		return "not_found"
+		return CodeNotFound
 	case http.StatusMethodNotAllowed:
-		return "method_not_allowed"
+		return CodeMethodNotAllowed
 	case http.StatusConflict:
-		return "conflict"
+		return CodeConflict
 	case http.StatusGone:
-		return "gone"
+		return CodeGone
 	case http.StatusRequestEntityTooLarge:
-		return "payload_too_large"
+		return CodePayloadTooLarge
 	case http.StatusUnsupportedMediaType:
-		return "unsupported_media_type"
+		return CodeUnsupportedMediaType
 	case http.StatusUnprocessableEntity:
 		return CodeInvalidArgument
 	case http.StatusTooManyRequests:
-		return "too_many_requests"
+		return CodeTooManyRequests
 	case http.StatusServiceUnavailable:
-		return "unavailable"
+		return CodeUnavailable
 	case StatusClientClosedRequest:
-		return "client_closed_request"
+		return CodeClientClosedRequest
 	}
 	if status >= http.StatusInternalServerError {
-		return "internal_error"
+		return CodeInternalError
 	}
 	return "http_" + strconv.Itoa(status)
 }

@@ -630,6 +630,8 @@ about one field of the form, the backend names the field in `errors[]`
 ([HTTP](http.md#a-refusal-about-a-member)):
 
 ```go
+import "github.com/ifzenelse-team/gosei/web"
+
 if taken {
 	return nil, web.Conflict("subscriber_email_taken", "a subscriber with this address exists already",
 		web.FieldError("body.email", "is taken", in.Body.Email))

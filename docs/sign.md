@@ -7,6 +7,9 @@ one-click confirmation, the URL of a download, the reference in a tracked
 link. A campaign of a million e-mails costs no row per link.
 
 ```go
+// main.go
+import "github.com/ifzenelse-team/gosei/sign"
+
 signer := sign.New(cfg.Sign)                 // SIGN__SECRET, SIGN__PREVIOUS_SECRETS
 app.Use(signer, newsletter.New(db, signer))  // a module: Start checks the secret
 

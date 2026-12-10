@@ -4,6 +4,16 @@ Package `github.com/ifzenelse-team/gosei/config` loads the configuration of
 an application from the environment into a typed struct.
 
 ```go
+// main.go
+import (
+	"time"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/config"
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/web"
+)
+
 type Config struct {
 	App      gosei.Config
 	Web      web.Config

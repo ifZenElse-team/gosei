@@ -56,7 +56,9 @@ type claimed struct {
 func (o *Outbox) work(loops, handlers context.Context) {
 	for loops.Err() == nil {
 		wake := o.wake.Wait() // before the claim, so no wake-up is missed
-		d, err := o.claim(loops)
+		// A claim is not cut by the stop: one cancelled after the database
+		// committed it would hold the delivery for a lease.
+		d, err := o.claim(handlers)
 		if err != nil {
 			if loops.Err() != nil {
 				return
@@ -75,8 +77,57 @@ func (o *Outbox) work(loops, handlers context.Context) {
 			timer.Stop()
 			continue
 		}
+		o.held.Hold(d.id, d)
+		if loops.Err() != nil {
+			return // held: Stop releases it
+		}
 		o.deliver(handlers, d)
 	}
+}
+
+// releaseHeld gives back what the instance holds at its stop — deliveries
+// claimed whose outcome is not recorded: their handler was cut, or never
+// ran. The attempt does not count, and the delivery is due at once; the
+// relays of every instance are woken, so that another one takes it now,
+// not after the lease. It runs past the deadline of the shutdown, on its
+// own context (relay.ReleaseTimeout). It returns how many it released.
+func (o *Outbox) releaseHeld(reason string) int {
+	held := o.held.Take()
+	ids, attempts := make([]int64, len(held)), make([]int32, len(held))
+	for i, d := range held {
+		ids[i], attempts[i] = d.id, int32(d.attempt)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), relay.ReleaseTimeout)
+	defer cancel()
+	var released []int64
+	err := pgx.BeginFunc(ctx, o.db.Pool(), func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE gosei_outbox_deliveries d SET attempts = d.attempts - 1, next_attempt_at = now()
+			FROM unnest($1::bigint[], $2::integer[]) AS h(id, attempt)
+			WHERE d.id = h.id AND d.attempts = h.attempt AND d.state = 'pending'
+			RETURNING d.id`, ids, attempts)
+		if err != nil {
+			return err
+		}
+		if released, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, notify) // delivered at the commit
+		return err
+	})
+	if err != nil {
+		// Their leases run out, and another instance takes them then.
+		o.log.Error("events.relay.failed", "held", len(held), "err", wrap("release the deliveries held at the stop", err))
+		return 0
+	}
+	byID := make(map[int64]*claimed, len(held))
+	for _, d := range held {
+		byID[d.id] = d
+	}
+	for _, id := range released {
+		d := byID[id]
+		o.log.Info("events.released", "event", d.event, "event_id", d.eventID, "subscriber", d.subscriber, "reason", reason)
+	}
+	return len(released)
 }
 
 func (o *Outbox) claim(ctx context.Context) (*claimed, error) {
@@ -131,11 +182,21 @@ func (o *Outbox) deliver(handlers context.Context, d *claimed) {
 		d.attempt = o.cfg.MaxAttempts
 	default:
 		hctx, cancel := context.WithTimeout(ctx, o.cfg.Timeout)
-		err = sub.Deliver(hctx, events.Delivery{
-			ID: d.eventID, Event: d.event, Subscriber: d.subscriber, Attempt: d.attempt, PublishedAt: d.publishedAt, Source: d.source,
-		}, d.payload)
+		var finished bool
+		finished, err = relay.Run(handlers, func() error {
+			return sub.Deliver(hctx, events.Delivery{
+				ID: d.eventID, Event: d.event, Subscriber: d.subscriber, Attempt: d.attempt, PublishedAt: d.publishedAt, Source: d.source,
+			}, d.payload)
+		})
 		cancel()
+		if !finished || err != nil && handlers.Err() != nil {
+			// Cut by the shutdown — the handler abandoned if it did not
+			// return —: not a failure of the handler. The delivery stays
+			// held, and Stop releases it.
+			return
+		}
 	}
+	defer o.held.Drop(d.id)
 
 	// Recorded even when the handlers were cancelled at shutdown.
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)

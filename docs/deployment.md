@@ -154,16 +154,23 @@ On SIGTERM — `docker stop`, a rolling update — the application
    stops with GOAWAY, finishing its calls, and its clients move to the
    other instances;
 3. stops the runners — the relay of the outbox, the workers of the queue
-   of jobs: a delivery or a job being handled finishes or, past the
-   timeout, is handed to another instance when its lease runs out — and
-   then the modules, in reverse order;
+   of jobs, the consumers of a broker: they take no new work, and what is
+   in hand — a delivery, a job, an event received being stored — finishes
+   or, at the deadline, is cut and released, so that another instance
+   takes it at once, not after its lease or the broker's acknowledgement
+   timeout — and then the modules, in reverse order;
 4. exits with 0.
 
 All of it shares `APP__SHUTDOWN_TIMEOUT` (15s); the drain is taken from it
-and must be shorter. The orchestrator must wait longer than that before it
-kills the process: `terminationGracePeriodSeconds: 20` in Kubernetes,
-`docker stop --time 20`, `stop_grace_period: 20s` in Compose. Docker's
-default of ten seconds cuts a long shutdown short.
+and must be shorter. Only the release of what was cut runs past it — on
+its own clock, so that it never loses a race with the deadline, and before
+the database is closed: at most 3 seconds each for the outbox and the
+queue of jobs (1 s for their loops to return, 2 s for the statement). A
+shutdown therefore ends within `APP__SHUTDOWN_TIMEOUT` + 6 s. The
+orchestrator must wait longer than that before it kills the process:
+`terminationGracePeriodSeconds: 25` in Kubernetes, `docker stop --time
+25`, `stop_grace_period: 25s` in Compose. Docker's default of ten seconds
+cuts a long shutdown short.
 
 ## Migrations with several instances
 

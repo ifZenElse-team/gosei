@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,7 +53,7 @@ func TestDescribe(t *testing.T) {
   depends on  users
   tables      orders
 
-users  (contract in api.go, the rest closed in internal/)
+users  (contract in the root package, the rest closed in internal/)
   depends on  —
   tables      users
 
@@ -60,6 +61,54 @@ No violations of the module boundaries.
 `
 	if out.String() != want {
 		t.Errorf("got:\n%s", out.String())
+	}
+}
+
+// A closed module names api.go as its contract only when it has one.
+func TestDescribeNamesAPIGoOnlyWhereItIs(t *testing.T) {
+	dir := project(t, false)
+	if err := os.WriteFile(filepath.Join(dir, "internal", "users", "api.go"), []byte("package users\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{dir}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "users  (contract in api.go, the rest closed in internal/)") ||
+		strings.Contains(out.String(), "not modules") {
+		t.Errorf("got:\n%s", out.String())
+	}
+}
+
+// The packages of internal/ that are not modules are listed, so that what
+// the check does not look into is visible.
+func TestDescribeListsThePackagesThatAreNotModules(t *testing.T) {
+	dir := project(t, false)
+	for _, f := range []string{"internal/access/access.go", "internal/ui/ui.go", "internal/testkit/sub/kit.go"} {
+		p := filepath.Join(dir, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("package "+filepath.Base(filepath.Dir(p))+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "internal", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{dir}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "\nPackages of internal/ that are not modules (not checked): access, testkit, ui\n") {
+		t.Errorf("got:\n%s", out.String())
+	}
+	p, err := archtest.Describe(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Packages, []string{"access", "testkit", "ui"}) {
+		t.Errorf("Packages = %q", p.Packages)
 	}
 }
 

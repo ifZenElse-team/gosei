@@ -99,5 +99,9 @@ func (q *Queue) write(batch []*outcome) {
 		for _, o := range batch {
 			q.log.ErrorContext(ctx, "jobs.queue.failed", append(o.attrs, "err", wrap("record the outcome of a job", err))...)
 		}
+		return // still held: released at the stop, or taken back after the lease
+	}
+	for _, o := range batch {
+		q.held.Drop(o.id)
 	}
 }

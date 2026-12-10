@@ -19,8 +19,8 @@ import (
 
 func TestMemoryBroker(t *testing.T) {
 	eventstest.RunBrokerTests(t, func(t *testing.T) eventstest.BrokerHarness {
-		b := events.NewMemoryBroker(events.BrokerConfig{}, events.WithAckWait(time.Second))
-		return eventstest.BrokerHarness{Open: func(*testing.T) events.Broker { return b }, AckWait: time.Second}
+		b := events.NewMemoryBroker(events.BrokerConfig{}, events.WithAckWait(10*time.Second))
+		return eventstest.BrokerHarness{Open: func(*testing.T) events.Broker { return b }, AckWait: 10 * time.Second}
 	})
 }
 

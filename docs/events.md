@@ -38,6 +38,9 @@ An event is a Go value type in the contract of the module that publishes
 it, `api.go`, with a stable name:
 
 ```go
+// internal/orders/api.go
+import "github.com/google/uuid"
+
 // Created is published when an order is placed, in the transaction that
 // stores it.
 type Created struct {
@@ -175,6 +178,12 @@ see [Events between services](broker.md).
 With the outbox:
 
 ```go
+// main.go
+import (
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/data/outbox"
+)
+
 db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
 app.Use(db)
 
@@ -215,8 +224,17 @@ the modules that publish. See [Events between services](broker.md#created-with-a
 
 The publisher is registered after the modules and before the HTTP server.
 On shutdown the server stops first, so no request publishes any more; then
-the publisher waits for the handlers that are running, up to
-`APP__SHUTDOWN_TIMEOUT`; then the modules stop. The outbox is registered
+the outbox stops taking work and lets the work in hand finish — the
+handlers that are running, an event received from a broker being stored,
+a batch being relayed to it — up to `APP__SHUTDOWN_TIMEOUT`. At the
+deadline what still runs is cut — a handler that ignores its cancelled
+context is abandoned, not waited for — and the deliveries the instance
+holds are released: due again at once, the attempt not counted
+(`events.released` in the log), and the relays of the other instances are
+woken to take them — not after the lease, twice `EVENTS__TIMEOUT`, which is
+what a process that dies leaves. The release runs after the deadline, on
+its own clock (at most 3 s), and before the database closes
+([Shutdown](deployment.md#shutdown)). Then the modules stop. The outbox is registered
 after the database too: its tables are created by its own migrations
 (`data.Migrator`) when the database starts, recorded in
 `gosei_migrations_outbox`, not in the project's `migrations/`.
@@ -493,6 +511,7 @@ subscriber and the attempt, never the payload:
 | `events.delivered` | info | a handler succeeded, with its duration |
 | `events.retry` | warn | a handler failed and will be retried, with the error and the wait |
 | `events.parked` | error | a handler failed for the last time; the delivery waits for `events retry` |
+| `events.released` | info | the instance stopped before a claimed delivery's handler finished: the delivery is due again at once, the attempt not counted, with the `reason` |
 | `events.relay.failed` | warn | the relay could not reach the database; it tries again |
 
 An event whose transaction rolls back was never published: it is neither

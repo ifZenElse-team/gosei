@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/data"
 	"github.com/ifzenelse-team/gosei/data/datatest"
@@ -702,5 +704,62 @@ func TestTheRelayToTheBrokerIsWokenByTheCommit(t *testing.T) {
 	defer cancel()
 	if err := box.Wait(ctx); err != nil {
 		t.Fatalf("the relay was not woken: %v", err)
+	}
+}
+
+// holding is a broker that holds the first message it receives until the
+// context of Consume ends — the application stops — and then hands it to
+// the outbox with that ended context, as an adapter that cancels its
+// handler with Consume would.
+type holding struct {
+	*events.MemoryBroker
+	taken chan struct{}
+	once  sync.Once
+}
+
+func (h *holding) Consume(ctx context.Context, c events.BrokerConsumer, handle func(context.Context, events.BrokerMessage) error) error {
+	return h.MemoryBroker.Consume(ctx, c, func(_ context.Context, m events.BrokerMessage) error {
+		h.once.Do(func() { close(h.taken) })
+		<-ctx.Done()
+		return handle(ctx, m)
+	})
+}
+
+// TestAMessageInHandAtTheShutdownIsStored stops an application while it
+// stores a message of the broker: the message is stored, not failed with
+// "context canceled" and left to the acknowledgement timeout.
+func TestAMessageInHandAtTheShutdownIsStored(t *testing.T) {
+	cfg := datatest.Config(t)
+	broker := &holding{MemoryBroker: events.NewMemoryBroker(events.BrokerConfig{}), taken: make(chan struct{})}
+	logs := &logBuffer{}
+	db := data.New(cfg)
+	box := outbox.New(db, fast, outbox.WithBroker(broker))
+	a := gosei.New(gosei.Config{Name: "shop", ShutdownTimeout: time.Minute},
+		gosei.WithLogger(logger.New(logger.Config{Output: logs, Level: slog.LevelDebug})))
+	a.Use(db, &payer{"orders", func(context.Context, Payment) error { return nil }}, box)
+	// Declared before the application starts, so that the message waits.
+	if err := broker.Declare(context.Background(), events.BrokerConsumer{Group: "shop", Subject: broker.Subject("payments.received")}); err != nil {
+		t.Fatal(err)
+	}
+	env := paymentFrom(t, broker, Payment{Order: 7}, true)
+	stop := running(t, a)
+	<-broker.taken
+	if err := stop(); err != nil {
+		t.Fatalf("the shutdown failed: %v", err)
+	}
+	if recs := logs.records("events.relay.failed"); len(recs) > 0 {
+		t.Errorf("the store failed: %v", recs)
+	}
+	conn, err := pgx.Connect(context.Background(), cfg.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	var n int
+	if err := conn.QueryRow(context.Background(), "SELECT count(*) FROM gosei_outbox_events WHERE id = $1", env.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Error("the message in hand at the shutdown was not stored")
 	}
 }

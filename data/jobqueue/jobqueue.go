@@ -129,8 +129,9 @@ type Queue struct {
 	running atomic.Int32
 
 	mu       sync.Mutex
-	stop     context.CancelFunc // ends the loops
-	cancel   context.CancelFunc // ends the handlers still running
+	stop     context.CancelFunc   // ends the loops
+	cancel   context.CancelFunc   // ends the handlers still running
+	held     relay.Held[*claimed] // claimed jobs whose outcome is not recorded
 	loops    sync.WaitGroup
 	handlers sync.WaitGroup
 	outcomes chan *outcome // to the recorder
@@ -421,12 +422,18 @@ func (q *Queue) Start(context.Context) error {
 	return nil
 }
 
-// Stop stops claiming jobs and waits for the running ones until ctx ends;
-// then their context is cancelled. A job that did not finish runs again
-// later.
+// Stop stops claiming jobs and lets the running ones finish until the
+// deadline of ctx. At the deadline it cuts what still runs (a handler that
+// ignores its cancelled context is abandoned) and releases the jobs it
+// holds: due at once, the attempt given back. Then it wakes the queues of
+// every instance, so that another one runs them now, not after their
+// lease. The release runs past the deadline, on its own context: a stop
+// that cuts work takes at most relay.CutGrace + relay.ReleaseTimeout (3 s)
+// longer than ctx allows, and returns before the database is closed.
 func (q *Queue) Stop(ctx context.Context) error {
 	q.mu.Lock()
 	stop, cancel := q.stop, q.cancel
+	q.stop = nil
 	q.mu.Unlock()
 	if stop == nil {
 		return nil
@@ -440,20 +447,23 @@ func (q *Queue) Stop(ctx context.Context) error {
 		q.recorder.Wait()
 		close(done)
 	}()
+	cut := false
 	select {
 	case <-done:
-		cancel()
-		return nil
 	case <-ctx.Done():
+		cut = true
 		cancel()
-		// The cancelled handlers return; their outcomes are recorded, if
-		// the database allows it within a moment.
 		select {
 		case <-done:
-		case <-time.After(2 * time.Second):
+		case <-time.After(relay.CutGrace):
 		}
-		return errors.New("jobqueue: jobs were still running at the shutdown deadline and were cancelled; they will be retried")
 	}
+	cancel()
+	released := q.releaseHeld("the instance stopped before the job finished")
+	if cut {
+		return fmt.Errorf("jobqueue: jobs were still running at the shutdown deadline; they were cut and %d released for another instance", released)
+	}
+	return nil
 }
 
 // Wait returns when no job of a kind of the application is running, due

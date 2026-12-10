@@ -18,19 +18,23 @@ import (
 	"github.com/ifzenelse-team/gosei/problem"
 )
 
-// requestID takes X-Request-Id from the client when it looks sane and
-// generates one otherwise. The id is put into the request context (the
-// logger picks it up), the request headers (a proxy forwards it upstream)
-// and the response headers (the client can quote it to support).
+// requestID takes X-Request-Id from the client when it looks sane
+// (logger.ValidRequestID) and generates one otherwise. The id is put into
+// the request context (the logger picks it up), the request headers (a
+// proxy forwards it upstream) and the response headers (the client can
+// quote it to support). The first ID a server replaces is logged, with the
+// reason and without the value, so that a client whose IDs are lost can
+// be told why; the response always carries the ID in use.
 //
 // The trace ID of a valid W3C traceparent goes into the context too, so
 // that the records of the request carry trace_id and the calls it makes
 // through package httpclient carry the trace on. Without one, the request
 // has no trace ID: the server does not start traces.
-func requestID() fiber.Handler {
+func (s *Server) requestID() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		id := c.Get(HeaderRequestID)
-		if !validRequestID(id) {
+		replaced, sent := id != "" && !logger.ValidRequestID(id), len(id)
+		if !logger.ValidRequestID(id) {
 			id = uuid.NewString()
 		}
 		c.Request().Header.Set(HeaderRequestID, id)
@@ -40,23 +44,18 @@ func requestID() fiber.Handler {
 			ctx = logger.WithTraceID(ctx, trace)
 		}
 		c.SetContext(ctx)
+		if replaced {
+			s.replacedID.Do(func() {
+				reason := "longer than " + strconv.Itoa(logger.MaxRequestIDLength) + " characters"
+				if sent <= logger.MaxRequestIDLength {
+					reason = "characters other than ASCII letters, digits, - and _"
+				}
+				s.log.WarnContext(ctx, "http.request_id.replaced", "header", HeaderRequestID, "reason", reason,
+					"detail", "a request ID the server does not keep is replaced by a generated one, in the response too; only the first is logged")
+			})
+		}
 		return c.Next()
 	}
-}
-
-func validRequestID(s string) bool {
-	if len(s) < 8 || len(s) > 128 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		switch {
-		case ch >= '0' && ch <= '9', ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch == '-', ch == '_':
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 // accessLog writes one record per served request.
@@ -65,6 +64,11 @@ func validRequestID(s string) bool {
 // handler, rather than after the chain unwinds: the record then carries the
 // status and the size of the response the client gets. The error is still
 // logged, and nothing outside the access log (the request id) acts on it.
+//
+// A streamed response (stream.go) is logged when its stream ends: its
+// latency is the whole of it, its bytes those sent, and the error that cut
+// it short, if one did — not when the handler returns, before a byte of
+// the body is written.
 func (s *Server) accessLog() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if isBuiltinPath(c.Path()) {
@@ -76,42 +80,57 @@ func (s *Server) accessLog() fiber.Handler {
 		if err != nil {
 			answerErr = s.errorHandler(c, err)
 		}
-		dur := time.Since(start)
 		status := c.Response().StatusCode()
 		if answerErr != nil {
 			// Fiber answers what the error handler could not.
 			status = responseStatus(c, answerErr)
 		}
 
+		ctx := c.Context()
 		attrs := []slog.Attr{
 			slog.String("method", c.Method()),
 			slog.String("path", c.Path()),
 			slog.Int("status", status),
-			slog.Int64("latency_ms", dur.Milliseconds()),
-			slog.Int("bytes", bodySize(c)),
+		}
+		tail := []slog.Attr{
 			slog.String("ip", s.clientIP(c)),
 			slog.String("user_agent", c.Get(fiber.HeaderUserAgent)),
 		}
-		if s.cfg.SlowThreshold > 0 && dur >= s.cfg.SlowThreshold {
-			attrs = append(attrs, slog.Bool("slow", true))
-		}
 		if err != nil {
-			attrs = append(attrs, slog.String("error", err.Error()))
+			tail = append(tail, slog.String("error", err.Error()))
 		}
-		// 4xx are the client's problem and normal under load; only 5xx are errors.
-		level := slog.LevelInfo
-		if status >= fiber.StatusInternalServerError {
-			level = slog.LevelError
+		record := func(dur time.Duration, bytes int64, more ...slog.Attr) {
+			attrs := append(attrs, slog.Int64("latency_ms", dur.Milliseconds()), slog.Int64("bytes", bytes))
+			attrs = append(append(attrs, tail...), more...)
+			if s.cfg.SlowThreshold > 0 && dur >= s.cfg.SlowThreshold {
+				attrs = append(attrs, slog.Bool("slow", true))
+			}
+			// 4xx are the client's problem and normal under load; only 5xx are errors.
+			level := slog.LevelInfo
+			if status >= fiber.StatusInternalServerError {
+				level = slog.LevelError
+			}
+			s.log.LogAttrs(ctx, level, "http.request.completed", attrs...)
 		}
-		s.log.LogAttrs(c.Context(), level, "http.request.completed", attrs...)
+		if stream := streamOf(c); stream != nil {
+			stream.whenDone(func(n int64, werr error) {
+				more := []slog.Attr{slog.Bool("streamed", true)}
+				if werr != nil {
+					more = append(more, slog.String("stream_error", werr.Error()))
+				}
+				record(time.Since(start), n, more...)
+			})
+			return answerErr
+		}
+		record(time.Since(start), int64(bodySize(c)))
 		return answerErr
 	}
 }
 
 // bodySize is the size of the body of the response as it is sent. A
-// streamed body is not read — that would hold the stream back until it
-// ends — and its size is its Content-Length, -1 when that is not known in
-// advance.
+// stream the server does not track (set on fasthttp's response directly)
+// is not read — that would hold the stream back until it ends — and its
+// size is its Content-Length, -1 when that is not known in advance.
 func bodySize(c fiber.Ctx) int {
 	res := c.Response()
 	if res.IsBodyStream() {
@@ -224,14 +243,21 @@ func (m *metrics) middleware() fiber.Handler {
 			return c.Next()
 		}
 		m.inFlight.Inc()
-		defer m.inFlight.Dec()
-
 		start := time.Now()
 		err := c.Next()
 
-		method, path := c.Method(), routePattern(c)
-		m.requestsTotal.WithLabelValues(method, path, strconv.Itoa(responseStatus(c, err))).Inc()
-		m.requestDuration.WithLabelValues(method, path).Observe(time.Since(start).Seconds())
+		method, path, status := c.Method(), routePattern(c), strconv.Itoa(responseStatus(c, err))
+		done := func() {
+			m.requestsTotal.WithLabelValues(method, path, status).Inc()
+			m.requestDuration.WithLabelValues(method, path).Observe(time.Since(start).Seconds())
+			m.inFlight.Dec()
+		}
+		// A streamed response is in flight until its stream ends.
+		if stream := streamOf(c); stream != nil && err == nil {
+			stream.whenDone(func(int64, error) { done() })
+			return nil
+		}
+		done()
 		return err
 	}
 }

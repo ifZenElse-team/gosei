@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/data"
 	"github.com/ifzenelse-team/gosei/data/datatest"
@@ -623,4 +625,112 @@ func crashingInstance(url string) {
 	})
 	_ = app.Run(context.Background())
 	os.Exit(1)
+}
+
+// running runs the application until the test calls the returned stop,
+// which cancels its context — SIGTERM — and returns what Run returned.
+func running(t *testing.T, a *gosei.App) (stop func() error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	t.Cleanup(cancel)
+	return func() error {
+		cancel()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(30 * time.Second):
+			t.Fatal("the application did not stop")
+			return nil
+		}
+	}
+}
+
+// TestAHandlerRunningAtTheShutdownFinishes stops an application while a
+// handler runs: the stop waits for it, and its delivery is recorded.
+func TestAHandlerRunningAtTheShutdownFinishes(t *testing.T) {
+	cfg := datatest.Config(t)
+	taken, release := make(chan struct{}), make(chan struct{})
+	db := data.New(cfg)
+	box := outbox.New(db, outbox.Config{Workers: 1})
+	a := gosei.New(gosei.Config{Name: "shop", ShutdownTimeout: time.Minute}, gosei.WithLogger(logger.Discard()))
+	a.Use(db, &subscriber{"mail", func(ctx context.Context, e Created) error {
+		close(taken)
+		<-release
+		return ctx.Err()
+	}}, box)
+	a.OnStart("publish", func(context.Context) error {
+		go func() { _ = box.Publish(context.Background(), Created{ID: 1}) }()
+		return nil
+	})
+	stop := running(t, a)
+	<-taken
+	stopped := make(chan error, 1)
+	go func() { stopped <- stop() }()
+	close(release)
+	if err := <-stopped; err != nil {
+		t.Fatalf("the shutdown failed: %v", err)
+	}
+	check, _ := start(t, cfg, outbox.Config{})
+	if n := count(t, check, "SELECT count(*) FROM gosei_outbox_deliveries WHERE state = 'delivered' AND attempts = 1"); n != 1 {
+		t.Errorf("%d deliveries recorded as delivered; want the one whose handler finished during the shutdown", n)
+	}
+}
+
+// TestADeliveryCutByTheShutdownIsReleased stops the outbox at its
+// deadline while a handler runs that ignores its cancelled context: the
+// handler is abandoned, and its delivery given back — the attempt not
+// counted, due at once — before Stop returns, so that another instance
+// delivers it now, not after the lease. The deadline is a context that has
+// ended: nothing depends on how fast the machine is.
+func TestADeliveryCutByTheShutdownIsReleased(t *testing.T) {
+	cfg := datatest.Config(t)
+	taken, never := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(never) })
+	// A lease of two minutes, which the other instance must not wait for.
+	_, box := start(t, cfg, outbox.Config{Workers: 1, Timeout: time.Minute}, &subscriber{"mail", func(ctx context.Context, e Created) error {
+		close(taken)
+		<-never // deaf to the cancellation
+		return nil
+	}})
+	if err := box.Publish(context.Background(), Created{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	<-taken
+	deadline, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := box.Stop(deadline); err == nil || !strings.Contains(err.Error(), "1 deliveries released") {
+		t.Errorf("the stop returned %v; want the handler cut and its delivery released", err)
+	}
+
+	conn, err := pgx.Connect(context.Background(), cfg.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts int
+	var due bool
+	err = conn.QueryRow(context.Background(), "SELECT attempts, next_attempt_at <= now() FROM gosei_outbox_deliveries").Scan(&attempts, &due)
+	_ = conn.Close(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 0 || !due {
+		t.Errorf("after the stop: %d attempts, due now %v; want the attempt given back and the delivery due", attempts, due)
+	}
+
+	got := newLog()
+	_, box2 := start(t, cfg, outbox.Config{Timeout: time.Minute, PollInterval: time.Minute}, &subscriber{"mail", got.handle})
+	ctx, cancelWait := context.WithTimeout(context.Background(), 30*time.Second) // well under the lease
+	defer cancelWait()
+	if err := box2.Wait(ctx); err != nil {
+		t.Fatalf("the other instance did not deliver the event before the lease: %v", err)
+	}
+	got.mu.Lock()
+	defer got.mu.Unlock()
+	for _, ds := range got.got {
+		if len(ds) != 1 || ds[0].Attempt != 1 {
+			t.Errorf("deliveries at the other instance: %+v; want one, the first attempt", ds)
+		}
+	}
 }

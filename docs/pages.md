@@ -43,6 +43,14 @@ handlers render a template by its name and never need the files.
 ## Wiring
 
 ```go
+// main.go
+import (
+	"github.com/ifzenelse-team/gosei/web"
+	"github.com/ifzenelse-team/gosei/web/view"
+
+	"example.com/shop/internal/site"
+)
+
 pages := view.New(cfg.View, site.Files())   // the view engine, given the shell
 app.Use(pages)
 
@@ -151,6 +159,37 @@ func (m *Module) Nav() []view.Link {
 `html/template` escapes every value for the place it is put in. Do not build
 HTML by concatenating strings and do not mark input as `template.HTML`.
 
+### Links with a query
+
+`html/template` escapes a value by where it stands. A link with a query —
+a filter, a page of a list — is written either with each value in its
+place, or whole:
+
+```html
+<a href="/issues?status={{.Status}}&q={{.Search}}&page={{.Next}}">Next</a>
+<a href="{{.NextLink}}">Next</a>
+```
+
+```go
+import (
+	"net/url"
+	"strconv"
+)
+
+// NextLink is the link of the next page, with the filters of this one.
+func (p IssuesPage) NextLink() string {
+	q := url.Values{"status": {p.Status}, "q": {p.Search}, "page": {strconv.Itoa(p.Next)}}
+	return "/issues?" + q.Encode()
+}
+```
+
+Both come out right: each value is encoded once, and a link given whole
+keeps its `?`, `=` and `&`. What does not work is a query string encoded
+in Go and put *after* the `?` in the template (`href="/issues?{{.Query}}"`):
+the template takes it for one value and encodes its `=` and `&` again.
+Never reach for `template.URL` to get around it — it switches off the
+check that keeps `javascript:` out of a link.
+
 ## htmx: a part of a page
 
 htmx sends a request and swaps the answer into the page. The answer it wants
@@ -258,8 +297,21 @@ A handler returns errors as everywhere else — `web.NotFound(code, detail)`,
 
 - a browser (`Accept: text/html`) gets `templates/error.html` of the shell,
   rendered in the layout, with the status. The template receives the
-  problem: `.Status`, `.Title`, `.Detail`, `.Code`, `.RequestID`;
+  problem: `.Status`, `.Title`, `.Detail`, `.Code`, `.RequestID`, and
+  `.Errors`, the field errors of a refused input (`web.Invalid`), each with
+  `.Location`, `.Message` and `.Code`;
 - a program gets the problem as JSON, as from the API.
+
+The page shows the field errors where there are some — what an import of a
+file refused line by line has to say:
+
+```html
+{{with .Errors}}
+<ul class="errors">
+  {{range .}}<li>{{.Message}}</li>{{end}}
+</ul>
+{{end}}
+```
 
 The same holds for a route that does not exist, for a panic, and for a
 form a browser posts: a form refused before its handler runs — over a rate

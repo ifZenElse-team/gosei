@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -373,71 +375,167 @@ func TestWatchedFiles(t *testing.T) {
 	}
 }
 
-func TestWatchReportsRelevantChangesOnce(t *testing.T) {
+// The watcher reports the files that matter for the build, in
+// directories created after it started too. Bursts are the debouncer's
+// (TestDebounce…): every change here is a single write, so the test does
+// not depend on how fast events arrive (#113).
+func TestWatchReportsRelevantChanges(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "main.go"), "package main")
 	write(t, filepath.Join(dir, "internal", "a", "a.go"), "package a")
 	write(t, filepath.Join(dir, "node_modules", "x", "x.go"), "package x")
 
-	changes := make(chan string, 16)
+	w, err := newWatcher(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.close()
+	changes := make(chan string, 64)
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan error, 1)
-	go func() { stopped <- watch(ctx, dir, func(file string) { changes <- file }) }()
+	go func() { stopped <- w.run(ctx, changes) }()
 	defer func() {
 		cancel()
 		if err := <-stopped; err != nil {
 			t.Errorf("watch: %v", err)
 		}
 	}()
-	time.Sleep(100 * time.Millisecond) // let the watcher register the directories
 
-	expect := func(want string) {
+	// expect waits for want; other reports of watched files before it are
+	// the late events of an earlier write, which the debouncer absorbs.
+	expect := func(want string, others ...string) {
 		t.Helper()
-		select {
-		case got := <-changes:
-			if got != want {
-				t.Fatalf("changed file = %q, want %q", got, want)
+		timeout := time.After(10 * time.Second)
+		for {
+			select {
+			case got := <-changes:
+				if got == want {
+					return
+				}
+				if !slices.Contains(others, got) {
+					t.Fatalf("changed file = %q, want %q", got, want)
+				}
+			case <-timeout:
+				t.Fatalf("no change reported for %q", want)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("no change reported for %q", want)
-		}
-	}
-	expectNothing := func(why string) {
-		t.Helper()
-		select {
-		case got := <-changes:
-			t.Fatalf("%s must not be reported, got %q", why, got)
-		case <-time.After(3 * debounce):
 		}
 	}
 
-	// Several quick writes to one file are one change.
-	for i := range 5 {
-		write(t, filepath.Join(dir, "internal", "a", "a.go"), "package a // "+strings.Repeat("x", i))
-	}
-	expect(filepath.Join("internal", "a", "a.go"))
-	expectNothing("a burst of writes after the first report")
+	a := filepath.Join("internal", "a", "a.go")
+	write(t, filepath.Join(dir, "internal", "a", "a.go"), "package a // changed")
+	expect(a)
 
+	// Ignored files, then one that is not: only the last is reported.
 	write(t, filepath.Join(dir, "README.md"), "docs")
 	write(t, filepath.Join(dir, "internal", "a", "a_test.go"), "package a")
 	write(t, filepath.Join(dir, "node_modules", "x", "x.go"), "package x // changed")
-	expectNothing("documentation, tests and skipped directories")
-
-	// A directory created after the start is watched too.
-	if err := os.MkdirAll(filepath.Join(dir, "internal", "b"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(100 * time.Millisecond)
-	write(t, filepath.Join(dir, "internal", "b", "b.go"), "package b")
-	expect(filepath.Join("internal", "b", "b.go"))
-
 	write(t, filepath.Join(dir, ".env"), "APP__NAME=x")
-	expect(".env")
+	expect(".env", a)
+
+	// A directory created after the start is watched too, and what was
+	// written into it before the watcher saw it counts.
+	write(t, filepath.Join(dir, "internal", "b", "b.go"), "package b")
+	expect(filepath.Join("internal", "b", "b.go"), a, ".env")
+	write(t, filepath.Join(dir, "internal", "b", "c.go"), "package b")
+	expect(filepath.Join("internal", "b", "c.go"), a, ".env", filepath.Join("internal", "b", "b.go"))
 
 	if err := os.Remove(filepath.Join(dir, "main.go")); err != nil {
 		t.Fatal(err)
 	}
-	expect("main.go")
+	expect("main.go", a, ".env", filepath.Join("internal", "b", "b.go"), filepath.Join("internal", "b", "c.go"))
+}
+
+// The debouncer is driven by a clock of the test: a burst is one call
+// however its events are spaced before the clock fires, and events of a
+// burst arriving after the call do not make a second one when the content
+// is the same (#113).
+func TestDebounceReportsABurstOnce(t *testing.T) {
+	changes := make(chan string)
+	fires := make(chan chan time.Time, 16)
+	after := func(time.Duration) <-chan time.Time {
+		c := make(chan time.Time) // a fire returns once the debouncer took it
+		fires <- c
+		return c
+	}
+	content := map[string]string{"a.go": "1", "b.go": "1"}
+	var mu sync.Mutex
+	fingerprint := func(f string) string { mu.Lock(); defer mu.Unlock(); return content[f] }
+	calls := make(chan string, 16)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	var stopped atomic.Bool // the application is not running
+	go func() {
+		debounced(ctx, changes, after, fingerprint, stopped.Load, func(f string) { calls <- f })
+		close(done)
+	}()
+	defer func() { cancel(); <-done }()
+
+	// Every change sets the timer anew: send returns the latest one.
+	var timer chan time.Time
+	send := func(f string) {
+		changes <- f
+		timer = <-fires
+	}
+	fire := func() { timer <- time.Time{} }
+	none := func(why string) {
+		t.Helper()
+		// The fire before was taken; once the debouncer takes the next
+		// change, it has finished with that fire.
+		send("sync.go")
+		select {
+		case f := <-calls:
+			t.Fatalf("%s: called for %q", why, f)
+		default:
+		}
+		mu.Lock()
+		content["sync.go"] = "x"
+		mu.Unlock()
+		fire()
+		if f := <-calls; f != "sync.go" {
+			t.Fatalf("called for %q", f)
+		}
+	}
+
+	// Five events, then the clock: one call, for the last file.
+	for _, f := range []string{"a.go", "a.go", "b.go", "a.go", "a.go"} {
+		send(f)
+	}
+	fire()
+	if f := <-calls; f != "a.go" {
+		t.Fatalf("called for %q, want a.go", f)
+	}
+	// A late event of the same save: same content, no second call.
+	send("a.go")
+	fire()
+	none("a late event of a burst")
+
+	// A real change after the call is one.
+	mu.Lock()
+	content["a.go"] = "2"
+	mu.Unlock()
+	send("a.go")
+	fire()
+	if f := <-calls; f != "a.go" {
+		t.Fatalf("called for %q, want a.go", f)
+	}
+	// The same content again restarts an application that is not running.
+	stopped.Store(true)
+	send("a.go")
+	fire()
+	if f := <-calls; f != "a.go" {
+		t.Fatalf("called for %q, want a.go", f)
+	}
+	stopped.Store(false)
+
+	// A removed file is a change.
+	mu.Lock()
+	delete(content, "b.go")
+	mu.Unlock()
+	send("b.go")
+	fire()
+	if f := <-calls; f != "b.go" {
+		t.Fatalf("called for %q, want b.go", f)
+	}
 }
 
 func TestHelpAndUnknownCommands(t *testing.T) {

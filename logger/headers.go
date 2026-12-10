@@ -38,11 +38,12 @@ const (
 )
 
 // ValidRequestID reports whether a request ID received from a client is
-// one to keep: 8 to 128 ASCII letters, digits, dashes and underscores. A
+// one to keep: 1 to 128 ASCII letters, digits, dashes and underscores. A
 // server generates its own ID in place of any other value, so that a log
-// record never carries what a client chose to inject.
+// record never carries what a client chose to inject. How long the ID is,
+// within the bound, is the client's choice: "saga-1" is kept.
 func ValidRequestID(s string) bool {
-	if len(s) < 8 || len(s) > 128 {
+	if len(s) < 1 || len(s) > MaxRequestIDLength {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
@@ -55,6 +56,9 @@ func ValidRequestID(s string) bool {
 	}
 	return true
 }
+
+// MaxRequestIDLength is the longest request ID a server keeps.
+const MaxRequestIDLength = 128
 
 // TraceIDFromTraceparent returns the trace ID of a W3C traceparent header
 // value, and false when the value is not a valid traceparent of version 00,

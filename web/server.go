@@ -44,6 +44,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"text/tabwriter"
 	"time"
@@ -139,6 +140,7 @@ func WithClock(now func() time.Time) Option {
 
 // Server is the HTTP server module.
 type Server struct {
+	replacedID sync.Once // the first request ID replaced is logged
 	cfg        Config
 	title      string
 	version    string
@@ -202,7 +204,7 @@ func (s *Server) Init(app *gosei.App) error {
 		s.metrics.registry.MustRegister(cc)
 	}
 
-	s.app = fiber.New(fiber.Config{
+	s.app = fiber.NewWithCustomCtx(newServerCtx, fiber.Config{
 		AppName:      name,
 		ReadTimeout:  s.cfg.ReadTimeout,
 		WriteTimeout: s.cfg.WriteTimeout,
@@ -223,7 +225,7 @@ func (s *Server) Init(app *gosei.App) error {
 	// record has the size of the body the error handler writes. The access
 	// log and the metrics wrap recovery, so that both see the 500 of a
 	// recovered panic; a panic never unwinds through them.
-	s.app.Use(s.closeWhileDraining, requestID(), s.accessLog(), s.metrics.middleware(), s.recovery())
+	s.app.Use(s.closeWhileDraining, s.requestID(), s.accessLog(), s.metrics.middleware(), s.recovery())
 
 	// Probes and metrics are registered ahead of application middleware:
 	// the orchestrator and the scraper come without credentials.

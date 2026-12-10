@@ -116,6 +116,57 @@ table `order_lines` could belong to either. `gosei gen module` refuses such
 a name, and the architecture check reports a module whose directory has
 one (`module-name`).
 
+### The logger of a module
+
+A module logs through the logger of the application, which it takes in
+`Init` (`gosei.Initializer`): `New` keeps the dependencies, `Init` builds
+what needs the logger — `Init` runs before the routes, the subscriptions
+and the jobs are collected.
+
+```go
+// internal/billing/module.go
+import (
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/data"
+
+	"example.com/shop/internal/billing/internal/core"
+)
+
+type Module struct {
+	db      *data.DB
+	handler *core.Handler
+}
+
+func New(db *data.DB) *Module { return &Module{db: db} }
+
+func (m *Module) Init(app *gosei.App) error {
+	service := core.NewService(core.NewRepository(m.db), app.Logger())
+	m.handler = core.NewHandler(service)
+	return nil
+}
+```
+
+```go
+// internal/billing/internal/core/service.go
+import "log/slog"
+
+func NewService(repo Repository, log *slog.Logger) *Service {
+	return &Service{repo: repo, log: log}
+}
+
+	s.log.InfoContext(ctx, "billing.stale.released", "count", n)
+```
+
+`Init` is the one way that works everywhere: in `main.go`, and in a test,
+where `webtest` or `goseitest` builds the application — so the records of
+the module are among the log of the test that a failing test prints. Its
+records are JSON in production, carry `service` and `env`, and the IDs of
+the request, the event or the job from the context of a `…Context` call
+([Logging](application.md#logging)). `slog.Default()` is **not** the
+application's logger — gosei never sets it — and a record through it is a
+plain line of the standard library without any of that:
+`2026/12/11 01:24:00 INFO billing.stale.released`.
+
 ## The contract
 
 A fresh module has an `api.go` that declares nothing — nobody depends on
@@ -1005,10 +1056,15 @@ and let orders handle it in its own code.
 | `directive` | an `archtest:allow` without a reason |
 
 A package of `internal/` without a `Name` method is not a module: the check
-does not count it, and any module may import it. A project has one such
-package by design, `internal/access` — the names of the roles of the
-application ([Authentication](auth.md#the-model)) —, and it holds constants
-only: a package of shared code would be a way around the contracts.
+does not count it, does not look into it, and any module may import it.
+gosei generates two: `internal/access` — the names of the roles of the
+application ([Authentication](auth.md#the-model)), constants only — and,
+with a JavaScript frontend, `internal/frontend`, its embedded build. A
+project may add its own (a kit of its tests, helpers of its pages); keep
+them free of tables and of calls into modules — the check cannot see a
+dependency between modules that goes through such a package, and shared
+code there is a way around the contracts. `gosei modules` lists them
+("Packages of internal/ that are not modules").
 
 `gosei modules` prints what the check sees — each module, its shape, what
 it depends on, the tables it owns, and the events it publishes (with who

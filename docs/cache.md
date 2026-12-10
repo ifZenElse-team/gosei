@@ -26,6 +26,13 @@ registered with `app.Use`, passed to the modules that cache.
 
 ```go
 // config.go
+import (
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/cache"
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/web"
+)
+
 type Config struct {
 	App      gosei.Config
 	Web      web.Config

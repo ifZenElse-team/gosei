@@ -184,9 +184,10 @@ func (c *fiberWrapper) BodyWriter() io.Writer {
 // is the optional streaming hook huma's SSE support uses because fasthttp can't
 // flush the response writer synchronously from within the handler.
 func (c *fiberWrapper) StreamBody(fn func(io.Writer)) {
-	rc := c.orig.RequestCtx()
-	rc.SetBodyStreamWriter(func(bw *bufio.Writer) {
-		fn(&fiberStreamWriter{bw: bw, conn: rc.Conn()})
+	conn := c.orig.RequestCtx().Conn()
+	// Through the context, so that the access log follows the stream.
+	_ = c.orig.SendStreamWriter(func(bw *bufio.Writer) {
+		fn(&fiberStreamWriter{bw: bw, conn: conn})
 	})
 }
 

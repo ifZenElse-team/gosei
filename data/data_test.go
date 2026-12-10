@@ -668,3 +668,93 @@ func TestMigrationWithoutTransaction(t *testing.T) {
 		t.Error("a failed migration must not be recorded as applied")
 	}
 }
+
+// An applied migration whose file changed afterwards — edited, or another
+// file renumbered into its version — is reported at the start and by
+// "migrate status", not shown as applied as if nothing happened. A
+// database migrated before the checksums is recorded as it is, without an
+// alarm; a migration rolled back and applied again is recorded anew.
+func TestAnAppliedMigrationWhoseFileChanged(t *testing.T) {
+	cfg := datatest.Config(t)
+	ctx := context.Background()
+	start := func(fsys fs.FS, mods ...gosei.Module) *gosei.App {
+		t.Helper()
+		app := goseitest.New()
+		db := data.New(cfg, data.WithMigrations(fsys))
+		app.Use(db)
+		app.Use(mods...)
+		goseitest.Run(t, app)
+		return app
+	}
+	status := func(fsys fs.FS, args ...string) string {
+		t.Helper()
+		var out strings.Builder
+		cmd := gosei.New(gosei.Config{Name: "test"}, gosei.WithStdout(&out), gosei.WithLogger(goseitest.New().Logger()))
+		cmd.Use(data.New(cfg, data.WithMigrations(fsys)), notes)
+		if err := cmd.Execute(ctx, append([]string{"migrate"}, args...)); err != nil {
+			t.Fatalf("migrate %v: %v", args, err)
+		}
+		return out.String()
+	}
+	changedLogs := func(app *gosei.App) []string {
+		var out []string
+		for _, l := range goseitest.Logs(app, "") {
+			if strings.Contains(l, "db.migration.changed") {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+
+	first := start(project, notes)
+	if logs := changedLogs(first); len(logs) > 0 {
+		t.Errorf("a fresh database: %q", logs)
+	}
+	// A database of an earlier gosei has no checksums: they are recorded
+	// on first sight, without an alarm.
+	db := data.New(cfg)
+	plain := goseitest.New()
+	plain.Use(db)
+	goseitest.Run(t, plain)
+	if _, err := db.Pool().Exec(ctx, "DROP TABLE gosei_migration_checksums"); err != nil {
+		t.Fatal(err)
+	}
+	if out := status(project, "status"); strings.Contains(out, "changed") {
+		t.Errorf("status without checksums:\n%s", out)
+	}
+	if logs := changedLogs(start(project, notes)); len(logs) > 0 {
+		t.Errorf("the first start with checksums: %q", logs)
+	}
+
+	edited := fstest.MapFS{}
+	for name, file := range project {
+		edited[name] = file
+	}
+	edited["00002_seed_orders.sql"] = sql("-- +goose Up\nINSERT INTO orders VALUES (1, 'first'), (2, 'second');\n-- +goose Down\nDELETE FROM orders;\n")
+	logs := changedLogs(start(edited, notes))
+	if len(logs) != 1 || !strings.Contains(logs[0], "00002_seed_orders.sql") || !strings.Contains(logs[0], "Never edit an applied migration") {
+		t.Errorf("the start after the edit logged %q", logs)
+	}
+	out := status(edited, "status")
+	line := ""
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "00002_seed_orders.sql") {
+			line = l
+		}
+	}
+	if !strings.HasSuffix(line, "file changed since") || strings.Count(out, "file changed since") != 1 ||
+		!strings.Contains(out, "1 applied migration(s) changed after they were applied") {
+		t.Errorf("status after the edit:\n%s", out)
+	}
+
+	// Rolled back and applied again: the new file is the one applied.
+	status(project, "down")
+	status(project, "down")
+	status(edited, "up")
+	if out := status(edited, "status"); strings.Contains(out, "changed") {
+		t.Errorf("status after down and up:\n%s", out)
+	}
+	if logs := changedLogs(start(edited, notes)); len(logs) > 0 {
+		t.Errorf("the start after down and up: %q", logs)
+	}
+}

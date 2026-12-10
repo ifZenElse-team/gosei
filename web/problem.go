@@ -154,6 +154,25 @@ func Conflict(code, detail string, fields ...*ErrorDetail) error {
 // problem.CodeInvalidArgument.
 const CodeInvalidArgument = problem.CodeInvalidArgument
 
+// The errorCodes derived from a status, those of package problem: what an
+// error without a code of its own is answered with — web.Forbidden("",
+// …), a refusal of the access of an operation, an unknown route.
+const (
+	CodeBadRequest           = problem.CodeBadRequest           // 400
+	CodeUnauthenticated      = problem.CodeUnauthenticated      // 401
+	CodeForbidden            = problem.CodeForbidden            // 403
+	CodeNotFound             = problem.CodeNotFound             // 404
+	CodeMethodNotAllowed     = problem.CodeMethodNotAllowed     // 405
+	CodeConflict             = problem.CodeConflict             // 409
+	CodeGone                 = problem.CodeGone                 // 410
+	CodePayloadTooLarge      = problem.CodePayloadTooLarge      // 413
+	CodeUnsupportedMediaType = problem.CodeUnsupportedMediaType // 415
+	CodeTooManyRequests      = problem.CodeTooManyRequests      // 429
+	CodeClientClosedRequest  = problem.CodeClientClosedRequest  // 499
+	CodeInternalError        = problem.CodeInternalError        // 5xx
+	CodeUnavailable          = problem.CodeUnavailable          // 503
+)
+
 // Invalid returns the error of invalid input that the application finds in
 // its own code — a rule the tags of the input cannot express. It is
 // answered exactly like a request that fails the validation of its tags:

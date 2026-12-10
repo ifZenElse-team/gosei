@@ -50,6 +50,93 @@ func Sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
+// The stop of a relay.
+//
+// A relay stops taking work at once and lets the work in hand finish until
+// the deadline of the shutdown. At the deadline it cuts what still runs —
+// its handlers are abandoned, their goroutines left to return on their
+// own — and then releases what the instance holds: the rows it claimed and
+// recorded no outcome of. The release does not race the deadline: it runs
+// after it, on a context of its own, bounded by CutGrace (for the loops,
+// which return at once once cut) and ReleaseTimeout (for the statement), and
+// Stop returns only then — before the database module, stopped after the
+// relay, closes the pool. A stop that cuts work therefore takes at most
+// CutGrace + ReleaseTimeout past the deadline.
+const (
+	// CutGrace is how long a stop waits, past its deadline, for its loops
+	// to return once their work is cut.
+	CutGrace = time.Second
+	// ReleaseTimeout bounds the statement that releases what an instance
+	// holds.
+	ReleaseTimeout = 2 * time.Second
+)
+
+// Held is the work an instance holds: rows it claimed and recorded no
+// outcome of, by row ID. It is safe for concurrent use.
+type Held[T any] struct {
+	mu   sync.Mutex
+	rows map[int64]T
+}
+
+// Hold records that the instance holds row id.
+func (h *Held[T]) Hold(id int64, v T) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.rows == nil {
+		h.rows = map[int64]T{}
+	}
+	h.rows[id] = v
+}
+
+// Drop records that the outcome of row id is the database's now.
+func (h *Held[T]) Drop(id int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.rows, id)
+}
+
+// Take returns what is held and forgets it.
+func (h *Held[T]) Take() []T {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]T, 0, len(h.rows))
+	for _, v := range h.rows {
+		out = append(out, v)
+	}
+	h.rows = nil
+	return out
+}
+
+// Run runs fn — a handler — and returns its error with finished true,
+// unless cut is done first: then it returns finished false and leaves fn to
+// return on its own, its result unread. A result already there when cut is
+// done wins.
+func Run(cut context.Context, fn func() error) (finished bool, err error) {
+	res := make(chan error, 1)
+	go func() { res <- fn() }()
+	select {
+	case err := <-res:
+		return true, err
+	case <-cut.Done():
+		select {
+		case err := <-res:
+			return true, err
+		default:
+			return false, nil
+		}
+	}
+}
+
+// Bound returns a context with the values of ctx that ends when work —
+// the context of the work in hand, cancelled at the cut of a shutdown —
+// ends, or after timeout; not when ctx ends. What a loop took before it
+// was asked to stop is finished with it.
+func Bound(ctx, work context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	stop := context.AfterFunc(work, cancel)
+	return ctx, func() { stop(); cancel() }
+}
+
 // FirstLine keeps an error short for a table: a panic carries its stack in
 // the following lines, which go to the log only.
 func FirstLine(s string) string {

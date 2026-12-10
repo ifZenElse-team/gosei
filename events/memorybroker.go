@@ -180,7 +180,8 @@ func (b *MemoryBroker) Consume(ctx context.Context, c BrokerConsumer, handle fun
 		}
 
 		msg.Data = append([]byte(nil), msg.Data...)
-		err := handle(ctx, msg)
+		// The message in hand is finished when ctx ends (see Broker).
+		err := handle(context.WithoutCancel(ctx), msg)
 		b.mu.Lock()
 		if f, ok := g.inFlight[idx]; ok && f.token == token {
 			delete(g.inFlight, idx)
