@@ -272,7 +272,10 @@ app.Use(devdata.New(cfg.DevData, listsModule))
 ## Logging
 
 `app.Logger()` returns a `*slog.Logger`. Pass it explicitly; the framework
-never touches `slog.Default`.
+never touches `slog.Default`, so a record through `slog.Default()` is a
+plain line without any of what follows. A module takes the logger in its
+`Init` ([The logger of a module](modules.md#the-logger-of-a-module)),
+which works in `main.go` and in tests alike.
 
 The logger (`github.com/ifzenelse-team/gosei/logger`):
 

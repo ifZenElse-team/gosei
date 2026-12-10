@@ -41,6 +41,10 @@ minor version may change the API.
   request ID is still replaced, and the first replacement of an instance is
   logged (`http.request_id.replaced`, with the reason and without the
   value) instead of passing unnoticed.
+- The guide says how a module gets the logger — in `Init`, from
+  `app.Logger()`, the way that works in tests too — and that
+  `slog.Default()` is not it ([The logger of a
+  module](docs/modules.md#the-logger-of-a-module)).
 - **A streamed response is logged when it ends.** The access log wrote
   the record of `c.SendStream`/`c.SendStreamWriter` (and of an SSE of
   Huma) when the handler returned — `latency_ms=6 bytes=-1` for a 5 s

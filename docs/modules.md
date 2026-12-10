@@ -116,6 +116,57 @@ table `order_lines` could belong to either. `gosei gen module` refuses such
 a name, and the architecture check reports a module whose directory has
 one (`module-name`).
 
+### The logger of a module
+
+A module logs through the logger of the application, which it takes in
+`Init` (`gosei.Initializer`): `New` keeps the dependencies, `Init` builds
+what needs the logger — `Init` runs before the routes, the subscriptions
+and the jobs are collected.
+
+```go
+// internal/billing/module.go
+import (
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/data"
+
+	"example.com/shop/internal/billing/internal/core"
+)
+
+type Module struct {
+	db      *data.DB
+	handler *core.Handler
+}
+
+func New(db *data.DB) *Module { return &Module{db: db} }
+
+func (m *Module) Init(app *gosei.App) error {
+	service := core.NewService(core.NewRepository(m.db), app.Logger())
+	m.handler = core.NewHandler(service)
+	return nil
+}
+```
+
+```go
+// internal/billing/internal/core/service.go
+import "log/slog"
+
+func NewService(repo Repository, log *slog.Logger) *Service {
+	return &Service{repo: repo, log: log}
+}
+
+	s.log.InfoContext(ctx, "billing.stale.released", "count", n)
+```
+
+`Init` is the one way that works everywhere: in `main.go`, and in a test,
+where `webtest` or `goseitest` builds the application — so the records of
+the module are among the log of the test that a failing test prints. Its
+records are JSON in production, carry `service` and `env`, and the IDs of
+the request, the event or the job from the context of a `…Context` call
+([Logging](application.md#logging)). `slog.Default()` is **not** the
+application's logger — gosei never sets it — and a record through it is a
+plain line of the standard library without any of that:
+`2026/12/11 01:24:00 INFO billing.stale.released`.
+
 ## The contract
 
 A fresh module has an `api.go` that declares nothing — nobody depends on
