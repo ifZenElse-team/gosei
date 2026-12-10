@@ -14,11 +14,11 @@
 <%- end %>
 //	internal/core/     the closed part:
 //	  dto.go           the API types: request and response bodies
-//	  handler.go       the HTTP handlers and the error mapping
+//	  handler.go       the HTTP handlers
 <%- if .Pages %>
 //	  pages.go         the handlers of the pages, rendered on the server
 <%- end %>
-//	  service.go       the logic, and the Repository interface it needs
+//	  service.go       the logic, its errors, and the Repository interface it needs
 //	  repository.go    the storage behind that interface
 package <%.Name%>
 
@@ -48,8 +48,8 @@ import (
 var migrations embed.FS
 <% end -%>
 <% if .Pages %>
-// The templates stay next to module.go, not in internal/core: they are
-// edited all the time, and every module keeps them in the same place.
+// The templates of the pages stay next to module.go, where every module
+// keeps them.
 //
 //go:embed templates/*.html
 var templates embed.FS
@@ -76,97 +76,47 @@ func New() *Module {
 // Name implements gosei.Module.
 func (m *Module) Name() string { return "<%.Name%>" }
 
-// Routes implements web.RouteProvider.
+// Routes implements web.RouteProvider. An operation's ID names it in the
+// OpenAPI document and in every client generated from it; web.Errors
+// declares the errors of the service it answers with, besides those of the
+// framework (invalid input, internal error).
 func (m *Module) Routes(r *web.Router) {
 	api := r.Group("/v1/<%.Name%>")
-
-	// The operation IDs name the operations in the OpenAPI document, and so
-	// in every client generated from it; the summaries title them in the
-	// API documentation, under the tag of the module. web.ErrorCodes
-	// declares the codes an operation answers with besides those of the
-	// framework (invalid input, internal error); web.FieldCodes the codes
-	// of the rules its invalid input may break (errors[].code).
 <%- if .HasAuth %>
-	//
-	// Access: every operation and page here is for signed-in users
-	// (web.SignedIn). Make one public with web.Public(), or limit it to a
-	// role of internal/access with web.Role(access.Admin). One that
-	// declares nothing is for signed-in users too, but declare it: the
-	// reader sees it here.
+	// Every operation and page here is for signed-in users: web.Public()
+	// opens one to everybody, web.Role(access.Admin) limits it to a role.
+<%- end %>
 	huma.Get(api, "", m.handler.List, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-list", "List"
-	}, web.SignedIn())
+	}<% if .HasAuth %>, web.SignedIn()<% end %>)
 	huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-get", "Get one by ID"
-	}, web.SignedIn(), web.ErrorCodes(http.StatusNotFound, core.CodeNotFound))
+	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(core.ErrNotFound))
 	huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-create", "Create"
 		op.DefaultStatus = http.StatusCreated
-	}, web.SignedIn(), web.FieldCodes(http.StatusUnprocessableEntity, core.RuleBlank))
+	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(core.ErrBlankName))
 	huma.Patch(api, "/{id}", m.handler.Update, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-update", "Update"
-	},
-		web.SignedIn(),
-		web.FieldCodes(http.StatusUnprocessableEntity, core.RuleBlank),
-		web.ErrorCodes(http.StatusNotFound, core.CodeNotFound),
-		web.ErrorCodes(http.StatusConflict, core.CodeNoChanges),
-	)
+	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(core.ErrBlankName, core.ErrNotFound, core.ErrNoChanges))
 	huma.Delete(api, "/{id}", m.handler.Delete, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-delete", "Delete"
 		op.DefaultStatus = http.StatusNoContent
-	}, web.SignedIn(), web.ErrorCodes(http.StatusNotFound, core.CodeNotFound))
+	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(core.ErrNotFound))
 <%- if .Pages %>
 
-	// The pages: plain routes, rendered on the server. See
-	// internal/core/pages.go.
-	r.Fiber().Get("/<%.Name%>", web.SignedIn(), m.handler.Page)
-	r.Fiber().Post("/<%.Name%>", web.SignedIn(), m.handler.Submit)
-<%- end %>
-<%- else %>
-	huma.Get(api, "", m.handler.List, func(op *huma.Operation) {
-		op.OperationID, op.Summary = "<%.Name%>-list", "List"
-	})
-	huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
-		op.OperationID, op.Summary = "<%.Name%>-get", "Get one by ID"
-	}, web.ErrorCodes(http.StatusNotFound, core.CodeNotFound))
-	huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
-		op.OperationID, op.Summary = "<%.Name%>-create", "Create"
-		op.DefaultStatus = http.StatusCreated
-	}, web.FieldCodes(http.StatusUnprocessableEntity, core.RuleBlank))
-	huma.Patch(api, "/{id}", m.handler.Update, func(op *huma.Operation) {
-		op.OperationID, op.Summary = "<%.Name%>-update", "Update"
-	},
-		web.FieldCodes(http.StatusUnprocessableEntity, core.RuleBlank),
-		web.ErrorCodes(http.StatusNotFound, core.CodeNotFound),
-		web.ErrorCodes(http.StatusConflict, core.CodeNoChanges),
-	)
-	huma.Delete(api, "/{id}", m.handler.Delete, func(op *huma.Operation) {
-		op.OperationID, op.Summary = "<%.Name%>-delete", "Delete"
-		op.DefaultStatus = http.StatusNoContent
-	}, web.ErrorCodes(http.StatusNotFound, core.CodeNotFound))
-<%- if .Pages %>
-
-	// The pages: plain routes, rendered on the server. See
-	// internal/core/pages.go.
-	r.Fiber().Get("/<%.Name%>", m.handler.Page)
-	r.Fiber().Post("/<%.Name%>", m.handler.Submit)
-<%- end %>
+	// The pages, rendered on the server (internal/core/pages.go).
+	r.Fiber().Get("/<%.Name%>", <% if .HasAuth %>web.SignedIn(), <% end %>m.handler.Page)
+	r.Fiber().Post("/<%.Name%>", <% if .HasAuth %>web.SignedIn(), <% end %>m.handler.Submit)
 <%- end %>
 }
 <%- if .Pages %>
 
-// Templates implements view.TemplateProvider: the module ships its pages.
-// templates/index.html is the page "<%.Name%>/index".
-func (m *Module) Templates() fs.FS {
-	sub, err := fs.Sub(templates, "templates")
-	if err != nil {
-		panic(err) // the directory is embedded above
-	}
-	return sub
-}
+// Templates implements view.TemplateProvider: templates/index.html is the
+// page "<%.Name%>/index".
+func (m *Module) Templates() fs.FS { return templates }
 
-// Nav implements view.NavProvider: the module puts its page into the
-// navigation of the site.
+// Nav implements view.NavProvider: the page in the navigation of the site.
 func (m *Module) Nav() []view.Link {
 	return []view.Link{{Title: "<%.Name%>", Path: "/<%.Name%>"}}
 }

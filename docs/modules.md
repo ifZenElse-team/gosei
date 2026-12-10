@@ -17,7 +17,7 @@ internal/orders/
   templates/           the templates of its pages (server-rendered projects only)
   internal/core/       package core: everything else
     dto.go             the HTTP API: request and response types
-    handler.go         the HTTP handlers and the error mapping
+    handler.go         the HTTP handlers
     pages.go           the page handlers (server-rendered projects only)
     service.go         the logic, and the interfaces it needs (Repository, …)
     repository.go      the storage behind that interface
@@ -71,7 +71,7 @@ proto/orders/v1/
 The contract has the five operations of the HTTP API — list, get, create,
 a partial update and a soft delete — with string UUID IDs. Both handlers
 are thin: `handler.go` and `grpc.go` in `core` call the same
-`Service` and return the same errors through the same `mapErr`, so a rule
+`Service` and return the same errors, which carry their answer, so a rule
 lives once, in the service. The gRPC contract sits in `proto/` at the root,
 not in `internal/`, because the clients in other applications import its
 generated code; it is a contract with other *services*, like the HTTP API,
@@ -87,9 +87,10 @@ that shape instead:
 ```
 internal/delivery/
   module.go            package delivery: New, Name, Jobs — the handler of its job
-  api.go               the contract: the job Process ("delivery.process"), Item, Submit, Item
+  api.go               the contract: Item, Submit, Item, and the job Process named from core
   internal/core/
-    service.go         Submit (the item and its job, in one transaction) and Process, the handler
+    service.go         the job Process ("delivery.process"), Submit (the item and its job,
+                       in one transaction) and the handler of the job
     repository.go      the storage of the items: pgx, GORM or memory, as the project's
     service_test.go    through the queue and its Wait, and through jobstest
 migrations/
@@ -180,12 +181,15 @@ func New(db *data.DB) *Module {
 }
 ```
 
-Why not type aliases (`type User = core.User`)? An alias exposes the whole
+Why not a type alias (`type User = core.User`)? An alias exposes the whole
 internal type — every field and method, and every change to them — to
 every module that uses it; the contract would be the internal model under
 another name. Mapping costs a few lines and keeps the two apart. An error
 value is different: `var ErrNotFound = core.ErrNotFound` exposes one value,
-so `errors.Is(err, users.ErrNotFound)` works across the boundary.
+so `errors.Is(err, users.ErrNotFound)` works across the boundary. So is an
+event, a message declared for others to read
+([below](#reacting-to-another-module-events)): the contract names it by an
+alias.
 
 ## Using another module
 
@@ -533,27 +537,22 @@ adds a third module to the example.
 
 <!-- example: events -->
 
-`orders` declares the event in its contract and publishes it when an order
-is placed. The event type is in the root package, which `core` cannot
-import, so `api.go` also holds the small adapter that maps what the
-service announces to the event:
+`orders` publishes the event when an order is placed. Its service
+publishes it, so the event is declared in the closed part, next to the
+service:
 
-<!-- file: internal/orders/api.go -->
+<!-- file: internal/orders/internal/core/events.go -->
 ```go
-package orders
+package core
 
 import (
 	"context"
 
 	"github.com/google/uuid"
-
-	"github.com/ifzenelse-team/gosei/events"
-
-	"example.com/shop/internal/orders/internal/core"
 )
 
 // Created is published when an order is placed, in the transaction that
-// stores it.
+// stores it. The contract names it (api.go): it only ever gains fields.
 type Created struct {
 	ID   uuid.UUID `json:"id"`
 	Name string    `json:"name"`
@@ -563,37 +562,32 @@ type Created struct {
 // never change it.
 func (Created) EventName() string { return "orders.created" }
 
-// announcer publishes the events of the contract for the service.
-type announcer struct{ events events.Publisher }
-
-func (a announcer) OrderCreated(ctx context.Context, o *core.Order) error {
-	return a.events.Publish(ctx, Created{ID: o.ID, Name: o.Name})
-}
-```
-
-The service declares what it announces and what it needs to open a
-transaction — `*data.DB` satisfies it:
-
-<!-- file: internal/orders/internal/core/events.go -->
-```go
-package core
-
-import "context"
-
-// Events is what the service announces. The module maps it to the events
-// of its contract (api.go), which this package cannot import.
-type Events interface {
-	OrderCreated(ctx context.Context, o *Order) error
-}
-
 // Transactor runs a function in a transaction.
 type Transactor interface {
 	Tx(ctx context.Context, fn func(ctx context.Context) error) error
 }
 ```
 
-and stores the order and publishes the event in one transaction: with the
-outbox, the event is committed with the order or not at all.
+and the contract names it — which is all another module may import:
+
+<!-- file: internal/orders/api.go -->
+```go
+package orders
+
+import "example.com/shop/internal/orders/internal/core"
+
+// Created is published when an order is placed, in the transaction that
+// stores it.
+type Created = core.Created
+```
+
+An event is the one kind of type the contract names by an alias: it is a
+message, every field of it is meant to be seen, and it is declared apart
+from the domain model (`Order`), which stays closed. `gosei modules` lists
+it as published by `orders`, under the name `orders.Created`.
+
+The service takes what opens a transaction — `*data.DB` satisfies
+`Transactor` — and the publisher:
 
 <!-- excerpt: internal/orders/internal/core/service.go -->
 ```go
@@ -601,14 +595,17 @@ type Service struct {
 	repo   Repository
 	users  Users
 	tx     Transactor
-	events Events
+	events events.Publisher
 }
 
 // NewService creates the service.
-func NewService(repo Repository, users Users, tx Transactor, events Events) *Service {
-	return &Service{repo: repo, users: users, tx: tx, events: events}
+func NewService(repo Repository, users Users, tx Transactor, publisher events.Publisher) *Service {
+	return &Service{repo: repo, users: users, tx: tx, events: publisher}
 }
 ```
+
+and stores the order and publishes the event in one transaction: with the
+outbox, the event is committed with the order or not at all.
 
 <!-- excerpt: internal/orders/internal/core/service.go -->
 ```go
@@ -623,7 +620,7 @@ func (s *Service) Create(ctx context.Context, name string) (*Order, error) {
 		if err := s.repo.Create(ctx, item); err != nil {
 			return err
 		}
-		return s.events.OrderCreated(ctx, item)
+		return s.events.Publish(ctx, Created{ID: item.ID, Name: item.Name})
 	})
 	if err != nil {
 		return nil, err
@@ -637,7 +634,7 @@ func (s *Service) Create(ctx context.Context, name string) (*Order, error) {
 <!-- excerpt: internal/orders/module.go -->
 ```go
 func New(db *data.DB, users core.Users, publisher events.Publisher) *Module {
-	service := core.NewService(core.NewRepository(db), users, db, announcer{publisher})
+	service := core.NewService(core.NewRepository(db), users, db, publisher)
 	return &Module{handler: core.NewHandler(service)}
 }
 ```
@@ -921,12 +918,11 @@ func TestARolledBackOrderIsNotNotified(t *testing.T) {
 ```
 
 The second test runs the module as `main.go` assembles it, its real
-adapter of events included: `datatest.FailNextCommit` makes the database
+publisher included: `datatest.FailNextCommit` makes the database
 refuse the commit of the next transaction that writes to `orders`, after
 the order and its event were written in it, so the request fails with 500
 and nothing of it may be delivered. A test that rolls back a transaction
-of its own around the service would have to build the service, and copy
-the adapter, by hand.
+of its own around the service would have to build the service by hand.
 
 `gosei modules` shows the new dependency and why — which module publishes
 `orders.created` and which subscribes to it —, `gosei events status` the

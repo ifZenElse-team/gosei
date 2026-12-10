@@ -2,22 +2,28 @@ package core
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/ifzenelse-team/gosei/problem"
 )
 
+// The errors of the service. Each carries its answer — a status and a
+// code clients branch on, so never rename a code — and module.go declares
+// them where an operation answers with them (web.Errors). The handlers
+// return them as they are; an error of no problem is an internal error.
 var (
-	// ErrNotFound is returned when there is no live <%.EntityWords%> with the requested id:
-	// none was created with it, or it was deleted.
-	ErrNotFound = errors.New("<%.Name%>: <%.EntityWords%> not found")
-	// ErrNoChanges is returned for an update that gives nothing to change.
-	ErrNoChanges = errors.New("<%.Name%>: the update changes nothing")
-	// ErrBlankName is returned for a name of spaces only: a rule of the
-	// service, which the tags of the API cannot express.
-	ErrBlankName = errors.New("<%.Name%>: the name is blank")
+	// ErrNotFound: there is no live <%.EntityWords%> with the requested id; none
+	// was created with it, or it was deleted.
+	ErrNotFound = problem.NotFound("<%.EntitySnake%>_not_found", "no such <%.EntityWords%>")
+	// ErrNoChanges: an update that gives nothing to change, a valid request
+	// refused (409), not invalid input.
+	ErrNoChanges = problem.Conflict("no_changes", "the update changes nothing: give at least one member to change")
+	// ErrBlankName: a name of spaces only — a rule the tags of the API
+	// cannot express, answered like a failed tag, with the code of the rule.
+	ErrBlankName = problem.Invalid(problem.FieldError("body.name", "must not be blank", nil).WithCode("blank"))
 )
 
 // <%.Entity%> is the domain model of the module.

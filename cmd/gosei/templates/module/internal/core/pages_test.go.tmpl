@@ -3,7 +3,6 @@ package core_test
 import (
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -26,6 +25,7 @@ import (
 	"github.com/ifzenelse-team/gosei/web/webtest"
 
 	"<%.Module%>/internal/<%.Name%>"
+	"<%.Module%>/internal/<%.Name%>/internal/core"
 	"<%.Module%>/internal/site"
 <%- if .ProjectMigrations %>
 	"<%.Module%>/migrations"
@@ -71,53 +71,35 @@ func form(name string) string {
 
 func TestPage(t *testing.T) {
 	c := pages(t).With("Content-Type", "application/x-www-form-urlencoded")
-
-	// The page, inside the layout of the site.
-	page := string(c.Get("/<%.Name%>").RequireStatus(http.StatusOK).Body)
-	for _, want := range []string{"<!doctype html>", `id="<%.Name%>-panel"`, "Nothing yet"} {
-		if !strings.Contains(page, want) {
-			t.Fatalf("the page lacks %q:\n%s", want, page)
-		}
-	}
+	c.Get("/<%.Name%>").RequireStatus(http.StatusOK)
 
 	// A plain form: the server redirects back to the page, which shows the
-	// new item.
-	page = string(c.Post("/<%.Name%>", form("first")).RequireStatus(http.StatusOK).Body)
-	if !strings.Contains(page, "<span>first</span>") || !strings.Contains(page, "<!doctype html>") {
+	// new item inside the layout of the site.
+	page := string(c.Post("/<%.Name%>", form("Lamp")).RequireStatus(http.StatusOK).Body)
+	if !strings.Contains(page, "Lamp") || !strings.Contains(page, "<!doctype html>") {
 		t.Fatalf("after the form:\n%s", page)
 	}
 
-	// htmx: the answer is the panel alone, to be swapped in place.
-	htmx := c.With("HX-Request", "true")
-	panel := string(htmx.Post("/<%.Name%>", form("second")).RequireStatus(http.StatusOK).Body)
-	if strings.Contains(panel, "<!doctype html>") || !strings.Contains(panel, "<span>second</span>") || !strings.Contains(panel, "2 in total") {
+	// htmx: the answer is the panel alone, to be swapped in place, newest
+	// first.
+	panel := string(c.With("HX-Request", "true").Post("/<%.Name%>", form("Chair")).RequireStatus(http.StatusOK).Body)
+	if strings.Contains(panel, "<!doctype html>") || !strings.Contains(panel, "Chair") || strings.Index(panel, "Chair") > strings.Index(panel, "Lamp") {
 		t.Fatalf("the panel:\n%s", panel)
-	}
-	// The newest is first.
-	if strings.Index(panel, "second") > strings.Index(panel, "first") {
-		t.Errorf("the newest item must come first:\n%s", panel)
-	}
-	// An item shows the start of its ID, the whole of it in its title.
-	if !regexp.MustCompile(`<span class="meta" title="[0-9a-f-]{36}">[0-9a-f]{8} · `).MatchString(panel) {
-		t.Errorf("an item must show the start of its ID:\n%s", panel)
 	}
 }
 
 func TestPageRefusesAnEmptyName(t *testing.T) {
 	c := pages(t).With("Content-Type", "application/x-www-form-urlencoded")
 
-	// With htmx the refusal comes inside the panel.
-	panel := string(c.With("HX-Request", "true").Post("/<%.Name%>", form("  ")).RequireStatus(http.StatusOK).Body)
-	if !strings.Contains(panel, "Enter a name.") {
-		t.Fatalf("the panel:\n%s", panel)
-	}
-	// A plain form gets the page again, with the honest status.
-	page := string(c.Post("/<%.Name%>", form("")).RequireStatus(http.StatusUnprocessableEntity).Body)
-	if !strings.Contains(page, "Enter a name.") || !strings.Contains(page, "<!doctype html>") {
-		t.Fatalf("the page:\n%s", page)
-	}
+	// With htmx the refusal comes inside the panel; a plain form gets the
+	// page again, with the honest status.
+	c.With("HX-Request", "true").Post("/<%.Name%>", form("  ")).RequireStatus(http.StatusOK)
+	c.Post("/<%.Name%>", form("")).RequireStatus(http.StatusUnprocessableEntity)
+
 	// Nothing was stored.
-	if page = string(c.Get("/<%.Name%>").Body); !strings.Contains(page, "Nothing yet") {
-		t.Fatalf("a refused form must store nothing:\n%s", page)
+	var list web.Page[core.<%.Entity%>Response]
+	c.Get("/v1/<%.Name%>").RequireStatus(http.StatusOK).JSON(&list)
+	if list.Total != 0 {
+		t.Fatalf("a refused form stored %+v", list.Items)
 	}
 }

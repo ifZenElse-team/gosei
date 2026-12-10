@@ -168,7 +168,7 @@ func (h *Handler) Unsubscribe(ctx context.Context, in *UnsubscribeInput) (*struc
 	if err != nil {
 		return nil, web.NotFound(CodeLinkNotFound, "this link is not known: open it again from the e-mail")
 	}
-	return nil, mapErr(h.service.Unsubscribe(ctx, ref.Subscriber, ref.Mailing))
+	return nil, h.service.Unsubscribe(ctx, ref.Subscriber, ref.Mailing)
 }
 
 // internal/newsletter/module.go
