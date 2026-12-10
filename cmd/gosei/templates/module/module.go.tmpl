@@ -55,13 +55,14 @@ var migrations embed.FS
 var templates embed.FS
 <% end %>
 // Module is the <%.Name%> module. Give it its dependencies through New.
+// To log, take the application's logger in Init (gosei.Initializer) and
+// build the service there with app.Logger(): "The logger of a module" in
+// the guide (docs/modules.md).
 type Module struct {
 	handler *core.Handler
 }
 
-// New creates the module. To log, take the application's logger in Init
-// (gosei.Initializer) and build the service there with app.Logger():
-// "The logger of a module" in the guide (docs/modules.md).
+// New creates the module.
 <%- if eq .DB "pgx" %>
 func New(db *data.DB) *Module {
 	service := core.NewService(core.NewRepository(db))
