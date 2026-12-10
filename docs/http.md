@@ -830,10 +830,13 @@ production unless the API is public.
 
 In this order:
 
-1. **Request id.** `X-Request-Id` from the client is kept when it is 8–128
-   characters of letters, digits, `-` and `_`; otherwise one is generated.
-   It is in the response header, in the context (so in every log record) and
-   in error bodies. The trace ID of a valid W3C `traceparent` goes into the
+1. **Request id.** `X-Request-Id` from the client is kept when it is 1–128
+   characters of ASCII letters, digits, `-` and `_` (`saga-1`); otherwise
+   one is generated, and the first replacement of each instance is logged
+   (`http.request_id.replaced`, with the reason, never the value the client
+   sent — what a log record never carries). The ID in use is in the
+   response header, in the context (so in every log record) and in error
+   bodies. The trace ID of a valid W3C `traceparent` goes into the
    context as well (`trace_id`); without one the request has no trace ID.
    A call to another service through [the client](httpclient.md) forwards
    both.

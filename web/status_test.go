@@ -604,3 +604,52 @@ func TestTheErrorPageGetsTheFieldErrors(t *testing.T) {
 		t.Errorf("the problem: %d %s", status, body)
 	}
 }
+
+// TestARequestIDIsKeptOrItsReplacementLogged sends a short request ID,
+// which is kept, and one that is not a request ID, which is replaced: the
+// replacement is logged once per server, with the reason and without the
+// value the client sent.
+func TestARequestIDIsKeptOrItsReplacementLogged(t *testing.T) {
+	logs := &records{}
+	server := web.New(web.Config{Host: "127.0.0.1"})
+	app := gosei.New(gosei.Config{Name: "test", Env: "test", ShutdownTimeout: 5 * time.Second},
+		gosei.WithLogger(slog.New(logs)))
+	app.Use(failing{}).Use(server)
+	goseitest.Run(t, app)
+	get := func(id string) string {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+server.Addr()+"/ok", nil)
+		req.Header.Set(web.HeaderRequestID, id)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.Header.Get(web.HeaderRequestID)
+	}
+	if got := get("saga-1"); got != "saga-1" {
+		t.Errorf("the request ID saga-1 came back as %q; want it kept", got)
+	}
+	for range 2 {
+		if got := get("bad id!"); got == "bad id!" || len(got) != 36 {
+			t.Errorf("the request ID %q came back as %q; want a generated one", "bad id!", got)
+		}
+	}
+	logs.mu.Lock()
+	defer logs.mu.Unlock()
+	var replaced []slog.Record
+	for _, rec := range logs.list {
+		if rec.Message == "http.request_id.replaced" {
+			replaced = append(replaced, rec)
+		}
+	}
+	if len(replaced) != 1 {
+		t.Fatalf("%d records http.request_id.replaced; want one for the first replacement", len(replaced))
+	}
+	replaced[0].Attrs(func(a slog.Attr) bool {
+		if strings.Contains(a.Value.String(), "bad id") {
+			t.Errorf("the record carries what the client sent: %s=%s", a.Key, a.Value)
+		}
+		return true
+	})
+}

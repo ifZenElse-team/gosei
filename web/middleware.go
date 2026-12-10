@@ -18,19 +18,23 @@ import (
 	"github.com/ifzenelse-team/gosei/problem"
 )
 
-// requestID takes X-Request-Id from the client when it looks sane and
-// generates one otherwise. The id is put into the request context (the
-// logger picks it up), the request headers (a proxy forwards it upstream)
-// and the response headers (the client can quote it to support).
+// requestID takes X-Request-Id from the client when it looks sane
+// (logger.ValidRequestID) and generates one otherwise. The id is put into
+// the request context (the logger picks it up), the request headers (a
+// proxy forwards it upstream) and the response headers (the client can
+// quote it to support). The first ID a server replaces is logged, with the
+// reason and without the value, so that a client whose IDs are lost can
+// be told why; the response always carries the ID in use.
 //
 // The trace ID of a valid W3C traceparent goes into the context too, so
 // that the records of the request carry trace_id and the calls it makes
 // through package httpclient carry the trace on. Without one, the request
 // has no trace ID: the server does not start traces.
-func requestID() fiber.Handler {
+func (s *Server) requestID() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		id := c.Get(HeaderRequestID)
-		if !validRequestID(id) {
+		replaced, sent := id != "" && !logger.ValidRequestID(id), len(id)
+		if !logger.ValidRequestID(id) {
 			id = uuid.NewString()
 		}
 		c.Request().Header.Set(HeaderRequestID, id)
@@ -40,23 +44,18 @@ func requestID() fiber.Handler {
 			ctx = logger.WithTraceID(ctx, trace)
 		}
 		c.SetContext(ctx)
+		if replaced {
+			s.replacedID.Do(func() {
+				reason := "longer than " + strconv.Itoa(logger.MaxRequestIDLength) + " characters"
+				if sent <= logger.MaxRequestIDLength {
+					reason = "characters other than ASCII letters, digits, - and _"
+				}
+				s.log.WarnContext(ctx, "http.request_id.replaced", "header", HeaderRequestID, "reason", reason,
+					"detail", "a request ID the server does not keep is replaced by a generated one, in the response too; only the first is logged")
+			})
+		}
 		return c.Next()
 	}
-}
-
-func validRequestID(s string) bool {
-	if len(s) < 8 || len(s) > 128 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		switch {
-		case ch >= '0' && ch <= '9', ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch == '-', ch == '_':
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 // accessLog writes one record per served request.

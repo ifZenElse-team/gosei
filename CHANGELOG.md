@@ -30,6 +30,12 @@ minor version may change the API.
   (`.Errors`), which [Server-rendered pages](docs/pages.md#errors) now
   documents with the lines that show them; the `error.html` of a project
   shows `.Detail` only — add them there.
+- **A request ID of fewer than 8 characters is kept** (`X-Request-Id:
+  saga-1`), by the HTTP and the gRPC server and in a received event: the
+  shape is 1–128 ASCII letters, digits, `-` and `_`. One that is not a
+  request ID is still replaced, and the first replacement of an instance is
+  logged (`http.request_id.replaced`, with the reason and without the
+  value) instead of passing unnoticed.
 - **A streamed response is logged when it ends.** The access log wrote
   the record of `c.SendStream`/`c.SendStreamWriter` (and of an SSE of
   Huma) when the handler returned — `latency_ms=6 bytes=-1` for a 5 s
