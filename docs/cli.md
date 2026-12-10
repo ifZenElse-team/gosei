@@ -1166,6 +1166,13 @@ The development database: the services of `compose.yaml`, run by Docker.
 After `gosei db reset` the migrations are applied again the next time the
 application starts.
 
+**A database of your own is not gosei's.** When the database `.env` points
+to answers and Docker has no container of the project's `compose.yaml` —
+a PostgreSQL started some other way — `gosei db reset`, `down` and `psql`
+refuse before they do anything, and say what to run instead (`psql` against
+that server, `DROP DATABASE`/`CREATE DATABASE` to empty it); `gosei db up`
+says there is nothing to start. `gosei dev` uses such a database as it is.
+
 ## Commands of the application
 
 `gosei routes`, `gosei openapi`, `gosei env`, `gosei grpc-methods`,
