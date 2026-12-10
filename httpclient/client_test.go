@@ -352,6 +352,30 @@ func TestNewPanicsWithoutAName(t *testing.T) {
 	httpclient.New("", httpclient.Config{})
 }
 
+// The deadline of the caller's context ends the call in the transport,
+// before http.Client's own timer: the error is a timeout all the same.
+func TestADeadlineOfTheContextIsATimeout(t *testing.T) {
+	remote := httpclienttest.New(t)
+	remote.On("GET /slow", httpclienttest.Response{Delay: 5 * time.Second})
+	client := httpclient.New("remote", httpclient.Config{BaseURL: remote.URL, Timeout: 30 * time.Second})
+	run(t, client)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/slow", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Do(req)
+	var nerr net.Error
+	if !errors.As(err, &nerr) || !nerr.Timeout() {
+		t.Fatalf("err = %v, want a timeout", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "calling "+remote.URL+"/slow") {
+		t.Errorf("err = %v, want the deadline and where the call went", err)
+	}
+}
+
 func TestTimeout(t *testing.T) {
 	remote := httpclienttest.New(t)
 	remote.On("GET /slow", httpclienttest.Response{Delay: 5 * time.Second})
