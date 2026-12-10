@@ -50,6 +50,30 @@ func Sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
+// Cut returns a context that ends a moment before ctx, the context of a
+// shutdown: at its deadline less a fifth of the time left, at most a
+// second. Work still running then is cut, and the moment left is for
+// releasing what it held — a claimed delivery or job given back — before
+// the deadline, after which the database closes. Without a deadline it
+// ends with ctx.
+func Cut(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithDeadline(ctx, deadline.Add(-min(time.Until(deadline)/5, time.Second)))
+}
+
+// Bound returns a context with the values of ctx that ends when work —
+// the context of the work in hand, cancelled at the cut of a shutdown —
+// ends, or after timeout; not when ctx ends. What a loop took before it
+// was asked to stop is finished with it.
+func Bound(ctx, work context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	stop := context.AfterFunc(work, cancel)
+	return ctx, func() { stop(); cancel() }
+}
+
 // FirstLine keeps an error short for a table: a panic carries its stack in
 // the following lines, which go to the log only.
 func FirstLine(s string) string {

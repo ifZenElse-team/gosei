@@ -154,9 +154,11 @@ On SIGTERM — `docker stop`, a rolling update — the application
    stops with GOAWAY, finishing its calls, and its clients move to the
    other instances;
 3. stops the runners — the relay of the outbox, the workers of the queue
-   of jobs: a delivery or a job being handled finishes or, past the
-   timeout, is handed to another instance when its lease runs out — and
-   then the modules, in reverse order;
+   of jobs, the consumers of a broker: they take no new work, and what is
+   in hand — a delivery, a job, an event received being stored — finishes
+   or, a moment before the timeout, is cut and released, so that another
+   instance takes it at once, not after its lease or the broker's
+   acknowledgement timeout — and then the modules, in reverse order;
 4. exits with 0.
 
 All of it shares `APP__SHUTDOWN_TIMEOUT` (15s); the drain is taken from it

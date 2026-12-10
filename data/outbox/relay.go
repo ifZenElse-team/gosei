@@ -56,7 +56,9 @@ type claimed struct {
 func (o *Outbox) work(loops, handlers context.Context) {
 	for loops.Err() == nil {
 		wake := o.wake.Wait() // before the claim, so no wake-up is missed
-		d, err := o.claim(loops)
+		// A claim is not cut by the stop: one cancelled after the database
+		// committed it would hold the delivery for a lease.
+		d, err := o.claim(handlers)
 		if err != nil {
 			if loops.Err() != nil {
 				return
@@ -75,8 +77,31 @@ func (o *Outbox) work(loops, handlers context.Context) {
 			timer.Stop()
 			continue
 		}
+		if loops.Err() != nil {
+			o.release(handlers, d, "the instance stopped before the handler ran")
+			return
+		}
 		o.deliver(handlers, d)
 	}
+}
+
+// release gives back a claimed delivery whose handler did not run or was
+// cut by the shutdown: the attempt does not count, and the delivery is due
+// at once — for another instance, which the commit wakes.
+func (o *Outbox) release(ctx context.Context, d *claimed, why string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	_, err := o.db.Pool().Exec(ctx, `WITH r AS (
+		UPDATE gosei_outbox_deliveries SET attempts = attempts - 1, next_attempt_at = now()
+		WHERE id = $1 AND attempts = $2 AND state = 'pending' RETURNING 1
+	) SELECT pg_notify('`+notifyChannel+`', '') FROM r`, d.id, d.attempt)
+	attrs := []any{"event", d.event, "event_id", d.eventID, "subscriber", d.subscriber}
+	if err != nil {
+		// The lease runs out, and another instance takes it then.
+		o.log.ErrorContext(ctx, "events.relay.failed", append(attrs, "err", wrap("release a delivery at shutdown", err))...)
+		return
+	}
+	o.log.InfoContext(ctx, "events.released", append(attrs, "reason", why)...)
 }
 
 func (o *Outbox) claim(ctx context.Context) (*claimed, error) {
@@ -135,6 +160,11 @@ func (o *Outbox) deliver(handlers context.Context, d *claimed) {
 			ID: d.eventID, Event: d.event, Subscriber: d.subscriber, Attempt: d.attempt, PublishedAt: d.publishedAt, Source: d.source,
 		}, d.payload)
 		cancel()
+		if err != nil && handlers.Err() != nil {
+			// Cut by the shutdown: not a failure of the handler.
+			o.release(ctx, d, "the instance stopped during the handler: "+relay.FirstLine(err.Error()))
+			return
+		}
 	}
 
 	// Recorded even when the handlers were cancelled at shutdown.

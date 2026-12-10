@@ -7,6 +7,29 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Upgrading from v0.7.0
+
+- **A broker adapter of the application's own** (an `events.Broker` other
+  than `events/nats`) follows the stop that `eventstest.RunBrokerTests`
+  now checks: when the context of `Consume` ends, the handler of the
+  message in hand gets a context that is not cancelled with it, and the
+  messages received and not handled are handed back at once
+  ([Another broker](docs/broker.md#another-broker)).
+
+### Fixed
+
+- **A stopping instance hands its events and jobs over at once.** An
+  event received from the broker while the application stopped failed
+  with `outbox: store an event received from the broker: context
+  canceled` and came again only after the ack wait (30 s); a delivery or a
+  job whose handler was cut at the deadline waited for its lease (twice
+  the timeout, a minute by default), with an empty last error in `events
+  status`. Now the work in hand finishes, what is cut a moment before the
+  deadline is released — due at once, the attempt not counted
+  (`events.released`, `jobs.released`) — and the other instances are
+  woken; the NATS consumer hands back the messages it pulled and did not
+  store ([Shutdown](docs/deployment.md#shutdown)).
+
 ## [v0.7.0] — 2026-12-10
 
 ### Upgrading from v0.6.0
