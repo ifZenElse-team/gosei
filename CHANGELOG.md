@@ -26,6 +26,10 @@ minor version may change the API.
 
 ### Fixed
 
+- The error page of a site receives the field errors of a refused form
+  (`.Errors`), which [Server-rendered pages](docs/pages.md#errors) now
+  documents with the lines that show them; the `error.html` of a project
+  shows `.Detail` only — add them there.
 - **A streamed response is logged when it ends.** The access log wrote
   the record of `c.SendStream`/`c.SendStreamWriter` (and of an SSE of
   Huma) when the handler returned — `latency_ms=6 bytes=-1` for a 5 s

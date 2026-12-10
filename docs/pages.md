@@ -258,8 +258,21 @@ A handler returns errors as everywhere else — `web.NotFound(code, detail)`,
 
 - a browser (`Accept: text/html`) gets `templates/error.html` of the shell,
   rendered in the layout, with the status. The template receives the
-  problem: `.Status`, `.Title`, `.Detail`, `.Code`, `.RequestID`;
+  problem: `.Status`, `.Title`, `.Detail`, `.Code`, `.RequestID`, and
+  `.Errors`, the field errors of a refused input (`web.Invalid`), each with
+  `.Location`, `.Message` and `.Code`;
 - a program gets the problem as JSON, as from the API.
+
+The page shows the field errors where there are some — what an import of a
+file refused line by line has to say:
+
+```html
+{{with .Errors}}
+<ul class="errors">
+  {{range .}}<li>{{.Message}}</li>{{end}}
+</ul>
+{{end}}
+```
 
 The same holds for a route that does not exist, for a panic, and for a
 form a browser posts: a form refused before its handler runs — over a rate

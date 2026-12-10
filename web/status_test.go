@@ -553,3 +553,54 @@ func TestADownloadOutlastsTheWriteTimeout(t *testing.T) {
 		}
 	}
 }
+
+// importing is a module whose form refuses a file with field errors.
+type importing struct{}
+
+func (importing) Name() string { return "importing" }
+
+func (importing) Routes(r *web.Router) {
+	r.Fiber().Post("/import", func(fiber.Ctx) error {
+		return web.Invalid(
+			web.FieldError("body.file", "line 3 has no title", nil),
+			web.FieldError("body.file", "line 7 has an unknown status", "closed?"))
+	})
+}
+
+// TestTheErrorPageGetsTheFieldErrors refuses a form with web.Invalid: the
+// error page receives the field errors (.Errors) to show them, and a
+// program gets the same problem as JSON.
+func TestTheErrorPageGetsTheFieldErrors(t *testing.T) {
+	pages := view.New(view.Config{}, fstest.MapFS{
+		"templates/layout.html": &fstest.MapFile{Data: []byte(`{{block "content" .}}{{end}}`)},
+		"templates/error.html": &fstest.MapFile{Data: []byte(
+			`{{define "content"}}{{.Detail}}{{range .Errors}}|{{.Location}}: {{.Message}}{{end}}{{end}}`)},
+	})
+	server := web.New(web.Config{Host: "127.0.0.1"}, web.WithViews(pages))
+	app := gosei.New(gosei.Config{Name: "test", Env: "test", ShutdownTimeout: 5 * time.Second})
+	app.Use(pages, importing{}).Use(server)
+	goseitest.Run(t, app)
+
+	post := func(accept string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+server.Addr()+"/import", strings.NewReader("a=b"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.Header.Set("Accept", accept)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	status, page := post("text/html")
+	if want := "validation failed|body.file: line 3 has no title|body.file: line 7 has an unknown status"; status != 422 || page != want {
+		t.Errorf("the page: %d %q, want 422 %q", status, page, want)
+	}
+	status, body := post("application/json")
+	if status != 422 || !strings.Contains(body, `"errors":[{"message":"line 3 has no title","location":"body.file"}`) {
+		t.Errorf("the problem: %d %s", status, body)
+	}
+}
