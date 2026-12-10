@@ -198,6 +198,10 @@ minor version may change the API.
   files](docs/frontend.md#the-frameworks-files)).
 ### Fixed
 
+- A call of `httpclient` ended by the deadline of its context is a timeout
+  again (`net.Error`, `Timeout()`): the error that names where the call went
+  hid it whenever the deadline fired before the client's own timer.
+
 - An operation whose `RawBody` is tagged with a JSON content type is
   refused when it is registered, with the way out: Huma validated every
   JSON body against the schema of `RawBody`, a binary string, and answered
