@@ -177,13 +177,9 @@ func buildTestImage(t *testing.T, root string, proxy *frameworkProxy) string {
 	args := []string{"build", "--progress=plain", "--tag", image,
 		"--add-host=host.docker.internal:host-gateway",
 		"--build-arg", "GOPROXY=" + proxy.docker + ",https://proxy.golang.org",
-		"--build-arg", "REVISION=test",
-		// The images of Docker Hub, through the prefix of the Dockerfile.
-		"--build-arg", "IMAGE_PREFIX=" + dockerHubPrefix()}
+		"--build-arg", "REVISION=test"}
 	for _, arg := range dockerfileArgs(t, filepath.Join(root, "Dockerfile")) {
-		if !strings.HasPrefix(arg[1], "${IMAGE_PREFIX}") {
-			args = append(args, "--build-arg", arg[0]+"="+dockerHub(arg[1]))
-		}
+		args = append(args, "--build-arg", arg[0]+"="+dockerHub(arg[1]))
 	}
 	args = append(args, ".")
 	start := time.Now()
@@ -232,12 +228,6 @@ func dockerHub(image string) string {
 		image = "library/" + image
 	}
 	return mirror + "/" + image
-}
-
-// dockerHubPrefix is the IMAGE_PREFIX of the Dockerfile that pulls the
-// images of Docker Hub from where dockerHub does.
-func dockerHubPrefix() string {
-	return strings.TrimSuffix(dockerHub("x"), "x")
 }
 
 func hostModCache(t *testing.T) string {

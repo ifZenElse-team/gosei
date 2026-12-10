@@ -69,12 +69,6 @@ minor version may change the API.
   they are and keep working; to move one, `git mv
   src/features/save-order src/features/order/save` and change its imports
   (`@/features/order/save`).
-- **A build argument for a mirror or a proxy of Docker Hub**: the
-  Dockerfile takes `IMAGE_PREFIX` and puts it in front of `GO_IMAGE` and
-  `NODE_IMAGE` (`gosei build --image --build-arg
-  IMAGE_PREFIX=mirror.gcr.io/library/`); empty, as by default, nothing
-  changes ([Deployment](docs/deployment.md#the-image)). An unchanged
-  Dockerfile gets it with `gosei docs`.
 - `gosei env --check` names every difference of `.env.example` in one
   run, each with its variable: a refused value, a variable missing or read
   by no field, a description or a default that changed, a line `--write`

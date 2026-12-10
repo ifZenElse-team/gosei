@@ -75,13 +75,12 @@ framework").
 
 | Argument | Default | For |
 |----------|---------|-----|
-| `IMAGE_PREFIX` | empty | a mirror or a proxy of Docker Hub, in front of the images of Docker Hub (`GO_IMAGE`, `NODE_IMAGE`), with the slash at the end: `mirror.gcr.io/library/`, a Harbor proxy, the dependency proxy of GitLab; the runtime image, of `gcr.io`, is left as it is |
-| `GO_IMAGE`, `NODE_IMAGE`, `RUNTIME_IMAGE` | the pinned images | another image, or a digest pin (`golang:1.27-alpine3.25@sha256:…`) |
+| `GO_IMAGE`, `NODE_IMAGE`, `RUNTIME_IMAGE` | the pinned images | a registry mirror (`mirror.gcr.io/library/golang:…`, a Harbor proxy), or a digest pin (`golang:1.27-alpine3.25@sha256:…`) |
 | `GOPROXY`, `GOPRIVATE` | Go's | a module proxy of one's own; private modules |
 | `REVISION` | empty | the commit, in the label `org.opencontainers.image.revision`; `gosei build --image` passes it |
 
 ```sh
-gosei build --image --build-arg IMAGE_PREFIX=mirror.gcr.io/library/
+gosei build --image --build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.27-alpine3.25
 docker build --secret id=netrc,src=$HOME/.netrc --build-arg GOPRIVATE=gitlab.com/acme/* .
 ```
 
