@@ -1,0 +1,24 @@
+{{/* The sign-up page of own accounts (AUTH__SIGN_UP=open). The form is the
+     body of POST /v1/auth/sign-up: email, password, name. After it, .Sent:
+     the account signs in once the link sent to the address is followed. */}}
+{{define "title"}}Sign up · {{appName}}{{end}}
+
+{{define "content"}}
+<section class="card">
+  <h2>Sign up</h2>
+  {{if .Sent}}
+  <p>We sent a link to your address. Follow it to verify the address; then sign in.</p>
+  {{else}}
+  <form method="post" action="/sign-up" class="stack">
+    <input name="email" type="email" value="{{.Form.Value "email"}}" placeholder="E-mail" aria-label="E-mail" autocomplete="email" required />
+    {{with .Form.Error "email"}}<p class="error">{{.}}</p>{{end}}
+    <input name="name" value="{{.Form.Value "name"}}" placeholder="Your name (optional)" aria-label="Name" autocomplete="name" maxlength="100" />
+    {{with .Form.Error "name"}}<p class="error">{{.}}</p>{{end}}
+    <input name="password" type="password" placeholder="Password, at least {{.MinPasswordLength}} characters" aria-label="Password" autocomplete="new-password" minlength="{{.MinPasswordLength}}" required />
+    {{with .Form.Error "password"}}<p class="error">{{.}}</p>{{end}}
+    <button type="submit">Sign up</button>
+  </form>
+  {{end}}
+  <p class="hint">Have an account? <a href="/sign-in">Sign in</a>.</p>
+</section>
+{{end}}

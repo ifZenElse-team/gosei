@@ -435,7 +435,7 @@ func (d templateData) APISchemas() []apiSchema {
 	if d.AuthSession() {
 		// The schemas of the operations of own accounts (/v1/auth).
 		for _, name := range []string{"PageSessionUser", "Session", "SessionChangePasswordRequest", "SessionCreateUserRequest",
-			"SessionMe", "SessionMeResponse", "SessionSetPasswordRequest", "SessionSignInRequest", "SessionUpdateUserRequest", "SessionUser"} {
+			"SessionMe", "SessionMeResponse", "SessionSetPasswordRequest", "SessionSignInRequest", "SessionUpdateMeRequest", "SessionUpdateUserRequest", "SessionUser"} {
 			schemas = append(schemas, apiSchema{name, name})
 		}
 	}

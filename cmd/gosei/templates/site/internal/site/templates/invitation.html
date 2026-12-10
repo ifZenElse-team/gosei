@@ -1,0 +1,27 @@
+{{/* The page of the link of an invitation (AUTH__SIGN_UP=invitation or
+     open). .Email is the address invited, empty when the link is invalid,
+     used or expired. The form is the body of POST
+     /v1/auth/invitations/accept: token, name, password; accepted, the person
+     is signed in. */}}
+{{define "title"}}Join · {{appName}}{{end}}
+
+{{define "content"}}
+<section class="card">
+  <h2>Join {{appName}}</h2>
+  {{if .Email}}
+  <p>You are invited as <strong>{{.Email}}</strong>. Choose your password.</p>
+  {{with .Form.Message}}<p class="error">{{.}}</p>{{end}}
+  {{with .Form.Error "token"}}<p class="error">{{.}}</p>{{end}}
+  <form method="post" action="/invitation" class="stack">
+    <input type="hidden" name="token" value="{{.Form.Value "token"}}" />
+    <input name="name" value="{{.Form.Value "name"}}" placeholder="Your name" aria-label="Name" autocomplete="name" maxlength="100" />
+    {{with .Form.Error "name"}}<p class="error">{{.}}</p>{{end}}
+    <input name="password" type="password" placeholder="Password, at least {{.MinPasswordLength}} characters" aria-label="Password" autocomplete="new-password" minlength="{{.MinPasswordLength}}" required />
+    {{with .Form.Error "password"}}<p class="error">{{.}}</p>{{end}}
+    <button type="submit">Join</button>
+  </form>
+  {{else}}
+  <p class="error">The link is invalid or has expired. Ask whoever invited you to invite you again.</p>
+  {{end}}
+</section>
+{{end}}

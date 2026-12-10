@@ -100,6 +100,9 @@ func assemble(app *gosei.App, cfg Config) {
 	// Users sign in with an e-mail address and a password; the session is
 	// kept in a cookie. The first administrator:
 	//   gosei users create you@example.com --role admin
+	// Invitations, the open sign-up and the password reset (AUTH__SIGN_UP,
+	// AUTH__PASSWORD_RESET) send links: give session.WithSender the mail of
+	// the application ("Delivering the links" in auth.md of the guide).
 	userAccounts := session.New(db, cfg.Auth<% if eq .Frontend "templates" %>, session.WithPages()<% end %>)
 	app.Use(userAccounts)
 

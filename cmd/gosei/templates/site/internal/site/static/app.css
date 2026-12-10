@@ -164,6 +164,19 @@ button:disabled {
   cursor: progress;
 }
 
+form.stack {
+  flex-direction: column;
+}
+
+form.stack .error {
+  margin: 0;
+}
+
+.ok {
+  margin: 0 0 0.75rem;
+  color: var(--ok);
+}
+
 .error {
   margin: 0 0 0.75rem;
   padding: 0.5rem 0.75rem;
