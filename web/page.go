@@ -77,3 +77,28 @@ func NewPage[T any](items []T, total int64, q PageQuery) Page[T] {
 	}
 	return Page[T]{Items: items, Total: total, Page: q.Page, PageSize: q.PageSize}
 }
+
+// Pages is the number of pages of the list, at least 1: what a pager of a
+// page shows ("page 3 of 12").
+func (p Page[T]) Pages() int {
+	if p.PageSize < 1 || p.Total <= 0 {
+		return 1
+	}
+	return int((p.Total + int64(p.PageSize) - 1) / int64(p.PageSize))
+}
+
+// Prev is the number of the page before this one, 0 on the first.
+func (p Page[T]) Prev() int {
+	if p.Page <= 1 {
+		return 0
+	}
+	return min(p.Page-1, p.Pages())
+}
+
+// Next is the number of the page after this one, 0 on the last.
+func (p Page[T]) Next() int {
+	if p.Page >= p.Pages() {
+		return 0
+	}
+	return p.Page + 1
+}
