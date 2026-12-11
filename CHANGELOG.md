@@ -330,6 +330,14 @@ minor version may change the API.
 
 ### Fixed
 
+- **A request the server cannot read is a 400 that quotes nothing.** A
+  space in a query that was not escaped got fasthttp's own text as the
+  detail — "unsupported http version …" with the bytes of the request,
+  its headers and their secrets (`Authorization`, `Cookie`) included —, in
+  the answer and in the access log. It now says what is malformed and how
+  a query is escaped. `webtest` fails a test whose query has a space
+  that is not escaped, saying to build it with `url.Values`
+  ([Testing](docs/testing.md#a-module-through-http)).
 - **An empty field of a member that may be `null` binds as `null`**
   (`web.Bind`, `view.Submit`): a `<select>` of an assignee with "nobody", a
   number or a date cleared. It was absent, so a form could not set a

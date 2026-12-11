@@ -312,6 +312,12 @@ func (c *Client) send(method, path string, reader io.Reader, contentType string)
 	if err != nil {
 		c.t.Fatalf("webtest: %v", err)
 	}
+	if strings.ContainsFunc(req.URL.RawQuery, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+		// Go sends a query as it is given: the server could not read the
+		// request line.
+		c.t.Fatalf("webtest: %s %s: the query has a space or a control character, which a client sends escaped; "+
+			"build it with url.Values: \"/v1/issues?\" + url.Values{\"q\": {\"first or second\"}}.Encode()", method, path)
+	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}

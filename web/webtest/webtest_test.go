@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 	"testing"
@@ -168,4 +169,19 @@ func TestAServerBehindAProxy(t *testing.T) {
 	plain.With("X-Forwarded-For", "203.0.113.7").Get("/v1/once").RequireStatus(http.StatusNoContent)
 	plain.With("X-Forwarded-For", "203.0.113.8").Get("/v1/once").
 		RequireProblem(http.StatusTooManyRequests, web.CodeRateLimited)
+}
+
+// TestAQueryThatIsNotEscapedFailsTheTest: Go sends a query as it is given,
+// and the server cannot read a request line with a space in it; the client
+// says so rather than handing over the server's refusal.
+func TestAQueryThatIsNotEscapedFailsTheTest(t *testing.T) {
+	msg := failure(t, func(tb testing.TB) {
+		webtest.New(tb, []gosei.Module{whoami{}}).Get("/v1/whoami?q=first or second")
+	})
+	if !strings.Contains(msg, "sends escaped") || !strings.Contains(msg, "url.Values") {
+		t.Fatalf("%q", msg)
+	}
+	// A path is escaped by Go; an escaped query goes through.
+	c := webtest.New(t, []gosei.Module{whoami{}})
+	c.Get("/v1/nothing here?"+url.Values{"q": {"first or second"}}.Encode()).RequireProblem(http.StatusNotFound, "not_found")
 }

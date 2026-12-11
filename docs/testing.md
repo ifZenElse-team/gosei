@@ -75,6 +75,10 @@ The client:
 - `Upload(path, values, files…)` — a `POST` with a `multipart/form-data`
   body: the values, then each `webtest.File{Field, Name, ContentType,
   Content}` as a part ([Uploads](http.md#uploads)).
+- A query is part of the path, escaped as a client sends it:
+  `c.Get("/v1/issues?" + url.Values{"q": {"first or second"}}.Encode())`.
+  A query with a space that is not escaped fails the test, saying so:
+  Go would send it as it is, and the server cannot read such a request.
 - `c.With(header, value)` — a client that adds a header to every request.
 - `c.SignedWith(hook)` — a client that signs every request with a
   `web.HMAC`, for a `web.Signed` operation ([Signed
