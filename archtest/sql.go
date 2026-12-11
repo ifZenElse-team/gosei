@@ -296,6 +296,9 @@ type foreignKey struct {
 	onUpdate string
 	file     string
 	line     int // of REFERENCES
+	// before tells that the table it refers to did not exist yet when the
+	// key was declared: it is created later, or never.
+	before bool
 }
 
 // tableDef is a table as the migrations leave it.
@@ -529,7 +532,7 @@ func (s *schema) references(file, table, constraint string, columns []string, li
 		}
 	}
 	key := &foreignKey{name: constraint, from: table, to: target, columns: columns, targets: targets,
-		onDelete: "no action", onUpdate: "no action", file: file, line: line}
+		onDelete: "no action", onUpdate: "no action", file: file, line: line, before: s.tables[target] == nil && target != table}
 	for !p.done() {
 		t := p.peek()
 		switch {

@@ -101,7 +101,14 @@ func TestViolations(t *testing.T) {
 			"module-name internal/Billing2/module.go:5",
 			"module-name internal/order_lines/module.go:5",
 		}},
-		{"direction", []string{"foreign-key-direction migrations/00001_init.sql:2"}},
+		{"direction", []string{"foreign-key-direction migrations/00001_init.sql:2", "migration-order migrations/00001_init.sql:2"}},
+		// A module registered before its dependency, a key to a table a
+		// later migration creates; a key to itself and to a table created
+		// before, a registration with a directive pass.
+		{"order", []string{
+			"registration-order main.go:16",
+			"migration-order migrations/00001_create_issues.sql:4",
+		}},
 		// The reference to a user passes, with or without the column and
 		// with RESTRICT; CASCADE, another table, another column, another
 		// table of the framework and a query of one do not.
@@ -328,7 +335,7 @@ func (r *recordingTB) Fatalf(f string, args ...any) {
 func TestVerify(t *testing.T) {
 	r := &recordingTB{TB: t}
 	archtest.Verify(r, project(t, "direction"))
-	if len(r.errors) != 1 || !strings.HasPrefix(r.errors[0], "migrations/00001_init.sql:2: foreign key") {
+	if len(r.errors) != 2 || !strings.HasPrefix(r.errors[0], "migrations/00001_init.sql:2: foreign key") || !strings.Contains(r.errors[1], "orders is created further down in this migration") {
 		t.Errorf("errors: %q", r.errors)
 	}
 	if len(r.logs) != 1 || !strings.Contains(r.logs[0], "flat module") {
