@@ -800,16 +800,13 @@ type Service struct {
 }
 ```
 
-<!-- excerpt: internal/notifications/internal/core/service.go -->
-```go
-	// CreateOnce stores a notification of an event, once: a second call
-	// with the same event ID does nothing.
-	CreateOnce(ctx context.Context, eventID, name string) error
-```
+and the repository a method:
 
 <!-- excerpt: internal/notifications/internal/core/repository.go -->
 ```go
-func (r *repository) CreateOnce(ctx context.Context, eventID, name string) error {
+// CreateOnce stores a notification of an event, once: a second call with
+// the same event ID does nothing.
+func (r *Repository) CreateOnce(ctx context.Context, eventID, name string) error {
 	_, err := r.db.Conn(ctx).Exec(ctx,
 		"INSERT INTO notifications (name, event_id) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING",
 		name, eventID)
