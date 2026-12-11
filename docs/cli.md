@@ -1220,11 +1220,15 @@ gosei does not stop, delete or open it: `gosei db down` and `psql` refuse
 before they do anything, and say what to run instead (`psql` against that
 server); `gosei db up` says there is nothing to start; `gosei dev` uses it
 as it is. `gosei db reset` **empties** it instead of deleting it: the
-application lists every schema of the database with its tables
-(`go run . migrate reset`), asks — `--yes` without a terminal — and drops
-them and applies every migration again (`migrate reset --yes`). A "no" runs
-nothing but the listing. It needs a framework whose `migrate` command has
-`reset`; with an older one the command says to update `data`.
+application lists the schemas it uses with their tables, and the other
+schemas it leaves alone (`go run . migrate reset`), asks — `--yes` without
+a terminal — and drops them and applies every migration again
+(`migrate reset --yes`). A "no" runs nothing but the listing. The
+application does this only on a development database —
+`DATABASE__DEVELOPMENT=true`, which the `.env` of a new project sets, and
+`APP__ENV=local` — and refuses otherwise; `gosei db reset` shows its
+refusal. It needs a framework whose `migrate` command has `reset`; with an
+older one the command says to update `data`.
 
 ## Commands of the application
 
@@ -1258,8 +1262,9 @@ gosei migrate status
 gosei migrate down            # the last migration of the project
 gosei migrate down billing    # the last migration of a module that ships its own
 gosei migrate redo            # the last migration rolled back as it was applied, and applied again
-gosei migrate reset           # list every schema and table of the database; with --yes, drop them
-                              # and apply every migration again (development: gosei db reset runs it)
+gosei migrate reset           # list the schemas the application uses; with --yes, empty them and
+                              # apply every migration again (gosei db reset runs it)
+                              # redo and reset: only with DATABASE__DEVELOPMENT=true and APP__ENV=local
 gosei events status           # the deliveries of events, per subscriber, and the failed ones;
                               # the events published to nobody (no subscriber);
                               # with a broker, the events published and received

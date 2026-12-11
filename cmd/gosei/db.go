@@ -290,6 +290,13 @@ func resetForeign(ctx context.Context, e env, u *ui, yes bool, addr string) erro
 		return fmt.Errorf("the database at %s answers, and it is not the one of %s: gosei did not start it, so it cannot delete it, "+
 			"and the framework of this project is too old to empty it (its migrate command has no reset: go get github.com/ifzenelse-team/gosei/data@latest).\n\n%s",
 			addr, composeFile, foreignHint(e, addr))
+	case strings.Contains(text, "refused: it destroys data"):
+		for _, line := range strings.Split(text, "\n") {
+			if i := strings.Index(line, "migrate reset: refused"); i >= 0 {
+				return fmt.Errorf("the database at %s is not the one of %s, and the application refuses to empty it: %s", addr, composeFile, line[i:])
+			}
+		}
+		return fmt.Errorf("the application refuses to empty the database at %s:\n\n%s", addr, text)
 	case err == nil || !strings.Contains(text, "pass --yes to drop it"):
 		if err == nil {
 			err = errors.New("the application listed nothing to drop")

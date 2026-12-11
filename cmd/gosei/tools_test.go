@@ -354,6 +354,21 @@ func TestDBCommandsLeaveADatabaseOfOneselfAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.ran(t, "docker compose ps --all --quiet", "go run . migrate reset", "go run . migrate reset --yes")
+	// The application refuses outside development: its message is shown,
+	// and nothing but the refused listing runs.
+	r = &recorder{onRun: func(c command) error {
+		if c.name == "go" {
+			fmt.Fprint(c.stderr, "error: migrate reset: refused: it destroys data, so it runs only on a development database — DATABASE__DEVELOPMENT=true (it is false), …\nexit status 1\n")
+			return errors.New("exit status 1")
+		}
+		return nil
+	}}
+	e, _ = r.env(projectWithDatabase(t, open))
+	if err := run(ctx, []string{"db", "reset", "--yes"}, e); err == nil || !strings.Contains(err.Error(), "refuses to empty it: migrate reset: refused") || !strings.Contains(err.Error(), "DATABASE__DEVELOPMENT=true") {
+		t.Errorf("got %v", err)
+	}
+	r.ran(t, "docker compose ps --all --quiet", "go run . migrate reset")
+
 	// A project on a framework without "migrate reset" is told how to get it.
 	r = &recorder{onRun: func(c command) error {
 		if c.name == "go" {

@@ -35,11 +35,19 @@ func logsOf(app *gosei.App, event string) []string {
 	return out
 }
 
-// migrate runs the migrate command of an application on the database of cfg.
+// migrate runs the migrate command of an application on the database of
+// cfg, a development database (DATABASE__DEVELOPMENT).
 func migrate(t *testing.T, cfg data.Config, fsys fs.FS, args ...string) (string, error) {
 	t.Helper()
+	cfg.Development = true
+	return migrateIn(t, "local", cfg, fsys, args...)
+}
+
+// migrateIn runs the migrate command of an application with the APP__ENV.
+func migrateIn(t *testing.T, env string, cfg data.Config, fsys fs.FS, args ...string) (string, error) {
+	t.Helper()
 	var out strings.Builder
-	cmd := gosei.New(gosei.Config{Name: "test"}, gosei.WithStdout(&out), gosei.WithLogger(goseitest.New().Logger()))
+	cmd := gosei.New(gosei.Config{Name: "test", Env: env}, gosei.WithStdout(&out), gosei.WithLogger(goseitest.New().Logger()))
 	cmd.Use(data.New(cfg, data.WithMigrations(fsys)))
 	err := cmd.Execute(context.Background(), append([]string{"migrate"}, args...))
 	return out.String(), err
@@ -188,7 +196,8 @@ func TestResetEmptiesTheDatabase(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "nothing was dropped; pass --yes") {
 		t.Errorf("reset without --yes: %v", err)
 	}
-	for _, want := range []string{"Database " + cfg.Name, "schema public: gosei_migration_checksums, gosei_migrations, made_by_hand, orders", "schema reports: daily", "every migration is applied again"} {
+	for _, want := range []string{"Database " + cfg.Name, "everything in schema public: gosei_migration_checksums, gosei_migrations, made_by_hand, orders",
+		"Left alone", "schema reports: daily", "every migration is applied again"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the listing lacks %q:\n%s", want, out)
 		}
@@ -204,7 +213,52 @@ func TestResetEmptiesTheDatabase(t *testing.T) {
 	if got := scalar[string](t, db.Conn(ctx), "SELECT note FROM orders"); got != "first" {
 		t.Errorf("after the reset: %q", got)
 	}
-	if got := scalar[bool](t, db.Conn(ctx), "SELECT to_regclass('made_by_hand') IS NULL AND to_regnamespace('reports') IS NULL"); !got {
-		t.Error("the reset left objects behind")
+	if got := scalar[bool](t, db.Conn(ctx), "SELECT to_regclass('made_by_hand') IS NULL"); !got {
+		t.Error("the reset left objects of public behind")
+	}
+	// A schema the application does not use is not its to drop.
+	if got := scalar[bool](t, db.Conn(ctx), "SELECT to_regclass('reports.daily') IS NOT NULL"); !got {
+		t.Error("the reset dropped a schema outside the search_path of the application")
+	}
+}
+
+// reset and redo destroy data: they refuse, before anything, a database
+// that is not a development one — DATABASE__DEVELOPMENT not set, or
+// APP__ENV other than local — with or without --yes.
+func TestResetAndRedoRefuseOutsideDevelopment(t *testing.T) {
+	cfg := datatest.Config(t)
+	ctx := context.Background()
+	db := data.New(cfg, data.WithMigrations(project))
+	app := goseitest.New()
+	app.Use(db)
+	goseitest.Run(t, app)
+
+	development := cfg
+	development.Development = true
+	for _, tc := range []struct {
+		env string
+		cfg data.Config
+	}{{"local", cfg}, {"", cfg}, {"production", cfg}, {"production", development}, {"staging", development}} {
+		for _, args := range [][]string{{"reset"}, {"reset", "--yes"}, {"redo"}} {
+			out, err := migrateIn(t, tc.env, tc.cfg, project, args...)
+			if err == nil || !strings.Contains(err.Error(), "refused: it destroys data") || !strings.Contains(err.Error(), "DATABASE__DEVELOPMENT=true") ||
+				!strings.Contains(err.Error(), "Production data is never reset") {
+				t.Errorf("APP__ENV=%q development=%t %v: %v", tc.env, tc.cfg.Development, args, err)
+			}
+			if strings.Contains(out, "Dropped") {
+				t.Errorf("a refused %v listed the database:\n%s", args, out)
+			}
+		}
+	}
+	// Nothing changed: every migration applied, the rows there.
+	if got := scalar[string](t, db.Conn(ctx), "SELECT status FROM orders"); got != "new" {
+		t.Errorf("orders: %q", got)
+	}
+	if got := scalar[int](t, db.Conn(ctx), "SELECT max(version_id) FROM gosei_migrations"); got != 3 {
+		t.Errorf("version = %d, want 3", got)
+	}
+	// down is the operator's rollback of a release: it is not refused.
+	if out, err := migrateIn(t, "production", cfg, project, "down"); err != nil || !strings.Contains(out, "rolled back 00003_add_status.sql") {
+		t.Errorf("down in production: %v\n%s", err, out)
 	}
 }

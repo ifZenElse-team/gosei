@@ -42,6 +42,7 @@ either by URL or by host, user and name; the URL wins.
 | `DATABASE__MAX_CONN_IDLE_TIME` | `5m` | |
 | `DATABASE__CONNECT_TIMEOUT` | `5s` | |
 | `DATABASE__MIGRATE` | `true` | apply migrations at startup |
+| `DATABASE__DEVELOPMENT` | `false` | development only: allows `migrate reset` and `migrate redo`; the `.env` of a new project sets it, a deployment never does |
 
 ## In development
 
@@ -385,9 +386,17 @@ old `Up` never made:
   way and applies the file again;
 - `gosei migrate down` rolls it back that way;
 - `gosei db reset` empties the database, and the next start applies every
-  migration. On a database gosei did not start it drops every schema of the
-  database instead, after listing them with their tables and asking
-  ([gosei db](cli.md#gosei-db)).
+  migration. On a database gosei did not start it empties the schemas the
+  application uses instead, after listing them with their tables and
+  asking ([gosei db](cli.md#gosei-db)).
+
+`redo` and `reset` destroy data, so **they run only on a development
+database**: `DATABASE__DEVELOPMENT=true` — which the `.env` of a new
+project sets and nothing else should — and `APP__ENV` `local` (its
+default). Anywhere else they refuse before they read anything, naming both
+settings; no flag overrides it, `--yes` included. Production data is never
+reset by them. `down` is not refused: it is the operator's rollback of a
+release, one named migration of one sequence, as it always was.
 
 The warning `db.migration.changed` names the one to run: `redo` for the
 last migration, `db reset` for an earlier one. A migration applied by a
@@ -458,9 +467,14 @@ module name. `redo` is `down` and then `up` of that one migration, both
 with the file as described in [A migration changed after it was
 applied](#a-migration-changed-after-it-was-applied); a migration that has no
 statements now is rolled back only. `reset` is for a development database
-of one's own: it drops every schema but PostgreSQL's own, with everything
-in them, creates `public` again and applies every migration; without
-`--yes` it only lists what it would drop. `gosei migrate …` runs the same
+of one's own: it drops the schemas the application uses — those of its
+`search_path` that exist, `public` as a rule — with everything in them
+(gosei cannot tell the application's objects from others inside a schema:
+the listing says "everything in schema public"), creates them again and
+applies every migration. Other schemas are left alone and listed as such:
+they may be another application's, or an extension's; one the migrations
+create is dropped by hand. Without `--yes` it only lists. Both `redo` and
+`reset` refuse outside development (above). `gosei migrate …` runs the same
 command in the project.
 
 With `DATABASE__MIGRATE=false` nothing is applied at startup, and `migrate

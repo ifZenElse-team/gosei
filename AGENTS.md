@@ -904,7 +904,15 @@ of a leftover database — states what it is about to delete, asks, requires
 nothing and that somebody else's files at the same path survive. On a
 database gosei did not start, `gosei db reset` has the application state
 it (`migrate reset` lists the schemas and their tables and drops nothing
-without `--yes`) and asks itself.
+without `--yes`) and asks itself. **A command of the application binary
+that destroys data refuses outside development** — the binary runs in
+production with production credentials, and `--yes` is passed by habit:
+`migrate reset` and `redo` run only with `DATABASE__DEVELOPMENT=true`
+(set by the `.env` of a new project, never by the image) and `APP__ENV`
+`local`, checked before anything is read; no flag overrides it. Such a
+command drops only what is the application's: `reset` empties the
+schemas of its `search_path`, never the other schemas of the database.
+(`APP__ENV` alone is not the guard: its default is `local`.)
 
 **Migrations in development** (`data/migrate.go`): an empty migration —
 the skeleton of `gosei gen migration` — is never applied (`upToEmpty`);

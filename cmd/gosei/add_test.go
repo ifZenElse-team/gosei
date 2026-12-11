@@ -339,6 +339,8 @@ func TestAddDatabase(t *testing.T) {
 			has(t, root, "main_test.go", `"github.com/ifzenelse-team/gosei/data/datatest"`, "\tcfg.Database = datatest.Config(t)\n\tassemble(app, cfg)")
 			has(t, root, "README.md", "gosei gen migration")
 			has(t, root, "migrations/migrations.go", "package migrations", "//go:embed *", "func Files() fs.FS")
+			has(t, root, ".env", "DATABASE__DEVELOPMENT=true")
+			has(t, root, ".env.example", "DATABASE__DEVELOPMENT=true")
 
 			r.ran(t, "go mod tidy")
 			for _, w := range []string{"✔ Wrote compose.yaml and the settings in .env", "✔ Wired it into main.go and config.go", "✔ Resolved dependencies", "✔ Wrote migrations/, the migrations of the project", "✔ Updated README.md and AGENTS.md", "In memory      hello — existing modules are not rewritten", "its constructor then takes " + constructorArg(variant)} {

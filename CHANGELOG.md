@@ -154,6 +154,9 @@ minor version may change the API.
   (`migration-order`). A project that has either fails its tests after
   moving to this version; the message says how to fix it, and
   `archtest:allow <reason>` on the line accepts it.
+- **`gosei db reset` and `gosei migrate redo` on a database gosei did not
+  start need `DATABASE__DEVELOPMENT=true`** in the `.env` of the developer
+  (never in a deployment); without it they refuse and say so.
 - The first start of this version adds a column `content` to
   `gosei_migration_checksums`: the text of each migration file applied,
   recorded from now on (and for every applied file still unchanged), so
@@ -175,11 +178,16 @@ minor version may change the API.
   stop it; `migrate down` rolls back the same way. `db.migration.changed`
   says which command to run: `gosei migrate redo` for the last migration,
   `gosei db reset` for an earlier one ([Data](docs/data.md#a-migration-changed-after-it-was-applied)).
-- **`migrate reset`** of the application lists every schema of the
-  database with its tables and, with `--yes`, drops them and applies every
-  migration again. `gosei db reset` runs it for a database gosei did not
-  start, after showing the list and asking — it refused such a database
+- **`migrate reset`** of the application lists the schemas it uses (its
+  `search_path`) with their tables, and the other schemas it leaves alone,
+  and with `--yes` empties them and applies every migration again.
+  `gosei db reset` runs it for a database gosei did not start, after
+  showing the list and asking — it refused such a database
   ([gosei db](docs/cli.md#gosei-db)).
+- `DATABASE__DEVELOPMENT` marks a development database: `migrate reset`
+  and `migrate redo` refuse to run without it, or with an `APP__ENV` other
+  than `local`, whatever the flags. The `.env` of a new project, and
+  `gosei add db`, set it.
 - `gosei new --resource`, a choice of the wizard after the first module:
   bare or a resource.
 - The architecture check reports `registration-order` — a module

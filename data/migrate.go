@@ -544,9 +544,11 @@ Actions:
   down <module>    roll back the last applied migration of a module that ships its own
   redo [module]    roll back the last applied migration and apply it again: after its file
                    was edited in development (the rollback runs the file as it was applied)
-  reset [--yes]    drop every schema of the database with everything in it and apply every
-                   migration again: a development database started by hand. Without --yes
-                   it only lists what it would drop
+  reset [--yes]    empty the schemas the application uses (its search_path) and apply every
+                   migration again. Without --yes it only lists what it would drop
+
+redo and reset run only on a development database: DATABASE__DEVELOPMENT=true and
+APP__ENV=local. No flag overrides that.
 `
 
 func (db *DB) migrateCommand(ctx context.Context, out io.Writer, args []string) error {
@@ -574,6 +576,12 @@ func (db *DB) migrateCommand(ctx context.Context, out io.Writer, args []string) 
 	}
 	if (action == "down" || action == "redo") && module == "" && !db.hasProject {
 		return fmt.Errorf("migrate %s: name the module, e.g. \"migrate %s orders\"; the application has no project migrations (data.WithMigrations)", action, action)
+	}
+
+	if action == "reset" || action == "redo" {
+		if err := db.development(action); err != nil {
+			return err
+		}
 	}
 
 	// A command runs without the Start phase, so it connects on its own.
@@ -750,6 +758,23 @@ func (db *DB) migrateDown(ctx context.Context, out io.Writer, module string, red
 	return fmt.Errorf("migrate: no module %q with migrations", module)
 }
 
+// development refuses an action that destroys data — reset, redo — unless
+// the database is a development one: DATABASE__DEVELOPMENT is set, which
+// only the .env of a developer does, and APP__ENV, when set, is local. No
+// flag overrides it: production data is never reset by this command.
+func (db *DB) development(action string) error {
+	env := db.env
+	if db.cfg.Development && (env == "" || env == "local") {
+		return nil
+	}
+	if env == "" {
+		env = "local"
+	}
+	return fmt.Errorf("migrate %s: refused: it destroys data, so it runs only on a development database — DATABASE__DEVELOPMENT=true (it is %t), "+
+		"which only the .env of a developer sets, and APP__ENV=local (it is %q). Production data is never reset by this command, and no flag changes that; "+
+		"there, undo a migration with a new one", action, db.cfg.Development, env)
+}
+
 // sourceOf returns the path of the file of a version, or "".
 func sourceOf(p *goose.Provider, version int64) string {
 	for _, s := range p.ListSources() {
@@ -760,14 +785,16 @@ func sourceOf(p *goose.Provider, version int64) string {
 	return ""
 }
 
-// migrateReset empties the database the application uses — every schema
-// but PostgreSQL's own, with everything in it; public is created again,
-// empty — and applies every migration. It is the development reset of a
-// database gosei did not start, so it cannot delete the database itself.
-// Without yes it lists what it would drop and fails.
+// migrateReset empties the schemas the application uses — those of its
+// search_path that exist, public as a rule — with everything in them,
+// creates them again and applies every migration. Other schemas of the
+// database are left alone and listed as such: they may be another
+// application's, or an extension's. It runs only on a development database
+// (development); without yes it lists what it would drop and fails.
 func (db *DB) migrateReset(ctx context.Context, out io.Writer, yes bool) error {
 	rows, err := db.pool.Query(ctx, `
-		SELECT n.nspname, coalesce(string_agg(c.relname, ', ' ORDER BY c.relname), '')
+		SELECT n.nspname, n.nspname = ANY (current_schemas(false)),
+			coalesce(string_agg(c.relname, ', ' ORDER BY c.relname), '')
 		FROM pg_namespace n
 		LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relkind IN ('r', 'p', 'v', 'm')
 		WHERE n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
@@ -775,43 +802,62 @@ func (db *DB) migrateReset(ctx context.Context, out io.Writer, yes bool) error {
 	if err != nil {
 		return err
 	}
-	type schema struct{ name, tables string }
-	var schemas []schema
+	type schema struct {
+		name   string
+		used   bool
+		tables string
+	}
+	var used, others []schema
 	for rows.Next() {
 		var s schema
-		if err := rows.Scan(&s.name, &s.tables); err != nil {
+		if err := rows.Scan(&s.name, &s.used, &s.tables); err != nil {
 			rows.Close()
 			return err
 		}
-		schemas = append(schemas, s)
+		if s.tables == "" {
+			s.tables = "no tables"
+		}
+		if s.used {
+			used = append(used, s)
+		} else {
+			others = append(others, s)
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	if len(used) == 0 {
+		return errors.New("migrate reset: the search_path of the connection names no schema that exists; nothing to reset")
+	}
 	cfg := db.pool.Config().ConnConfig
-	fmt.Fprintf(out, "Database %s at %s:%d. Dropped, with every row in them:\n", cfg.Database, cfg.Host, cfg.Port)
-	for _, s := range schemas {
-		tables := s.tables
-		if tables == "" {
-			tables = "no tables"
+	fmt.Fprintf(out, "Database %s at %s:%d. Dropped, with everything in them, every row included:\n", cfg.Database, cfg.Host, cfg.Port)
+	for _, s := range used {
+		fmt.Fprintf(out, "  everything in schema %s: %s\n", s.name, s.tables)
+	}
+	if len(others) > 0 {
+		fmt.Fprintln(out, "Left alone (not in the search_path of the application; drop one yourself if the migrations create it):")
+		for _, s := range others {
+			fmt.Fprintf(out, "  schema %s: %s\n", s.name, s.tables)
 		}
-		fmt.Fprintf(out, "  schema %s: %s\n", s.name, tables)
 	}
 	fmt.Fprintln(out, "Then every migration is applied again.")
 	if !yes {
 		return errors.New("migrate reset: nothing was dropped; pass --yes to drop it")
 	}
-	for _, s := range schemas {
-		if _, err := db.pool.Exec(ctx, "DROP SCHEMA "+pgx.Identifier{s.name}.Sanitize()+" CASCADE"); err != nil {
+	for _, s := range used {
+		id := pgx.Identifier{s.name}.Sanitize()
+		if _, err := db.pool.Exec(ctx, "DROP SCHEMA "+id+" CASCADE"); err != nil {
 			return fmt.Errorf("migrate reset: drop schema %s: %w", s.name, err)
 		}
-	}
-	if _, err := db.pool.Exec(ctx, "CREATE SCHEMA public"); err != nil {
-		return fmt.Errorf("migrate reset: create schema public: %w", err)
-	}
-	if _, err := db.pool.Exec(ctx, "GRANT USAGE ON SCHEMA public TO PUBLIC"); err != nil {
-		return fmt.Errorf("migrate reset: %w", err)
+		if _, err := db.pool.Exec(ctx, "CREATE SCHEMA "+id); err != nil {
+			return fmt.Errorf("migrate reset: create schema %s: %w", s.name, err)
+		}
+		if s.name == "public" {
+			if _, err := db.pool.Exec(ctx, "GRANT USAGE ON SCHEMA public TO PUBLIC"); err != nil {
+				return fmt.Errorf("migrate reset: %w", err)
+			}
+		}
 	}
 	if err := db.migrateUp(ctx); err != nil {
 		return err
