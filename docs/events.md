@@ -546,8 +546,9 @@ re-queued 1 failed delivery of notifications
 - `PENDING` waits for its first attempt, `RETRYING` has failed at least
   once and will be tried again (its next attempt is listed), `FAILED` is
   parked, `DELIVERED` is delivered and not yet deleted by the retention.
-  `LAST ERROR` is the first line of the error, cut at 80 characters; the
-  log (`events.retry`, `events.parked`) has all of it.
+  `LAST ERROR` is the first line of the error, cut at 80 characters;
+  `gosei events status --wide` shows it whole, and the log
+  (`events.retry`, `events.parked`) has all of it.
 - `gosei events retry` puts every failed delivery back in the queue, from
   attempt 1, and wakes the relays. `gosei events retry notifications`
   limits it to the subscriptions of one module,
@@ -557,6 +558,14 @@ re-queued 1 failed delivery of notifications
   counted by name, with the time of the last one — rolled-back
   publications are not counted. Subscribe to it, make it public, or stop
   publishing it.
+- `gosei events discard <event ID>` deletes the failed deliveries of one
+  event for good — a delivery that can never succeed, such as an event
+  whose payload the handler refuses —, `gosei events discard notifications`
+  those of one module, `… notifications:orders.created` of one
+  subscription. It lists what it is about to delete and asks; without a
+  terminal it deletes nothing unless given `--yes`. Only failed deliveries
+  are deleted: those pending or retrying are left alone. A discarded
+  delivery is never delivered; its event goes with the retention.
 - A delivery to a subscriber the application no longer has is listed as
   `(not subscribed in this application)`. If the subscription was removed
   for good, delete its deliveries:
@@ -567,7 +576,33 @@ while the application runs.
 
 There is no health check of the outbox: parked deliveries do not make an
 instance unable to serve, and taking it out of the load balancer would not
-deliver them. Watch `events.parked` in the logs, or `events status`.
+deliver them. Alert on its metrics instead.
+
+### Metrics
+
+With the web module, `/metrics` serves the state of the outbox, read from
+its tables when it is scraped (the inbox of a broker included: its
+deliveries are those of its subscribers), by subscriber — the
+subscriptions of the code, so the series are few:
+
+| Metric | Type | |
+|---|---|---|
+| `events_deliveries{subscriber,state}` | gauge | deliveries `pending`, `retrying`, `parked` (failed, waiting for `events retry` or `events discard`) |
+| `events_deliveries_oldest_seconds{subscriber}` | gauge | age of the event of the oldest delivery pending or retrying; 0 for none |
+| `events_outcomes_total{subscriber,outcome}` | counter | outcomes this instance recorded: `delivered`, `retried`, `parked` |
+
+The gauges are read from the database, so every instance serves the same
+value: aggregate them with `max`, not `sum`. The counters are of each
+instance: `sum` them. For example:
+
+```
+max by (subscriber) (events_deliveries{state="parked"}) > 0       # a delivery is parked
+max by (subscriber) (events_deliveries_oldest_seconds) > 300      # a subscriber is 5 minutes behind
+```
+
+The subscriber of the events relayed to a broker is `broker:<event>`. A
+store that cannot be read is left out of that scrape, with a
+`web.metrics.failed` warning in the log.
 
 ## Testing
 

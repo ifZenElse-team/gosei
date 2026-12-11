@@ -132,6 +132,7 @@ type Queue struct {
 	stop     context.CancelFunc   // ends the loops
 	cancel   context.CancelFunc   // ends the handlers still running
 	held     relay.Held[*claimed] // claimed jobs whose outcome is not recorded
+	counted  relay.Outcomes       // the outcomes this instance recorded, by kind
 	loops    sync.WaitGroup
 	handlers sync.WaitGroup
 	outcomes chan *outcome // to the recorder
@@ -471,7 +472,8 @@ func (q *Queue) Stop(ctx context.Context) error {
 }
 
 // Wait returns when no job of a kind of the application is running, due
-// or waiting for a retry, and no schedule of the application is due — or
+// or waiting for a retry, no schedule of the application is due, and this
+// instance holds no job whose outcome it has not finished recording — or
 // with an error when ctx ends first. A job enqueued for later (At, After)
 // that is not yet due is not waited for, nor is a parked one or one of a
 // paused group; a waiting job of a cancelled group is, until the queue has
@@ -495,7 +497,7 @@ func (q *Queue) Wait(ctx context.Context) error {
 		if err != nil {
 			return wrap("count the jobs to do", err)
 		}
-		if busy == 0 && due == 0 {
+		if busy == 0 && due == 0 && len(q.held.IDs()) == 0 {
 			return nil
 		}
 		select {

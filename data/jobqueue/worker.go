@@ -358,7 +358,7 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 		}
 	}
 
-	o := &outcome{id: c.id, attempt: c.attempt, at: q.clock.Now(), ctx: ctx, attrs: attrs, grouped: c.group != (jobs.GroupID{}),
+	o := &outcome{id: c.id, kind: k.Name, attempt: c.attempt, at: q.clock.Now(), ctx: ctx, attrs: attrs, grouped: c.group != (jobs.GroupID{}),
 		// A finished job of a kind with a concurrency limit frees a place:
 		// the other instances are told.
 		notify: k.Concurrency > 0}

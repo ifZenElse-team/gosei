@@ -544,9 +544,11 @@ Logs, never with the payload:
 | `broker.connected`, `broker.disconnected`, `broker.unavailable` | info, warn | the NATS connection |
 | `broker.stream.created` | info | the module created the stream |
 
-There are no metrics of the broker: what matters — events waiting, events
-parked — is in the database and in `events status`; a counter in one
-instance would not tell it.
+What matters — events waiting, events parked — is in the database: in
+`events status` and in the metrics of the outbox
+(`events_deliveries{subscriber="broker:orders.created"}`, and the
+subscribers of the events received; see [Events](events.md#metrics)).
+There are no metrics of the connection to the broker.
 
 ## Testing
 

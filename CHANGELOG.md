@@ -152,6 +152,28 @@ minor version may change the API.
 - `rpctest.Fake.SetDown` takes the fake of a remote service away and
   brings it back at the same address: a test of what a module does while
   the service it calls is down, and after it returns.
+- **Metrics of the outbox and of the queue of jobs**, served by the web
+  module at `/metrics`, read from their tables when it is scraped:
+  `events_deliveries{subscriber,state}` (pending, retrying, parked),
+  `events_deliveries_oldest_seconds{subscriber}`,
+  `events_outcomes_total{subscriber,outcome}`, `jobs_queued{kind,state}`
+  (pending, running, retrying, parked), `jobs_late_seconds{kind}`,
+  `jobs_outcomes_total{kind,outcome}` — a parked event or job can be
+  alerted on. The inbox of a broker is counted by the subscribers of the
+  events received. A module of the application's own offers the same
+  through `events.Monitored` and `jobs.Monitored`; the core has no
+  Prometheus dependency ([Events](docs/events.md#metrics), [Jobs](docs/jobs.md#metrics)).
+- **`events discard <event ID|subscriber|module>`** deletes failed (parked)
+  deliveries for good — one that can never succeed was removed with SQL
+  only. It lists what it is about to delete and asks; without a terminal
+  it needs `--yes`. Pending and retrying deliveries are left alone.
+  A parked job is dropped with `jobs cancel <id>`, which the guide now says.
+- `events status --wide` and `jobs status --wide` show every error whole;
+  without it the error is still cut at 80 characters, and the command says
+  how to see it all.
+- `gosei.Confirm` asks a question of a command on the standard input, and
+  returns `gosei.ErrNotConfirmed` without a terminal; `gosei.WithStdin`
+  gives a test the answers ([Commands](docs/application.md#commands)).
 - **The account flows of own accounts** (`auth/session`): how people get
   an account is a setting, `AUTH__SIGN_UP` — `closed` (administrators
   create them; the default), `invitation` (administrators also invite an
@@ -380,6 +402,9 @@ minor version may change the API.
   the other service healthy. The backoff now grows to 5 s at most, and a
   call that finds the connection failed has it made again at once (at most
   every 100 ms) ([The connection](docs/grpc.md#the-connection)).
+- `Wait` of the outbox and of the queue of jobs also waits for the outcomes
+  this instance is still recording, so that what a test reads after it —
+  the log, the metrics — has them.
 - `golang.org/x/net` v0.64.0 in `web`, `rpc` and `auth/session`
   (GO-2026-7052). The same report and GO-2026-7038 are also in the standard
   library before Go 1.27.5: build applications with Go 1.27.5 or later.

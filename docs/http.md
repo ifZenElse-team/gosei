@@ -957,7 +957,7 @@ In this order:
 |------|---------|
 | `/healthz` | liveness: 200 while the process serves |
 | `/readyz` | readiness: 200 when every module implementing `gosei.HealthChecker` is healthy; 503 with per-module details otherwise, and 503 `{"status":"down","reason":"shutting down"}` from the moment the application is asked to stop |
-| `/metrics` | Prometheus metrics, including Go runtime and process collectors |
+| `/metrics` | Prometheus metrics, including Go runtime and process collectors; the caches ([Cache](cache.md)), the outbox ([Events](events.md#metrics)) and the queue of jobs ([Jobs](jobs.md#metrics)) of the application |
 
 They are registered ahead of application middleware — the orchestrator and
 the scraper come without credentials — and are left out of the access log
