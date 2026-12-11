@@ -43,7 +43,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	has(t, root, "migrations/00001_create_orders.sql", "CREATE TABLE orders")
 	has(t, root, "internal/orders/internal/core/pages.go", `view.Fragment(c, "orders/index", "panel")`, "view.Submit(c, func(in *CreateInput)", "web.Bind(c, &in)", "h.service.Create")
 	page := has(t, root, "internal/orders/templates/index.html", `{{define "panel"}}`, `hx-post="/orders"`, `method="post" action="/orders"`, `hx-target="#orders-panel"`,
-		`{{.Form.Value "name"}}`, `{{with .Form.Error "name"}}`, `{{link "page" .}}`)
+		`{{.Form.Value "name"}}`, `{{range .Form.Errors "name"}}`, `{{link "page" .}}`)
 	if strings.Contains(page, "Try it") || strings.Contains(page, "<%") {
 		t.Errorf("the page of a module:\n%s", page)
 	}
@@ -256,6 +256,23 @@ func TestServerRenderedProjectPassesItsTests(t *testing.T) {
 				}
 				return string(output)
 			}
+			// The error page of the site: a way back after a refused form.
+			write(t, filepath.Join(dir, "shop", "errorpage_test.go"), `package main
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestTheErrorPage(t *testing.T) {
+	c := run(t).With("Accept", "text/html")
+	page := string(c.Get("/nowhere").RequireStatus(http.StatusNotFound).Body)
+	if !strings.Contains(page, "Back to the start page") || strings.Contains(page, "Back to the page") {
+		t.Errorf("404:\n%s", page)
+	}
+}
+`)
 			tool("mod", "tidy")
 			tool("vet", "./...")
 			if unformatted := strings.TrimSpace(tool("fmt", "./...")); unformatted != "" {
@@ -263,7 +280,7 @@ func TestServerRenderedProjectPassesItsTests(t *testing.T) {
 			}
 			// The tests of the pages of both modules must have run.
 			result := tool("test", "-count=1", "-v", "./...")
-			if strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS: TestPage") < 4 || !strings.Contains(result, "--- PASS: TestArchitecture") {
+			if strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS: TestPage") < 4 || !strings.Contains(result, "--- PASS: TestArchitecture") || !strings.Contains(result, "--- PASS: TestTheErrorPage") {
 				t.Errorf("the page tests of the generated project did not all run:\n%s", result)
 			}
 		})

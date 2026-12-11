@@ -9,7 +9,7 @@
   {{if .Done}}
   <p>Your address is verified. <a href="/sign-in">Sign in</a>.</p>
   {{else}}
-  {{with .Form.Error "token"}}<p class="error">{{.}}</p>{{end}}
+  {{range .Form.Errors "token"}}<p class="error">{{.}}</p>{{end}}
   <form method="post" action="/verify">
     <input type="hidden" name="token" value="{{.Form.Value "token"}}" />
     <button type="submit">Verify my address</button>

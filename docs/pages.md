@@ -204,9 +204,9 @@ func (h *Handler) page(c fiber.Ctx, form view.Form) error {
   <form method="post" action="/orders" hx-post="/orders" hx-target="#orders-panel" hx-swap="outerHTML">
     {{with .Form.Message}}<p class="error">{{.}}</p>{{end}}
     <input name="name" value="{{.Form.Value "name"}}" required maxlength="200">
-    {{with .Form.Error "name"}}<p class="error">{{.}}</p>{{end}}
+    {{range .Form.Errors "name"}}<p class="error">{{.}}</p>{{end}}
     <input name="count" type="number" value="{{.Form.Value "count"}}">
-    {{with .Form.Error "count"}}<p class="error">{{.}}</p>{{end}}
+    {{range .Form.Errors "count"}}<p class="error">{{.}}</p>{{end}}
     <button type="submit">Add</button>
   </form>
   …
