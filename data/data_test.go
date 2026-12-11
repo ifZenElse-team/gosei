@@ -732,7 +732,7 @@ func TestAnAppliedMigrationWhoseFileChanged(t *testing.T) {
 	}
 	edited["00002_seed_orders.sql"] = sql("-- +goose Up\nINSERT INTO orders VALUES (1, 'first'), (2, 'second');\n-- +goose Down\nDELETE FROM orders;\n")
 	logs := changedLogs(start(edited, notes))
-	if len(logs) != 1 || !strings.Contains(logs[0], "00002_seed_orders.sql") || !strings.Contains(logs[0], "Never edit an applied migration") {
+	if len(logs) != 1 || !strings.Contains(logs[0], "00002_seed_orders.sql") || !strings.Contains(logs[0], "never edit an applied migration") || !strings.Contains(logs[0], "gosei db reset") {
 		t.Errorf("the start after the edit logged %q", logs)
 	}
 	out := status(edited, "status")
