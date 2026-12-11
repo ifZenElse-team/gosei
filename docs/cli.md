@@ -21,7 +21,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei dev` | run the project — database, application, frontend — and restart on changes |
 | `gosei build` | build the frontend and the binary that embeds it |
 | `gosei db …` | manage the development database |
-| `gosei routes` | list the API operations |
+| `gosei routes` | list the API operations and the plain routes (pages, downloads), with their access and limits |
 | `gosei openapi` | print the OpenAPI document |
 | `gosei env [--write\|--check [.env]]` | the configuration variables; write or check `.env.example` from them, check `.env` |
 | `gosei migrate …` | apply or inspect database migrations |
@@ -1077,7 +1077,7 @@ then the log of the application follows:
 
   In another terminal
     gosei gen module <name>   add a module: routes, handlers, service, tests
-    gosei routes              list the API operations
+    gosei routes              list the API operations and the plain routes
     gosei migrate status      the migrations and their state
     gosei gen migration <name>  add the next migration to migrations/
     gosei build               one binary with the frontend inside

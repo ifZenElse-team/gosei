@@ -164,6 +164,7 @@ type Server struct {
 	idempotentOps     bool              // an operation is declared Idempotent
 	signed            []signedRoute     // the routes and operations declared Signed
 	routeRules        []routeRule       // the access of every route and operation, in the order of registration
+	plainRoutes       []plainRoute      // the routes registered on the Fiber router, not operations: pages, downloads
 	binder            *binder
 
 	log             *slog.Logger
@@ -210,7 +211,7 @@ func (s *Server) Init(app *gosei.App) error {
 	s.limiter, s.limited, s.signed = newLimiter(app, s.now), false, nil
 	s.idempotency, s.idempotencyShared = findIdempotencyStore(app, s.now)
 	s.idempotentOps = false
-	s.binder, s.routeRules = newBinder(), nil
+	s.binder, s.routeRules, s.plainRoutes = newBinder(), nil, nil
 	if cc := newCacheCollector(app, serviceLabels(name)); cc != nil {
 		s.metrics.registry.MustRegister(cc)
 	}
@@ -451,7 +452,7 @@ func (s *Server) Registerer() prometheus.Registerer {
 func (s *Server) Commands() []gosei.Command {
 	return []gosei.Command{
 		{Name: "openapi", Summary: "print the OpenAPI document (-o file, -json)", Run: s.openapiCommand},
-		{Name: "routes", Summary: "list the API operations", Run: s.routesCommand},
+		{Name: "routes", Summary: "list the API operations and the plain routes (pages, downloads)", Run: s.routesCommand},
 		{Name: "health", Summary: "ask the running server for /healthz (--ready: /readyz); fails unless it answers 200 — a container's HEALTHCHECK", Run: s.healthCommand},
 	}
 }
@@ -536,26 +537,40 @@ func (s *Server) openapiCommand(_ context.Context, out io.Writer, args []string)
 }
 
 func (s *Server) routesCommand(_ context.Context, out io.Writer, _ []string) error {
-	type row struct{ method, path, id, tags, access, limits string }
+	type row struct{ method, path, id, tags, access, limits, kind string }
 	var rows []row
+	limitText := func(ls []rateLimit) string {
+		limits := make([]string, 0, len(ls))
+		for _, l := range ls {
+			limits = append(limits, l.String())
+		}
+		if len(limits) == 0 {
+			return "-"
+		}
+		return strings.Join(limits, ",")
+	}
 	for path, item := range s.api.OpenAPI().Paths {
 		for method, op := range map[string]*huma.Operation{
 			"GET": item.Get, "POST": item.Post, "PUT": item.Put, "PATCH": item.Patch,
 			"DELETE": item.Delete, "HEAD": item.Head, "OPTIONS": item.Options,
 		} {
 			if op != nil {
-				limits := make([]string, 0, 1)
-				for _, l := range limitsOf(op) {
-					limits = append(limits, l.String())
-				}
-				if len(limits) == 0 {
-					limits = append(limits, "-")
-				}
-				rows = append(rows, row{method, path, op.OperationID, fmt.Sprint(op.Tags), s.ruleFor(op).String(), strings.Join(limits, ",")})
+				rows = append(rows, row{method, path, op.OperationID, fmt.Sprint(op.Tags), s.ruleFor(op).String(), limitText(limitsOf(op)), "operation"})
 			}
 		}
 	}
-	sort.Slice(rows, func(i, j int) bool {
+	// The plain routes — pages, downloads — are not operations and not in
+	// the OpenAPI document; they are listed with their access and limits.
+	for _, r := range s.plainRoutes {
+		methods := r.methods
+		if methods == nil {
+			methods = []string{"ALL"}
+		}
+		for _, m := range methods {
+			rows = append(rows, row{m, r.path, "-", "-", r.rule.String(), limitText(r.limits), "route"})
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].path != rows[j].path {
 			return rows[i].path < rows[j].path
 		}
@@ -563,9 +578,9 @@ func (s *Server) routesCommand(_ context.Context, out io.Writer, _ []string) err
 	})
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "METHOD\tPATH\tOPERATION\tTAGS\tACCESS\tLIMIT")
+	fmt.Fprintln(w, "METHOD\tPATH\tOPERATION\tTAGS\tACCESS\tLIMIT\tKIND")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.method, r.path, r.id, r.tags, r.access, r.limits)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.method, r.path, r.id, r.tags, r.access, r.limits, r.kind)
 	}
 	return w.Flush()
 }

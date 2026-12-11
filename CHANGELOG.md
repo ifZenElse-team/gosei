@@ -183,6 +183,10 @@ minor version may change the API.
 
 ### Added
 
+- `gosei routes` (`routes` of the application) also lists the plain
+  routes — pages, downloads — with their access and rate limits, in a new
+  last column `KIND`: `operation` or `route` (not in the OpenAPI
+  document).
 - **`gosei migrate redo`** (`migrate redo` of the application): the last
   migration rolled back and applied again, for a migration edited on a
   development database. The rollback runs the `Down` of the file as it was

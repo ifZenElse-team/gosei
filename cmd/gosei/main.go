@@ -154,7 +154,7 @@ func newRoot(e env) *cobra.Command {
 		newBuildCommand(e),
 		newDBCommand(e),
 		passThrough(e, "openapi", "Print the OpenAPI document of the project (-o file, -json)"),
-		passThrough(e, "routes", "List the API operations of the project"),
+		passThrough(e, "routes", "List the API operations and the plain routes (pages, downloads) of the project"),
 		passThrough(e, "env", "List the configuration variables of the project; --write updates .env.example from them, --check fails when it is out of date, --check .env checks the local configuration"),
 		passThrough(e, "grpc-methods", "List the gRPC methods of the project"),
 		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module], redo [module], reset)"),
