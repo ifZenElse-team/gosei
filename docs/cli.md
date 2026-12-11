@@ -1229,12 +1229,16 @@ gosei events status           # the deliveries of events, per subscriber, and th
 gosei events retry            # deliver the failed deliveries again
 gosei events retry notifications   # … those of one module
 gosei events retry broker     # … the events the broker rejected
+gosei events status --wide    # … with every error whole
+gosei events discard <event ID>    # delete the failed deliveries of one event for good (asks; --yes)
+gosei events discard notifications # … those of one module or subscription
 gosei events contract --write # events.json: the contract of the public events (broker.md)
 gosei events contract --check # fail when events.json is behind the code
 gosei jobs status             # the jobs of every kind, the schedules, the failed jobs
 gosei jobs retry              # run the failed jobs again
 gosei jobs retry campaigns.send    # … those of one kind; or give the ID of one job
-gosei jobs cancel <id>        # cancel a job that waits; its ID is a UUID
+gosei jobs status --wide      # … with every error whole
+gosei jobs cancel <id>        # cancel a job that waits, a failed one included, for good; its ID is a UUID
 gosei jobs pause --group campaigns.mailing:42   # keep the waiting jobs of a group from starting
 gosei jobs resume --group campaigns.mailing:42  # … let them start again
 gosei jobs cancel --group campaigns.mailing:42  # cancel the waiting jobs of a group for good
