@@ -1066,6 +1066,16 @@ and let orders handle it in its own code.
 | `foreign-table` | a module's query naming another module's table |
 | `cannot-tell` | a migration statement the check cannot read (below) |
 | `directive` | an `archtest:allow` without a reason |
+| `registration-order` | `main.go` registers a module before a module it depends on (read from the arguments of `app.Use`: calls of `New`, and variables assigned one) |
+| `migration-order` | a foreign key of a migration in `migrations/` refers to a table a later migration creates — or a statement further down the same one —, which fails on an empty database |
+
+The last two are what happens when a module generated first comes to
+depend on one generated after it: `gosei gen module` puts a new module
+last, and numbers its migration last, because nothing depends on it yet.
+Move its `New` above the modules that use it, and — while the migrations
+are applied nowhere but on your machine — renumber its migration before
+theirs and run `gosei db reset`; once they are applied elsewhere, add the
+key in a new migration instead.
 
 A package of `internal/` without a `Name` method is not a module: the check
 does not count it, does not look into it, and any module may import it.
