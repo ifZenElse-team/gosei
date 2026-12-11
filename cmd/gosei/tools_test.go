@@ -291,7 +291,7 @@ func TestDBCommands(t *testing.T) {
 func TestDBCommandsLeaveADatabaseOfOneselfAlone(t *testing.T) {
 	open, _ := ports(t)
 	ctx := context.Background()
-	for _, args := range [][]string{{"db", "reset", "--yes"}, {"db", "down"}, {"db", "psql"}} {
+	for _, args := range [][]string{{"db", "down"}, {"db", "psql"}} {
 		r := &recorder{}
 		e, _ := r.env(projectWithDatabase(t, open))
 		err := run(ctx, args, e)
@@ -309,6 +309,63 @@ func TestDBCommandsLeaveADatabaseOfOneselfAlone(t *testing.T) {
 	r.ran(t, "docker compose ps --all --quiet")
 	if !strings.Contains(out.String(), "answers already, and it is not the one of compose.yaml: nothing to start") {
 		t.Errorf("got:\n%s", out)
+	}
+
+	// db reset cannot delete such a database: it empties it through the
+	// application, which lists what goes, and only after a yes.
+	listing := "Database shop_db at 127.0.0.1:" + open + ". Dropped, with every row in them:\n  schema public: gosei_migrations, orders\nThen every migration is applied again.\n"
+	app := func(c command) error {
+		if c.String() == "go run . migrate reset" {
+			fmt.Fprint(c.stdout, listing)
+			fmt.Fprint(c.stderr, "error: migrate reset: nothing was dropped; pass --yes to drop it\nexit status 1\n")
+			return errors.New("exit status 1")
+		}
+		return nil
+	}
+	r = &recorder{onRun: app}
+	e, out = r.env(projectWithDatabase(t, open))
+	if err := run(ctx, []string{"db", "reset"}, e); err == nil || !strings.Contains(err.Error(), "drops everything listed above; pass --yes to confirm") {
+		t.Errorf("got %v", err)
+	}
+	r.ran(t, "docker compose ps --all --quiet", "go run . migrate reset")
+	if !strings.Contains(out.String(), "schema public: gosei_migrations, orders") || !strings.Contains(out.String(), "gosei did not start it, so it empties it") {
+		t.Errorf("what goes must be stated:\n%s", out)
+	}
+	// In a terminal "no" changes nothing; "yes" empties it.
+	r = &recorder{onRun: app}
+	e, out = r.env(projectWithDatabase(t, open))
+	e.interactive, e.accessible, e.stdin = true, true, &lines{rest: []string{"n"}}
+	if err := run(ctx, []string{"db", "reset"}, e); err == nil || err.Error() != "cancelled" {
+		t.Errorf("got %v", err)
+	}
+	r.ran(t, "docker compose ps --all --quiet", "go run . migrate reset")
+	if !strings.Contains(out.String(), "Drop everything listed above?") {
+		t.Errorf("got:\n%s", out)
+	}
+	e.stdin = &lines{rest: []string{"y"}}
+	r.calls = nil
+	if err := run(ctx, []string{"db", "reset"}, e); err != nil {
+		t.Fatal(err)
+	}
+	r.ran(t, "docker compose ps --all --quiet", "go run . migrate reset", "go run . migrate reset --yes")
+	r = &recorder{onRun: app}
+	e, _ = r.env(projectWithDatabase(t, open))
+	if err := run(ctx, []string{"db", "reset", "--yes"}, e); err != nil {
+		t.Fatal(err)
+	}
+	r.ran(t, "docker compose ps --all --quiet", "go run . migrate reset", "go run . migrate reset --yes")
+	// A project on a framework without "migrate reset" is told how to get it.
+	r = &recorder{onRun: func(c command) error {
+		if c.name == "go" {
+			fmt.Fprint(c.stderr, "migrate: unknown action \"reset\"\n")
+			return errors.New("exit status 1")
+		}
+		return nil
+	}}
+	e, _ = r.env(projectWithDatabase(t, open))
+	if err := run(ctx, []string{"db", "reset", "--yes"}, e); err == nil || !strings.Contains(err.Error(), "go get github.com/ifzenelse-team/gosei/data@latest") ||
+		!strings.Contains(err.Error(), "psql --host 127.0.0.1") {
+		t.Errorf("got %v", err)
 	}
 
 	// The compose database, running: the commands are run.
