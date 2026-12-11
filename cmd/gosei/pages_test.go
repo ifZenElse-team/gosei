@@ -14,16 +14,16 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	dir := t.TempDir()
 	r := &recorder{}
 	e, out := r.env(dir)
-	if err := run(ctx, []string{"new", "shop", "--frontend", "templates", "--db", "pgx", "--first-module", "orders", "--port", "9400", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "shop", "--frontend", "templates", "--db", "pgx", "--first-module", "orders", "--resource", "--port", "9400", "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	root := filepath.Join(dir, "shop")
 
 	// The shell of the site.
-	has(t, root, "internal/site/site.go", "//go:embed templates static", "func Files() fs.FS", `r.Fiber().Get("/", m.home)`, "gosei.HealthChecker")
+	has(t, root, "internal/site/site.go", "//go:embed templates static", "func Files() fs.FS", `r.Fiber().Get("/", m.home)`, "func Views(cfg view.Config) *view.Engine")
 	has(t, root, "internal/site/templates/layout.html", `{{asset "htmx.min.js"}}`, `{{block "content" .}}`, "{{range nav}}", "{{liveReload}}")
-	home := has(t, root, "internal/site/templates/home.html", "<h1>{{appName}}</h1>", "internal/site/templates/home.html", "{{range .Checks}}")
-	for _, demo := range []string{"logo", "Try it", `hx-get="/status"`, "{{range nav}}"} {
+	home := has(t, root, "internal/site/templates/home.html", "<h1>{{appName}}</h1>", "internal/site/templates/home.html")
+	for _, demo := range []string{"logo", "Try it", `hx-get="/status"`, "{{range nav}}", "connected"} {
 		if strings.Contains(home, demo) {
 			t.Errorf("the start page has %q:\n%s", demo, home)
 		}
@@ -47,13 +47,13 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	if strings.Contains(page, "Try it") || strings.Contains(page, "<%") {
 		t.Errorf("the page of a module:\n%s", page)
 	}
-	has(t, root, "internal/orders/internal/core/pages_test.go", "view.New(view.Config{}, site.Files())", "web.WithViews(engine)")
+	has(t, root, "internal/orders/internal/core/pages_test.go", "site.Views(view.Config{})", "web.WithViews(engine)")
 	has(t, root, "internal/orders/internal/core/handler_test.go", "datatest.DB(t, migrations.Files())", `"shop/migrations"`)
 	has(t, root, "internal/site/templates/layout.html", "{{range nav}}", `<meta name="htmx-config"`, `"409|422"`)
 
 	// The wiring.
-	main := has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/web/view"`, `"shop/internal/site"`,
-		"pages := view.New(cfg.View, site.Files())", "app.Use(pages)", "site.New(),", "orders.New(db),", "web.WithViews(pages),")
+	main := has(t, root, "main.go", `"shop/internal/site"`,
+		"pages := site.Views(cfg.View)", "app.Use(pages)", "site.New(),", "orders.New(db),", "web.WithViews(pages),")
 	if strings.Contains(main, "WithFrontend") {
 		t.Errorf("server-rendered pages are not a single-page frontend:\n%s", main)
 	}
@@ -81,16 +81,51 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 
 	// A module added later has pages too.
 	project, _ := r.env(root)
-	if err := run(ctx, []string{"gen", "module", "notes", "--db", "none"}, project); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "notes", "--db", "none"}, project); err != nil {
 		t.Fatal(err)
 	}
 	has(t, root, "internal/notes/templates/index.html", `hx-post="/notes"`)
 	has(t, root, "internal/notes/internal/core/pages.go", `"notes/index"`)
 	has(t, root, "main.go", "notes.New(),")
 
+	// --no-page leaves the pages out on the server too.
+	if err := run(ctx, []string{"gen", "module", "--resource", "audits", "--no-page", "--db", "none"}, project); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"internal/audits/internal/core/pages.go", "internal/audits/internal/core/pages_test.go", "internal/audits/templates"} {
+		if exists(filepath.Join(root, file)) {
+			t.Errorf("--no-page wrote %s", file)
+		}
+	}
+	if module := read(t, filepath.Join(root, "internal/audits/module.go")); strings.Contains(module, "Templates()") || strings.Contains(module, "m.handler.Page") {
+		t.Errorf("module.go of --no-page:\n%s", module)
+	}
+
+	// A site generated before site.Views: the page tests build the engine
+	// as main.go there does.
+	site := read(t, filepath.Join(root, "internal/site/site.go"))
+	write(t, filepath.Join(root, "internal/site/site.go"), strings.Replace(site, "func Views(", "func views(", 1))
+	if err := run(ctx, []string{"gen", "module", "--resource", "tags", "--db", "none"}, project); err != nil {
+		t.Fatal(err)
+	}
+	has(t, root, "internal/tags/internal/core/pages_test.go", "view.New(view.Config{}, site.Files())")
+
+	// A first module is bare unless --resource: no storage, no pages.
+	e, _ = r.env(dir)
+	if err := run(ctx, []string{"new", "bare", "--frontend", "templates", "--db", "pgx", "--first-module", "issues", "--no-tidy", "--git=false"}, e); err != nil {
+		t.Fatal(err)
+	}
+	has(t, dir, "bare/internal/issues/module.go", "func New() *Module")
+	has(t, dir, "bare/main.go", "issues.New(),")
+	for _, file := range []string{"bare/internal/issues/templates", "bare/internal/issues/internal/core/repository.go", "bare/internal/issues/internal/core/module_test.go", "bare/migrations/00001_create_issues.sql"} {
+		if exists(filepath.Join(dir, file)) {
+			t.Errorf("a bare first module has %s", file)
+		}
+	}
+
 	// A project without pages gets none in its modules.
 	e, _ = r.env(dir)
-	if err := run(ctx, []string{"new", "--first-module", "hello", "api", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "api", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range []string{"internal/site", "internal/hello/internal/core/pages.go", "internal/hello/internal/core/pages_test.go", "internal/hello/templates"} {
@@ -113,8 +148,8 @@ func TestAddServerRenderedPages(t *testing.T) {
 
 	has(t, root, "internal/site/site.go", "func Files() fs.FS")
 	has(t, root, "internal/site/static/htmx.min.js")
-	has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/web/view"`, `"example.com/acme/shop/internal/site"`,
-		"pages := view.New(cfg.View, site.Files())", "app.Use(pages)", "app.Use(site.New())",
+	has(t, root, "main.go", `"example.com/acme/shop/internal/site"`,
+		"pages := site.Views(cfg.View)", "app.Use(pages)", "app.Use(site.New())",
 		`web.New(cfg.Web, web.WithVersion("0.1.0"), web.WithViews(pages))`)
 	has(t, root, "config.go", "view.Config")
 	for _, file := range []string{".env", ".env.example"} {
@@ -138,7 +173,7 @@ func TestAddServerRenderedPages(t *testing.T) {
 	if err := run(ctx, []string{"add", "frontend", "react"}, e); err == nil || !strings.Contains(err.Error(), "already has a frontend (Go templates + htmx") {
 		t.Errorf("got %v", err)
 	}
-	if err := run(ctx, []string{"gen", "module", "orders"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, e); err != nil {
 		t.Fatal(err)
 	}
 	has(t, root, "internal/orders/internal/core/pages.go", `"orders/index"`)
@@ -204,11 +239,11 @@ func TestServerRenderedProjectPassesItsTests(t *testing.T) {
 			dir := t.TempDir()
 			ctx := context.Background()
 			e, out := testEnv(dir)
-			if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--frontend", "templates", "--db", db, "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
+			if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--frontend", "templates", "--db", db, "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			project, _ := testEnv(filepath.Join(dir, "shop"))
-			if err := run(ctx, []string{"gen", "module", "orders"}, project); err != nil {
+			if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, project); err != nil {
 				t.Fatal(err)
 			}
 			tool := func(args ...string) string {

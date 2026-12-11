@@ -305,15 +305,15 @@ func newChoices() []*choice {
 			display: func(o *newOptions) string { return layoutLabel(o.FSD) },
 		},
 		{
-			Name: "grpc", Flag: "grpc", Title: "gRPC", Label: "gRPC", Stack: true,
-			Help: "a gRPC server next to the HTTP API, for calls from other services (needs buf)",
+			Name: "grpc", Flag: "grpc", Title: "Serve gRPC?", Label: "gRPC server", Stack: true,
+			Help: "serve gRPC next to the HTTP API, for other services to call (needs buf); a service that only calls another's gRPC needs no server",
 			Description: func(*newOptions) string {
-				return "A gRPC server next to the HTTP API, for calls from other services: typed\ncontracts in proto/, code generated with buf, the same errors and IDs as HTTP."
+				return "Do other services call this one over gRPC? Then it serves gRPC next to the\nHTTP API: contracts in proto/, code generated with buf. A service that only\ncalls another's gRPC answers no: it imports that service's proto module and\ncalls it with rpc.NewClient (\"A service that only calls\" in docs/grpc.md)."
 			},
 			Type: answerSelect,
 			Values: []choiceValue{
-				{Value: "false", Label: "No — the HTTP API only", Meaning: "the HTTP API only"},
-				{Value: "true", Label: "Yes — gRPC next to the HTTP API", Meaning: "a gRPC server next to the HTTP API, contracts in proto/, the first module serving its operations over it"},
+				{Value: "false", Label: "No — the HTTP API only (also for a service that only calls gRPC)", Meaning: "no gRPC server: the HTTP API only; calling another service's gRPC needs none"},
+				{Value: "true", Label: "Yes — serve gRPC next to the HTTP API", Meaning: "a gRPC server next to the HTTP API, contracts in proto/; a first resource serves its operations over it"},
 			},
 			Kinds: bothKinds(),
 			def:   func(*newOptions) string { return "false" },
@@ -360,9 +360,9 @@ func newChoices() []*choice {
 		},
 		{
 			Name: "first-module", Flag: "first-module", Title: "First module", Label: "First module",
-			Help: "the name of the first module, in internal/<name>: a resource with its API, storage and tests; empty for none",
+			Help: "the name of the first module, in internal/<name>; empty for none",
 			Description: func(*newOptions) string {
-				return "The first module of the application, named after what it holds\n(orders): a resource with its API, its storage and its tests, in\ninternal/<name>. Leave empty to start without one."
+				return "The first module of the application, named after what it holds\n(orders), in internal/<name>. Leave empty to start without one."
 			},
 			Type: answerText, Kinds: bothKinds(),
 			def:     func(*newOptions) string { return "" },
@@ -375,6 +375,27 @@ func newChoices() []*choice {
 				}
 				return validateModuleName(strings.TrimSpace(name))
 			},
+		},
+		{
+			Name: "resource", Flag: "resource", Title: "What the first module starts as", Label: "Starts as",
+			Help: "make the first module a resource: list, get, create, update and delete of one entity, with storage, pages and tests (default: bare)",
+			Description: func(o *newOptions) string {
+				return "Bare: the module's wiring, its contract and an empty service, for your\noperations. A resource: list, get, create, update and delete of one entity\nwith a name, with its storage, pages and tests — a reference to keep or adapt."
+			},
+			Type: answerSelect,
+			Values: []choiceValue{
+				{Value: "false", Label: "Bare — wiring, contract, an empty service", Meaning: "bare: module.go, api.go and an empty service, for your operations"},
+				{Value: "true", Label: "A resource — list, get, create, update, delete", Meaning: "a resource of one entity with a name: its API, storage, pages and tests"},
+			},
+			Kinds: bothKinds(), When: "only with a first module",
+			when:    func(o *newOptions) bool { return strings.TrimSpace(o.FirstModule) != "" },
+			def:     func(*newOptions) string { return "false" },
+			get:     func(o *newOptions) string { return boolString(o.Resource) },
+			set: func(o *newOptions, v string) (err error) {
+				o.Resource, err = parseBool("resource", v)
+				return err
+			},
+			display: func(o *newOptions) string { return resourceLabel(o.Resource) },
 		},
 		{
 			Name: "port", Flag: "port", Title: "HTTP port", Label: "HTTP port",
@@ -439,7 +460,7 @@ func (f choiceFlag) Type() string {
 	switch {
 	case f.c.Type == answerNumber:
 		return "int"
-	case f.c.Type == answerConfirm, f.c.Flag == "fsd", f.c.Flag == "grpc":
+	case f.c.Type == answerConfirm, f.c.Flag == "fsd", f.c.Flag == "grpc", f.c.Flag == "resource":
 		return "bool"
 	}
 	return "string"
@@ -475,7 +496,7 @@ func registerChoiceFlags(f *pflag.FlagSet, o *newOptions, choices []*choice) {
 func (c *choice) usage() string {
 	var b strings.Builder
 	b.WriteString(c.Help)
-	if c.Type == answerSelect && c.Flag != "fsd" && c.Flag != "grpc" {
+	if c.Type == answerSelect && c.Flag != "fsd" && c.Flag != "grpc" && c.Flag != "resource" {
 		b.WriteString(": " + strings.Join(c.valueNames(), ", "))
 	}
 	if c.byKind {

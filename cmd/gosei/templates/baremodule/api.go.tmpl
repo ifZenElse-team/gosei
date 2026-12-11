@@ -1,14 +1,5 @@
 package <%.Name%>
 
-// This file is the contract of the <%.Name%> module: what other modules may
-// use. It declares nothing yet: no module depends on <%.Name%>. Everything in
-// internal/core stays closed to other modules; the Go compiler refuses
-// their imports of it.
-//
-// When another module needs something from <%.Name%>, declare it here: plain
-// types and methods of Module that map to them from the service. An event
-// the service publishes is declared in internal/core/events.go — a value
-// type with a stable EventName(), "<%.Name%>.<something>_<past tense>" —
-// and named here: type Sent = core.Sent.
-//
-// See "Modules and their boundaries" in the guide (docs/modules.md).
+// The contract of the module: what other modules may use — plain types,
+// methods of Module, the events it publishes (type Created = core.Created).
+// Nothing yet. See "Modules and their boundaries" in docs/modules.md.

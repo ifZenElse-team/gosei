@@ -41,7 +41,7 @@ application settles the stack with the person first:
 [docs/README.md](docs/README.md#creating-an-application-settle-the-stack-first).
 
 ```sh
-gosei new shop --module example.com/acme/shop --db pgx --frontend react --first-module orders --yes
+gosei new shop --module example.com/acme/shop --db pgx --frontend react --first-module orders --resource --yes
 cd shop
 gosei dev      # starts PostgreSQL, the API and the frontend dev server
 ```
@@ -49,7 +49,7 @@ gosei dev      # starts PostgreSQL, the API and the frontend dev server
 The API is at http://127.0.0.1:8080, its documentation at `/docs`. Then:
 
 ```sh
-gosei gen module invoices # internal/invoices: its contract (api.go), routes; handlers, service, repository, tests in internal/invoices/internal/core; its migration in migrations/
+gosei gen module invoices --resource # internal/invoices: its contract (api.go), routes; handlers, service, repository, tests in internal/invoices/internal/core; its migration in migrations/
 gosei modules --check     # the modules, their dependencies and tables; the check of their boundaries
 gosei gen migration add_status_to_orders   # the next SQL migration in migrations/
 gosei add                 # add a database, a frontend, authentication, gRPC or a broker to a project created without one

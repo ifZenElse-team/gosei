@@ -906,7 +906,7 @@ operation is registered yet, because every error of the server is a
 The probes and `/metrics` are plain routes and are not in the document.
 
 Huma names an operation after its method and path (`get-v1-orders-by-id`)
-unless it is given an ID. The modules `gosei gen module` writes give theirs
+unless it is given an ID. The resources `gosei gen module --resource` writes give theirs
 — `orders-list`, `orders-get`, `orders-create` — with short summaries; the
 document, and every client generated from it, then does not change when a
 path does:

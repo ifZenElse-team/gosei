@@ -15,12 +15,14 @@ import (
 	"<%.Module%>/internal/site"
 )
 
-// pages runs the module with the view engine and the shell of the site, the
-// way main.go does. The module hands its templates (internal/<%.Name%>/templates)
-// to the engine itself.
+// pages runs the module with the view engine of the site, as main.go does.
 func pages(t *testing.T) *webtest.Client {
 	t.Helper()
+<%- if .SiteViews %>
+	engine := site.Views(view.Config{})
+<%- else %>
 	engine := view.New(view.Config{}, site.Files())
+<%- end %>
 	return start(t, []gosei.Module{engine}, web.WithViews(engine))
 }
 

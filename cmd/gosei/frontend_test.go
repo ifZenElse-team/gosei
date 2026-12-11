@@ -25,7 +25,7 @@ func TestNewWithAFrontend(t *testing.T) {
 			dir := t.TempDir()
 			r := &recorder{}
 			e, out := r.env(dir)
-			args := []string{"new", "shop", "--frontend", frontend, "--db", "pgx", "--first-module", "orders", "--port", "9100", "--git=false"}
+			args := []string{"new", "shop", "--frontend", frontend, "--db", "pgx", "--first-module", "orders", "--resource", "--port", "9100", "--git=false"}
 			if err := run(context.Background(), args, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
@@ -124,7 +124,7 @@ func TestNewWithAstro(t *testing.T) {
 	dir := t.TempDir()
 	r := &recorder{}
 	e, out := r.env(dir)
-	args := []string{"new", "shop", "--frontend", "astro", "--db", "pgx", "--first-module", "orders", "--port", "9100", "--git=false"}
+	args := []string{"new", "shop", "--frontend", "astro", "--db", "pgx", "--first-module", "orders", "--resource", "--port", "9100", "--git=false"}
 	if err := run(context.Background(), args, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -252,7 +252,7 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 	// start page says nothing of a database.
 	r = &recorder{}
 	e, _ = r.env(dir)
-	if err := run(ctx, []string{"new", "--first-module", "hello", "mem", "--frontend", "react", "--no-install", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "mem", "--frontend", "react", "--no-install", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	page = read(t, filepath.Join(dir, "mem", "frontend/src/pages/HomePage.tsx"))
@@ -263,7 +263,7 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 	// Without npm the project is still created, with a note.
 	r = &recorder{missing: map[string]bool{"npm": true}}
 	e, out = r.env(dir)
-	if err := run(ctx, []string{"new", "--first-module", "hello", "nonode", "--frontend", "svelte", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "nonode", "--frontend", "svelte", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	r.ran(t)
@@ -274,7 +274,7 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 	// A project without a frontend has nothing of it.
 	r = &recorder{}
 	e, _ = r.env(dir)
-	if err := run(ctx, []string{"new", "--first-module", "hello", "api", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "api", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range []string{"frontend", "internal/frontend"} {
@@ -308,7 +308,7 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 	if !strings.Contains(page, "readiness") || !strings.Contains(page, "<h1>site</h1>") {
 		t.Errorf("the name of the application and the status of the API are always there:\n%s", page)
 	}
-	if err := run(ctx, []string{"new", "--first-module", "hello", "memsite", "--frontend", "astro", "--no-install", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "memsite", "--frontend", "astro", "--no-install", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	page = read(t, filepath.Join(dir, "memsite", "frontend/src/pages/index.astro"))
@@ -316,7 +316,7 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 		t.Errorf("got:\n%s", page)
 	}
 
-	if err := run(ctx, []string{"new", "--first-module", "hello", "bad", "--frontend", "angular", "--no-tidy"}, e); err == nil || !strings.Contains(err.Error(), "want none, react, vue, svelte, astro or templates") {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "bad", "--frontend", "angular", "--no-tidy"}, e); err == nil || !strings.Contains(err.Error(), "want none, react, vue, svelte, astro or templates") {
 		t.Errorf("got %v", err)
 	}
 }
@@ -390,7 +390,7 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 			dir := t.TempDir()
 			e, out := testEnv(dir)
 			ctx := context.Background()
-			args := []string{"new", "shop", "--frontend", tc.frontend, "--db", tc.db, "--first-module", tc.module, "--module", "example.com/acme/shop", "--local", repo, "--git=false"}
+			args := []string{"new", "shop", "--frontend", tc.frontend, "--db", tc.db, "--first-module", tc.module, "--resource", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}
 			if tc.fsd {
 				args = append(args, "--fsd")
 			}
@@ -465,7 +465,7 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 				// the frontend still type-checks, keeps the rules of its
 				// layout and builds.
 				project, out := testEnv(root)
-				if err := run(ctx, []string{"gen", "module", "items"}, project); err != nil {
+				if err := run(ctx, []string{"gen", "module", "--resource", "items"}, project); err != nil {
 					t.Fatalf("%v\n%s", err, out)
 				}
 				if !strings.Contains(read(t, types), `"/v1/items/{id}"`) {
@@ -510,7 +510,7 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 				// A module added later brings its calls and its types along,
 				// and the frontend type-checks with them.
 				project, out := testEnv(root)
-				if err := run(ctx, []string{"gen", "module", "items"}, project); err != nil {
+				if err := run(ctx, []string{"gen", "module", "--resource", "items"}, project); err != nil {
 					t.Fatalf("%v\n%s", err, out)
 				}
 				if !strings.Contains(read(t, types), `"/v1/items/{id}"`) {

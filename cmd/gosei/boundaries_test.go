@@ -36,7 +36,7 @@ func TestGeneratedModuleShape(t *testing.T) {
 			t.Run(db+"-"+frontend, func(t *testing.T) {
 				dir := t.TempDir()
 				e, out := testEnv(dir)
-				if err := run(context.Background(), []string{"new", "shop", "--db", db, "--frontend", frontend, "--first-module", "orders", "--no-tidy", "--git=false"}, e); err != nil {
+				if err := run(context.Background(), []string{"new", "shop", "--db", db, "--frontend", frontend, "--first-module", "orders", "--resource", "--no-tidy", "--git=false"}, e); err != nil {
 					t.Fatalf("%v\n%s", err, out)
 				}
 				root := filepath.Join(dir, "shop")
@@ -85,7 +85,7 @@ func TestFlatModulesNextToNewOnes(t *testing.T) {
 	before := moduleTree(t, filepath.Join(root, "internal", "legacy"))
 
 	e, out := r.env(root)
-	if err := run(ctx, []string{"gen", "module", "orders"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	has(t, root, "internal/orders/internal/core/service.go", "package core")
@@ -132,7 +132,7 @@ func TestFlatModulesNextToNewOnes(t *testing.T) {
 
 	// A module created now uses the database, in the current shape.
 	e, out = r.env(root)
-	if err := run(ctx, []string{"gen", "module", "invoices"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "invoices"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	has(t, root, "internal/invoices/internal/core/repository.go", "r.db.Conn(ctx)")

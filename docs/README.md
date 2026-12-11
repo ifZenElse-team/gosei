@@ -86,8 +86,8 @@ internal/orders/   a module
   internal/core/   the rest, closed to other modules by the Go compiler
     dto.go         the HTTP API: request and response types
     handler.go     HTTP handlers
-    service.go     logic, its errors, and the Repository interface it needs
-    repository.go  storage behind that interface
+    service.go     logic and its errors
+    repository.go  storage
 ```
 
 ```go

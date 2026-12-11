@@ -85,7 +85,7 @@ func TestGenModuleNumbersItsMigration(t *testing.T) {
 	project, out := testEnv(root)
 
 	// An empty directory: the first number.
-	if err := run(ctx, []string{"gen", "module", "orders"}, project); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, project); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if !strings.Contains(out.String(), "Created migrations/00001_create_orders.sql, the migration of its table.") {
@@ -98,7 +98,7 @@ func TestGenModuleNumbersItsMigration(t *testing.T) {
 	write(t, filepath.Join(root, "migrations", "00007_add_status.sql"), "-- +goose Up\n")
 	write(t, filepath.Join(root, "migrations", "notes.txt"), "draft")
 	write(t, filepath.Join(root, "migrations", "00099_old", "x.sql"), "")
-	if err := run(ctx, []string{"gen", "module", "people", "--entity", "Person"}, project); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "people", "--entity", "Person"}, project); err != nil {
 		t.Fatal(err)
 	}
 	has(t, root, "migrations/00008_create_people.sql", "CREATE TABLE people")
@@ -112,7 +112,7 @@ func TestGenMigration(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	e, out := testEnv(dir)
-	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--db", "gorm", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--db", "gorm", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	root := filepath.Join(dir, "shop")
@@ -146,7 +146,7 @@ func TestGenMigration(t *testing.T) {
 
 	// Without a database there is nothing to migrate.
 	plain := filepath.Join(dir, "plain")
-	if err := run(ctx, []string{"new", "--first-module", "hello", "plain", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "plain", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
 	p, _ := testEnv(plain)
@@ -170,7 +170,7 @@ func TestProjectsWhoseModulesCarryTheirMigrations(t *testing.T) {
 				t.Fatalf("detected as the layout with migrations/: %v", err)
 			}
 			e, out := testEnv(root)
-			if err := run(ctx, []string{"gen", "module", "customers"}, e); err != nil {
+			if err := run(ctx, []string{"gen", "module", "--resource", "customers"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			has(t, root, "internal/customers/migrations/00001_create_customers.sql", "CREATE TABLE customers")
@@ -230,7 +230,7 @@ func TestMixedMigrationLayoutsAreRefused(t *testing.T) {
 	root := releasedProject(t, dbPgx)
 	write(t, filepath.Join(root, "migrations", "00001_create_orders.sql"), "-- +goose Up\n")
 	e, _ := testEnv(root)
-	for _, args := range [][]string{{"gen", "module", "customers"}, {"gen", "migration", "add_x"}} {
+	for _, args := range [][]string{{"gen", "module", "--resource", "customers"}, {"gen", "migration", "add_x"}} {
 		err := run(ctx, args, e)
 		if err == nil || !strings.Contains(err.Error(), "main.go does not hand it to the database") || !strings.Contains(err.Error(), "data.WithMigrations(migrations.Files())") {
 			t.Errorf("%v: %v", args, err)
@@ -251,7 +251,7 @@ func TestMixedMigrationLayoutsAreRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, _ = testEnv(root)
-	if err := run(ctx, []string{"gen", "module", "orders"}, e); err == nil || !strings.Contains(err.Error(), "has no migrations/ directory") {
+	if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, e); err == nil || !strings.Contains(err.Error(), "has no migrations/ directory") {
 		t.Errorf("got %v", err)
 	}
 }
@@ -259,7 +259,7 @@ func TestMixedMigrationLayoutsAreRefused(t *testing.T) {
 func TestGenModuleWithADatabaseInAProjectWithoutOne(t *testing.T) {
 	root, r := plainProject(t)
 	e, out := r.env(root)
-	if err := run(context.Background(), []string{"gen", "module", "orders", "--db", "pgx"}, e); err != nil {
+	if err := run(context.Background(), []string{"gen", "module", "--resource", "orders", "--db", "pgx"}, e); err != nil {
 		t.Fatal(err)
 	}
 	// The module is written for the layout the project gets with a

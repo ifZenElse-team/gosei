@@ -1,25 +1,5 @@
-// Package <%.Name%> is the <%.Name%> module.
-//
-// This package is what main.go assembles and what other modules may use:
-// the module value and its contract. Everything else is in internal/core,
-// which the Go compiler closes to every other module of the project.
-//
-//	module.go          the module: its name, its routes, what it is made of
-//	api.go             its contract: what other modules may use
-<%- if .OwnMigrations %>
-//	migrations/        the SQL migrations of the tables the module owns
-<%- end %>
-<%- if .Pages %>
-//	templates/         the templates of its pages
-<%- end %>
-//	internal/core/     the closed part:
-//	  dto.go           the API types: request and response bodies
-//	  handler.go       the HTTP handlers
-<%- if .Pages %>
-//	  pages.go         the handlers of the pages, rendered on the server
-<%- end %>
-//	  service.go       the logic, its errors, and the Repository interface it needs
-//	  repository.go    the storage behind that interface
+// Package <%.Name%> is the <%.Name%> module: module.go assembles it, api.go is
+// what other modules may use, internal/core is closed to them.
 package <%.Name%>
 
 import (
@@ -48,16 +28,10 @@ import (
 var migrations embed.FS
 <% end -%>
 <% if .Pages %>
-// The templates of the pages stay next to module.go, where every module
-// keeps them.
-//
 //go:embed templates/*.html
 var templates embed.FS
 <% end %>
-// Module is the <%.Name%> module. Give it its dependencies through New.
-// To log, take the application's logger in Init (gosei.Initializer) and
-// build the service there with app.Logger(): "The logger of a module" in
-// the guide (docs/modules.md).
+// Module is the <%.Name%> module.
 type Module struct {
 	handler *core.Handler
 }
@@ -79,10 +53,8 @@ func New() *Module {
 // Name implements gosei.Module.
 func (m *Module) Name() string { return "<%.Name%>" }
 
-// Routes implements web.RouteProvider. An operation's ID names it in the
-// OpenAPI document and in every client generated from it; web.Errors
-// declares the errors of the service it answers with, besides those of the
-// framework (invalid input, internal error).
+// Routes implements web.RouteProvider. web.Errors declares the errors of
+// the service an operation answers with.
 func (m *Module) Routes(r *web.Router) {
 	api := r.Group("/v1/<%.Name%>")
 <%- if .HasAuth %>
@@ -108,25 +80,23 @@ func (m *Module) Routes(r *web.Router) {
 	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(core.ErrNotFound))
 <%- if .Pages %>
 
-	// The pages, rendered on the server (internal/core/pages.go).
 	r.Fiber().Get("/<%.Name%>", <% if .HasAuth %>web.SignedIn(), <% end %>m.handler.Page)
 	r.Fiber().Post("/<%.Name%>", <% if .HasAuth %>web.SignedIn(), <% end %>m.handler.Submit)
 <%- end %>
 }
 <%- if .Pages %>
 
-// Templates implements view.TemplateProvider: templates/index.html is the
-// page "<%.Name%>/index".
+// Templates implements view.TemplateProvider: templates/index.html is
+// "<%.Name%>/index".
 func (m *Module) Templates() fs.FS { return templates }
 
-// Nav implements view.NavProvider: the page in the navigation of the site.
+// Nav implements view.NavProvider.
 func (m *Module) Nav() []view.Link {
 	return []view.Link{{Title: "<%.Name%>", Path: "/<%.Name%>"}}
 }
 <%- end %>
 <% if .OwnMigrations %>
-// Migrations implements data.Migrator: the module ships the migrations of
-// its own tables, and they are applied when the application starts.
+// Migrations implements data.Migrator.
 func (m *Module) Migrations() fs.FS {
 	sub, err := fs.Sub(migrations, "migrations")
 	if err != nil {

@@ -34,7 +34,7 @@ func TestGenPipelineModuleWithoutAQueue(t *testing.T) {
 			dir := t.TempDir()
 			e, out := testEnv(dir)
 			ctx := context.Background()
-			if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--db", db, "--frontend", "none", "--no-tidy", "--git=false"}, e); err != nil {
+			if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--module", "example.com/acme/shop", "--db", db, "--frontend", "none", "--no-tidy", "--git=false"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			root := filepath.Join(dir, "shop")
@@ -78,11 +78,11 @@ func TestGenPipelineModuleRefusesOtherShapes(t *testing.T) {
 	dir := t.TempDir()
 	e, out := testEnv(dir)
 	ctx := context.Background()
-	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--frontend", "none", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--frontend", "none", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	project, _ := testEnv(filepath.Join(dir, "shop"))
-	for _, args := range [][]string{{"--bare"}, {"--grpc"}, {"--entity", "Note"}, {"--no-page"}} {
+	for _, args := range [][]string{{"--resource"}, {"--grpc"}, {"--entity", "Note"}, {"--no-page"}} {
 		err := run(ctx, append([]string{"gen", "module", "other", "--pipeline"}, args...), project)
 		if err == nil || !strings.Contains(err.Error(), "--pipeline makes a module of jobs and a table") {
 			t.Errorf("%v: %v", args, err)
@@ -147,7 +147,7 @@ func TestPipelineModulePassesItsTests(t *testing.T) {
 			dir := t.TempDir()
 			e, out := testEnv(dir)
 			ctx := context.Background()
-			if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--db", db, "--frontend", "none", "--local", repo, "--git=false"}, e); err != nil {
+			if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--module", "example.com/acme/shop", "--db", db, "--frontend", "none", "--local", repo, "--git=false"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			root := filepath.Join(dir, "shop")

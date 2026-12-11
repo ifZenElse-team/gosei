@@ -7,26 +7,20 @@ import (
 	"github.com/ifzenelse-team/gosei/web/view"
 )
 
-// The pages of the module: what a person sees in the browser. They are
-// rendered on the server from the templates of the module
-// (internal/<%.Name%>/templates, embedded by module.go), read the inputs of
-// the operations of the API (dto.go) with their rules, and call the same
-// service.
+// The pages read the inputs of the operations (dto.go), with their rules,
+// and call the same service.
 
 // pageData is what templates/index.html is rendered with.
 type pageData struct {
-	// List is one page of the list, newest first.
 	List web.Page[*<%.Entity%>]
-	// Form is the form that adds one: empty, or refused.
-	Form view.Form
+	Form view.Form // empty, or refused
 }
 
 // Page shows a page of the list — or, when htmx asks, only its panel.
 func (h *Handler) Page(c fiber.Ctx) error { return h.page(c, view.Form{}) }
 
-// Submit adds a <%.EntityWords%> from the form, which is the input of the
-// operation that creates one. Accepted, it sends the browser back to the
-// list; refused, it shows the form again with what was typed and why.
+// Submit adds a <%.EntityWords%> from the form: accepted, back to the list;
+// refused, the form again with what was typed and why.
 func (h *Handler) Submit(c fiber.Ctx) error {
 	return view.Submit(c, func(in *CreateInput) (string, error) {
 		_, err := h.service.Create(c.Context(), in.Body.Name)

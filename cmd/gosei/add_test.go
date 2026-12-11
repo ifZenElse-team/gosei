@@ -16,7 +16,7 @@ func plainProject(t *testing.T, extra ...string) (root string, r *recorder) {
 	dir := t.TempDir()
 	r = &recorder{}
 	e, out := r.env(dir)
-	args := append([]string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--port", "9200"}, extra...)
+	args := append([]string{"new", "--first-module", "hello", "--resource", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--port", "9200"}, extra...)
 	if err := run(context.Background(), args, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -351,7 +351,7 @@ func TestAddDatabase(t *testing.T) {
 			has(t, root, "internal/hello/internal/core/repository.go", "keeps the module's data in memory")
 			has(t, root, "main.go", "hello.New(),")
 			e, _ = r.env(root)
-			if err := run(ctx, []string{"gen", "module", "orders"}, e); err != nil {
+			if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, e); err != nil {
 				t.Fatal(err)
 			}
 			has(t, root, "main.go", want.moduleArg)
@@ -478,13 +478,13 @@ func TestAddToARealProject(t *testing.T) {
 			dir := t.TempDir()
 			ctx := context.Background()
 			e, out := testEnv(dir)
-			if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
+			if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			project, out := testEnv(filepath.Join(dir, "shop"))
 			for _, args := range [][]string{
 				{"add", "db", tc.db, "--local", repo},
-				{"gen", "module", "orders"},
+				{"gen", "module", "--resource", "orders"},
 				{"add", "frontend", tc.frontend},
 				{"build"},
 			} {

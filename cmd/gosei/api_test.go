@@ -284,7 +284,7 @@ func TestGenModuleInAProjectWithAFrontend(t *testing.T) {
 	ctx := context.Background()
 	root, r, _ := frontendProject(t, false)
 	e, out := r.env(root)
-	if err := run(ctx, []string{"gen", "module", "payments"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "payments"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	calls := has(t, root, "frontend/src/api/payments.ts",
@@ -316,7 +316,7 @@ func TestGenModuleInAProjectWithAFrontend(t *testing.T) {
 	root, r, _ = frontendProject(t, true)
 	types := read(t, filepath.Join(root, apiTypesPath(false)))
 	e, out = r.env(root)
-	if err := run(ctx, []string{"gen", "module", "payments", "--entity", "Charge"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "payments", "--entity", "Charge"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	has(t, root, "frontend/src/api/payments.ts", "export type Charge = ", "chargeMutations")
@@ -334,7 +334,7 @@ func TestGenModuleInAProjectWithAFrontend(t *testing.T) {
 	root, r, _ = frontendProject(t, false)
 	r.fail = map[string]string{"go run": "main.go:3:1: syntax error"}
 	e, out = r.env(root)
-	if err := run(ctx, []string{"gen", "module", "payments"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "payments"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if !strings.Contains(out.String(), "✖ Generating the API types") || !strings.Contains(out.String(), "the application did not print its OpenAPI document") {
@@ -345,7 +345,7 @@ func TestGenModuleInAProjectWithAFrontend(t *testing.T) {
 	root, r, _ = frontendProject(t, false)
 	client := read(t, filepath.Join(root, frontendDir, apiDirFlat, apiClientName))
 	e, out = r.env(root)
-	if err := run(ctx, []string{"gen", "module", "client"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "client"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if read(t, filepath.Join(root, frontendDir, apiDirFlat, apiClientName)) != client {
@@ -358,7 +358,7 @@ func TestGenModuleInAProjectWithAFrontend(t *testing.T) {
 	// Without a frontend, a module is only a module.
 	root, r = plainProject(t)
 	e, out = r.env(root)
-	if err := run(ctx, []string{"gen", "module", "payments"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "payments"}, e); err != nil {
 		t.Fatal(err)
 	}
 	r.ran(t)
@@ -387,7 +387,7 @@ func TestGenModuleInAFrontendWithoutTheSkeleton(t *testing.T) {
 		}
 		routes := read(t, filepath.Join(root, frontendDir, routesFile(fsd)))
 		e, out := r.env(root)
-		if err := run(ctx, []string{"gen", "module", "payments"}, e); err != nil {
+		if err := run(ctx, []string{"gen", "module", "--resource", "payments"}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		calls := "frontend/src/api/payments.ts"
@@ -413,12 +413,12 @@ func TestGenModuleInAFrontendWithoutTheSkeleton(t *testing.T) {
 func TestNewRefusesAFirstModuleNamedLikeTheClient(t *testing.T) {
 	r := &recorder{}
 	e, _ := r.env(t.TempDir())
-	err := run(context.Background(), []string{"new", "shop", "--frontend", "vue", "--first-module", "schema", "--no-tidy", "--git=false"}, e)
+	err := run(context.Background(), []string{"new", "shop", "--frontend", "vue", "--first-module", "schema", "--resource", "--no-tidy", "--git=false"}, e)
 	if err == nil || !strings.Contains(err.Error(), `a first module named "schema" would take the place of frontend/src/api/schema.ts`) {
 		t.Errorf("got %v", err)
 	}
 	// Without a JavaScript frontend the name is free.
-	if err := run(context.Background(), []string{"new", "api", "--first-module", "schema", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(context.Background(), []string{"new", "api", "--first-module", "schema", "--resource", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Error(err)
 	}
 }
@@ -430,7 +430,7 @@ func TestAddFrontendGeneratesTheAPITypes(t *testing.T) {
 	// types cover both — they are generated, not taken from the template.
 	root, r := plainProject(t)
 	e, _ := r.env(root)
-	if err := run(ctx, []string{"gen", "module", "orders"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, e); err != nil {
 		t.Fatal(err)
 	}
 	api := &fakeAPI{document: `{"modules":["hello","orders"]}`}

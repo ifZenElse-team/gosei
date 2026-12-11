@@ -223,7 +223,7 @@ func TestPinToTheRepository(t *testing.T) {
 	dir := t.TempDir()
 	e, out := testEnv(dir)
 	ctx := context.Background()
-	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--db", "gorm", "--auth", "session", "--frontend", "none", "--local", repo, "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--db", "gorm", "--auth", "session", "--frontend", "none", "--local", repo, "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	root := filepath.Join(dir, "shop")

@@ -66,7 +66,7 @@ A module generated without a database keeps its data in an in-memory
 flat module). Its service depends only on the `Repository` interface, so
 moving it is a change of that one file, plus a migration:
 
-1. Generate a reference: `gosei gen module scratch` creates a module with a
+1. Generate a reference: `gosei gen module scratch --resource` creates a module with a
    database-backed repository, and the migration of its table in
    `migrations/`, `…_create_scratch.sql`.
 2. Copy `internal/scratch/internal/core/repository.go` over the repository
@@ -88,7 +88,7 @@ The handlers, the DTOs and the service do not change.
 
 ## Keys and soft delete
 
-A module that `gosei gen module` (or `gosei new`) generates stores its
+A module that `gosei gen module --resource` (or `gosei new --resource`) generates stores its
 entity the same way with every storage — PostgreSQL through pgx or GORM, or
 memory:
 
@@ -227,7 +227,7 @@ CREATE INDEX orders_live ON orders (created_at DESC, id DESC) WHERE deleted_at I
 DROP TABLE orders;
 ```
 
-That is the table `gosei gen module` writes — see [Keys and soft
+That is the table `gosei gen module --resource` writes — see [Keys and soft
 delete](#keys-and-soft-delete).
 
 `migrations.go` makes them part of the binary, and `main.go` gives them to
@@ -320,7 +320,7 @@ Rules for writing them:
 
 - **Never edit a migration that has been applied anywhere.** Add a new one.
   Your own development database does not count. The migration
-  `gosei gen module` writes for a new module is a placeholder (a name);
+  `gosei gen module --resource` writes for a new module is a placeholder (a name);
   until it has been applied anywhere shared, shape the table in it rather
   than in a second migration, and recreate the development database:
   `gosei db reset --yes`, then `gosei dev` applies the migrations again.

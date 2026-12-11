@@ -96,7 +96,7 @@ func writeReleasedSkeleton(t *testing.T, release, binary string) {
 				for _, first := range []string{"", "orders"} {
 					name := fmt.Sprintf("%s-%t-%s-%s-%s", fw, fsd, stack[0], stack[1], first)
 					cmd := exec.Command(binary, "new", name, "--module", "example.com/acme/"+name, "--frontend", fw, fmt.Sprintf("--fsd=%t", fsd),
-						"--db", stack[0], "--auth", stack[1], "--first-module", first, "--no-install", "--no-tidy", "--git=false", "--yes")
+						"--db", stack[0], "--auth", stack[1], "--first-module", first, "--resource", "--no-install", "--no-tidy", "--git=false", "--yes")
 					cmd.Dir = dir
 					if out, err := cmd.CombinedOutput(); err != nil {
 						t.Fatalf("%s: %v\n%s", name, err, out)

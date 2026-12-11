@@ -51,7 +51,7 @@ curl -H 'X-User-ID: 0b0e5d2e-0000-4000-8000-000000000001' -H 'X-User-Roles: admi
 ## Work on it
 
 ```sh
-gosei gen module orders   # a module in internal/orders, registered in main.go
+gosei gen module orders   # a module in internal/orders, registered in main.go; --resource: a full resource
 <%- if ne .DB "none" %>
 <%- if .ProjectMigrations %>
 gosei gen migration add_status_to_orders   # the next SQL migration in migrations/

@@ -1,38 +1,5 @@
 package <%.Name%>
 
-// This file is the contract of the <%.Name%> module: what other modules may
-// use. It declares nothing yet: no module depends on <%.Name%>. Everything in
-// internal/core stays closed to other modules; the Go compiler refuses
-// their imports of it.
-//
-// When another module needs an answer from <%.Name%>, declare here a plain
-// type and a method of Module that maps to it from the service (give Module
-// the service in New):
-//
-//	// <%.Entity%> is a <%.EntityWords%> as other modules see it.
-//	type <%.Entity%> struct {
-//		ID   uuid.UUID
-//		Name string
-//	}
-//
-//	// <%.Entity%> returns the <%.EntityWords%> with the ID, or ErrNotFound.
-//	func (m *Module) <%.Entity%>(ctx context.Context, id uuid.UUID) (<%.Entity%>, error) {
-//		item, err := m.service.Get(ctx, id)
-//		if err != nil {
-//			return <%.Entity%>{}, err
-//		}
-//		return <%.Entity%>{ID: item.ID, Name: item.Name}, nil
-//	}
-//
-//	// ErrNotFound is returned when there is no <%.EntityWords%> with the ID.
-//	var ErrNotFound = core.ErrNotFound
-//
-// When other modules react to what happens here, the service publishes an
-// event. Declare it in internal/core/events.go, where the service sees it —
-// a value type with a stable EventName(), "<%.Name%>.created" — and name it
-// here, which is all other modules may import:
-//
-//	// Created is published when a <%.EntityWords%> is created.
-//	type Created = core.Created
-//
-// See "Modules and their boundaries" in the guide (docs/modules.md).
+// The contract of the module: what other modules may use — plain types,
+// methods of Module, the events it publishes (type Created = core.Created).
+// Nothing yet. See "Modules and their boundaries" in docs/modules.md.

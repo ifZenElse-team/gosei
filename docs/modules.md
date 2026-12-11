@@ -8,7 +8,23 @@ other across it, the rules for their data, and the check that keeps them.
 
 ## The shape of a module
 
-`gosei gen module orders` writes:
+`gosei gen module orders` writes a bare module:
+
+```
+internal/orders/
+  module.go            package orders: New, Name — the assembly
+  api.go               package orders: the contract, what other modules may use (empty)
+  internal/core/       package core: everything else
+    service.go         the logic: an empty Service
+```
+
+— for the operations, the handlers of events and the jobs you write. It
+has no test of its own: `TestTheApplicationStarts` of `main_test.go`
+starts it with the rest; its first tests come with its first behaviour.
+
+`gosei gen module orders --resource` writes a resource of one entity with
+a name — list, get, create, a partial update, a soft delete — which shows
+every part of a module at work:
 
 ```
 internal/orders/
@@ -19,10 +35,13 @@ internal/orders/
     dto.go             the HTTP API: request and response types
     handler.go         the HTTP handlers
     pages.go           the page handlers (server-rendered projects only)
-    service.go         the logic, and the interfaces it needs (Repository, …)
-    repository.go      the storage behind that interface
+    service.go         the logic, its errors, and what it needs of other modules
+    repository.go      the storage: pgx, GORM or memory, as the project's
     handler_test.go    tests through the HTTP API
 ```
+
+`gosei new` writes the first module the same way: bare, or a resource
+with `--resource`.
 
 The root package, `internal/orders`, is the face of the module: the module
 value that `main.go` registers, and its contract. The rest lives in
@@ -55,7 +74,7 @@ so that every module may call its closed part `core`.
 
 ### A module with both transports
 
-A module of a project that serves gRPC (`gosei gen module orders --grpc`)
+A module of a project that serves gRPC (`gosei gen module orders --resource --grpc`)
 has three more files, and one at the root of the project:
 
 ```
@@ -151,7 +170,7 @@ func (m *Module) Init(app *gosei.App) error {
 // internal/billing/internal/core/service.go
 import "log/slog"
 
-func NewService(repo Repository, log *slog.Logger) *Service {
+func NewService(repo *Repository, log *slog.Logger) *Service {
 	return &Service{repo: repo, log: log}
 }
 
@@ -179,8 +198,8 @@ domain model, the DTOs and the service can change without another module
 noticing.
 
 The example below is built from a project with a database
-(`gosei new shop --db pgx`), `gosei gen module users` and
-`gosei gen module orders`. An order is placed for a user, so `orders`
+(`gosei new shop --db pgx`), `gosei gen module users --resource` and
+`gosei gen module orders --resource`. An order is placed for a user, so `orders`
 needs to know about users.
 
 The contract of `users`:
@@ -298,12 +317,12 @@ package of `users` — and that import is what makes the dependency visible
 <!-- excerpt: internal/orders/internal/core/service.go -->
 ```go
 type Service struct {
-	repo  Repository
+	repo  *Repository
 	users Users
 }
 
 // NewService creates the service.
-func NewService(repo Repository, users Users) *Service {
+func NewService(repo *Repository, users Users) *Service {
 	return &Service{repo: repo, users: users}
 }
 ```
@@ -643,14 +662,14 @@ The service takes what opens a transaction — `*data.DB` satisfies
 <!-- excerpt: internal/orders/internal/core/service.go -->
 ```go
 type Service struct {
-	repo   Repository
+	repo   *Repository
 	users  Users
 	tx     Transactor
 	events events.Publisher
 }
 
 // NewService creates the service.
-func NewService(repo Repository, users Users, tx Transactor, publisher events.Publisher) *Service {
+func NewService(repo *Repository, users Users, tx Transactor, publisher events.Publisher) *Service {
 	return &Service{repo: repo, users: users, tx: tx, events: publisher}
 }
 ```
@@ -695,7 +714,7 @@ func New(db *data.DB, users core.Users, publisher events.Publisher) *Module {
 and delivers nothing:
 `orders.New(db, users.New(db), &eventstest.Recorder{})`.
 
-`gosei gen module notifications` adds the module that reacts. It records a
+`gosei gen module notifications --resource` adds the module that reacts. It records a
 notification for every order, once — a handler may run more than once for
 one event, and the ID of the event makes the second time a no-op. Sending
 a notification is work of its own, which in a real application may fail
@@ -775,7 +794,7 @@ The service keeps what it needs to open a transaction and to enqueue:
 <!-- excerpt: internal/notifications/internal/core/service.go -->
 ```go
 type Service struct {
-	repo  Repository
+	repo  *Repository
 	tx    Transactor
 	queue jobs.Enqueuer
 }
@@ -1191,8 +1210,8 @@ creates new modules in the current shape next to them. To move one, say
    `func NewHandler(s *Service) *Handler`, `List`, `Get`, `Create`, `Page`,
    `Submit`), the input and output types of the operations are exported
    (`ListInput`, …), and the repository gets a constructor
-   (`func NewRepository(db *data.DB) Repository`). Compare with a module
-   generated by `gosei gen module` in a scratch project.
+   (`func NewRepository(db *data.DB) *Repository`). Compare with a module
+   generated by `gosei gen module --resource` in a scratch project.
 4. In `module.go`, import `<module path>/internal/orders/internal/core`,
    keep only `New`, `Name`, `Routes` (registering `m.handler.List` and the
    others) and the methods that need the embedded files (`Templates`,
