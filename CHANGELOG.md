@@ -131,6 +131,9 @@ minor version may change the API.
 
 ### Added
 
+- `view.Form.Errors(name)`: every message of a refused field, in order —
+  the lines of an imported file each with its error; `Error` is the first
+  ([Server-rendered pages](docs/pages.md)).
 - `rpctest.Fake.SetDown` takes the fake of a remote service away and
   brings it back at the same address: a test of what a module does while
   the service it calls is down, and after it returns.
@@ -318,6 +321,13 @@ minor version may change the API.
 
 ### Fixed
 
+- **An empty field of a member that may be `null` binds as `null`**
+  (`web.Bind`, `view.Submit`): a `<select>` of an assignee with "nobody", a
+  number or a date cleared. It was absent, so a form could not set a
+  required nullable member — the way an update says "set to none" — and an
+  application changed its API type to a string to suit the form. A plain
+  string still binds `""`; an empty field of a `*bool` is `null` (it was
+  `false`) ([What a form binds to](docs/pages.md#what-a-form-binds-to)).
 - **A client of gRPC whose `TARGET` is not an address does not start**,
   saying so: a list such as `ipv4:a,b` (grpc-go has no `ipv4:` scheme and
   takes no list) was accepted, and every call then failed with "too many

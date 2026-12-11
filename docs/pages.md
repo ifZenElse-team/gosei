@@ -224,7 +224,10 @@ a page that wants other words writes them beside `{{if .Form.Error "name"}}`.
 `view.Form` is the form as it is shown: `.Form.Value "name"` (what was
 typed, or what `FormOf` filled in), `.Form.Values "tags"` (a field sent more
 than once), `.Form.Has "tags" "red"` (whether an option is selected or a box
-ticked), `.Form.Error "name"` (the message of the refusal of that member),
+ticked), `.Form.Error "name"` (the message of the refusal of that member;
+the first, when it was refused more than once), `.Form.Errors "name"`
+(every message of that member, in order — the lines of an imported file
+each with its error: `{{range .Form.Errors "file"}}<p class="error">{{.}}</p>{{end}}`),
 `.Form.Message` (what a refusal that is about no field says, such as a
 conflict) and `.Form.Refused`. The zero `Form` is an empty form; the form
 that edits an item is filled from it, by the JSON names of its members —
@@ -262,9 +265,20 @@ sends is turned into what the schema of the member says:
 | `uuid.UUID`, a string with a `format` | a `<select>` | empty is absent |
 | a struct | fields named `member.inner` | its members, the same way |
 | `*T` (`omitempty`) | | absent is `nil`: an update leaves the member as it is |
+| `*uuid.UUID`, `*int`, `*time.Time`, `*bool` — a member that may be `null` (a pointer to a scalar, or `nullable:"true"`) | a `<select>` with an empty option, a field cleared | empty is `null`; but `*string`, whose empty field is `""` |
 
 A member the form leaves out is absent — the form of an update changes the
-members it shows and leaves the others. A box of an optional member
+members it shows and leaves the others.
+
+**Setting a member to `null`.** A form cannot send `null`: an empty field
+of a member that may be `null` is `null` — "nobody" of a `<select>` of an
+assignee, a number or a date cleared. For a pointer, `null` and absent are
+both `nil`, in JSON as in a form; an update that must tell "set to none"
+from "leave as it is" makes the member required and nullable
+(``AssigneeID *uuid.UUID `json:"assigneeId" nullable:"true"` ``): its form
+always sends the field, empty is `null`, and a client of the API sends the
+member, `null` or a key. The API type stays a `*uuid.UUID`; no member
+becomes a string to suit a form. A box of an optional member
 (`*bool`) is turned off with a hidden field before it:
 `<input type="hidden" name="done" value="false"><input type="checkbox" name="done" value="true">`
 — of a name sent twice, the last value counts. A field the schema does not

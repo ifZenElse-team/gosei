@@ -40,7 +40,9 @@ import (
 //     under the name, an object from the names "member.inner" — and a
 //     member the schema does not know is ignored: a form carries buttons
 //     and hidden fields. A value left empty is absent, except for a plain
-//     string, which is the empty string. A member left out is absent —
+//     string, which is the empty string, and for a member that may be null
+//     (a pointer, or nullable:"true"), which is null — but a plain string. A
+//     member left out is absent —
 //     an update that names it as a pointer leaves it as it is —, except
 //     that a required boolean is false and a required list empty, because a
 //     browser sends nothing for a box not ticked and a list with nothing
@@ -334,11 +336,31 @@ func (b *binder) object(schema *huma.Schema, values url.Values, prefix string) m
 		if !sent {
 			continue
 		}
+		if emptyIsNull(prop, raw) {
+			out[name] = nil
+			continue
+		}
 		if value, ok := b.convert(prop, raw); ok {
 			out[name] = value
 		}
 	}
 	return out
+}
+
+// emptyIsNull reports whether the values sent under one name are null: an
+// empty field of a member that may be null and is not a plain string or a
+// list, since a form cannot send null otherwise.
+func emptyIsNull(s *huma.Schema, raw []string) bool {
+	if s == nil || !s.Nullable || len(raw) == 0 || raw[len(raw)-1] != "" {
+		return false
+	}
+	switch s.Type {
+	case huma.TypeArray, huma.TypeObject:
+		return false
+	case huma.TypeString:
+		return s.Format != ""
+	}
+	return true
 }
 
 // convert makes the values sent under one name the value of its schema:

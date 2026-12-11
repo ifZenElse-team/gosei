@@ -37,6 +37,8 @@ var (
 	errTaken = problem.Conflict("title_taken", "there is a book with this title already")
 	errDull  = problem.Invalid(problem.FieldError("body.title", "must not be dull", nil).WithCode("dull"))
 	errGone  = problem.NotFound("shelf_gone", "the shelf is gone")
+	errTwice = problem.Invalid(problem.FieldError("body.title", "line 2 is not a title", nil), problem.FieldError("body.year", "too late", nil),
+		problem.FieldError("body.title", "line 3 is not a title", nil))
 )
 
 type books struct {
@@ -52,6 +54,7 @@ func (*books) Templates() fs.FS {
 <form method="post" action="/books">
 <input name="title" value="{{.Form.Value "title"}}">{{with .Form.Error "title"}}<p class="error" data-for="title">{{.}}</p>{{end}}
 <input name="year" value="{{.Form.Value "year"}}">{{with .Form.Error "year"}}<p class="error" data-for="year">{{.}}</p>{{end}}
+{{range .Form.Errors "title"}}<li class="all">{{.}}</li>{{end}}
 <input type="checkbox" name="genres" value="poetry"{{if .Form.Has "genres" "poetry"}} checked{{end}}>
 {{with .Form.Message}}<p class="error">{{.}}</p>{{end}}
 </form>
@@ -79,6 +82,8 @@ func (b *books) add(title string) error {
 		return errDull
 	case "gone":
 		return errGone
+	case "twice":
+		return errTwice
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -89,7 +94,7 @@ func (b *books) add(title string) error {
 func (b *books) Routes(r *web.Router) {
 	huma.Post(r.Group("/v1/books"), "", func(_ context.Context, in *bookInput) (*struct{}, error) {
 		return nil, b.add(in.Body.Title)
-	}, web.Errors(errTaken, errDull, errGone))
+	}, web.Errors(errTaken, errDull, errGone, errTwice))
 	r.Fiber().Get("/books", func(c fiber.Ctx) error { return b.page(c, view.Form{}) })
 	r.Fiber().Get("/books/response", func(c fiber.Ctx) error {
 		// A response of the API, whose member body is not a Body.
@@ -160,6 +165,8 @@ func TestARefusedFormIsShownAgainWithWhatWasTyped(t *testing.T) {
 			[]string{`value="soon"`, `data-for="year"`}},
 		"a rule of the service": {url.Values{"title": {"dull"}, "year": {"2001"}}, http.StatusUnprocessableEntity,
 			[]string{`value="dull"`, `<p class="error" data-for="title">must not be dull</p>`}},
+		"every error of a field": {url.Values{"title": {"twice"}, "year": {"2001"}}, http.StatusUnprocessableEntity,
+			[]string{`<p class="error" data-for="title">line 2 is not a title</p>`, `<li class="all">line 2 is not a title</li><li class="all">line 3 is not a title</li>`}},
 		"a conflict": {url.Values{"title": {"taken"}, "year": {"2001"}}, http.StatusConflict,
 			[]string{`value="taken"`, `<p class="error">there is a book with this title already</p>`}},
 	} {
