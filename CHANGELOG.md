@@ -131,6 +131,15 @@ minor version may change the API.
 
 ### Added
 
+- **`web.Bind` and `view.Submit` bind the files of an upload**: an input
+  with `RawBody huma.MultipartFormFiles[T]` is read from a multipart form
+  as its operation reads it — files, media types, values, errors at
+  `body.<part>` —, so one handler serves the page and the API
+  ([The input of an operation on a page](docs/http.md#the-input-of-an-operation-on-a-page)).
+- A body over `WEB__BODY_LIMIT` is answered with the limit in its detail
+  ("at most 4 MiB"), on the error page a form gets as for a program: the
+  server refuses it before any handler, the page of the form included
+  ([Uploads](docs/http.md#uploads)).
 - `view.Form.Errors(name)`: every message of a refused field, in order —
   the lines of an imported file each with its error; `Error` is the first
   ([Server-rendered pages](docs/pages.md)).

@@ -283,8 +283,12 @@ becomes a string to suit a form. A box of an optional member
 `<input type="hidden" name="done" value="false"><input type="checkbox" name="done" value="true">`
 — of a name sent twice, the last value counts. A field the schema does not
 know (a button, a hidden `next`) is ignored. A multipart form binds the
-same way; its files are not bound — read them with `c.FormFile` (and take
-them in the API with `huma.MultipartFormFiles`). Times are stored in UTC:
+same way, and its files too when the input is the one of an upload
+operation (`RawBody huma.MultipartFormFiles[T]`, see
+[Uploads](http.md#uploads)): the page and the API share the handler, the
+parts, the accepted media types and the errors, which a form shows with
+`.Form.Errors "file"`. A body over `WEB__BODY_LIMIT` is refused before the
+handler, so it is the error page with the limit, not the form. Times are stored in UTC:
 a page that shows them in the zone of the user does that with a function
 of its own (below, "The layout and the request"); reading what a user
 types in their zone is the handler's.

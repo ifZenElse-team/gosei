@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -478,6 +479,15 @@ func (s *Server) errorHandler(c fiber.Ctx, err error) error {
 	p := problemFor(err)
 	status := p.Status
 	p.RequestID = logger.RequestID(c.Context())
+	if errors.Is(err, fiber.ErrRequestEntityTooLarge) {
+		// The server refused the body before any handler — the page of a
+		// form included — could see it: the person learns the limit.
+		limit := s.cfg.BodyLimit
+		if limit <= 0 {
+			limit = fiber.DefaultBodyLimit
+		}
+		p.Detail = "the request is larger than this server takes: at most " + byteSize(limit)
+	}
 
 	// A person gets a page — after following a link, and after posting a
 	// form —; a program gets the problem.
@@ -551,3 +561,14 @@ const ErrorPage = "error"
 // codeForStatus is the errorCode derived from a status: the table of the
 // core, problem.CodeFor, which the gRPC server uses too.
 func codeForStatus(status int) string { return problem.CodeFor(status) }
+
+// byteSize is a number of bytes as a person reads it: 4 MiB, 512 KiB, 100 bytes.
+func byteSize(n int) string {
+	switch {
+	case n >= 1<<20 && n%(1<<20) == 0:
+		return strconv.Itoa(n>>20) + " MiB"
+	case n >= 1<<10 && n%(1<<10) == 0:
+		return strconv.Itoa(n>>10) + " KiB"
+	}
+	return strconv.Itoa(n) + " bytes"
+}
