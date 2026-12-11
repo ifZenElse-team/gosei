@@ -32,7 +32,7 @@ func TestAMalformedRequestIsABadRequestThatQuotesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err := conn.Write([]byte("GET /v1/issues?q=first or second HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer s3cret\r\n\r\n")); err != nil {
 		t.Fatal(err)
 	}
