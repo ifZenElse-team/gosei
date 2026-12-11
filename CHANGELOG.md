@@ -9,6 +9,12 @@ minor version may change the API.
 
 ### Upgrading from v0.7.0
 
+- **A caller of another gosei service over gRPC gets its problems with
+  their own status** (see Fixed): a test or a handler that expected
+  `422` for a `400` with field errors, `404` for a `410`, `409` for a
+  `412`, `429` for a `413`, or `502` for a `402` of the other service
+  expects that status. Both services take this version for it: the status
+  travels in the `ErrorInfo` of the server.
 - **Move the project to this version before `gosei gen module`**
   (`gosei pin <version>`): a module it writes declares its errors with
   `web.Errors` and hands its `templates/` over as embedded, neither of
@@ -312,6 +318,16 @@ minor version may change the API.
 
 ### Fixed
 
+- **A problem of another gosei service comes back through gRPC with its
+  status and errorCode.** A gRPC code is the class of several statuses, and
+  `rpc.Problem` answered the class: `400 unknown_sku` with field errors came
+  back as `422 unknown_sku` — against the rule that 422 has one code,
+  `invalid_argument`, and the 400 the operation declares —, 410 as 404, 412
+  as 409, 413 as 429, 402 as a 502 of the caller. The server now carries the
+  HTTP status in the metadata of the `ErrorInfo` (`httpStatus`), which
+  `rpc.Problem` and `rpc.CallProblem` read; from another server,
+  `INVALID_ARGUMENT` with field violations is 422 only without a reason
+  other than `invalid_argument`, 400 otherwise ([Errors of the other service](docs/grpc.md#errors-of-the-other-service)).
 - **An `rpc.Client` reaches the other service as soon as it is back.** It
   left grpc-go's backoff of reconnection at its default, which grows to two
   minutes: after an outage of 70 s a caller answered 503 for 43 s more with

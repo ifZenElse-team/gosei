@@ -48,24 +48,25 @@ func (e *callError) ProblemDetails() problem.Details { return CallProblem(e.err)
 //
 //		res, err := m.billing.Quote(ctx, req)
 //		if err != nil {
-//			return nil, err // 422 unknown_sku, 503 when billing is down, …
+//			return nil, err // 400 unknown_sku, 503 when billing is down, …
 //		}
 //
 //	  - An answer the other service's handlers refused — INVALID_ARGUMENT,
 //	    NOT_FOUND, FAILED_PRECONDITION, ALREADY_EXISTS, ABORTED,
-//	    RESOURCE_EXHAUSTED, OUT_OF_RANGE — is its problem as Problem reads it:
-//	    the status of its class, its errorCode, its detail and its field
-//	    errors (named as the other service names them). They are the public
-//	    answers of that service, meant for its clients.
+//	    RESOURCE_EXHAUSTED, OUT_OF_RANGE, and UNKNOWN carrying a 4xx status
+//	    gRPC has no code for (402) — is its problem as Problem reads it: the
+//	    status it carries (or the status of its class), its errorCode, its
+//	    detail and its field errors (named as the other service names them).
+//	    They are the public answers of that service, meant for its clients.
 //	  - UNAVAILABLE and DEADLINE_EXCEEDED are 503 and 504, with the errorCode
 //	    and the detail of the other service when it is a gosei server that
 //	    said so, and otherwise the errorCode of the status (problem.CodeFor)
 //	    with a detail of this service: what grpc-go says of a connection (an
 //	    address, a port) stays in the log.
 //	  - CANCELLED is 499: the caller went away.
-//	  - Anything else — INTERNAL, UNKNOWN, DATA_LOSS, UNIMPLEMENTED, and
-//	    UNAUTHENTICATED or PERMISSION_DENIED, which refuse this service, not
-//	    its user — is 502 "internal_error", without the other service's
+//	  - Anything else — INTERNAL, any other UNKNOWN, DATA_LOSS,
+//	    UNIMPLEMENTED, and UNAUTHENTICATED or PERMISSION_DENIED, which refuse
+//	    this service, not its user — is 502 "internal_error", without the other service's
 //	    message: a fault between the services, not of the request.
 //
 // A handler that answers otherwise reads the call's error with Problem and
@@ -82,6 +83,11 @@ func CallProblem(err error) problem.Details {
 		if _, ok := detail.(*errdetails.ErrorInfo); ok {
 			fromServer = true
 		}
+	}
+	if st.Code() == codes.Unknown && fromServer && d.Status >= 400 && d.Status < 500 {
+		// A refusal of a status gRPC has no code for (402, 418), carried
+		// by a gosei server.
+		return d
 	}
 	switch st.Code() {
 	case codes.InvalidArgument, codes.NotFound, codes.FailedPrecondition, codes.AlreadyExists,

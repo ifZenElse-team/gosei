@@ -330,9 +330,11 @@ answers them in one error model:
 | a `status.Error` of grpc-go | as it is | as it is | as they are |
 
 - **`ErrorInfo`** (`google.rpc.ErrorInfo`) carries the `errorCode` as its
-  `reason` — `order_not_found`, or the code derived from the status — and
-  the name of the application as its `domain`. A client branches on the
-  reason, as a frontend branches on `errorCode`.
+  `reason` — `order_not_found`, or the code derived from the status —, the
+  name of the application as its `domain`, and the HTTP status of the
+  problem in its metadata, `httpStatus` (`"400"`): several statuses share a
+  gRPC code, and `rpc.Problem` reads the problem back as it left. A client
+  branches on the reason, as a frontend branches on `errorCode`.
 - **`BadRequest`** (`google.rpc.BadRequest`) has one field violation per
   field error — of `web.Invalid`, or of a refusal about a member such as
   `web.Conflict(code, detail, web.FieldError(…))`, at any status below 500:
@@ -690,10 +692,10 @@ if err != nil {
 
 | The other service answered | This service answers |
 |---|---|
-| a refusal: `INVALID_ARGUMENT`, `NOT_FOUND`, `FAILED_PRECONDITION`, `ALREADY_EXISTS`, `ABORTED`, `RESOURCE_EXHAUSTED`, `OUT_OF_RANGE` | its problem: the status of the class, its errorCode, its detail, its field errors (named as that service names them) |
+| a refusal: `INVALID_ARGUMENT`, `NOT_FOUND`, `FAILED_PRECONDITION`, `ALREADY_EXISTS`, `ABORTED`, `RESOURCE_EXHAUSTED`, `OUT_OF_RANGE`, and `UNKNOWN` carrying a 4xx gRPC has no code for (`402`) | its problem: the status it carries (of a gosei server) or of the class, its errorCode, its detail, its field errors (named as that service names them) |
 | `UNAVAILABLE`, `DEADLINE_EXCEEDED` | 503, 504 — with that service's errorCode and detail when a gosei server said so; otherwise `unavailable` / `internal_error` and a detail of this service, never what grpc-go says of the connection (an address, a port) |
 | `CANCELLED` | 499 |
-| `INTERNAL`, `UNKNOWN`, `DATA_LOSS`, `UNIMPLEMENTED`, `UNAUTHENTICATED`, `PERMISSION_DENIED` | 502 `internal_error`, without its message: a fault between the services — a refusal of this service's key is not the user's fault |
+| `INTERNAL`, any other `UNKNOWN`, `DATA_LOSS`, `UNIMPLEMENTED`, `UNAUTHENTICATED`, `PERMISSION_DENIED` | 502 `internal_error`, without its message: a fault between the services — a refusal of this service's key is not the user's fault |
 
 Declare the codes the operation passes on (`web.ErrorCodes(http.StatusBadRequest,
 "unknown_sku")`). To answer otherwise, read the error with `rpc.Problem`:
@@ -709,10 +711,14 @@ if err != nil {
 ```
 
 `d.Code` is the reason of the `ErrorInfo` (or, from a server that sends
-none, the code derived from the gRPC code), `d.Status` the HTTP status of
-the class of the code (`404` for `NOT_FOUND`, `422` for `INVALID_ARGUMENT`
-with field violations), `d.Detail` the message and `d.Fields` the field
-violations. `rpc.CallProblem(err)` is the problem of the table above,
+none, the code derived from the gRPC code), `d.Status` the HTTP status the
+`ErrorInfo` carries — a problem of a gosei server comes back with the
+status and the code it left with: `400 unknown_sku` with its field errors,
+`410`, `402` — or, from another server, the status of the class of the code
+(`404` for `NOT_FOUND`, `409` for `FAILED_PRECONDITION`, `400` for
+`INVALID_ARGUMENT`; `422` when it has field violations and no reason but
+`invalid_argument`, since 422 has that one code), `d.Detail` the message
+and `d.Fields` the field violations. `rpc.CallProblem(err)` is the problem of the table above,
 `rpc.RequestID(err)` the request ID of the other service's answer.
 `status.Code(err)` works on the error as on any gRPC error.
 
