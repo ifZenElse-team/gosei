@@ -131,6 +131,12 @@ minor version may change the API.
 
 ### Added
 
+- `webtest.Connect(t, app, server)`: a client for the web server of an
+  application the test already runs — with `rpctest.New`, to test both
+  transports of one application. Running an application twice
+  (`webtest.Run` on the application of `rpctest.New`) fails the test
+  with that way, instead of panicking with "goseitest.started registered
+  after Run" ([gRPC](docs/grpc.md#testing)).
 - **`web.Bind` and `view.Submit` bind the files of an upload**: an input
   with `RawBody huma.MultipartFormFiles[T]` is read from a multipart form
   as its operation reads it — files, media types, values, errors at

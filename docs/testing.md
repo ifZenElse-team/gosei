@@ -160,8 +160,10 @@ func TestGRPCErrors(t *testing.T) {
 
 `c.Conn`, `c.Server`, `c.App`; `rpc.Problem(err)` reads the errorCode and
 the field violations out of the status. A module generated with `--grpc`
-has this test, against the same storage as its HTTP tests. See
-[gRPC](grpc.md#testing).
+has this test, against the same storage as its HTTP tests. One
+application over both transports: `rpctest.New` with its web server among
+the modules, and `webtest.Connect(t, g.App, server)` for the HTTP client.
+See [gRPC](grpc.md#testing).
 
 ## As a user
 

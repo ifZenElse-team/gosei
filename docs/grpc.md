@@ -772,9 +772,22 @@ func TestGRPCErrors(t *testing.T) {
 }
 ```
 
-Add `web.New(web.Config{Host: "127.0.0.1"})` to the modules to test both
-transports of one application. `rpctest.Dial(t, addr)` connects to any
-server in plaintext.
+To test both transports of one application, add its web server to the
+modules and connect to it with `webtest.Connect` — the application runs
+once, so `webtest.New` or `webtest.Run` on it would start it again (and
+fail the test, saying so):
+
+```go
+server := web.New(web.Config{Host: "127.0.0.1"})
+g := rpctest.New(t, []gosei.Module{db, orders.New(db), server})
+h := webtest.Connect(t, g.App, server)
+
+h.Post("/v1/orders", map[string]any{"name": "lamp"}).RequireStatus(http.StatusCreated)
+_, err := ordersv1.NewOrderServiceClient(g.Conn).Get(t.Context(), req)
+```
+
+`rpctest.Dial(t, addr)` connects to any gRPC server in plaintext — the one
+of an application `webtest.New` runs, say.
 
 For a module that calls another service, `rpctest.NewFake` is a fake of
 that service — the sibling of `httpclienttest`. It needs no generated code

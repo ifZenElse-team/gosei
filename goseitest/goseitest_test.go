@@ -3,6 +3,7 @@ package goseitest_test
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -90,5 +91,36 @@ func TestLogsOfAnApplicationWithItsOwnLogger(t *testing.T) {
 	app := gosei.New(gosei.Config{Name: "own"}, gosei.WithLogger(logger.Discard()))
 	if got := goseitest.Logs(app, ""); got != nil {
 		t.Fatalf("Logs = %q, want nil", got)
+	}
+}
+
+// fatal is a test whose Fatal is recorded and ends the goroutine, as
+// testing.T's does.
+type fatal struct {
+	testing.TB
+	message string
+}
+
+func (f *fatal) Helper() {}
+func (f *fatal) Fatalf(format string, args ...any) {
+	f.message = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+// TestRunningAnApplicationTwiceSaysHowToConnect: an application started by
+// one helper (rpctest.New) and handed to another (webtest.Run) fails the
+// test with the way to reach it, not a panic of the registration.
+func TestRunningAnApplicationTwiceSaysHowToConnect(t *testing.T) {
+	app := goseitest.New()
+	goseitest.Run(t, app)
+	f := &fatal{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		goseitest.Run(f, app)
+	}()
+	<-done
+	if !strings.Contains(f.message, "already") || !strings.Contains(f.message, "webtest.Connect") {
+		t.Fatalf("%q", f.message)
 	}
 }

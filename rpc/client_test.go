@@ -455,3 +455,17 @@ func TestAStatusWithoutAProblemIsReadByItsClass(t *testing.T) {
 		}
 	}
 }
+
+// TestOneApplicationOverBothTransports: rpctest.New runs it, webtest.Connect
+// reaches its HTTP server.
+func TestOneApplicationOverBothTransports(t *testing.T) {
+	server := web.New(web.Config{Host: "127.0.0.1"})
+	svc := &service{}
+	g := rpctest.New(t, []gosei.Module{svc, server})
+	h := webtest.Connect(t, g.App, server)
+
+	if _, err := testpb.NewTestServiceClient(g.Conn).UnaryCall(t.Context(), &testpb.SimpleRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	h.Get("/healthz").RequireStatus(http.StatusOK)
+}
