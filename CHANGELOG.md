@@ -9,6 +9,13 @@ minor version may change the API.
 
 ### Upgrading from v0.7.0
 
+- **Own accounts refuse to take the admin role from the last
+  administrator, or to disable them** (409 `last_admin`, see Fixed): a
+  script or a test that demoted every administrator gives the role to
+  another user first. A frontend's `schema.d.ts` gains the 409 of
+  `PATCH /v1/auth/users/{id}` with its next `gosei gen api`.
+- **An empty field of a `*bool` binds as `null`** (it was `false`), like
+  every member that may be null but a plain string (see Fixed).
 - **A caller of another gosei service over gRPC gets its problems with
   their own status** (see Fixed): a test or a handler that expected
   `422` for a `400` with field errors, `404` for a `410`, `409` for a
