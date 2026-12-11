@@ -764,3 +764,82 @@ func (b *syncBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
+
+// TestTheLastAdministratorStays: the role that administers users is never
+// taken from its last holder, nor is that user disabled — through the API,
+// the command or the methods an application's pages call —, so that an
+// application always keeps someone who can administer it.
+func TestTheLastAdministratorStays(t *testing.T) {
+	cfg := datatest.Config(t)
+	f := setupOn(t, data.New(cfg), newClock(), dev())
+	ctx := context.Background()
+	root := f.user("root@example.com", "admin", "ops")
+	admin := f.c
+	signIn(admin, "root@example.com", password).RequireStatus(http.StatusOK)
+
+	// Their own role, through the API.
+	admin.Patch("/v1/auth/users/"+root.ID, map[string]any{"roles": []string{"ops"}}).RequireProblem(http.StatusConflict, "last_admin")
+	// Through the methods, and by disabling them.
+	if _, err := f.m.SetRoles(ctx, root.ID, nil); !errors.Is(err, session.ErrLastAdmin) {
+		t.Fatalf("SetRoles: %v", err)
+	}
+	if _, err := f.m.SetDisabled(ctx, root.ID, true); !errors.Is(err, session.ErrLastAdmin) {
+		t.Fatalf("SetDisabled: %v", err)
+	}
+	// Through the command.
+	if _, err := users(t, cfg, "", "set-roles", "root@example.com", "--role", "ops"); err == nil || !strings.Contains(err.Error(), "last") {
+		t.Fatalf("users set-roles: %v", err)
+	}
+	if _, err := users(t, cfg, "", "disable", "root@example.com"); err == nil || !strings.Contains(err.Error(), "last") {
+		t.Fatalf("users disable: %v", err)
+	}
+	if u, _ := f.m.User(ctx, root.ID); len(u.Roles) != 2 || u.Disabled {
+		t.Fatalf("a refusal changed the user: %+v", u)
+	}
+
+	// Other roles of the last administrator change.
+	if _, err := f.m.SetRoles(ctx, root.ID, []string{"admin"}); err != nil {
+		t.Fatal(err)
+	}
+	// With another administrator — enabled, signed up —, one may go.
+	ann := f.user("ann@example.com", "admin")
+	if _, err := f.m.SetDisabled(ctx, ann.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.SetRoles(ctx, root.ID, nil); !errors.Is(err, session.ErrLastAdmin) {
+		t.Fatalf("a disabled administrator is none: %v", err)
+	}
+	if _, err := f.m.SetDisabled(ctx, ann.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	admin.Patch("/v1/auth/users/"+root.ID, map[string]any{"roles": []string{}}).RequireStatus(http.StatusOK)
+	if _, err := f.m.SetRoles(ctx, ann.ID, nil); !errors.Is(err, session.ErrLastAdmin) {
+		t.Fatalf("now ann is the last: %v", err)
+	}
+}
+
+// TestTwoAdministratorsCannotDemoteEachOtherAtOnce: the check and the change
+// are one, so two concurrent changes cannot leave nobody.
+func TestTwoAdministratorsCannotDemoteEachOtherAtOnce(t *testing.T) {
+	f := setup(t, dev())
+	ctx := context.Background()
+	a, b := f.user("a@example.com", "admin"), f.user("b@example.com", "admin")
+	errs := make(chan error, 2)
+	for _, id := range []string{a.ID, b.ID} {
+		go func() {
+			_, err := f.m.SetRoles(ctx, id, nil)
+			errs <- err
+		}()
+	}
+	refused := 0
+	for range 2 {
+		if err := <-errs; errors.Is(err, session.ErrLastAdmin) {
+			refused++
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refused != 1 {
+		t.Fatalf("%d refused, want 1", refused)
+	}
+}

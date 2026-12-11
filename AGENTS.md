@@ -400,6 +400,11 @@ The repository holds several Go modules, tied together by `go.work`.
     signs in only once its address is verified, and a second sign-up
     never changes its password (`TestSignUpAndVerification`); an
     invitation grants only roles the inviter has (`TestInvitation`);
+  - the role that administers users (`AUTH__ADMIN_ROLE`) is never taken
+    from its last enabled holder, nor is that user disabled — API,
+    `gosei users` and the methods alike, decided under a lock of the rows
+    of the administrators (`TestTheLastAdministratorStays`,
+    `TestTwoAdministratorsCannotDemoteEachOtherAtOnce`);
   - the public operations of the flows answer alike, with the same work,
     for a new, a pending, an existing and a disabled address
     (`TestThePublicFlowsAnswerAlikeWithTheSameWork`) and have rate limits

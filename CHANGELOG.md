@@ -336,6 +336,13 @@ minor version may change the API.
 
 ### Fixed
 
+- **Own accounts keep an administrator.** An administrator could remove
+  their own admin role, the last one included, and leave the application
+  with nobody to administer it. The role of `AUTH__ADMIN_ROLE` is no longer
+  taken from its last enabled holder, nor is that user disabled: 409
+  `last_admin` (`PATCH /v1/auth/users/{id}`), an error of `gosei users`,
+  `session.ErrLastAdmin` of `SetRoles` and `SetDisabled`
+  ([Authentication](docs/auth.md#users-and-the-first-administrator)).
 - **A request the server cannot read is a 400 that quotes nothing.** A
   space in a query that was not escaped got fasthttp's own text as the
   detail — "unsupported http version …" with the bytes of the request,
