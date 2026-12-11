@@ -627,7 +627,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		"3", "2", // gRPC: there is no third option; the second is yes
 		"0", "9400", // its port, asked because gRPC was chosen
 		"Orders", "orders", // first module: the first one is not a package name
-		"2",                // what it starts as: a resource
+		"2",             // what it starts as: a resource
 		"99999", "9300", // HTTP port: the first one is out of range
 		"n", // git
 		"",  // create: the default

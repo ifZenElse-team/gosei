@@ -388,9 +388,9 @@ func newChoices() []*choice {
 				{Value: "true", Label: "A resource — list, get, create, update, delete", Meaning: "a resource of one entity with a name: its API, storage, pages and tests"},
 			},
 			Kinds: bothKinds(), When: "only with a first module",
-			when:    func(o *newOptions) bool { return strings.TrimSpace(o.FirstModule) != "" },
-			def:     func(*newOptions) string { return "false" },
-			get:     func(o *newOptions) string { return boolString(o.Resource) },
+			when: func(o *newOptions) bool { return strings.TrimSpace(o.FirstModule) != "" },
+			def:  func(*newOptions) string { return "false" },
+			get:  func(o *newOptions) string { return boolString(o.Resource) },
 			set: func(o *newOptions, v string) (err error) {
 				o.Resource, err = parseBool("resource", v)
 				return err
