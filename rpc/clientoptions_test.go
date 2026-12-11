@@ -7,9 +7,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	testpb "google.golang.org/grpc/interop/grpc_testing"
 	"google.golang.org/grpc/status"
 
@@ -237,5 +240,51 @@ func TestAClientRefusesAMalformedKey(t *testing.T) {
 	err := a.Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "KEY") || strings.Contains(err.Error(), "short-secret") {
 		t.Fatalf("Run: %v", err)
+	}
+}
+
+// TestAClientReconnectsWhenTheServiceReturns: a call that finds the
+// connection failed starts a new one at once, whatever backoff grpc-go has
+// reached — here an hour, as after a long outage —, so that the calls
+// after the service returns reach it.
+func TestAClientReconnectsWhenTheServiceReturns(t *testing.T) {
+	remote := rpctest.NewFake(t)
+	remote.On(unaryCall, rpctest.Reply(&testpb.SimpleResponse{}))
+	client := rpc.NewClient("remote", remote.Config(), rpc.WithDialOptions(grpc.WithConnectParams(grpc.ConnectParams{
+		Backoff: backoff.Config{BaseDelay: time.Hour, Multiplier: 1, MaxDelay: time.Hour},
+	})))
+	runApp(t, client)
+	call := func() error {
+		_, err := testpb.NewTestServiceClient(client).UnaryCall(t.Context(), &testpb.SimpleRequest{})
+		return err
+	}
+	if err := call(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := remote.SetDown(true); err != nil {
+		t.Fatal(err)
+	}
+	// Calls while it is down: the first may meet the connection closing,
+	// the next ones a connection refused, and the backoff.
+	for client.Conn().GetState() != connectivity.TransientFailure {
+		if err := call(); status.Code(err) != codes.Unavailable {
+			t.Fatalf("a call while the service is down: %v", err)
+		}
+	}
+	if err := remote.SetDown(false); err != nil {
+		t.Fatal(err)
+	}
+
+	// The calls that find the connection failed have it made again — not
+	// in an hour. The bound is for a failure of the test only.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for err := call(); err != nil; err = call() {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the client did not connect again: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }

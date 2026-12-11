@@ -125,6 +125,9 @@ minor version may change the API.
 
 ### Added
 
+- `rpctest.Fake.SetDown` takes the fake of a remote service away and
+  brings it back at the same address: a test of what a module does while
+  the service it calls is down, and after it returns.
 - **The account flows of own accounts** (`auth/session`): how people get
   an account is a setting, `AUTH__SIGN_UP` — `closed` (administrators
   create them; the default), `invitation` (administrators also invite an
@@ -309,6 +312,12 @@ minor version may change the API.
 
 ### Fixed
 
+- **An `rpc.Client` reaches the other service as soon as it is back.** It
+  left grpc-go's backoff of reconnection at its default, which grows to two
+  minutes: after an outage of 70 s a caller answered 503 for 43 s more with
+  the other service healthy. The backoff now grows to 5 s at most, and a
+  call that finds the connection failed has it made again at once (at most
+  every 100 ms) ([The connection](docs/grpc.md#the-connection)).
 - `golang.org/x/net` v0.64.0 in `web`, `rpc` and `auth/session`
   (GO-2026-7052). The same report and GO-2026-7038 are also in the standard
   library before Go 1.27.5: build applications with Go 1.27.5 or later.

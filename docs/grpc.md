@@ -634,6 +634,27 @@ the attempts are logged and counted like the rest of the client, the
 backoff and the budget are those of the HTTP client, and the declaration
 is a list of names in Go rather than JSON.
 
+### The connection
+
+**A call never waits for a connection**: while the other service cannot be
+reached, a call fails `UNAVAILABLE` at once (503 to the client of this
+service), and is retried only as above. The client connects again with a
+backoff that grows from 100 ms to at most 5 s — not grpc-go's default of two
+minutes, which left a caller answering 503 for tens of seconds after the
+other service was back — and **at once when a call finds the connection
+failed** (at most every 100 ms, so that a service that stays down is not
+dialled at the rate of the calls). After an outage, the calls reach the
+service as soon as it is back: the next call, or the next attempt of a
+call of a method declared with `rpc.Retry`.
+
+Waiting for a connection (`grpc.WaitForReady`) would turn the fast 503 of a
+service that is down into a wait for the whole deadline and a 504. Another
+backoff or keep-alive pings are options of grpc-go
+(`grpc.WithConnectParams`, `grpc.WithKeepaliveParams`), given with
+`rpc.WithDialOptions`; pings more often than the other server allows
+(`GRPC__KEEPALIVE_MIN_TIME` of a gosei server, 1 minute; 5 minutes for
+grpc-go by default) close the connection.
+
 ### Options of grpc-go
 
 `rpc.WithDialOptions` hands options to grpc-go, for what the client does
@@ -754,7 +775,10 @@ call.Decode(t, &req)
 `rpctest.Fail` answers an error the way the server of an application does:
 `web.NotFound("order_not_found", …)` arrives as `NOT_FOUND` with its
 `ErrorInfo`. A `Response` with a `Delay` holds the answer back to test
-deadlines. The fake answers unary calls.
+deadlines. `remote.SetDown(true)` takes the fake away — its connections
+closed, a new one refused — and `SetDown(false)` brings it back at the same
+address, to test what the module does while the service is down and after
+it returns. The fake answers unary calls.
 
 ## What is not supported
 
