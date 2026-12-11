@@ -112,13 +112,24 @@ func WithStderr(w io.Writer) Option {
 	return func(a *App) { a.stderr = w }
 }
 
+// WithStdin replaces os.Stdin as the input of commands, which Confirm
+// reads; interactive says whether a person answers there, as at a
+// terminal. Without it, the input is os.Stdin, interactive when it is a
+// terminal.
+func WithStdin(r io.Reader, interactive bool) Option {
+	return func(a *App) { a.stdin, a.interactive = r, interactive }
+}
+
 // App is an application: a set of modules sharing one lifecycle.
 type App struct {
 	cfg    Config
 	log    *slog.Logger
 	stdout io.Writer
 	stderr io.Writer
-	logOut *switchWriter // nil when the logger was supplied by WithLogger
+	stdin  io.Reader
+	// interactive: a person answers on stdin (WithStdin, or a terminal).
+	interactive bool
+	logOut      *switchWriter // nil when the logger was supplied by WithLogger
 
 	config    any   // the configuration of WithConfig, nil without it
 	configErr error // the error of loading it
@@ -144,7 +155,7 @@ func New(cfg Config, opts ...Option) *App {
 	if cfg.ShutdownTimeout <= 0 {
 		cfg.ShutdownTimeout = DefaultShutdownTimeout
 	}
-	a := &App{cfg: cfg, stdout: os.Stdout, stderr: os.Stderr}
+	a := &App{cfg: cfg, stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin, interactive: isTerminal(os.Stdin)}
 	for _, opt := range opts {
 		opt(a)
 	}

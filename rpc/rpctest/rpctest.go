@@ -48,8 +48,9 @@ type Client struct {
 }
 
 // New runs an application made of the given modules plus a gRPC server and
-// returns a connection to it. Options configure the server. Add a web
-// server to the modules to test both transports of one application.
+// returns a connection to it. Options configure the server. To test both
+// transports of one application, add its web server to the modules and
+// reach it with webtest.Connect(t, c.App, server).
 func New(t testing.TB, modules []gosei.Module, opts ...rpc.Option) *Client {
 	t.Helper()
 

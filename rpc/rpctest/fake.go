@@ -39,6 +39,7 @@ type Fake struct {
 	Addr string
 
 	mu      sync.Mutex
+	server  *grpc.Server // nil while down
 	scripts map[string]*script
 	calls   []Call
 	changed chan struct{} // closed and replaced on every call
@@ -88,16 +89,52 @@ type script struct {
 // ends. Until On scripts a method, it answers every call UNIMPLEMENTED.
 func NewFake(t testing.TB) *Fake {
 	t.Helper()
-	f := &Fake{scripts: map[string]*script{}, changed: make(chan struct{})}
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
+	f := &Fake{Addr: "127.0.0.1:0", scripts: map[string]*script{}, changed: make(chan struct{})}
+	if err := f.listen(); err != nil {
 		t.Fatalf("rpctest: %v", err)
 	}
-	f.Addr = ln.Addr().String()
-	srv := grpc.NewServer(grpc.UnknownServiceHandler(f.serve), grpc.ForceServerCodec(rawCodec{}))
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(srv.Stop)
+	t.Cleanup(func() { _ = f.SetDown(true) })
 	return f
+}
+
+// listen serves at Addr; f.mu is held or the fake is not shared yet.
+func (f *Fake) listen() error {
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", f.Addr)
+	if err != nil {
+		return err
+	}
+	f.Addr = ln.Addr().String()
+	f.server = grpc.NewServer(grpc.UnknownServiceHandler(f.serve), grpc.ForceServerCodec(rawCodec{}))
+	go func(s *grpc.Server) { _ = s.Serve(ln) }(f.server)
+	return nil
+}
+
+// SetDown(true) takes the fake away, as a remote service that stopped: it
+// closes its connections and stops listening, so that a call fails
+// UNAVAILABLE and a new connection is refused. SetDown(false) brings it back
+// at the same Addr with its scripts and the calls it recorded. It is how a
+// test shows what a client does while the service it calls is down, and
+// after it returns. It fails only when the address cannot be listened on
+// again (another process took the port).
+func (f *Fake) SetDown(down bool) error {
+	f.mu.Lock()
+	if !down {
+		defer f.mu.Unlock()
+		if f.server != nil {
+			return nil
+		}
+		if err := f.listen(); err != nil {
+			return fmt.Errorf("rpctest: the fake cannot listen at %s again: %w", f.Addr, err)
+		}
+		return nil
+	}
+	server := f.server
+	f.server = nil
+	f.mu.Unlock()
+	if server != nil {
+		server.Stop() // its handlers take f.mu
+	}
+	return nil
 }
 
 // Config returns the configuration of a client of the fake: its address

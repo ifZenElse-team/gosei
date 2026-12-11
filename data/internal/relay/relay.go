@@ -192,3 +192,42 @@ func Listen(ctx context.Context, pool *pgxpool.Pool, channel string, wake func()
 		_ = conn.Close(context.Background())
 	}
 }
+
+// Outcomes counts the outcomes an instance recorded, by name (a subscriber,
+// a kind) and outcome. It is safe for concurrent use.
+type Outcomes struct {
+	mu sync.Mutex
+	n  map[[2]string]uint64
+}
+
+// Add counts one outcome of name.
+func (o *Outcomes) Add(name, outcome string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.n == nil {
+		o.n = map[[2]string]uint64{}
+	}
+	o.n[[2]string{name, outcome}]++
+}
+
+// Get returns the count of one outcome of name.
+func (o *Outcomes) Get(name, outcome string) uint64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.n[[2]string{name, outcome}]
+}
+
+// Names returns the names that have an outcome.
+func (o *Outcomes) Names() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var names []string
+	seen := map[string]bool{}
+	for k := range o.n {
+		if !seen[k[0]] {
+			seen[k[0]] = true
+			names = append(names, k[0])
+		}
+	}
+	return names
+}

@@ -6,10 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -20,7 +22,7 @@ import (
 func (o *Outbox) Commands() []gosei.Command {
 	return []gosei.Command{{
 		Name:    "events",
-		Summary: "inspect the deliveries of events and retry the failed ones (status, retry [subscriber]); the contract of the public events (contract [--write|--check])",
+		Summary: "inspect the deliveries of events, retry or discard the failed ones (status [--wide], retry [subscriber], discard <event ID|subscriber>); the contract of the public events (contract [--write|--check])",
 		Run:     o.command,
 	}}
 }
@@ -32,11 +34,16 @@ Actions:
                         the events published while no module subscribed to them;
                         with a broker, the events published to it and received from it
                         and the messages it sent that the application could not take;
-                        then the deliveries that failed, with their last error
+                        then the deliveries that failed, with their last error cut
+                        at 80 characters
+  status --wide         the same, with every error whole
   retry                 deliver every failed delivery again, from attempt 1
   retry <subscriber>    the same for one subscriber ("notifications:orders.created")
                         or every subscription of one module ("notifications");
                         "broker" for the events relayed to the broker
+  discard <event ID>    delete the failed (parked) deliveries of one event, for good:
+                        lists them and asks; --yes without a terminal
+  discard <subscriber>  the same for every failed delivery of one subscriber or module
   contract              print the contract of the public events (WithBroker in main.go):
                         the JSON Schema of their data, which consumers check against
   contract --write      write it to events.json, refusing a change that breaks a consumer
@@ -55,7 +62,16 @@ func (o *Outbox) command(ctx context.Context, out io.Writer, args []string) erro
 	}
 	switch fs.Arg(0) {
 	case "status":
-		return o.db.Connected(ctx, func(ctx context.Context) error { return o.status(ctx, out) })
+		wide := false
+		for _, a := range fs.Args()[1:] {
+			if a != "--wide" && a != "-wide" {
+				return fmt.Errorf("events status: unknown argument %q; --wide shows every error whole", a)
+			}
+			wide = true
+		}
+		return o.db.Connected(ctx, func(ctx context.Context) error { return o.status(ctx, out, wide) })
+	case "discard":
+		return o.db.Connected(ctx, func(ctx context.Context) error { return o.discard(ctx, out, fs.Args()[1:]) })
 	case "retry":
 		return o.db.Connected(ctx, func(ctx context.Context) error { return o.retry(ctx, out, fs.Arg(1)) })
 	case "contract":
@@ -71,7 +87,7 @@ func (o *Outbox) command(ctx context.Context, out io.Writer, args []string) erro
 
 type counts struct{ pending, retrying, failed, delivered int }
 
-func (o *Outbox) status(ctx context.Context, out io.Writer) error {
+func (o *Outbox) status(ctx context.Context, out io.Writer, wide bool) error {
 	rows, err := o.db.Pool().Query(ctx, `SELECT subscriber,
 		count(*) FILTER (WHERE state = 'pending' AND attempts = 0),
 		count(*) FILTER (WHERE state = 'pending' AND attempts > 0),
@@ -129,10 +145,10 @@ func (o *Outbox) status(ctx context.Context, out io.Writer) error {
 	if err := o.unheardStatus(ctx, out); err != nil {
 		return err
 	}
-	if err := o.brokerStatus(ctx, out); err != nil {
+	if err := o.brokerStatus(ctx, out, wide); err != nil {
 		return err
 	}
-	return o.errorList(ctx, out)
+	return o.errorList(ctx, out, wide)
 }
 
 // unheardStatus prints the events published while no module subscribed to
@@ -175,7 +191,7 @@ func (o *Outbox) unheardStatus(ctx context.Context, out io.Writer) error {
 // brokerStatus prints what crosses the broker: the events published to it,
 // the events received from it, and the messages it sent that the
 // application could not take.
-func (o *Outbox) brokerStatus(ctx context.Context, out io.Writer) error {
+func (o *Outbox) brokerStatus(ctx context.Context, out io.Writer, wide bool) error {
 	var rejected int
 	if err := o.db.Pool().QueryRow(ctx, "SELECT count(*) FROM gosei_outbox_rejected").Scan(&rejected); err != nil {
 		return wrap("read the rejected messages", err)
@@ -236,9 +252,7 @@ func (o *Outbox) brokerStatus(ctx context.Context, out io.Writer) error {
 		if err := list.Scan(&id, &at, &subject, &event, &source, &reason); err != nil {
 			return wrap("read the rejected messages", err)
 		}
-		if len(reason) > 80 {
-			reason = reason[:77] + "..."
-		}
+		reason = cut(reason, wide)
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", id, at.UTC().Format("2006-01-02 15:04:05"), subject, dash(event), dash(source), reason)
 	}
 	if err := list.Err(); err != nil {
@@ -266,7 +280,7 @@ const listed = 20
 
 // errorList prints the deliveries that are retrying or failed, newest
 // first.
-func (o *Outbox) errorList(ctx context.Context, out io.Writer) error {
+func (o *Outbox) errorList(ctx context.Context, out io.Writer, wide bool) error {
 	var total int
 	if err := o.db.Pool().QueryRow(ctx,
 		"SELECT count(*) FROM gosei_outbox_deliveries WHERE state = 'failed' OR (state = 'pending' AND attempts > 0)").Scan(&total); err != nil {
@@ -284,6 +298,7 @@ func (o *Outbox) errorList(ctx context.Context, out io.Writer) error {
 	}
 	defer rows.Close()
 
+	cutAny := false
 	fmt.Fprintln(out, "\nDeliveries with errors, newest first:")
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "EVENT ID\tEVENT\tSUBSCRIBER\tSTATE\tATTEMPTS\tNEXT ATTEMPT\tLAST ERROR")
@@ -299,8 +314,8 @@ func (o *Outbox) errorList(ctx context.Context, out io.Writer) error {
 			state = "retrying"
 			when = next.UTC().Format("2006-01-02 15:04:05")
 		}
-		if len(lastErr) > 80 {
-			lastErr = lastErr[:77] + "..."
+		if short := cut(lastErr, wide); short != lastErr {
+			lastErr, cutAny = short, true
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", id, name, sub, state, attempts, when, lastErr)
 	}
@@ -313,7 +328,18 @@ func (o *Outbox) errorList(ctx context.Context, out io.Writer) error {
 	if total > listed {
 		fmt.Fprintf(out, "… and %d more\n", total-listed)
 	}
+	if !wide && cutAny {
+		fmt.Fprintln(out, `An error ending in "..." is cut: "events status --wide" shows it whole.`)
+	}
 	return nil
+}
+
+// cut shortens an error to 80 characters for the table, unless wide.
+func cut(s string, wide bool) string {
+	if wide || utf8.RuneCountInString(s) <= 80 {
+		return s
+	}
+	return string([]rune(s)[:77]) + "..."
 }
 
 // retry puts the failed deliveries of one subscriber, one module or all
@@ -362,4 +388,98 @@ func (o *Outbox) known(ctx context.Context, who string) bool {
 	_ = o.db.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM gosei_outbox_deliveries
 		WHERE subscriber = $1 OR split_part(subscriber, ':', 1) = $1)`, who).Scan(&found)
 	return found
+}
+
+// eventID matches the ID of an event, a UUID.
+var eventID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// discard deletes failed deliveries for good — of one event, or of one
+// subscriber or module —, after saying which and asking.
+func (o *Outbox) discard(ctx context.Context, out io.Writer, args []string) error {
+	var who string
+	yes := false
+	for _, a := range args {
+		switch {
+		case a == "--yes" || a == "-yes" || a == "-y":
+			yes = true
+		case who == "" && !strings.HasPrefix(a, "-"):
+			who = a
+		default:
+			return fmt.Errorf("events discard: unexpected argument %q; name one event ID or one subscriber, and --yes to confirm without a terminal", a)
+		}
+	}
+	if who == "" {
+		return errors.New("events discard: name the event ID or the subscriber of the failed deliveries; \"events status\" lists them")
+	}
+	byEvent := eventID.MatchString(who)
+	if byEvent {
+		who = strings.ToLower(who)
+	} else if !o.known(ctx, who) {
+		return fmt.Errorf("events discard: no event ID, subscriber or module %q; \"events status\" lists the failed deliveries", who)
+	}
+	rows, err := o.db.Pool().Query(ctx, `SELECT d.id, e.id::text, e.name, d.subscriber, d.attempts, coalesce(d.last_error, '')
+		FROM gosei_outbox_deliveries d JOIN gosei_outbox_events e ON e.id = d.event_id
+		WHERE d.state = 'failed' AND (CASE WHEN $2 THEN e.id::text = $1 ELSE d.subscriber = $1 OR split_part(d.subscriber, ':', 1) = $1 END)
+		ORDER BY d.id`, who, byEvent)
+	if err != nil {
+		return wrap("read the failed deliveries", err)
+	}
+	type failed struct {
+		id                        int64
+		event, name, sub, lastErr string
+		attempts                  int
+	}
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (failed, error) {
+		var f failed
+		err := r.Scan(&f.id, &f.event, &f.name, &f.sub, &f.attempts, &f.lastErr)
+		return f, err
+	})
+	if err != nil {
+		return wrap("read the failed deliveries", err)
+	}
+	if len(list) == 0 {
+		fmt.Fprintf(out, "no failed delivery of %s: nothing to discard\n", who)
+		return nil
+	}
+	noun := "failed deliveries"
+	if len(list) == 1 {
+		noun = "failed delivery"
+	}
+	fmt.Fprintf(out, "Discarding deletes %d %s of %s for good: they are never delivered again.\n", len(list), noun, who)
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "EVENT ID\tEVENT\tSUBSCRIBER\tATTEMPTS\tLAST ERROR")
+	for i, f := range list {
+		if i == listed {
+			break
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", f.event, f.name, f.sub, f.attempts, cut(f.lastErr, false))
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if len(list) > listed {
+		fmt.Fprintf(out, "… and %d more\n", len(list)-listed)
+	}
+	if !yes {
+		ok, err := gosei.Confirm(ctx, out, "Delete them?")
+		if err != nil {
+			return fmt.Errorf("events discard: %w", err)
+		}
+		if !ok {
+			fmt.Fprintln(out, "nothing deleted")
+			return nil
+		}
+	}
+	ids := make([]int64, len(list))
+	for i, f := range list {
+		ids[i] = f.id
+	}
+	// Only what was listed, and only while it is still failed: a delivery
+	// retried meanwhile is left alone.
+	tag, err := o.db.Pool().Exec(ctx, `DELETE FROM gosei_outbox_deliveries WHERE id = ANY($1) AND state = 'failed'`, ids)
+	if err != nil {
+		return wrap("delete the failed deliveries", err)
+	}
+	fmt.Fprintf(out, "deleted %d of them\n", tag.RowsAffected())
+	return nil
 }

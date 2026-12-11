@@ -139,6 +139,8 @@ type Outbox struct {
 	unheard events.Unheard
 
 	held relay.Held[*claimed] // claimed deliveries whose outcome is not recorded
+	// counted are the outcomes this instance recorded, by subscriber.
+	counted relay.Outcomes
 
 	// beforeRecord, when a test sets it, runs before the outcome of a
 	// delivery is recorded: it holds the outcome unrecorded.
@@ -403,7 +405,8 @@ func (o *Outbox) Stop(ctx context.Context) error {
 
 // Wait returns when no delivery to a subscriber of the application is
 // pending — every one is delivered or parked as failed —, the deliveries
-// to the broker included, or with an error when ctx ends first. It is
+// to the broker included, and this instance holds none whose outcome it
+// has not finished recording —, or with an error when ctx ends first. It is
 // meant for tests: publish, Wait, then assert what the subscribers did.
 // It does not wait for messages the broker has not yet handed over.
 func (o *Outbox) Wait(ctx context.Context) error {
@@ -415,7 +418,7 @@ func (o *Outbox) Wait(ctx context.Context) error {
 		if err != nil {
 			return wrap("count the pending deliveries", err)
 		}
-		if pending == 0 {
+		if pending == 0 && len(o.held.IDs()) == 0 {
 			return nil
 		}
 		select {

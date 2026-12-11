@@ -312,6 +312,14 @@ tables must exist — start the application once, or `gosei migrate up`).
 visible to every user of the machine: it is generated (24 characters) and
 printed once, or read from the standard input with `--password-stdin`.
 
+**The last administrator stays.** The role of `AUTH__ADMIN_ROLE` — the
+one the operations of `/v1/auth/users` require — is never taken from the
+last enabled user who has it, nor is that user disabled: 409 `last_admin`
+from the API, an error from `gosei users`, `session.ErrLastAdmin` from
+`SetRoles` and `SetDisabled`, which the pages of an application call. Give
+the role to another user first. Other roles of the application are its
+own: the module does not know which of them matter.
+
 The links the command prints are not mailed: the operator hands them over
 (they need `AUTH__BASE_URL`, and the flow switched on, since the page of
 the link must be served).

@@ -249,8 +249,21 @@ func (o *Outbox) record(ctx, rctx context.Context, attrs []any, msg string, leve
 		o.log.WarnContext(ctx, "events.superseded", append(attrs, "outcome", msg,
 			"detail", "the outcome came after the lease ran out and another instance took the delivery back, or after the delivery was changed by hand: it was not recorded")...)
 	default:
+		o.counted.Add(subscriberOf(attrs), msg)
 		o.log.Log(ctx, level, msg, append(attrs, extra...)...)
 	}
+}
+
+// subscriberOf is the subscriber the attributes of a record of a delivery
+// name.
+func subscriberOf(attrs []any) string {
+	for i := 0; i+1 < len(attrs); i += 2 {
+		if attrs[i] == "subscriber" {
+			s, _ := attrs[i+1].(string)
+			return s
+		}
+	}
+	return ""
 }
 
 // listen wakes the workers when a transaction that published events

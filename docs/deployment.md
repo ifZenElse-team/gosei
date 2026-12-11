@@ -240,7 +240,9 @@ several instances.
 The log is JSON on the standard output, one record per line, with the
 service, the environment, the request ID and the trace ID — what a log
 collector reads as it is ([Application](application.md#logging)). `/metrics` serves
-the HTTP metrics, the Go runtime and the process, the caches and gRPC.
+the HTTP metrics, the Go runtime and the process, the caches, gRPC, the
+outbox of events and the queue of jobs — alert on parked events and jobs
+with them ([Events](events.md#metrics), [Jobs](jobs.md#metrics)).
 
 ## The frontend
 

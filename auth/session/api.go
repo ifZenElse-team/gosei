@@ -47,7 +47,7 @@ func (m *Module) Routes(r *web.Router) {
 	huma.Get(api, "/users/{id}", m.userOp, tags("auth-users-get", "Get a user"), admin,
 		web.ErrorCodes(http.StatusNotFound, "user_not_found"))
 	huma.Patch(api, "/users/{id}", m.updateUserOp, tags("auth-users-update", "Change the roles of a user, disable or enable them"), admin,
-		web.ErrorCodes(http.StatusNotFound, "user_not_found"))
+		web.ErrorCodes(http.StatusNotFound, "user_not_found"), web.ErrorCodes(http.StatusConflict, "last_admin"))
 	huma.Put(api, "/users/{id}/password", m.setPasswordOp, tags("auth-users-set-password", "Set the password of a user; ends their sessions"), admin,
 		func(op *huma.Operation) { op.DefaultStatus = http.StatusNoContent }, web.ErrorCodes(http.StatusNotFound, "user_not_found"))
 
@@ -403,11 +403,8 @@ func (m *Module) updateUserOp(ctx context.Context, in *updateUserInput) (*create
 		if u, err = m.User(ctx, in.ID); err != nil {
 			return err
 		}
-		if in.Body.Name != nil {
-			if u, err = m.SetName(ctx, in.ID, *in.Body.Name); err != nil {
-				return err
-			}
-		}
+		// The roles and the state first: they lock the rows of the
+		// administrators, in one order, before the row of the user.
 		if in.Body.Roles != nil {
 			if u, err = m.SetRoles(ctx, in.ID, in.Body.Roles); err != nil {
 				return err
@@ -415,6 +412,11 @@ func (m *Module) updateUserOp(ctx context.Context, in *updateUserInput) (*create
 		}
 		if in.Body.Disabled != nil {
 			if u, err = m.SetDisabled(ctx, in.ID, *in.Body.Disabled); err != nil {
+				return err
+			}
+		}
+		if in.Body.Name != nil {
+			if u, err = m.SetName(ctx, in.ID, *in.Body.Name); err != nil {
 				return err
 			}
 		}

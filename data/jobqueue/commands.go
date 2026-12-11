@@ -11,6 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -33,10 +34,13 @@ Actions:
   status                   the jobs of every kind: pending, running, retrying, failed, done;
                            the groups that have not ended, with their state; the schedules
                            with their next tick; the jobs that failed, with their last error
+                           cut at 80 characters
+  status --wide            the same, with every error whole
   retry                    run every failed job again, from attempt 1
   retry <kind>             the same for one kind ("campaigns.send")
   retry <id>               the same for one job
-  cancel <id>              cancel a job that waits — pending, retrying or failed; a running job cannot be cancelled
+  cancel <id>              cancel a job that waits — pending, retrying or failed (parked), for good;
+                           a running job cannot be cancelled
   cancel --group <group>   cancel the waiting jobs of a group, for good ("campaigns.mailing:42")
   pause --group <group>    keep the waiting jobs of a group from starting
   resume --group <group>   let the jobs of a paused group start again
@@ -70,7 +74,14 @@ func (q *Queue) command(ctx context.Context, out io.Writer, args []string) error
 		}
 		return q.db.Connected(ctx, func(ctx context.Context) error { return q.cancelJob(ctx, out, fs.Arg(1)) })
 	case "status":
-		return q.db.Connected(ctx, func(ctx context.Context) error { return q.status(ctx, out) })
+		wide := false
+		for _, a := range fs.Args()[1:] {
+			if a != "--wide" && a != "-wide" {
+				return fmt.Errorf("jobs status: unknown argument %q; --wide shows every error whole", a)
+			}
+			wide = true
+		}
+		return q.db.Connected(ctx, func(ctx context.Context) error { return q.status(ctx, out, wide) })
 	case "retry":
 		return q.db.Connected(ctx, func(ctx context.Context) error { return q.retry(ctx, out, fs.Arg(1)) })
 	case "":
@@ -86,7 +97,7 @@ type counts struct{ pending, running, retrying, failed, done int }
 
 const timeFormat = "2006-01-02 15:04:05"
 
-func (q *Queue) status(ctx context.Context, out io.Writer) error {
+func (q *Queue) status(ctx context.Context, out io.Writer, wide bool) error {
 	rows, err := q.db.Pool().Query(ctx, `SELECT kind,
 		count(*) FILTER (WHERE state = 'pending' AND attempts = 0),
 		count(*) FILTER (WHERE state = 'running'),
@@ -148,7 +159,7 @@ func (q *Queue) status(ctx context.Context, out io.Writer) error {
 	if err := q.scheduleList(ctx, out); err != nil {
 		return err
 	}
-	return q.errorList(ctx, out)
+	return q.errorList(ctx, out, wide)
 }
 
 // groupFlag reads the --group of a pause, resume or cancel; nil without
@@ -320,7 +331,7 @@ func (q *Queue) scheduleList(ctx context.Context, out io.Writer) error {
 const listed = 20
 
 // errorList prints the jobs that are retrying or failed, newest first.
-func (q *Queue) errorList(ctx context.Context, out io.Writer) error {
+func (q *Queue) errorList(ctx context.Context, out io.Writer, wide bool) error {
 	const where = "state = 'failed' OR (state = 'pending' AND attempts > 0)"
 	var total int
 	if err := q.db.Pool().QueryRow(ctx, "SELECT count(*) FROM gosei_jobs WHERE "+where).Scan(&total); err != nil {
@@ -336,6 +347,7 @@ func (q *Queue) errorList(ctx context.Context, out io.Writer) error {
 	}
 	defer rows.Close()
 
+	cutAny := false
 	fmt.Fprintln(out, "\nJobs with errors, newest first:")
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "ID\tKIND\tSTATE\tATTEMPTS\tNEXT ATTEMPT\tLAST ERROR")
@@ -351,8 +363,8 @@ func (q *Queue) errorList(ctx context.Context, out io.Writer) error {
 			state = "retrying"
 			when = next.UTC().Format(timeFormat)
 		}
-		if len(lastErr) > 80 {
-			lastErr = lastErr[:77] + "..."
+		if !wide && utf8.RuneCountInString(lastErr) > 80 {
+			lastErr, cutAny = string([]rune(lastErr)[:77])+"...", true
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", id, kind, state, attempts, when, lastErr)
 	}
@@ -364,6 +376,9 @@ func (q *Queue) errorList(ctx context.Context, out io.Writer) error {
 	}
 	if total > listed {
 		fmt.Fprintf(out, "… and %d more\n", total-listed)
+	}
+	if cutAny {
+		fmt.Fprintln(out, `An error ending in "..." is cut: "jobs status --wide" shows it whole.`)
 	}
 	return nil
 }

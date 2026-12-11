@@ -21,7 +21,7 @@ import (
 // fields, which are the JSON names of the members of the input:
 //
 //	<input name="name" value="{{.Form.Value "name"}}" required maxlength="200">
-//	{{with .Form.Error "name"}}<p class="error">{{.}}</p>{{end}}
+//	{{range .Form.Errors "name"}}<p class="error">{{.}}</p>{{end}}
 //	{{with .Form.Message}}<p class="error">{{.}}</p>{{end}}
 //
 // The zero Form is an empty form, as a page first shows it; FormOf fills
@@ -94,18 +94,35 @@ func (f Form) Has(name, value string) bool { return slices.Contains(f.values[nam
 
 // Error is the message of the refusal of a field — of a member of the body,
 // "" when it was not refused: the message of the API (of a tag, or of an
-// error of the service such as problem.FieldError("body.name", …)).
+// error of the service such as problem.FieldError("body.name", …)). Of a
+// field refused more than once, it is the first; Errors has them all.
 func (f Form) Error(name string) string {
-	if f.refusal == nil {
-		return ""
+	if errs := f.Errors(name); len(errs) > 0 {
+		return errs[0]
 	}
+	return ""
+}
+
+// Errors are the messages of every refusal of a field, in the order of the
+// problem — the lines of an imported file, say —, none when it was not
+// refused:
+//
+//	{{range .Form.Errors "file"}}<p class="error">{{.}}</p>{{end}}
+//
+// A field holds the errors of its own location and of the locations within
+// it ("lines[0].sku" of "lines", "address.city" of "address").
+func (f Form) Errors(name string) []string {
+	if f.refusal == nil {
+		return nil
+	}
+	var out []string
 	for _, fe := range f.refusal.Fields {
 		loc := strings.TrimPrefix(fe.Location, "body.")
 		if loc == name || strings.HasPrefix(loc, name+".") || strings.HasPrefix(loc, name+"[") {
-			return fe.Message
+			out = append(out, fe.Message)
 		}
 	}
-	return ""
+	return out
 }
 
 // Message is what a refusal says that is not about one field — the detail

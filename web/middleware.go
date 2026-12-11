@@ -97,7 +97,11 @@ func (s *Server) accessLog() fiber.Handler {
 			slog.String("user_agent", c.Get(fiber.HeaderUserAgent)),
 		}
 		if err != nil {
-			tail = append(tail, slog.String("error", err.Error()))
+			text := err.Error()
+			if unreadableRequest(err) {
+				text = errUnreadableRequest.Error()
+			}
+			tail = append(tail, slog.String("error", text))
 		}
 		record := func(dur time.Duration, bytes int64, more ...slog.Attr) {
 			attrs := append(attrs, slog.Int64("latency_ms", dur.Milliseconds()), slog.Int64("bytes", bytes))

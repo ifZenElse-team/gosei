@@ -872,13 +872,16 @@ group campaigns.mailing:42 is paused
 - `PENDING` waits for its first attempt (perhaps for a later time),
   `RUNNING` is claimed, `RETRYING` failed at least once and will be tried
   again, `FAILED` is parked, `DONE` succeeded and is not yet deleted.
-  `LAST ERROR` is the first line of the error, cut at 80 characters; the
-  log has all of it. Times are in UTC.
+  `LAST ERROR` is the first line of the error, cut at 80 characters;
+  `jobs status --wide` shows it whole, and the log has all of it. Times
+  are in UTC.
 - `jobs retry` runs every failed job again, from attempt 1;
   `jobs retry <kind>` those of one kind, `jobs retry <id>` one job. Fix
   the cause first.
 - `jobs cancel <id>` cancels a job that waits — pending, retrying or
-  failed. A running job cannot be cancelled.
+  failed —, for good: a parked job that can never succeed is dropped so.
+  It is never run again, and is deleted with the retention like a job
+  done. A running job cannot be cancelled.
 - `jobs pause --group <kind>:<key>`, `jobs resume --group …` and
   `jobs cancel --group …` steer a group as `PauseGroup`, `ResumeGroup` and
   `CancelGroup` do — for an operator; the module that owns the group keeps
@@ -897,6 +900,31 @@ group campaigns.mailing:42 is paused
 
 The command connects to the database itself, like `migrate`; it works
 while the application runs.
+
+## Metrics
+
+With the web module, `/metrics` serves the state of the durable queue,
+read from its table when it is scraped, by kind — the kinds of the code,
+so the series are few:
+
+| Metric | Type | |
+|---|---|---|
+| `jobs_queued{kind,state}` | gauge | jobs `pending`, `running`, `retrying`, `parked` (failed, waiting for `jobs retry` or `jobs cancel`) |
+| `jobs_late_seconds{kind}` | gauge | how long the job due the longest, pending or retrying, has waited past its time; 0 for none |
+| `jobs_outcomes_total{kind,outcome}` | counter | outcomes this instance recorded: `done`, `retried`, `parked` |
+
+The gauges are read from the database, so every instance serves the same
+value: aggregate them with `max`, not `sum`. The counters are of each
+instance: `sum` them. For example:
+
+```
+max by (kind) (jobs_queued{state="parked"}) > 0     # a job is parked
+max by (kind) (jobs_late_seconds) > 600             # jobs wait 10 minutes past their time
+```
+
+A job of a paused group that is due counts as late. The in-memory runner
+has no metrics. A store that cannot be read is left out of that scrape,
+with a `web.metrics.failed` warning in the log.
 
 ## Testing
 

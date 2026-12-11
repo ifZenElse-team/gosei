@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/mail"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -59,6 +60,10 @@ var (
 	ErrNotVerified = web.Forbidden("email_not_verified", "the e-mail address is not verified yet: follow the link that was sent to it")
 	// ErrInvitationNotFound: no live invitation has the ID.
 	ErrInvitationNotFound = web.NotFound("invitation_not_found", "there is no such invitation")
+	// ErrLastAdmin refuses to take the role that administers users
+	// (Config.AdminRole) from its last enabled holder, or to disable them:
+	// the application would have nobody left to administer it.
+	ErrLastAdmin = web.Conflict("last_admin", "this is the last user with the role that administers users: give the role to another user first")
 )
 
 // DisplayName is how the user is shown to others: the name they chose, or
@@ -320,13 +325,20 @@ func (m *Module) Users(ctx context.Context, q web.PageQuery) (web.Page[User], er
 }
 
 // SetRoles replaces the roles of a user. They apply to the next request
-// of every session of the user. It publishes RolesChanged.
+// of every session of the user. It publishes RolesChanged. It refuses
+// with ErrLastAdmin to take Config.AdminRole from the last enabled user
+// who has it.
 func (m *Module) SetRoles(ctx context.Context, id string, roles []string) (User, error) {
 	if err := auth.CheckRoles(roles); err != nil {
 		return User{}, &InputError{Field: "roles", Reason: err.Error()}
 	}
 	var u User
 	err := m.db.Tx(ctx, func(ctx context.Context) error {
+		if !slices.Contains(auth.NormalizeRoles(roles), m.cfg.AdminRole) {
+			if err := m.keepAnAdmin(ctx, id); err != nil {
+				return err
+			}
+		}
 		var err error
 		u, err = scanUser(m.db.Conn(ctx).QueryRow(ctx, `UPDATE gosei_auth_users SET roles = $2, updated_at = $3
 			WHERE id = $1 AND deleted_at IS NULL RETURNING `+userColumns, id, auth.NormalizeRoles(roles), m.now()))
@@ -344,12 +356,39 @@ func (m *Module) SetRoles(ctx context.Context, id string, roles []string) (User,
 	return u, err
 }
 
+// keepAnAdmin refuses, with ErrLastAdmin, a change that takes the user id
+// out of the administrators when they are the last: the enabled, signed-up
+// users with Config.AdminRole. It locks their rows for the transaction, so
+// that two concurrent changes are decided one after the other.
+func (m *Module) keepAnAdmin(ctx context.Context, id string) error {
+	rows, err := m.db.Conn(ctx).Query(ctx, `SELECT id::text FROM gosei_auth_users
+		WHERE $1 = ANY(roles) AND deleted_at IS NULL AND disabled_at IS NULL AND NOT pending
+		ORDER BY id FOR UPDATE`, m.cfg.AdminRole)
+	if err != nil {
+		return err
+	}
+	admins, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if len(admins) == 1 && admins[0] == id {
+		return ErrLastAdmin
+	}
+	return nil
+}
+
 // SetDisabled disables or enables a user. Disabling ends every session of
 // the user at once; a disabled user cannot sign in. It publishes
-// UserDisabled or UserEnabled when the state changes.
+// UserDisabled or UserEnabled when the state changes. It refuses with
+// ErrLastAdmin to disable the last enabled user with Config.AdminRole.
 func (m *Module) SetDisabled(ctx context.Context, id string, disabled bool) (User, error) {
 	var u User
 	err := m.db.Tx(ctx, func(ctx context.Context) error {
+		if disabled {
+			if err := m.keepAnAdmin(ctx, id); err != nil {
+				return err
+			}
+		}
 		conn := m.db.Conn(ctx)
 		var was bool
 		err := conn.QueryRow(ctx, `SELECT disabled_at IS NOT NULL FROM gosei_auth_users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&was)

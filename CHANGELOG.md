@@ -9,6 +9,19 @@ minor version may change the API.
 
 ### Upgrading from v0.7.0
 
+- **Own accounts refuse to take the admin role from the last
+  administrator, or to disable them** (409 `last_admin`, see Fixed): a
+  script or a test that demoted every administrator gives the role to
+  another user first. A frontend's `schema.d.ts` gains the 409 of
+  `PATCH /v1/auth/users/{id}` with its next `gosei gen api`.
+- **An empty field of a `*bool` binds as `null`** (it was `false`), like
+  every member that may be null but a plain string (see Fixed).
+- **A caller of another gosei service over gRPC gets its problems with
+  their own status** (see Fixed): a test or a handler that expected
+  `422` for a `400` with field errors, `404` for a `410`, `409` for a
+  `412`, `429` for a `413`, or `502` for a `402` of the other service
+  expects that status. Both services take this version for it: the status
+  travels in the `ErrorInfo` of the server.
 - **Move the project to this version before `gosei gen module`**
   (`gosei pin <version>`): a module it writes declares its errors with
   `web.Errors` and hands its `templates/` over as embedded, neither of
@@ -125,6 +138,49 @@ minor version may change the API.
 
 ### Added
 
+- `webtest.Connect(t, app, server)`: a client for the web server of an
+  application the test already runs — with `rpctest.New`, to test both
+  transports of one application. Running an application twice
+  (`webtest.Run` on the application of `rpctest.New`) fails the test
+  with that way, instead of panicking with "goseitest.started registered
+  after Run" ([gRPC](docs/grpc.md#testing)).
+- **`web.Bind` and `view.Submit` bind the files of an upload**: an input
+  with `RawBody huma.MultipartFormFiles[T]` is read from a multipart form
+  as its operation reads it — files, media types, values, errors at
+  `body.<part>` —, so one handler serves the page and the API
+  ([The input of an operation on a page](docs/http.md#the-input-of-an-operation-on-a-page)).
+- A body over `WEB__BODY_LIMIT` is answered with the limit in its detail
+  ("at most 4 MiB"), on the error page a form gets as for a program: the
+  server refuses it before any handler, the page of the form included
+  ([Uploads](docs/http.md#uploads)).
+- `view.Form.Errors(name)`: every message of a refused field, in order —
+  the lines of an imported file each with its error; `Error` is the first
+  ([Server-rendered pages](docs/pages.md)).
+- `rpctest.Fake.SetDown` takes the fake of a remote service away and
+  brings it back at the same address: a test of what a module does while
+  the service it calls is down, and after it returns.
+- **Metrics of the outbox and of the queue of jobs**, served by the web
+  module at `/metrics`, read from their tables when it is scraped:
+  `events_deliveries{subscriber,state}` (pending, retrying, parked),
+  `events_deliveries_oldest_seconds{subscriber}`,
+  `events_outcomes_total{subscriber,outcome}`, `jobs_queued{kind,state}`
+  (pending, running, retrying, parked), `jobs_late_seconds{kind}`,
+  `jobs_outcomes_total{kind,outcome}` — a parked event or job can be
+  alerted on. The inbox of a broker is counted by the subscribers of the
+  events received. A module of the application's own offers the same
+  through `events.Monitored` and `jobs.Monitored`; the core has no
+  Prometheus dependency ([Events](docs/events.md#metrics), [Jobs](docs/jobs.md#metrics)).
+- **`events discard <event ID|subscriber|module>`** deletes failed (parked)
+  deliveries for good — one that can never succeed was removed with SQL
+  only. It lists what it is about to delete and asks; without a terminal
+  it needs `--yes`. Pending and retrying deliveries are left alone.
+  A parked job is dropped with `jobs cancel <id>`, which the guide now says.
+- `events status --wide` and `jobs status --wide` show every error whole;
+  without it the error is still cut at 80 characters, and the command says
+  how to see it all.
+- `gosei.Confirm` asks a question of a command on the standard input, and
+  returns `gosei.ErrNotConfirmed` without a terminal; `gosei.WithStdin`
+  gives a test the answers ([Commands](docs/application.md#commands)).
 - **The account flows of own accounts** (`auth/session`): how people get
   an account is a setting, `AUTH__SIGN_UP` — `closed` (administrators
   create them; the default), `invitation` (administrators also invite an
@@ -309,6 +365,53 @@ minor version may change the API.
 
 ### Fixed
 
+- **Own accounts keep an administrator.** An administrator could remove
+  their own admin role, the last one included, and leave the application
+  with nobody to administer it. The role of `AUTH__ADMIN_ROLE` is no longer
+  taken from its last enabled holder, nor is that user disabled: 409
+  `last_admin` (`PATCH /v1/auth/users/{id}`), an error of `gosei users`,
+  `session.ErrLastAdmin` of `SetRoles` and `SetDisabled`
+  ([Authentication](docs/auth.md#users-and-the-first-administrator)).
+- **A request the server cannot read is a 400 that quotes nothing.** A
+  space in a query that was not escaped got fasthttp's own text as the
+  detail — "unsupported http version …" with the bytes of the request,
+  its headers and their secrets (`Authorization`, `Cookie`) included —, in
+  the answer and in the access log. It now says what is malformed and how
+  a query is escaped. `webtest` fails a test whose query has a space
+  that is not escaped, saying to build it with `url.Values`
+  ([Testing](docs/testing.md#a-module-through-http)).
+- **An empty field of a member that may be `null` binds as `null`**
+  (`web.Bind`, `view.Submit`): a `<select>` of an assignee with "nobody", a
+  number or a date cleared. It was absent, so a form could not set a
+  required nullable member — the way an update says "set to none" — and an
+  application changed its API type to a string to suit the form. A plain
+  string still binds `""`; an empty field of a `*bool` is `null` (it was
+  `false`) ([What a form binds to](docs/pages.md#what-a-form-binds-to)).
+- **A client of gRPC whose `TARGET` is not an address does not start**,
+  saying so: a list such as `ipv4:a,b` (grpc-go has no `ipv4:` scheme and
+  takes no list) was accepted, and every call then failed with "too many
+  colons in address". The guide shows how to call several instances
+  without DNS: a resolver of `resolver/manual` given with
+  `rpc.WithDialOptions` ([Options of grpc-go](docs/grpc.md#options-of-grpc-go)).
+- **A problem of another gosei service comes back through gRPC with its
+  status and errorCode.** A gRPC code is the class of several statuses, and
+  `rpc.Problem` answered the class: `400 unknown_sku` with field errors came
+  back as `422 unknown_sku` — against the rule that 422 has one code,
+  `invalid_argument`, and the 400 the operation declares —, 410 as 404, 412
+  as 409, 413 as 429, 402 as a 502 of the caller. The server now carries the
+  HTTP status in the metadata of the `ErrorInfo` (`httpStatus`), which
+  `rpc.Problem` and `rpc.CallProblem` read; from another server,
+  `INVALID_ARGUMENT` with field violations is 422 only without a reason
+  other than `invalid_argument`, 400 otherwise ([Errors of the other service](docs/grpc.md#errors-of-the-other-service)).
+- **An `rpc.Client` reaches the other service as soon as it is back.** It
+  left grpc-go's backoff of reconnection at its default, which grows to two
+  minutes: after an outage of 70 s a caller answered 503 for 43 s more with
+  the other service healthy. The backoff now grows to 5 s at most, and a
+  call that finds the connection failed has it made again at once (at most
+  every 100 ms) ([The connection](docs/grpc.md#the-connection)).
+- `Wait` of the outbox and of the queue of jobs also waits for the outcomes
+  this instance is still recording, so that what a test reads after it —
+  the log, the metrics — has them.
 - `golang.org/x/net` v0.64.0 in `web`, `rpc` and `auth/session`
   (GO-2026-7052). The same report and GO-2026-7038 are also in the standard
   library before Go 1.27.5: build applications with Go 1.27.5 or later.

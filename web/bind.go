@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/valyala/fasthttp"
 )
 
 // Bind reads a request into in — a pointer to the input of an operation —
@@ -40,14 +42,20 @@ import (
 //     under the name, an object from the names "member.inner" — and a
 //     member the schema does not know is ignored: a form carries buttons
 //     and hidden fields. A value left empty is absent, except for a plain
-//     string, which is the empty string. A member left out is absent —
+//     string, which is the empty string, and for a member that may be null
+//     (a pointer, or nullable:"true"), which is null — but a plain string. A
+//     member left out is absent —
 //     an update that names it as a pointer leaves it as it is —, except
 //     that a required boolean is false and a required list empty, because a
 //     browser sends nothing for a box not ticked and a list with nothing
 //     chosen. A date and time without a zone (an input of type
 //     datetime-local) is read in UTC, a date (type date) as its midnight in
-//     UTC. Files of a multipart form are not bound: read them with
-//     c.FormFile.
+//     UTC.
+//   - the field RawBody of type huma.MultipartFormFiles[T] — the input of an
+//     upload — from a multipart form, as Huma reads it for the operation:
+//     its files with their media types (the contentType tag), its values by
+//     their form tags, every part required unless it says
+//     required:"false". The files are open for the handler.
 //
 // The answer of a refusal is the one of the API: 422 invalid_argument, its
 // field errors at the location of the member (query.pageSize, body.name)
@@ -85,6 +93,16 @@ type boundInput struct {
 	params []boundParam
 	body   []int        // the index of Body, nil without one
 	schema *huma.Schema // of Body
+	files  *boundFiles  // RawBody huma.MultipartFormFiles[T], nil without one
+}
+
+// boundFiles is what Bind knows of a RawBody huma.MultipartFormFiles[T]:
+// the media type Huma builds for the operation, and the members of T that
+// are values, not files.
+type boundFiles struct {
+	index  []int
+	media  *huma.MediaType
+	values []boundParam // loc "form", index within T
 }
 
 type boundParam struct {
@@ -155,11 +173,125 @@ func (b *binder) collect(t reflect.Type, index []int, in *boundInput) {
 				schema:   huma.SchemaFromField(b.registry, f, ""),
 			})
 		}
+		if f.Name == "RawBody" && len(index) == 0 {
+			if t, ok := multipartFormFiles(f.Type); ok {
+				in.files = b.files(t, idx)
+			}
+		}
 		if f.Name == "Body" && len(index) == 0 {
 			in.body = idx
 			in.schema = b.registry.Schema(f.Type, true, t.Name()+"Body")
 		}
 	}
+}
+
+var (
+	formFileType  = reflect.TypeFor[huma.FormFile]()
+	formFilesType = reflect.TypeFor[[]huma.FormFile]()
+)
+
+// multipartFormFiles returns T of a huma.MultipartFormFiles[T].
+func multipartFormFiles(t reflect.Type) (reflect.Type, bool) {
+	if t.Kind() != reflect.Struct || t.PkgPath() != formFileType.PkgPath() || !strings.HasPrefix(t.Name(), "MultipartFormFiles[") {
+		return nil, false
+	}
+	data, ok := t.FieldByName("data")
+	if !ok || data.Type.Kind() != reflect.Pointer || data.Type.Elem().Kind() != reflect.Struct {
+		return nil, false
+	}
+	return data.Type.Elem(), true
+}
+
+// files learns the multipart form T the way Huma documents and reads it:
+// a part is named by its form tag, or the name of its field; it is required
+// unless its tag says required:"false"; a file has the content types of its
+// contentType tag.
+func (b *binder) files(t reflect.Type, index []int) *boundFiles {
+	bf := &boundFiles{index: index, media: &huma.MediaType{
+		Schema:   &huma.Schema{Type: huma.TypeObject, Properties: map[string]*huma.Schema{}},
+		Encoding: map[string]*huma.Encoding{},
+	}}
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name := f.Name
+		if tag := f.Tag.Get("form"); tag != "" {
+			name = tag
+		}
+		required := f.Tag.Get("required") != "false"
+		if required {
+			bf.media.Schema.Required = append(bf.media.Schema.Required, name)
+		}
+		contentType := f.Tag.Get("contentType")
+		if f.Type == formFileType || f.Type == formFilesType {
+			if contentType == "" {
+				contentType = "application/octet-stream"
+			}
+		} else {
+			if contentType == "" {
+				contentType = "text/plain"
+			}
+			bf.values = append(bf.values, boundParam{index: []int{i}, loc: "form", name: name, required: required,
+				schema: huma.SchemaFromField(b.registry, f, name)})
+		}
+		bf.media.Encoding[name] = &huma.Encoding{ContentType: contentType}
+	}
+	bf.media.Schema.PrecomputeMessages()
+	return bf
+}
+
+// bindFiles reads a multipart form into the huma.MultipartFormFiles of the
+// input with Huma's own decoding of files, and its values as the operation
+// reads them.
+func (b *binder) bindFiles(c fiber.Ctx, bf *boundFiles, field reflect.Value, res *huma.ValidateResult) error {
+	form, err := c.MultipartForm()
+	if err != nil {
+		if errors.Is(err, fasthttp.ErrNoMultipartForm) {
+			form = &multipart.Form{Value: map[string][]string{}, File: map[string][]*multipart.FileHeader{}}
+			values, perr := url.ParseQuery(string(c.Body()))
+			if perr == nil {
+				form.Value = values
+			}
+		} else {
+			return BadRequest("", "the body is not a multipart form: "+err.Error())
+		}
+	}
+	pb := huma.NewPathBuffer(make([]byte, 0, 64), 0)
+	parse := func(v reflect.Value) {
+		for _, p := range bf.values {
+			pb.Reset()
+			pb.Push(p.loc)
+			pb.Push(p.name)
+			raw := form.Value[p.name]
+			if len(raw) == 0 || raw[0] == "" {
+				if p.required {
+					res.Add(pb, "", "required "+p.loc+" parameter is missing")
+				}
+				continue
+			}
+			schema := b.resolve(p.schema)
+			value, ok := b.convert(schema, raw)
+			if !ok {
+				continue
+			}
+			before := len(res.Errors)
+			huma.Validate(b.registry, schema, pb, huma.ModeWriteToServer, value, res)
+			if len(res.Errors) == before {
+				if err := set(v.Elem().FieldByIndex(p.index), value); err != nil {
+					res.Add(pb, value, err.Error())
+				}
+			}
+		}
+	}
+	field.FieldByName("Form").Set(reflect.ValueOf(form))
+	out := field.Addr().MethodByName("Decode").Call([]reflect.Value{reflect.ValueOf(bf.media), reflect.ValueOf(parse)})
+	for _, err := range out[0].Interface().([]error) {
+		if d, ok := err.(huma.ErrorDetailer); ok {
+			res.Errors = append(res.Errors, d.ErrorDetail())
+		} else {
+			res.Errors = append(res.Errors, err)
+		}
+	}
+	return nil
 }
 
 // resolve follows a reference to the schema it names.
@@ -211,6 +343,11 @@ func (b *binder) bind(c fiber.Ctx, v reflect.Value) error {
 		}
 	}
 
+	if in.files != nil {
+		if err := b.bindFiles(c, in.files, v.FieldByIndex(in.files.index), res); err != nil {
+			return err
+		}
+	}
 	if in.body != nil {
 		body, err := b.body(c, b.resolve(in.schema))
 		if err != nil {
@@ -334,11 +471,31 @@ func (b *binder) object(schema *huma.Schema, values url.Values, prefix string) m
 		if !sent {
 			continue
 		}
+		if emptyIsNull(prop, raw) {
+			out[name] = nil
+			continue
+		}
 		if value, ok := b.convert(prop, raw); ok {
 			out[name] = value
 		}
 	}
 	return out
+}
+
+// emptyIsNull reports whether the values sent under one name are null: an
+// empty field of a member that may be null and is not a plain string or a
+// list, since a form cannot send null otherwise.
+func emptyIsNull(s *huma.Schema, raw []string) bool {
+	if s == nil || !s.Nullable || len(raw) == 0 || raw[len(raw)-1] != "" {
+		return false
+	}
+	switch s.Type {
+	case huma.TypeArray, huma.TypeObject:
+		return false
+	case huma.TypeString:
+		return s.Format != ""
+	}
+	return true
 }
 
 // convert makes the values sent under one name the value of its schema:

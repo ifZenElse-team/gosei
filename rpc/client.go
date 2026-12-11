@@ -9,6 +9,9 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -16,10 +19,12 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/resolver"
 	"google.golang.org/grpc/status"
 
 	"github.com/ifzenelse-team/gosei"
@@ -44,7 +49,7 @@ import (
 // fails. An application that cannot do without the service marks it
 // required (`required:"TARGET"` on the section).
 type ClientConfig struct {
-	Target      string        `doc:"address of the remote gRPC server: host:port, or a gRPC target such as dns:///orders:9090"`
+	Target      string        `doc:"address of the remote gRPC server: host:port, or one target of a resolver of grpc-go (dns:///, unix:); not a list of addresses"`
 	Timeout     time.Duration `default:"10s" doc:"total time of one unary call: every attempt and the waits between them; the deadline of the caller's context when that is earlier"`
 	MaxAttempts int           `default:"3" doc:"attempts of a call of a method declared safe to retry (rpc.Retry in main.go); 1 turns retries off"`
 	Insecure    bool          `default:"false" doc:"connect in plaintext, without TLS: for a server on the same machine, in the same pod, or behind a mesh that encrypts the traffic itself"`
@@ -97,7 +102,13 @@ const (
 //
 // A unary call of a method declared with Retry is tried again when it is
 // answered UNAVAILABLE, up to ClientConfig.MaxAttempts times, with a
-// backoff, never past its deadline. Any other call is not retried: grpc-go
+// backoff, never past its deadline.
+//
+// A call is never held waiting for a connection: while the other service
+// cannot be reached it fails UNAVAILABLE at once. The connection is made
+// again with a backoff of at most 5 seconds, and at once when a call finds
+// it failed (at most every 100 ms), so that the calls after the service
+// returns reach it. Any other call is not retried: grpc-go
 // resends by itself only what never reached the server (transparent
 // retry), and anything else may have been applied.
 //
@@ -124,6 +135,8 @@ type Client struct {
 
 	closeOnce sync.Once
 	closeErr  error
+
+	lastReconnect atomic.Int64 // unix nanoseconds of the last reconnect a call asked for
 }
 
 // ClientOption customises a Client.
@@ -206,14 +219,42 @@ func NewClient(name string, cfg ClientConfig, opts ...ClientOption) *Client {
 	}
 	dial := append([]grpc.DialOption{
 		grpc.WithTransportCredentials(creds),
+		grpc.WithConnectParams(grpc.ConnectParams{Backoff: reconnectBackoff}),
 		grpc.WithChainUnaryInterceptor(c.unary),
 		grpc.WithChainStreamInterceptor(c.stream),
 	}, o.dial...)
 	c.conn, err = grpc.NewClient(cfg.Target, dial...)
+	if err == nil {
+		err = checkTarget(c.conn)
+	}
 	if err != nil {
-		c.err = fmt.Errorf("rpc: the target of %q (%s) is not a gRPC target: %v; set TARGET of its configuration section to host:port", name, cfg.Target, err)
+		c.err = fmt.Errorf("rpc: the target of %q (%s) %v; set TARGET of its configuration section to host:port, or a target of a resolver of grpc-go", name, cfg.Target, err)
 	}
 	return c
+}
+
+// checkTarget refuses what grpc-go accepts and every call then fails on: a
+// target that falls to the DNS resolver — no scheme, or one grpc-go has
+// no resolver for, such as ipv4: — and is not an address it resolves.
+func checkTarget(conn *grpc.ClientConn) error {
+	u, err := url.Parse(conn.CanonicalTarget())
+	if err != nil || u.Scheme != "dns" {
+		return nil // another resolver, of grpc-go or given in WithDialOptions
+	}
+	endpoint := resolver.Target{URL: *u}.Endpoint()
+	if strings.Contains(endpoint, ",") {
+		return errors.New("is neither host:port nor a target of a resolver of grpc-go (dns, unix, passthrough); a list of addresses is not one: give a DNS name that resolves to every instance, with round_robin")
+	}
+	if _, err := netip.ParseAddr(endpoint); err == nil {
+		return nil
+	}
+	if _, port, err := net.SplitHostPort(endpoint); err == nil && port != "" {
+		return nil
+	}
+	if _, _, err := net.SplitHostPort(endpoint + ":443"); err == nil {
+		return nil // no port: grpc-go dials 443
+	}
+	return errors.New("is neither host:port nor a target of a resolver of grpc-go (dns, unix, passthrough)")
 }
 
 // transportCredentials is TLS unless the configuration says plaintext in
@@ -333,6 +374,7 @@ func (c *Client) unary(ctx context.Context, method string, req, reply any, cc *g
 		if retry && attempt < c.maxAttempts {
 			wait, again = retryAfter(ctx, err, attempt)
 		}
+		c.reconnect(cc, err)
 		c.logCall(ctx, method, err, time.Since(started), attempt, wait, again)
 		if !again {
 			c.metrics.observe(method, err, time.Since(start))
@@ -357,6 +399,37 @@ const (
 	maxBackoff = 2 * time.Second
 )
 
+// The connection is made again after a failure with grpc-go's backoff
+// (BaseDelay·1.6ⁿ, ±20%), from the backoff of the retries up to
+// reconnectMaxDelay — not grpc-go's two minutes, which leave a caller
+// answering 503 for tens of seconds after the other service is back.
+var reconnectBackoff = backoff.Config{
+	BaseDelay:  minBackoff,
+	Multiplier: backoff.DefaultConfig.Multiplier,
+	Jitter:     backoff.DefaultConfig.Jitter,
+	MaxDelay:   reconnectMaxDelay,
+}
+
+const reconnectMaxDelay = 5 * time.Second
+
+// reconnect makes a call that found no connection — UNAVAILABLE said by
+// grpc-go, not answered by a server, which sends details — start a new one
+// at once instead of after the rest of the backoff, so that the next
+// attempt, or the next call, reaches a service that is back. It does so at
+// most once per minBackoff, so that a service that stays down is not
+// dialled at the rate of the calls.
+func (c *Client) reconnect(cc *grpc.ClientConn, err error) {
+	if status.Code(err) != codes.Unavailable || len(status.Convert(err).Details()) > 0 {
+		return
+	}
+	now := time.Now().UnixNano()
+	last := c.lastReconnect.Load()
+	if now-last < int64(minBackoff) || !c.lastReconnect.CompareAndSwap(last, now) {
+		return
+	}
+	cc.ResetConnectBackoff()
+}
+
 // retryAfter decides whether a call of a method safe to retry that ended
 // with err is tried again, and after what wait: UNAVAILABLE only, and never
 // when the wait would pass the deadline.
@@ -380,6 +453,7 @@ func (c *Client) stream(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.Cli
 	start := time.Now()
 	s, err := streamer(ctx, desc, cc, method, opts...)
 	if err != nil {
+		c.reconnect(cc, err)
 		c.logCall(ctx, method, err, time.Since(start), 1, 0, false)
 		c.metrics.observe(method, err, time.Since(start))
 		return nil, err

@@ -53,6 +53,18 @@ type editInput struct {
 	Body editRequest
 }
 
+// assignInput is the body of a form whose members may be set to null: each
+// is required, so that its form always sends it, and nullable.
+type assignInput struct {
+	Body struct {
+		Assignee *uuid.UUID `json:"assignee" nullable:"true"`
+		Estimate *int       `json:"estimate" nullable:"true" minimum:"1"`
+		Due      *time.Time `json:"due" nullable:"true"`
+		Done     *bool      `json:"done" nullable:"true"`
+		Note     *string    `json:"note" nullable:"true"`
+	}
+}
+
 // memos is a module with an operation and a page that take one input.
 type memos struct {
 	got chan any
@@ -77,6 +89,7 @@ func (n memos) Routes(r *web.Router) {
 	r.Fiber().Post("/notes", bind(noteInput{}))
 	r.Fiber().Get("/notes", bind(listInput{}))
 	r.Fiber().Post("/notes/:id", bind(editInput{}))
+	r.Fiber().Post("/assign", bind(assignInput{}))
 }
 
 func bound[T any](t *testing.T, got chan any) T {
@@ -237,4 +250,31 @@ func TestATypeOnlyAPageBindsIsNotDocumented(t *testing.T) {
 		}
 	}
 	t.Fatal("no web server")
+}
+
+// TestAnEmptyFieldOfANullableMemberIsNull: a form cannot send null; an
+// empty field of a member that may be null is null — "nobody" of a
+// <select> of a key, a number or a date cleared —, except a plain string,
+// whose empty field is "".
+func TestAnEmptyFieldOfANullableMemberIsNull(t *testing.T) {
+	c, got := notesApp(t)
+	c.PostForm("/assign", form("assignee", "", "estimate", "", "due", "", "done", "", "note", "")).RequireStatus(http.StatusNoContent)
+	in := bound[assignInput](t, got)
+	if in.Body.Assignee != nil || in.Body.Estimate != nil || in.Body.Due != nil || in.Body.Done != nil || in.Body.Note == nil || *in.Body.Note != "" {
+		t.Fatalf("%+v", in.Body)
+	}
+
+	id := uuid.New()
+	c.PostForm("/assign", form("assignee", id.String(), "estimate", "3", "due", "2026-12-11", "done", "on", "note", "n")).RequireStatus(http.StatusNoContent)
+	in = bound[assignInput](t, got)
+	if *in.Body.Assignee != id || *in.Body.Estimate != 3 || in.Body.Due.Day() != 11 || !*in.Body.Done || *in.Body.Note != "n" {
+		t.Fatalf("%+v", in.Body)
+	}
+
+	// Left out, a required member is still missing — but a box, which a
+	// browser does not send when it is not ticked.
+	p := c.PostForm("/assign", form("estimate", "")).RequireProblem(http.StatusUnprocessableEntity, web.CodeInvalidArgument)
+	if len(p.Errors) != 3 {
+		t.Fatalf("%+v", p.Errors)
+	}
 }

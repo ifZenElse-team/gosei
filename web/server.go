@@ -214,6 +214,9 @@ func (s *Server) Init(app *gosei.App) error {
 	if cc := newCacheCollector(app, serviceLabels(name)); cc != nil {
 		s.metrics.registry.MustRegister(cc)
 	}
+	if qc := newQueueCollector(app, serviceLabels(name)); qc != nil {
+		s.metrics.registry.MustRegister(qc)
+	}
 
 	s.app = fiber.NewWithCustomCtx(s.newServerCtx, fiber.Config{
 		AppName:      name,
