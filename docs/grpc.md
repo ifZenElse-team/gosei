@@ -589,7 +589,7 @@ plaintext.
 
 | Variable (section `Orders`) | Default | |
 |---|---|---|
-| `ORDERS__TARGET` | none | `host:port`, or a gRPC target such as `dns:///orders:9090` |
+| `ORDERS__TARGET` | none | `host:port`, or one target of a resolver of grpc-go: `dns:///orders:9090`, `unix:…`; not a list of addresses (see [Several instances](#options-of-grpc-go)) |
 | `ORDERS__TIMEOUT` | `10s` | total time of a unary call, every attempt included; the context's deadline when earlier |
 | `ORDERS__MAX_ATTEMPTS` | `3` | attempts of a call of a method declared with `rpc.Retry`; `1` turns retries off |
 | `ORDERS__KEY` | none | the key of this application at the other service (secret), sent as `x-service-key` |
@@ -669,6 +669,28 @@ billing := rpc.NewClient("billing", cfg.Billing,
 		// round_robin over the addresses of a headless service (dns:///billing:9090)
 		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
 		grpc.WithChainUnaryInterceptor(breaker.Unary), // an interceptor of your own
+	),
+)
+```
+
+**Several instances** of the other service are one name that resolves to
+each of them — a headless service of Kubernetes, `dns:///billing:9090` —
+with `round_robin`, as above. `TARGET` is one target of a resolver of
+grpc-go (`host:port`, `dns:///…`, `unix:…`): grpc-go has no `ipv4:` scheme
+and takes no list of addresses, so a client whose target is such a list
+does not start. Without DNS — several instances on one machine — give the
+client a resolver of grpc-go's `resolver/manual` with the addresses, and a
+target of its scheme:
+
+```go
+r := manual.NewBuilderWithScheme("billing")
+r.InitialState(resolver.State{Addresses: []resolver.Address{
+	{Addr: "127.0.0.1:18192"}, {Addr: "127.0.0.1:18193"},
+}})
+billing := rpc.NewClient("billing", cfg.Billing, // BILLING__TARGET=billing:///
+	rpc.WithDialOptions(
+		grpc.WithResolvers(r),
+		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
 	),
 )
 ```

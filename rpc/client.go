@@ -9,6 +9,9 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -21,6 +24,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/resolver"
 	"google.golang.org/grpc/status"
 
 	"github.com/ifzenelse-team/gosei"
@@ -45,7 +49,7 @@ import (
 // fails. An application that cannot do without the service marks it
 // required (`required:"TARGET"` on the section).
 type ClientConfig struct {
-	Target      string        `doc:"address of the remote gRPC server: host:port, or a gRPC target such as dns:///orders:9090"`
+	Target      string        `doc:"address of the remote gRPC server: host:port, or one target of a resolver of grpc-go (dns:///, unix:); not a list of addresses"`
 	Timeout     time.Duration `default:"10s" doc:"total time of one unary call: every attempt and the waits between them; the deadline of the caller's context when that is earlier"`
 	MaxAttempts int           `default:"3" doc:"attempts of a call of a method declared safe to retry (rpc.Retry in main.go); 1 turns retries off"`
 	Insecure    bool          `default:"false" doc:"connect in plaintext, without TLS: for a server on the same machine, in the same pod, or behind a mesh that encrypts the traffic itself"`
@@ -220,10 +224,37 @@ func NewClient(name string, cfg ClientConfig, opts ...ClientOption) *Client {
 		grpc.WithChainStreamInterceptor(c.stream),
 	}, o.dial...)
 	c.conn, err = grpc.NewClient(cfg.Target, dial...)
+	if err == nil {
+		err = checkTarget(c.conn)
+	}
 	if err != nil {
-		c.err = fmt.Errorf("rpc: the target of %q (%s) is not a gRPC target: %v; set TARGET of its configuration section to host:port", name, cfg.Target, err)
+		c.err = fmt.Errorf("rpc: the target of %q (%s) %v; set TARGET of its configuration section to host:port, or a target of a resolver of grpc-go", name, cfg.Target, err)
 	}
 	return c
+}
+
+// checkTarget refuses what grpc-go accepts and every call then fails on: a
+// target that falls to the DNS resolver — no scheme, or one grpc-go has
+// no resolver for, such as ipv4: — and is not an address it resolves.
+func checkTarget(conn *grpc.ClientConn) error {
+	u, err := url.Parse(conn.CanonicalTarget())
+	if err != nil || u.Scheme != "dns" {
+		return nil // another resolver, of grpc-go or given in WithDialOptions
+	}
+	endpoint := resolver.Target{URL: *u}.Endpoint()
+	if strings.Contains(endpoint, ",") {
+		return errors.New("is neither host:port nor a target of a resolver of grpc-go (dns, unix, passthrough); a list of addresses is not one: give a DNS name that resolves to every instance, with round_robin")
+	}
+	if _, err := netip.ParseAddr(endpoint); err == nil {
+		return nil
+	}
+	if _, port, err := net.SplitHostPort(endpoint); err == nil && port != "" {
+		return nil
+	}
+	if _, _, err := net.SplitHostPort(endpoint + ":443"); err == nil {
+		return nil // no port: grpc-go dials 443
+	}
+	return errors.New("is neither host:port nor a target of a resolver of grpc-go (dns, unix, passthrough)")
 }
 
 // transportCredentials is TLS unless the configuration says plaintext in

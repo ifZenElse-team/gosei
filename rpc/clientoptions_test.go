@@ -14,6 +14,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
 	testpb "google.golang.org/grpc/interop/grpc_testing"
+	"google.golang.org/grpc/resolver"
+	"google.golang.org/grpc/resolver/manual"
 	"google.golang.org/grpc/status"
 
 	"github.com/ifzenelse-team/gosei"
@@ -288,6 +290,32 @@ func TestAClientReconnectsWhenTheServiceReturns(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatalf("the client did not connect again: %v", err)
 		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// TestSeveralAddressesThroughAResolverOfTheirOwn: the way of docs/grpc.md
+// to call several instances without DNS — a resolver of grpc-go's
+// resolver/manual given with WithDialOptions — starts and spreads the calls.
+func TestSeveralAddressesThroughAResolverOfTheirOwn(t *testing.T) {
+	one, two := rpctest.NewFake(t), rpctest.NewFake(t)
+	for _, f := range []*rpctest.Fake{one, two} {
+		f.On(unaryCall, rpctest.Reply(&testpb.SimpleResponse{}))
+	}
+	r := manual.NewBuilderWithScheme("billing")
+	r.InitialState(resolver.State{Addresses: []resolver.Address{{Addr: one.Addr}, {Addr: two.Addr}}})
+	client := rpc.NewClient("billing", rpc.ClientConfig{Target: "billing:///", Insecure: true}, rpc.WithDialOptions(
+		grpc.WithResolvers(r),
+		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
+	))
+	runApp(t, client)
+	// Until both instances are connected, the calls go to the one that is.
+	// The bound is for a failure of the test only.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for len(one.Calls()) == 0 || len(two.Calls()) == 0 {
+		if _, err := testpb.NewTestServiceClient(client).UnaryCall(ctx, &testpb.SimpleRequest{}, grpc.WaitForReady(true)); err != nil {
+			t.Fatalf("calls: %d and %d: %v", len(one.Calls()), len(two.Calls()), err)
 		}
 	}
 }

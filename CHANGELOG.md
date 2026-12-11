@@ -318,6 +318,12 @@ minor version may change the API.
 
 ### Fixed
 
+- **A client of gRPC whose `TARGET` is not an address does not start**,
+  saying so: a list such as `ipv4:a,b` (grpc-go has no `ipv4:` scheme and
+  takes no list) was accepted, and every call then failed with "too many
+  colons in address". The guide shows how to call several instances
+  without DNS: a resolver of `resolver/manual` given with
+  `rpc.WithDialOptions` ([Options of grpc-go](docs/grpc.md#options-of-grpc-go)).
 - **A problem of another gosei service comes back through gRPC with its
   status and errorCode.** A gRPC code is the class of several statuses, and
   `rpc.Problem` answered the class: `400 unknown_sku` with field errors came

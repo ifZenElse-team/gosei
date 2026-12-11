@@ -273,6 +273,8 @@ func TestClientRefusesWhatItMust(t *testing.T) {
 		"plaintext and TLS":    {rpc.ClientConfig{Target: "orders:9090", Insecure: true, CAFile: ca}, "both for plaintext"},
 		"CA file without PEMs": {rpc.ClientConfig{Target: "orders:9090", CAFile: ca}, "holds no PEM"},
 		"missing CA file":      {rpc.ClientConfig{Target: "orders:9090", CAFile: ca + ".missing"}, "cannot read its CA_FILE"},
+		"a list of addresses":  {rpc.ClientConfig{Target: "ipv4:127.0.0.1:9090,127.0.0.1:9091", Insecure: true}, "a list of addresses is not one"},
+		"not an address":       {rpc.ClientConfig{Target: "orders:9090:1", Insecure: true}, "neither host:port nor"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client := rpc.NewClient("orders", tc.cfg)
