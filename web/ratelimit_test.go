@@ -301,7 +301,7 @@ func TestRateLimitsAreDocumentedAndListed(t *testing.T) {
 		}
 	}
 	// The plain routes too, with their access and limits, as routes.
-	for _, want := range [][]string{{"GET", "/limited/page", "-", "-", "public", "2/1m(ip)", "route"}, {"GET", "/limited/group/b", "-", "-", "public", "2/1m(ip)", "route"}} {
+	for _, want := range [][]string{{"GET", "/limited/page", "-", "(route)", "public", "2/1m(ip)"}, {"GET", "/limited/group/b", "-", "(route)", "public", "2/1m(ip)"}} {
 		found := false
 		for _, line := range strings.Split(out.String(), "\n") {
 			found = found || slices.Equal(strings.Fields(line), want)

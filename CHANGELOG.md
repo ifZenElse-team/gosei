@@ -188,9 +188,9 @@ minor version may change the API.
   uniqueness holds, the next tick does not move — to try a scheduled job
   without editing its cron expression ([Jobs](docs/jobs.md#the-jobs-command)).
 - `gosei routes` (`routes` of the application) also lists the plain
-  routes — pages, downloads — with their access and rate limits, in a new
-  last column `KIND`: `operation` or `route` (not in the OpenAPI
-  document).
+  routes — pages, downloads — with their access and rate limits, with no
+  operation (`-`) and `(route)` for tags: they are not in the OpenAPI
+  document. The columns are those of earlier versions.
 - **`gosei migrate redo`** (`migrate redo` of the application): the last
   migration rolled back and applied again, for a migration edited on a
   development database. The rollback runs the `Down` of the file as it was

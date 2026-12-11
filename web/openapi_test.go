@@ -98,14 +98,14 @@ func TestRoutesCommand(t *testing.T) {
 		got = append(got, strings.Fields(line))
 	}
 	want := [][]string{
-		{"METHOD", "PATH", "OPERATION", "TAGS", "ACCESS", "LIMIT", "KIND"},
+		{"METHOD", "PATH", "OPERATION", "TAGS", "ACCESS", "LIMIT"},
 		// The plain routes, which are not in the OpenAPI document.
-		{"GET", "/plain", "-", "-", "public", "-", "route"},
-		{"GET", "/teapot", "-", "-", "public", "-", "route"},
-		{"GET", "/v1/alpha/items", "get-v1-alpha-items", "[alpha]", "public", "-", "operation"},
-		{"GET", "/v1/beta/items", "get-v1-beta-items", "[beta]", "public", "-", "operation"},
-		{"POST", "/v1/notes", "post-v1-notes", "[custom]", "public", "-", "operation"},
-		{"GET", "/v1/notes/{id}", "get-v1-notes-by-id", "[notes]", "public", "-", "operation"},
+		{"GET", "/plain", "-", "(route)", "public", "-"},
+		{"GET", "/teapot", "-", "(route)", "public", "-"},
+		{"GET", "/v1/alpha/items", "get-v1-alpha-items", "[alpha]", "public", "-"},
+		{"GET", "/v1/beta/items", "get-v1-beta-items", "[beta]", "public", "-"},
+		{"POST", "/v1/notes", "post-v1-notes", "[custom]", "public", "-"},
+		{"GET", "/v1/notes/{id}", "get-v1-notes-by-id", "[notes]", "public", "-"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got:\n%s", strings.Join(lines, "\n"))

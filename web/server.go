@@ -537,7 +537,7 @@ func (s *Server) openapiCommand(_ context.Context, out io.Writer, args []string)
 }
 
 func (s *Server) routesCommand(_ context.Context, out io.Writer, _ []string) error {
-	type row struct{ method, path, id, tags, access, limits, kind string }
+	type row struct{ method, path, id, tags, access, limits string }
 	var rows []row
 	limitText := func(ls []rateLimit) string {
 		limits := make([]string, 0, len(ls))
@@ -555,19 +555,21 @@ func (s *Server) routesCommand(_ context.Context, out io.Writer, _ []string) err
 			"DELETE": item.Delete, "HEAD": item.Head, "OPTIONS": item.Options,
 		} {
 			if op != nil {
-				rows = append(rows, row{method, path, op.OperationID, fmt.Sprint(op.Tags), s.ruleFor(op).String(), limitText(limitsOf(op)), "operation"})
+				rows = append(rows, row{method, path, op.OperationID, fmt.Sprint(op.Tags), s.ruleFor(op).String(), limitText(limitsOf(op))})
 			}
 		}
 	}
 	// The plain routes — pages, downloads — are not operations and not in
-	// the OpenAPI document; they are listed with their access and limits.
+	// the OpenAPI document; they are listed with their access and limits,
+	// with no operation ("-") and "(route)" for tags. The columns stay those
+	// of earlier versions, which scripts read.
 	for _, r := range s.plainRoutes {
 		methods := r.methods
 		if methods == nil {
 			methods = []string{"ALL"}
 		}
 		for _, m := range methods {
-			rows = append(rows, row{m, r.path, "-", "-", r.rule.String(), limitText(r.limits), "route"})
+			rows = append(rows, row{m, r.path, "-", "(route)", r.rule.String(), limitText(r.limits)})
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -578,9 +580,9 @@ func (s *Server) routesCommand(_ context.Context, out io.Writer, _ []string) err
 	})
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "METHOD\tPATH\tOPERATION\tTAGS\tACCESS\tLIMIT\tKIND")
+	fmt.Fprintln(w, "METHOD\tPATH\tOPERATION\tTAGS\tACCESS\tLIMIT")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.method, r.path, r.id, r.tags, r.access, r.limits, r.kind)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.method, r.path, r.id, r.tags, r.access, r.limits)
 	}
 	return w.Flush()
 }
