@@ -1,10 +1,14 @@
 package gosei
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
+	"strings"
 	"text/tabwriter"
 )
 
@@ -94,6 +98,7 @@ func (a *App) Execute(ctx context.Context, args []string) error {
 			a.usage(commands)
 			return fmt.Errorf("unknown command %q", name)
 		}
+		ctx = context.WithValue(ctx, inputKey{}, &input{r: bufio.NewReader(a.stdin), interactive: a.interactive})
 		return guard(func() error { return c.Run(ctx, a.stdout, args[1:]) })
 	}
 }
@@ -116,4 +121,47 @@ func (a *App) usage(commands map[string]Command) {
 	}
 	fmt.Fprintf(w, "  help\tshow this list\n")
 	_ = w.Flush()
+}
+
+// input is what a command reads answers from.
+type input struct {
+	r           *bufio.Reader
+	interactive bool
+}
+
+type inputKey struct{}
+
+// ErrNotConfirmed is returned by Confirm when nobody can answer: the input
+// of the command is not a terminal (or WithStdin said it is not
+// interactive).
+var ErrNotConfirmed = errors.New("there is no terminal to ask on; pass --yes to confirm")
+
+// Confirm asks question on out and reads the answer from the input of the
+// command (os.Stdin, or WithStdin): true for "y" or "yes", false for
+// anything else, the end of the input included. It is how a command that
+// deletes asks, after it has said what it is about to delete. Without a
+// terminal — or outside a command run by Execute — it does not ask and
+// returns ErrNotConfirmed: such a command takes --yes instead.
+func Confirm(ctx context.Context, out io.Writer, question string) (bool, error) {
+	in, _ := ctx.Value(inputKey{}).(*input)
+	if in == nil || !in.interactive {
+		return false, ErrNotConfirmed
+	}
+	fmt.Fprintf(out, "%s [y/N] ", question)
+	line, err := in.r.ReadString('\n')
+	if err != nil && line == "" {
+		fmt.Fprintln(out)
+		return false, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return true, nil
+	}
+	return false, nil
+}
+
+// isTerminal reports whether f is a terminal (a character device).
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }

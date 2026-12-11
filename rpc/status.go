@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
@@ -68,13 +69,14 @@ func CodeFor(httpStatus int) codes.Code {
 }
 
 // httpStatusFor is the HTTP status of the class of a gRPC code: the way
-// back of CodeFor, for the client.
-func httpStatusFor(c codes.Code, fields bool) int {
+// back of CodeFor, for the client of a server that does not carry the
+// status. invalidInput tells 422 from 400 for INVALID_ARGUMENT.
+func httpStatusFor(c codes.Code, invalidInput bool) int {
 	switch c {
 	case codes.OK:
 		return http.StatusOK
 	case codes.InvalidArgument, codes.OutOfRange:
-		if fields {
+		if invalidInput {
 			return http.StatusUnprocessableEntity
 		}
 		return http.StatusBadRequest
@@ -100,6 +102,12 @@ func httpStatusFor(c codes.Code, fields bool) int {
 	return http.StatusInternalServerError
 }
 
+// MetadataHTTPStatus is the key of the metadata of the ErrorInfo of an
+// error that carries the HTTP status of its problem ("400"): the gRPC code
+// is the class of the status, which several statuses share, and the status
+// lets the client read the problem back as it was (Problem).
+const MetadataHTTPStatus = "httpStatus"
+
 // internalMessage is the message of a status whose error must not be
 // shown: an error without problem details, or a server error.
 const internalMessage = "internal error"
@@ -115,7 +123,8 @@ const internalMessage = "internal error"
 //   - An error that carries problem details (*web.Problem, the errors of
 //     package problem) is answered with the code of its HTTP status
 //     (CodeFor), its detail as the message (none for a server error), an
-//     ErrorInfo with the errorCode as the reason and domain as the domain,
+//     ErrorInfo with the errorCode as the reason, domain as the domain and
+//     the HTTP status in its metadata (MetadataHTTPStatus),
 //     a BadRequest with one violation per field error (its location as the
 //     field, its code as the reason) at any status below 500, and a RequestInfo
 //     with the request ID.
@@ -151,7 +160,8 @@ func StatusOf(err error, domain, requestID string) *status.Status {
 	}
 	s := status.New(CodeFor(d.Status), message)
 
-	details := []protoadapt.MessageV1{&errdetails.ErrorInfo{Reason: code, Domain: domain}}
+	details := []protoadapt.MessageV1{&errdetails.ErrorInfo{Reason: code, Domain: domain,
+		Metadata: map[string]string{MetadataHTTPStatus: strconv.Itoa(d.Status)}}}
 	if len(d.Fields) > 0 && d.Status < http.StatusInternalServerError {
 		br := &errdetails.BadRequest{}
 		for _, f := range d.Fields {
@@ -180,12 +190,17 @@ func StatusOf(err error, domain, requestID string) *status.Status {
 //	_, err := orders.Get(ctx, &ordersv1.GetRequest{Id: id})
 //	if d, ok := rpc.Problem(err); ok && d.Code == "order_not_found" { … }
 //
-// Status is the HTTP status of the class of the gRPC code (404 for
-// NOT_FOUND, 422 for INVALID_ARGUMENT with field violations), Code the
-// reason of the ErrorInfo — or, from a server that sends none, the code
-// derived from Status —, Detail the message and Fields the violations of
-// the BadRequest. It returns false for nil and for an error that is not a
-// gRPC status.
+// Code is the reason of the ErrorInfo, Detail the message and Fields the
+// violations of the BadRequest. Status is the HTTP status the ErrorInfo
+// carries (MetadataHTTPStatus), when CodeFor gives it the gRPC code of the
+// answer — what a gosei server sends —, so that a problem comes back as it
+// left: 400 unknown_sku with field errors is 400, 410 is 410. From a server
+// that carries none, Status is the class of the code: 404 for NOT_FOUND,
+// 409 for FAILED_PRECONDITION, 400 for INVALID_ARGUMENT — 422 when it has
+// field violations and no reason other than invalid_argument, since 422 is
+// invalid input with that one code —, and Code the code derived from
+// Status when there is no reason. It returns false for nil and for an
+// error that is not a gRPC status.
 func Problem(err error) (problem.Details, bool) {
 	if err == nil {
 		return problem.Details{}, false
@@ -195,11 +210,15 @@ func Problem(err error) (problem.Details, bool) {
 		return problem.Details{}, false
 	}
 	var d problem.Details
+	carried := 0
 	for _, detail := range s.Details() {
 		switch v := detail.(type) {
 		case *errdetails.ErrorInfo:
 			if d.Code == "" {
 				d.Code = v.GetReason()
+				if n, err := strconv.Atoi(v.GetMetadata()[MetadataHTTPStatus]); err == nil && n >= 400 && n <= 599 && CodeFor(n) == s.Code() {
+					carried = n
+				}
 			}
 		case *errdetails.BadRequest:
 			for _, f := range v.GetFieldViolations() {
@@ -207,7 +226,11 @@ func Problem(err error) (problem.Details, bool) {
 			}
 		}
 	}
-	d.Status = httpStatusFor(s.Code(), len(d.Fields) > 0)
+	d.Status = carried
+	if d.Status == 0 {
+		invalidInput := len(d.Fields) > 0 && (d.Code == "" || d.Code == problem.CodeFor(http.StatusUnprocessableEntity))
+		d.Status = httpStatusFor(s.Code(), invalidInput)
+	}
 	d.Detail = s.Message()
 	if d.Code == "" {
 		d.Code = problem.CodeFor(d.Status)

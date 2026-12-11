@@ -278,8 +278,11 @@ The repository holds several Go modules, tied together by `go.work`.
   `gosei_migrations_jobs`); a change to them is a new migration there,
   compatible with the workers of the previous version still running. What
   the outbox and the queue share — the wake-up signal, the `LISTEN` loop —
-  is in `data/internal/relay`. Both read time through a `jobs.Clock`, so
-  that tests of delays, limits and schedules move a `jobstest.Clock`
+  is in `data/internal/relay`. The web module serves the statistics of
+  the modules implementing `events.Monitored` and `jobs.Monitored` (the
+  outbox, the queue) as metrics (`web/queues.go`), read from their tables
+  on scrape, labelled by subscriber and kind only, so that the series stay
+  bounded. Both read time through a `jobs.Clock`, so that tests of delays, limits and schedules move a `jobstest.Clock`
   instead of sleeping; never call `time.Now` for a due time, a lease or a
   rate window there. `BenchmarkThroughput` (`data/jobqueue`) measures the
   queue; `docs/jobs.md` quotes its numbers — measure again when the
@@ -415,6 +418,11 @@ The repository holds several Go modules, tied together by `go.work`.
     signs in only once its address is verified, and a second sign-up
     never changes its password (`TestSignUpAndVerification`); an
     invitation grants only roles the inviter has (`TestInvitation`);
+  - the role that administers users (`AUTH__ADMIN_ROLE`) is never taken
+    from its last enabled holder, nor is that user disabled — API,
+    `gosei users` and the methods alike, decided under a lock of the rows
+    of the administrators (`TestTheLastAdministratorStays`,
+    `TestTwoAdministratorsCannotDemoteEachOtherAtOnce`);
   - the public operations of the flows answer alike, with the same work,
     for a new, a pending, an existing and a disabled address
     (`TestThePublicFlowsAnswerAlikeWithTheSameWork`) and have rate limits

@@ -232,12 +232,15 @@ func (o *Outbox) relayBatch(ctx context.Context) (n int, busy bool, err error) {
 
 	var done []int64
 	var failure error
+	var counted [][2]string // subscriber, outcome: counted once committed
 	for _, m := range batch {
-		attrs := []any{"event", m.event, "event_id", m.eventID, "subscriber", BrokerSubscriber + ":" + m.event}
+		sub := BrokerSubscriber + ":" + m.event
+		attrs := []any{"event", m.event, "event_id", m.eventID, "subscriber", sub}
 		pctx := logger.WithTraceID(logger.WithRequestID(ctx, m.requestID), m.traceID)
 		err := o.publishToBroker(ctx, m)
 		if err == nil {
 			done = append(done, m.delivery)
+			counted = append(counted, [2]string{sub, "events.delivered"})
 			o.log.InfoContext(pctx, "events.relayed", append(attrs, "subject", o.broker.Subject(m.event))...)
 			continue
 		}
@@ -247,6 +250,7 @@ func (o *Outbox) relayBatch(ctx context.Context) (n int, busy bool, err error) {
 				m.delivery, msg); err != nil {
 				return 0, false, wrap("park an event the broker rejected", err)
 			}
+			counted = append(counted, [2]string{sub, "events.parked"})
 			o.log.ErrorContext(pctx, "events.parked", append(attrs, "err", err)...)
 			continue
 		}
@@ -254,6 +258,7 @@ func (o *Outbox) relayBatch(ctx context.Context) (n int, busy bool, err error) {
 			m.delivery, msg); err != nil {
 			return 0, false, wrap("record a failure of the broker", err)
 		}
+		counted = append(counted, [2]string{sub, "events.retry"})
 		failure = err
 		break
 	}
@@ -265,6 +270,9 @@ func (o *Outbox) relayBatch(ctx context.Context) (n int, busy bool, err error) {
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, false, wrap("mark the events relayed", err)
+	}
+	for _, c := range counted {
+		o.counted.Add(c[0], c[1])
 	}
 	if failure != nil {
 		return len(done), false, &brokerError{failure}

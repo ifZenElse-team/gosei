@@ -957,7 +957,7 @@ In this order:
 |------|---------|
 | `/healthz` | liveness: 200 while the process serves |
 | `/readyz` | readiness: 200 when every module implementing `gosei.HealthChecker` is healthy; 503 with per-module details otherwise, and 503 `{"status":"down","reason":"shutting down"}` from the moment the application is asked to stop |
-| `/metrics` | Prometheus metrics, including Go runtime and process collectors |
+| `/metrics` | Prometheus metrics, including Go runtime and process collectors; the caches ([Cache](cache.md)), the outbox ([Events](events.md#metrics)) and the queue of jobs ([Jobs](jobs.md#metrics)) of the application |
 
 They are registered ahead of application middleware — the orchestrator and
 the scraper come without credentials — and are left out of the access log
@@ -1041,7 +1041,11 @@ API's: the same status, code, locations and messages. Unlike an operation,
 it does not refuse a query parameter the input does not declare (a page
 takes any) and does not read headers and cookies. The types it reads only
 for pages are not put into the OpenAPI document. `view.Submit` is the whole
-of a form built on it.
+of a form built on it. An input with a `RawBody huma.MultipartFormFiles[T]`
+— an [upload](#uploads) — is read the same way, files included: one handler
+serves the page and the operation, with the same parts, media types and
+errors at `body.<part>` (on a page, `.Form.Errors "file"`). The limit of a
+page is `WEB__BODY_LIMIT`: `op.MaxBodyBytes` is the operation's own.
 
 ### What a page may show
 
@@ -1106,7 +1110,11 @@ func (h *Handler) Import(ctx context.Context, in *ImportInput) (*ImportOutput, e
 - **Limits.** The whole body is read before the handler runs and must fit
   `WEB__BODY_LIMIT` (4 MiB by default): raise it for larger files.
   `op.MaxBodyBytes` lowers the limit for one operation, never raises it. A
-  body over the limit is 413 `payload_too_large`.
+  body over the limit is 413 `payload_too_large`. Over `WEB__BODY_LIMIT`
+  the server refuses the body before any handler sees it — the page of a
+  form cannot show itself again —, so a person gets the error page, whose
+  detail says the limit ("at most 4 MiB"); a page that takes large files
+  says the limit beside its field (`accept`, and a line of text).
 - **Errors** are field errors at `body.<part>`, 422 `invalid_argument`,
   like every invalid input: a missing file or value, a file of a media
   type not accepted, two files where one is expected — and the rules of

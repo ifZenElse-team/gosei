@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	testpb "google.golang.org/grpc/interop/grpc_testing"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/protoadapt"
 
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/config"
@@ -271,6 +273,8 @@ func TestClientRefusesWhatItMust(t *testing.T) {
 		"plaintext and TLS":    {rpc.ClientConfig{Target: "orders:9090", Insecure: true, CAFile: ca}, "both for plaintext"},
 		"CA file without PEMs": {rpc.ClientConfig{Target: "orders:9090", CAFile: ca}, "holds no PEM"},
 		"missing CA file":      {rpc.ClientConfig{Target: "orders:9090", CAFile: ca + ".missing"}, "cannot read its CA_FILE"},
+		"a list of addresses":  {rpc.ClientConfig{Target: "ipv4:127.0.0.1:9090,127.0.0.1:9091", Insecure: true}, "a list of addresses is not one"},
+		"not an address":       {rpc.ClientConfig{Target: "orders:9090:1", Insecure: true}, "neither host:port nor"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client := rpc.NewClient("orders", tc.cfg)
@@ -354,4 +358,114 @@ func TestChainOfTwoApplications(t *testing.T) {
 	if rec["request_id"] != "chain-request-1" || rec["trace_id"] != traceID || rec["service"] != "shop" {
 		t.Fatalf("the record of the second application: %v", rec)
 	}
+}
+
+// TestAProblemSurvivesTheRoundTrip: every row of the table of CodeFor, from
+// a problem of a gosei server to the gRPC code and back, keeps its status
+// and its errorCode — 400 with field errors stays 400, 410 stays 410.
+func TestAProblemSurvivesTheRoundTrip(t *testing.T) {
+	remote := rpctest.NewFake(t)
+	client := rpc.NewClient("remote", remote.Config())
+	t.Cleanup(func() { _ = client.Close() })
+	stub := testpb.NewTestServiceClient(client)
+	field := web.FieldError("lines[0].sku", "no such product", "boat").WithCode("unknown_sku")
+
+	for _, tc := range []struct {
+		err    error
+		grpc   codes.Code
+		status int
+		code   string
+	}{
+		{web.BadRequest("bad_cursor", "not ours"), codes.InvalidArgument, 400, "bad_cursor"},
+		{web.BadRequest("unknown_sku", "no such product", field), codes.InvalidArgument, 400, "unknown_sku"},
+		{web.Unauthorized("", "who are you"), codes.Unauthenticated, 401, "unauthenticated"},
+		{web.Error(http.StatusPaymentRequired, "payment_declined", "declined"), codes.Unknown, 402, "payment_declined"},
+		{web.Forbidden("not_yours", "no"), codes.PermissionDenied, 403, "not_yours"},
+		{web.NotFound("order_not_found", "no"), codes.NotFound, 404, "order_not_found"},
+		{web.Error(http.StatusMethodNotAllowed, "", "no"), codes.Unimplemented, 405, "method_not_allowed"},
+		{web.Conflict("email_taken", "taken", field), codes.FailedPrecondition, 409, "email_taken"},
+		{web.Error(http.StatusGone, "order_gone", "gone"), codes.NotFound, 410, "order_gone"},
+		{web.Error(http.StatusPreconditionFailed, "stale", "stale"), codes.FailedPrecondition, 412, "stale"},
+		{web.Error(http.StatusRequestEntityTooLarge, "", "too big"), codes.ResourceExhausted, 413, "payload_too_large"},
+		{web.Error(http.StatusUnsupportedMediaType, "", "no"), codes.InvalidArgument, 415, "unsupported_media_type"},
+		{web.Error(http.StatusTeapot, "", "short"), codes.Unknown, 418, "http_418"},
+		{web.Invalid(field), codes.InvalidArgument, 422, "invalid_argument"},
+		{web.Error(http.StatusTooManyRequests, "", "slow"), codes.ResourceExhausted, 429, "too_many_requests"},
+		{web.Error(problem.StatusClientClosedRequest, "", "gone"), codes.Canceled, 499, "client_closed_request"},
+		{web.Error(http.StatusInternalServerError, "db_down", "x"), codes.Internal, 500, "db_down"},
+		{web.Error(http.StatusNotImplemented, "", "x"), codes.Unimplemented, 501, "internal_error"},
+		{web.Error(http.StatusBadGateway, "", "x"), codes.Internal, 502, "internal_error"},
+		{web.Error(http.StatusServiceUnavailable, "maintenance", "later"), codes.Unavailable, 503, "maintenance"},
+		{web.Error(http.StatusGatewayTimeout, "", "slow"), codes.DeadlineExceeded, 504, "internal_error"},
+	} {
+		remote.On(unaryCall, rpctest.Fail(tc.err))
+		_, err := stub.UnaryCall(context.Background(), &testpb.SimpleRequest{})
+		got, _ := rpc.Problem(err)
+		if status.Code(err) != tc.grpc || got.Status != tc.status || got.Code != tc.code {
+			t.Errorf("%d %s: %v %d %s, want %v %d %s", tc.status, tc.code, status.Code(err), got.Status, got.Code, tc.grpc, tc.status, tc.code)
+		}
+		if want, _ := problem.From(tc.err); len(got.Fields) != len(want.Fields) {
+			t.Errorf("%d %s: %d field errors, want %d", tc.status, tc.code, len(got.Fields), len(want.Fields))
+		}
+	}
+}
+
+// TestAStatusWithoutAProblemIsReadByItsClass: from a server that is not
+// gosei's, the status is the class of the gRPC code, and 422 is invalid
+// input only — one code, invalid_argument.
+func TestAStatusWithoutAProblemIsReadByItsClass(t *testing.T) {
+	violation := &errdetails.BadRequest{FieldViolations: []*errdetails.BadRequest_FieldViolation{{Field: "name", Description: "too short"}}}
+	withDetails := func(c codes.Code, details ...protoadapt.MessageV1) error {
+		s, err := status.New(c, "refused").WithDetails(details...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Err()
+	}
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+		code   string
+	}{
+		{"invalid argument", status.Error(codes.InvalidArgument, "no"), 400, "bad_request"},
+		{"invalid argument with fields", withDetails(codes.InvalidArgument, violation), 422, "invalid_argument"},
+		{"invalid argument with fields and a reason of its own", withDetails(codes.InvalidArgument, &errdetails.ErrorInfo{Reason: "unknown_sku"}, violation), 400, "unknown_sku"},
+		{"invalid argument with fields and invalid_argument", withDetails(codes.InvalidArgument, &errdetails.ErrorInfo{Reason: "invalid_argument"}, violation), 422, "invalid_argument"},
+		{"out of range", status.Error(codes.OutOfRange, "no"), 400, "bad_request"},
+		{"unauthenticated", status.Error(codes.Unauthenticated, "no"), 401, "unauthenticated"},
+		{"permission denied", status.Error(codes.PermissionDenied, "no"), 403, "forbidden"},
+		{"not found", status.Error(codes.NotFound, "no"), 404, "not_found"},
+		{"already exists", status.Error(codes.AlreadyExists, "no"), 409, "conflict"},
+		{"failed precondition", status.Error(codes.FailedPrecondition, "no"), 409, "conflict"},
+		{"aborted", status.Error(codes.Aborted, "no"), 409, "conflict"},
+		{"resource exhausted", status.Error(codes.ResourceExhausted, "no"), 429, "too_many_requests"},
+		{"cancelled", status.Error(codes.Canceled, "no"), 499, "client_closed_request"},
+		{"unimplemented", status.Error(codes.Unimplemented, "no"), 501, "internal_error"},
+		{"unavailable", status.Error(codes.Unavailable, "no"), 503, "unavailable"},
+		{"deadline exceeded", status.Error(codes.DeadlineExceeded, "no"), 504, "internal_error"},
+		{"internal", status.Error(codes.Internal, "no"), 500, "internal_error"},
+		{"unknown", status.Error(codes.Unknown, "no"), 500, "internal_error"},
+		{"data loss", status.Error(codes.DataLoss, "no"), 500, "internal_error"},
+		{"a status that disagrees with its code", withDetails(codes.NotFound, &errdetails.ErrorInfo{Reason: "x", Metadata: map[string]string{"httpStatus": "400"}}), 404, "x"},
+	} {
+		got, _ := rpc.Problem(tc.err)
+		if got.Status != tc.status || got.Code != tc.code {
+			t.Errorf("%s: %d %s, want %d %s", tc.name, got.Status, got.Code, tc.status, tc.code)
+		}
+	}
+}
+
+// TestOneApplicationOverBothTransports: rpctest.New runs it, webtest.Connect
+// reaches its HTTP server.
+func TestOneApplicationOverBothTransports(t *testing.T) {
+	server := web.New(web.Config{Host: "127.0.0.1"})
+	svc := &service{}
+	g := rpctest.New(t, []gosei.Module{svc, server})
+	h := webtest.Connect(t, g.App, server)
+
+	if _, err := testpb.NewTestServiceClient(g.Conn).UnaryCall(t.Context(), &testpb.SimpleRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	h.Get("/healthz").RequireStatus(http.StatusOK)
 }

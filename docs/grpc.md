@@ -330,9 +330,11 @@ answers them in one error model:
 | a `status.Error` of grpc-go | as it is | as it is | as they are |
 
 - **`ErrorInfo`** (`google.rpc.ErrorInfo`) carries the `errorCode` as its
-  `reason` — `order_not_found`, or the code derived from the status — and
-  the name of the application as its `domain`. A client branches on the
-  reason, as a frontend branches on `errorCode`.
+  `reason` — `order_not_found`, or the code derived from the status —, the
+  name of the application as its `domain`, and the HTTP status of the
+  problem in its metadata, `httpStatus` (`"400"`): several statuses share a
+  gRPC code, and `rpc.Problem` reads the problem back as it left. A client
+  branches on the reason, as a frontend branches on `errorCode`.
 - **`BadRequest`** (`google.rpc.BadRequest`) has one field violation per
   field error — of `web.Invalid`, or of a refusal about a member such as
   `web.Conflict(code, detail, web.FieldError(…))`, at any status below 500:
@@ -587,7 +589,7 @@ plaintext.
 
 | Variable (section `Orders`) | Default | |
 |---|---|---|
-| `ORDERS__TARGET` | none | `host:port`, or a gRPC target such as `dns:///orders:9090` |
+| `ORDERS__TARGET` | none | `host:port`, or one target of a resolver of grpc-go: `dns:///orders:9090`, `unix:…`; not a list of addresses (see [Several instances](#options-of-grpc-go)) |
 | `ORDERS__TIMEOUT` | `10s` | total time of a unary call, every attempt included; the context's deadline when earlier |
 | `ORDERS__MAX_ATTEMPTS` | `3` | attempts of a call of a method declared with `rpc.Retry`; `1` turns retries off |
 | `ORDERS__KEY` | none | the key of this application at the other service (secret), sent as `x-service-key` |
@@ -634,6 +636,27 @@ the attempts are logged and counted like the rest of the client, the
 backoff and the budget are those of the HTTP client, and the declaration
 is a list of names in Go rather than JSON.
 
+### The connection
+
+**A call never waits for a connection**: while the other service cannot be
+reached, a call fails `UNAVAILABLE` at once (503 to the client of this
+service), and is retried only as above. The client connects again with a
+backoff that grows from 100 ms to at most 5 s — not grpc-go's default of two
+minutes, which left a caller answering 503 for tens of seconds after the
+other service was back — and **at once when a call finds the connection
+failed** (at most every 100 ms, so that a service that stays down is not
+dialled at the rate of the calls). After an outage, the calls reach the
+service as soon as it is back: the next call, or the next attempt of a
+call of a method declared with `rpc.Retry`.
+
+Waiting for a connection (`grpc.WaitForReady`) would turn the fast 503 of a
+service that is down into a wait for the whole deadline and a 504. Another
+backoff or keep-alive pings are options of grpc-go
+(`grpc.WithConnectParams`, `grpc.WithKeepaliveParams`), given with
+`rpc.WithDialOptions`; pings more often than the other server allows
+(`GRPC__KEEPALIVE_MIN_TIME` of a gosei server, 1 minute; 5 minutes for
+grpc-go by default) close the connection.
+
 ### Options of grpc-go
 
 `rpc.WithDialOptions` hands options to grpc-go, for what the client does
@@ -646,6 +669,28 @@ billing := rpc.NewClient("billing", cfg.Billing,
 		// round_robin over the addresses of a headless service (dns:///billing:9090)
 		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
 		grpc.WithChainUnaryInterceptor(breaker.Unary), // an interceptor of your own
+	),
+)
+```
+
+**Several instances** of the other service are one name that resolves to
+each of them — a headless service of Kubernetes, `dns:///billing:9090` —
+with `round_robin`, as above. `TARGET` is one target of a resolver of
+grpc-go (`host:port`, `dns:///…`, `unix:…`): grpc-go has no `ipv4:` scheme
+and takes no list of addresses, so a client whose target is such a list
+does not start. Without DNS — several instances on one machine — give the
+client a resolver of grpc-go's `resolver/manual` with the addresses, and a
+target of its scheme:
+
+```go
+r := manual.NewBuilderWithScheme("billing")
+r.InitialState(resolver.State{Addresses: []resolver.Address{
+	{Addr: "127.0.0.1:18192"}, {Addr: "127.0.0.1:18193"},
+}})
+billing := rpc.NewClient("billing", cfg.Billing, // BILLING__TARGET=billing:///
+	rpc.WithDialOptions(
+		grpc.WithResolvers(r),
+		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
 	),
 )
 ```
@@ -669,10 +714,10 @@ if err != nil {
 
 | The other service answered | This service answers |
 |---|---|
-| a refusal: `INVALID_ARGUMENT`, `NOT_FOUND`, `FAILED_PRECONDITION`, `ALREADY_EXISTS`, `ABORTED`, `RESOURCE_EXHAUSTED`, `OUT_OF_RANGE` | its problem: the status of the class, its errorCode, its detail, its field errors (named as that service names them) |
+| a refusal: `INVALID_ARGUMENT`, `NOT_FOUND`, `FAILED_PRECONDITION`, `ALREADY_EXISTS`, `ABORTED`, `RESOURCE_EXHAUSTED`, `OUT_OF_RANGE`, and `UNKNOWN` carrying a 4xx gRPC has no code for (`402`) | its problem: the status it carries (of a gosei server) or of the class, its errorCode, its detail, its field errors (named as that service names them) |
 | `UNAVAILABLE`, `DEADLINE_EXCEEDED` | 503, 504 — with that service's errorCode and detail when a gosei server said so; otherwise `unavailable` / `internal_error` and a detail of this service, never what grpc-go says of the connection (an address, a port) |
 | `CANCELLED` | 499 |
-| `INTERNAL`, `UNKNOWN`, `DATA_LOSS`, `UNIMPLEMENTED`, `UNAUTHENTICATED`, `PERMISSION_DENIED` | 502 `internal_error`, without its message: a fault between the services — a refusal of this service's key is not the user's fault |
+| `INTERNAL`, any other `UNKNOWN`, `DATA_LOSS`, `UNIMPLEMENTED`, `UNAUTHENTICATED`, `PERMISSION_DENIED` | 502 `internal_error`, without its message: a fault between the services — a refusal of this service's key is not the user's fault |
 
 Declare the codes the operation passes on (`web.ErrorCodes(http.StatusBadRequest,
 "unknown_sku")`). To answer otherwise, read the error with `rpc.Problem`:
@@ -688,10 +733,14 @@ if err != nil {
 ```
 
 `d.Code` is the reason of the `ErrorInfo` (or, from a server that sends
-none, the code derived from the gRPC code), `d.Status` the HTTP status of
-the class of the code (`404` for `NOT_FOUND`, `422` for `INVALID_ARGUMENT`
-with field violations), `d.Detail` the message and `d.Fields` the field
-violations. `rpc.CallProblem(err)` is the problem of the table above,
+none, the code derived from the gRPC code), `d.Status` the HTTP status the
+`ErrorInfo` carries — a problem of a gosei server comes back with the
+status and the code it left with: `400 unknown_sku` with its field errors,
+`410`, `402` — or, from another server, the status of the class of the code
+(`404` for `NOT_FOUND`, `409` for `FAILED_PRECONDITION`, `400` for
+`INVALID_ARGUMENT`; `422` when it has field violations and no reason but
+`invalid_argument`, since 422 has that one code), `d.Detail` the message
+and `d.Fields` the field violations. `rpc.CallProblem(err)` is the problem of the table above,
 `rpc.RequestID(err)` the request ID of the other service's answer.
 `status.Code(err)` works on the error as on any gRPC error.
 
@@ -725,9 +774,22 @@ func TestGRPCErrors(t *testing.T) {
 }
 ```
 
-Add `web.New(web.Config{Host: "127.0.0.1"})` to the modules to test both
-transports of one application. `rpctest.Dial(t, addr)` connects to any
-server in plaintext.
+To test both transports of one application, add its web server to the
+modules and connect to it with `webtest.Connect` — the application runs
+once, so `webtest.New` or `webtest.Run` on it would start it again (and
+fail the test, saying so):
+
+```go
+server := web.New(web.Config{Host: "127.0.0.1"})
+g := rpctest.New(t, []gosei.Module{db, orders.New(db), server})
+h := webtest.Connect(t, g.App, server)
+
+h.Post("/v1/orders", map[string]any{"name": "lamp"}).RequireStatus(http.StatusCreated)
+_, err := ordersv1.NewOrderServiceClient(g.Conn).Get(t.Context(), req)
+```
+
+`rpctest.Dial(t, addr)` connects to any gRPC server in plaintext — the one
+of an application `webtest.New` runs, say.
 
 For a module that calls another service, `rpctest.NewFake` is a fake of
 that service — the sibling of `httpclienttest`. It needs no generated code
@@ -756,7 +818,10 @@ call.Decode(t, &req)
 `rpctest.Fail` answers an error the way the server of an application does:
 `web.NotFound("order_not_found", …)` arrives as `NOT_FOUND` with its
 `ErrorInfo`. A `Response` with a `Delay` holds the answer back to test
-deadlines. The fake answers unary calls.
+deadlines. `remote.SetDown(true)` takes the fake away — its connections
+closed, a new one refused — and `SetDown(false)` brings it back at the same
+address, to test what the module does while the service is down and after
+it returns. The fake answers unary calls.
 
 ## What is not supported
 

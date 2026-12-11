@@ -1738,6 +1738,18 @@ export type operations = Record<string, never>;
                     };
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        errorCode: "last_admin";
+                    };
+                };
+            };
             /** @description Unprocessable Entity */
             422: {
                 headers: {

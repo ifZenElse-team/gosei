@@ -109,6 +109,20 @@ func run(t testing.TB, cfg web.Config, modules []gosei.Module, opts []web.Option
 func Run(t testing.TB, app *gosei.App, server *web.Server) *Client {
 	t.Helper()
 	goseitest.Run(t, app)
+	return Connect(t, app, server)
+}
+
+// Connect returns a client for the server of an application the test has
+// already started — with rpctest.New, to test both transports of one
+// application, or with goseitest.Run:
+//
+//	server := web.New(web.Config{Host: "127.0.0.1"})
+//	g := rpctest.New(t, []gosei.Module{db, orders.New(db), server})
+//	h := webtest.Connect(t, g.App, server)
+//
+// Its server listens on a local port (Host "127.0.0.1", Port 0).
+func Connect(t testing.TB, app *gosei.App, server *web.Server) *Client {
+	t.Helper()
 	return &Client{
 		t:       t,
 		baseURL: "http://" + server.Addr(),
@@ -311,6 +325,12 @@ func (c *Client) send(method, path string, reader io.Reader, contentType string)
 	req, err := http.NewRequestWithContext(context.Background(), method, c.baseURL+path, reader)
 	if err != nil {
 		c.t.Fatalf("webtest: %v", err)
+	}
+	if strings.ContainsFunc(req.URL.RawQuery, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+		// Go sends a query as it is given: the server could not read the
+		// request line.
+		c.t.Fatalf("webtest: %s %s: the query has a space or a control character, which a client sends escaped; "+
+			"build it with url.Values: \"/v1/issues?\" + url.Values{\"q\": {\"first or second\"}}.Encode()", method, path)
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)

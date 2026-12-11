@@ -30,6 +30,7 @@ import (
 // outcome is the result of one attempt, to be recorded.
 type outcome struct {
 	id      int64
+	kind    string
 	attempt int
 	state   string    // done, failed or pending (a retry)
 	at      time.Time // when it finished, or when it is retried
@@ -152,6 +153,9 @@ func (q *Queue) write(batch []*outcome) {
 		recorded[id] = true
 	}
 	for _, o := range batch {
+		if recorded[o.id] {
+			q.counted.Add(o.kind, o.msg)
+		}
 		q.held.Drop(o.id)
 		if recorded[o.id] {
 			q.log.Log(o.ctx, o.level, o.msg, append(o.attrs, o.extra...)...)

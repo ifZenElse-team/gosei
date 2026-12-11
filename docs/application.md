@@ -205,6 +205,28 @@ acquires it itself. While a command runs, the application log goes to the
 standard error, so the standard output carries only the result and can be
 piped: `shop openapi > api.yaml`.
 
+A command that deletes says what it is about to delete, then asks with
+`gosei.Confirm`, which reads the answer from the standard input — and,
+without a terminal there (a script, a pipeline), does not ask and returns
+`gosei.ErrNotConfirmed`: such a command takes `--yes` instead, as
+`events discard` does:
+
+```go
+if !yes {
+	ok, err := gosei.Confirm(ctx, out, "Delete them?") // "Delete them? [y/N]"
+	if err != nil {
+		return err // no terminal: "… pass --yes to confirm"
+	}
+	if !ok {
+		fmt.Fprintln(out, "nothing deleted")
+		return nil
+	}
+}
+```
+
+A test gives the answers with `gosei.WithStdin(strings.NewReader("n\n"),
+true)` and runs the command with `app.Execute`.
+
 ## Development data
 
 The data a developer wants in a fresh database — a few lists, a user to

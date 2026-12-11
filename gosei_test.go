@@ -479,3 +479,51 @@ func TestCommandOutputIsNotMixedWithTheLog(t *testing.T) {
 		t.Errorf("the log must go to the standard error, got %q", stderr.String())
 	}
 }
+
+// asker is a module whose command asks before it does anything.
+type asker struct{ answered *bool }
+
+func (asker) Name() string { return "asker" }
+
+func (a asker) Commands() []gosei.Command {
+	return []gosei.Command{{Name: "drop", Run: func(ctx context.Context, w io.Writer, _ []string) error {
+		ok, err := gosei.Confirm(ctx, w, "Drop it?")
+		*a.answered = ok
+		return err
+	}}}
+}
+
+func TestConfirmAsksOnlyWhereAPersonAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		input       string
+		interactive bool
+		want        bool
+		err         error
+	}{
+		{"yes", "yes\n", true, true, nil},
+		{"y", "Y\n", true, true, nil},
+		{"no", "no\n", true, false, nil},
+		{"anything else", "sure\n", true, false, nil},
+		{"the end of the input", "", true, false, nil},
+		{"no terminal", "yes\n", false, false, gosei.ErrNotConfirmed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out strings.Builder
+			var answered bool
+			app := gosei.New(gosei.Config{Name: "shop"}, gosei.WithStdout(&out), gosei.WithStderr(io.Discard),
+				gosei.WithStdin(strings.NewReader(tc.input), tc.interactive))
+			app.Use(asker{answered: &answered})
+			err := app.Execute(context.Background(), []string{"drop"})
+			if !errors.Is(err, tc.err) || answered != tc.want {
+				t.Fatalf("answered %v, %v; want %v, %v", answered, err, tc.want, tc.err)
+			}
+			if asked := strings.Contains(out.String(), "Drop it? [y/N]"); asked != tc.interactive {
+				t.Fatalf("asked: %v: %q", asked, out.String())
+			}
+		})
+	}
+	if _, err := gosei.Confirm(context.Background(), io.Discard, "outside a command"); !errors.Is(err, gosei.ErrNotConfirmed) {
+		t.Fatal(err)
+	}
+}

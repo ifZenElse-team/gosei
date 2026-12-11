@@ -93,17 +93,20 @@ func Logs(app *gosei.App, requestID string) []string {
 func Run(t testing.TB, app *gosei.App) {
 	t.Helper()
 
+	started := make(chan struct{})
+	if !onStart(app, func(context.Context) error {
+		close(started)
+		return nil
+	}) {
+		t.Fatalf("goseitest: the application already runs — started by rpctest.New, webtest.New or goseitest.Run; " +
+			"connect to it instead: webtest.Connect(t, app, server) for its HTTP server, rpctest.Dial(t, server.Addr()) for its gRPC server")
+	}
+
 	// Registered first, so that it runs last: after the shutdown below,
 	// whose records belong to the log too.
 	if h, ok := app.Logger().Handler().(*memoryHandler); ok {
 		t.Cleanup(func() { printLog(t, h.out) })
 	}
-
-	started := make(chan struct{})
-	app.OnStart("goseitest.started", func(context.Context) error {
-		close(started)
-		return nil
-	})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan error, 1)
@@ -145,4 +148,16 @@ func printLog(t testing.TB, out *memoryLog) {
 	if lines := out.lines(); len(lines) > 0 && lines[0] != "" {
 		t.Logf("the log of the application:\n%s", strings.Join(lines, "\n"))
 	}
+}
+
+// onStart registers the hook of Run, and reports false when the
+// application was run already: registering after Run panics.
+func onStart(app *gosei.App, fn func(context.Context) error) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	app.OnStart("goseitest.started", fn)
+	return true
 }

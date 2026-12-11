@@ -7,10 +7,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	testpb "google.golang.org/grpc/interop/grpc_testing"
+	"google.golang.org/grpc/resolver"
+	"google.golang.org/grpc/resolver/manual"
 	"google.golang.org/grpc/status"
 
 	"github.com/ifzenelse-team/gosei"
@@ -121,6 +126,9 @@ func TestAHandlerReturnsTheErrorOfACall(t *testing.T) {
 		"a refusal of the other service": {web.NotFound("order_not_found", "no such order"), 404, "order_not_found", "no such order", 0},
 		"invalid input":                  {web.Invalid(web.FieldError("lines[0].sku", "unknown", "boat").WithCode("unknown_sku")), 422, "invalid_argument", "validation failed", 1},
 		"a conflict":                     {web.Conflict("payment_declined", "declined"), 409, "payment_declined", "declined", 0},
+		"a bad request about a member":   {web.BadRequest("unknown_sku", "no such product", web.FieldError("lines[0].sku", "unknown", "boat")), 400, "unknown_sku", "no such product", 1},
+		"a status gRPC has no code for":  {web.Error(http.StatusPaymentRequired, "payment_declined", "declined"), 402, "payment_declined", "declined", 0},
+		"gone":                           {web.Error(http.StatusGone, "order_gone", "gone"), 410, "order_gone", "gone", 0},
 		"unavailable, said by grpc-go":   {status.Error(codes.Unavailable, "dial tcp 10.0.0.7:9090: connection refused"), 503, "unavailable", "a service this request needs is unavailable; try again", 0},
 		"unavailable, said by gosei":     {web.Error(http.StatusServiceUnavailable, "maintenance", "back at noon"), 503, "maintenance", "back at noon", 0},
 		"an internal error":              {status.Error(codes.Internal, "pq: relation billing_secret_table does not exist"), 502, "internal_error", "a service this request needs failed", 0},
@@ -237,5 +245,77 @@ func TestAClientRefusesAMalformedKey(t *testing.T) {
 	err := a.Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "KEY") || strings.Contains(err.Error(), "short-secret") {
 		t.Fatalf("Run: %v", err)
+	}
+}
+
+// TestAClientReconnectsWhenTheServiceReturns: a call that finds the
+// connection failed starts a new one at once, whatever backoff grpc-go has
+// reached — here an hour, as after a long outage —, so that the calls
+// after the service returns reach it.
+func TestAClientReconnectsWhenTheServiceReturns(t *testing.T) {
+	remote := rpctest.NewFake(t)
+	remote.On(unaryCall, rpctest.Reply(&testpb.SimpleResponse{}))
+	client := rpc.NewClient("remote", remote.Config(), rpc.WithDialOptions(grpc.WithConnectParams(grpc.ConnectParams{
+		Backoff: backoff.Config{BaseDelay: time.Hour, Multiplier: 1, MaxDelay: time.Hour},
+	})))
+	runApp(t, client)
+	call := func() error {
+		_, err := testpb.NewTestServiceClient(client).UnaryCall(t.Context(), &testpb.SimpleRequest{})
+		return err
+	}
+	if err := call(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := remote.SetDown(true); err != nil {
+		t.Fatal(err)
+	}
+	// Calls while it is down: the first may meet the connection closing,
+	// the next ones a connection refused, and the backoff.
+	for client.Conn().GetState() != connectivity.TransientFailure {
+		if err := call(); status.Code(err) != codes.Unavailable {
+			t.Fatalf("a call while the service is down: %v", err)
+		}
+	}
+	if err := remote.SetDown(false); err != nil {
+		t.Fatal(err)
+	}
+
+	// The calls that find the connection failed have it made again — not
+	// in an hour. The bound is for a failure of the test only.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for err := call(); err != nil; err = call() {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the client did not connect again: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// TestSeveralAddressesThroughAResolverOfTheirOwn: the way of docs/grpc.md
+// to call several instances without DNS — a resolver of grpc-go's
+// resolver/manual given with WithDialOptions — starts and spreads the calls.
+func TestSeveralAddressesThroughAResolverOfTheirOwn(t *testing.T) {
+	one, two := rpctest.NewFake(t), rpctest.NewFake(t)
+	for _, f := range []*rpctest.Fake{one, two} {
+		f.On(unaryCall, rpctest.Reply(&testpb.SimpleResponse{}))
+	}
+	r := manual.NewBuilderWithScheme("billing")
+	r.InitialState(resolver.State{Addresses: []resolver.Address{{Addr: one.Addr}, {Addr: two.Addr}}})
+	client := rpc.NewClient("billing", rpc.ClientConfig{Target: "billing:///", Insecure: true}, rpc.WithDialOptions(
+		grpc.WithResolvers(r),
+		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
+	))
+	runApp(t, client)
+	// Until both instances are connected, the calls go to the one that is.
+	// The bound is for a failure of the test only.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for len(one.Calls()) == 0 || len(two.Calls()) == 0 {
+		if _, err := testpb.NewTestServiceClient(client).UnaryCall(ctx, &testpb.SimpleRequest{}, grpc.WaitForReady(true)); err != nil {
+			t.Fatalf("calls: %d and %d: %v", len(one.Calls()), len(two.Calls()), err)
+		}
 	}
 }
