@@ -183,6 +183,10 @@ minor version may change the API.
 
 ### Added
 
+- `jobs run <schedule>` (`gosei jobs run`): one run of a schedule of the
+  code or a dynamic one, enqueued now as its tick would be — the tick's
+  uniqueness holds, the next tick does not move — to try a scheduled job
+  without editing its cron expression ([Jobs](docs/jobs.md#the-jobs-command)).
 - `gosei routes` (`routes` of the application) also lists the plain
   routes — pages, downloads — with their access and rate limits, in a new
   last column `KIND`: `operation` or `route` (not in the OpenAPI

@@ -867,6 +867,9 @@ cancelled job 3f2b8c1e-9d4a-4e6f-a1b2-7c5d9e0f3a18
 
 $ gosei jobs pause --group campaigns.mailing:42
 group campaigns.mailing:42 is paused
+
+$ gosei jobs run weekly
+schedule newsletter:weekly: enqueued job 6c1e…-… (campaigns.send) to run now; a worker of the application runs it
 ```
 
 - `PENDING` waits for its first attempt (perhaps for a later time),
@@ -882,6 +885,15 @@ group campaigns.mailing:42 is paused
   failed —, for good: a parked job that can never succeed is dropped so.
   It is never run again, and is deleted with the retention like a job
   done. A running job cannot be cancelled.
+- `jobs run <schedule>` enqueues one run of a schedule now — of the code
+  (`jobs.Every`, named `<module>:<name>`; the name alone does when one
+  module has it) or dynamic — the way its tick does: the job of the
+  schedule, with now (to the second) as its tick
+  (`jobs.InfoFrom(ctx).RunAt`) and the uniqueness key of that tick, so a
+  tick of the same second is not run twice. The schedule's next tick does
+  not move. A worker of a running application runs the job: to try a
+  scheduled job in development without editing its cron expression, or
+  for an operator's run by hand.
 - `jobs pause --group <kind>:<key>`, `jobs resume --group …` and
   `jobs cancel --group …` steer a group as `PauseGroup`, `ResumeGroup` and
   `CancelGroup` do — for an operator; the module that owns the group keeps

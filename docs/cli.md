@@ -1281,6 +1281,7 @@ gosei jobs retry              # run the failed jobs again
 gosei jobs retry campaigns.send    # … those of one kind; or give the ID of one job
 gosei jobs status --wide      # … with every error whole
 gosei jobs cancel <id>        # cancel a job that waits, a failed one included, for good; its ID is a UUID
+gosei jobs run weekly         # enqueue one run of a schedule now, as its tick would
 gosei jobs pause --group campaigns.mailing:42   # keep the waiting jobs of a group from starting
 gosei jobs resume --group campaigns.mailing:42  # … let them start again
 gosei jobs cancel --group campaigns.mailing:42  # cancel the waiting jobs of a group for good
