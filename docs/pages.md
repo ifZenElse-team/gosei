@@ -44,20 +44,27 @@ handlers render a template by its name and never need the files.
 
 ```go
 // main.go
-import (
-	"github.com/ifzenelse-team/gosei/web"
-	"github.com/ifzenelse-team/gosei/web/view"
-
-	"example.com/shop/internal/site"
-)
-
-pages := view.New(cfg.View, site.Files())   // the view engine, given the shell
+pages := site.Views(cfg.View)   // the view engine of the site
 app.Use(pages)
 
 app.Use(site.New(), orders.New(db))
 
 app.Use(web.New(cfg.Web, web.WithViews(pages)))
 ```
+
+```go
+// internal/site/site.go
+func Views(cfg view.Config) *view.Engine {
+	return view.New(cfg, files)   // the shell; options of the engine go here
+}
+```
+
+`site.Views` is the one place the engine is built: `main.go` and the tests
+of the pages call it, so that what is given to it — the functions of the
+templates — is there in both. A site generated before it has `site.Files()`
+alone, and `main.go` calls `view.New(cfg.View, site.Files())`; give it the
+function above when the layout starts to use a function of its own, and
+call it from `main.go` and the page tests.
 
 `view.Engine` (package `github.com/ifzenelse-team/gosei/web/view`) is a
 module. At startup it parses the templates of the shell and of every module
@@ -197,9 +204,9 @@ func (h *Handler) page(c fiber.Ctx, form view.Form) error {
   <form method="post" action="/orders" hx-post="/orders" hx-target="#orders-panel" hx-swap="outerHTML">
     {{with .Form.Message}}<p class="error">{{.}}</p>{{end}}
     <input name="name" value="{{.Form.Value "name"}}" required maxlength="200">
-    {{with .Form.Error "name"}}<p class="error">{{.}}</p>{{end}}
+    {{range .Form.Errors "name"}}<p class="error">{{.}}</p>{{end}}
     <input name="count" type="number" value="{{.Form.Value "count"}}">
-    {{with .Form.Error "count"}}<p class="error">{{.}}</p>{{end}}
+    {{range .Form.Errors "count"}}<p class="error">{{.}}</p>{{end}}
     <button type="submit">Add</button>
   </form>
   …
@@ -527,12 +534,14 @@ their language and their time zone. gosei ships no translations; this is
 where they go:
 
 ```go
-// main.go
-pages := view.New(cfg.View, site.Files(), view.WithFuncs(template.FuncMap{
-	"lang": func(c fiber.Ctx) string { return viewer(c).Lang },                          // <html lang="{{lang}}">
-	"t":    func(c fiber.Ctx, s string, args ...any) string { return viewer(c).T(s, args...) }, // {{t "Orders"}}, {{t .Title}}
-	"when": func(c fiber.Ctx, at time.Time) string { return viewer(c).When(at) },        // {{when .CreatedAt}}
-}))
+// internal/site/site.go: main.go and the page tests both build the engine here
+func Views(cfg view.Config) *view.Engine {
+	return view.New(cfg, files, view.WithFuncs(template.FuncMap{
+		"lang": func(c fiber.Ctx) string { return viewer(c).Lang },                          // <html lang="{{lang}}">
+		"t":    func(c fiber.Ctx, s string, args ...any) string { return viewer(c).T(s, args...) }, // {{t "Orders"}}, {{t .Title}}
+		"when": func(c fiber.Ctx, at time.Time) string { return viewer(c).When(at) },        // {{when .CreatedAt}}
+	}))
+}
 
 // viewer finds the language and the zone of the user once per request.
 func viewer(c fiber.Ctx) View {
@@ -645,7 +654,7 @@ module as `handler_test.go` does, with the engine first:
 
 ```go
 func pages(t *testing.T) *webtest.Client {
-	engine := view.New(view.Config{}, site.Files())
+	engine := site.Views(view.Config{}) // the engine of main.go, with its functions
 	return start(t, []gosei.Module{engine}, web.WithViews(engine)) // start: handler_test.go
 }
 
@@ -667,7 +676,7 @@ plain, and with the `HX-Request` header.
 A module created before the project had pages has only an API. To give it
 pages:
 
-1. Generate a reference: `gosei gen module scratch` creates a module with
+1. Generate a reference: `gosei gen module scratch --resource` creates a module with
    `internal/core/pages.go`, `templates/index.html` and
    `internal/core/pages_test.go`.
 2. Copy those three to the same places in your module, with `start` of

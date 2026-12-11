@@ -64,8 +64,10 @@ minor version may change the API.
   outbox and the queue past `APP__SHUTDOWN_TIMEOUT`, to release them: give
   the orchestrator the timeout plus 10 s
   ([Shutdown](docs/deployment.md#shutdown)).
-- `gosei db reset`, `down` and `psql` refuse a database that gosei did not
-  start; manage it with its own tools, as the message says.
+- `gosei db down` and `psql` refuse a database that gosei did not start;
+  manage it with its own tools, as the message says. `gosei db reset`
+  empties such a database through the application (`migrate reset`) after
+  listing what it drops and asking.
 - **Server-rendered pages: the navigation follows the access of the
   routes.** `{{range nav}}` lists only the links whose route lets the user
   of the request in: a link to a page for a role is no longer shown to the
@@ -134,9 +136,85 @@ minor version may change the API.
   ([Idempotency-Key](docs/http.md#idempotency-key)); methods made
   `rpc.Public()` for want of an identity between services, to
   `servicekey` ([Calls between services](docs/auth.md#calls-between-services)).
+- **`gosei gen module <name>` writes a bare module**, and so does
+  `gosei new --first-module <name>`: `module.go`, an empty `api.go` and an
+  empty service. The full resource (list, get, create, update, delete with
+  storage, pages and tests) is `--resource`: a script or an agent that
+  generated a resource with `gosei gen module orders` passes
+  `gosei gen module orders --resource` (and `--resource` with
+  `--first-module`). `--entity`, `--db`, `--grpc` and `--no-page` need
+  `--resource`; `--bare` is still taken.
+- **Page tests and the functions of the layout.** A site of v0.7.0 builds
+  its view engine in `main.go` (`view.New(cfg.View, site.Files(), …)`)
+  and each generated page test builds its own, without the functions the
+  layout may call. To give both the same engine, add to
+  `internal/site/site.go`
+
+  ```go
+  func Views(cfg view.Config) *view.Engine {
+  	return view.New(cfg, files /* , view.WithFuncs(…) */)
+  }
+  ```
+
+  and call `site.Views(cfg.View)` in `main.go` and
+  `site.Views(view.Config{})` in the `pages` function of every
+  `pages_test.go`. `gosei gen module --resource` writes the tests of a new
+  module with `site.Views` once the site has it, and with `view.New` until
+  then.
+- **`architecture_test.go` checks the order**: a module registered in
+  `main.go` before one it depends on (`registration-order`), and a foreign
+  key of a migration to a table a later migration creates
+  (`migration-order`). A project that has either fails its tests after
+  moving to this version; the message says how to fix it, and
+  `archtest:allow <reason>` on the line accepts it.
+- **`gosei db reset` and `gosei migrate redo` on a database gosei did not
+  start need `DATABASE__DEVELOPMENT=true`** in the `.env` of the developer
+  (never in a deployment); without it they refuse and say so.
+- The first start of this version adds a column `content` to
+  `gosei_migration_checksums`: the text of each migration file applied,
+  recorded from now on (and for every applied file still unchanged), so
+  that `migrate down` and `redo` roll a migration back as it was applied.
+  Instances of v0.7.0 still running keep working with it.
+- A migration that v0.7.0's `gosei dev` applied while it was empty and was
+  filled in afterwards stays recorded as applied, and its text was not
+  recorded: `gosei db reset` (which now also empties a database gosei did
+  not start) applies everything again.
 
 
 ### Added
+
+- `jobs run <schedule>` (`gosei jobs run`): one run of a schedule of the
+  code or a dynamic one, enqueued now as its tick would be — the tick's
+  uniqueness holds, the next tick does not move — to try a scheduled job
+  without editing its cron expression ([Jobs](docs/jobs.md#the-jobs-command)).
+- `gosei routes` (`routes` of the application) also lists the plain
+  routes — pages, downloads — with their access and rate limits, with no
+  operation (`-`) and `(route)` for tags: they are not in the OpenAPI
+  document. The columns are those of earlier versions.
+- **`gosei migrate redo`** (`migrate redo` of the application): the last
+  migration rolled back and applied again, for a migration edited on a
+  development database. The rollback runs the `Down` of the file as it was
+  applied — gosei now records the text of every migration it applies —,
+  so an edited `Down` that names a table the old `Up` never made does not
+  stop it; `migrate down` rolls back the same way. `db.migration.changed`
+  says which command to run: `gosei migrate redo` for the last migration,
+  `gosei db reset` for an earlier one ([Data](docs/data.md#a-migration-changed-after-it-was-applied)).
+- **`migrate reset`** of the application lists the schemas it uses (its
+  `search_path`) with their tables, and the other schemas it leaves alone,
+  and with `--yes` empties them and applies every migration again.
+  `gosei db reset` runs it for a database gosei did not start, after
+  showing the list and asking — it refused such a database
+  ([gosei db](docs/cli.md#gosei-db)).
+- `DATABASE__DEVELOPMENT` marks a development database: `migrate reset`
+  and `migrate redo` refuse to run without it, or with an `APP__ENV` other
+  than `local`, whatever the flags. The `.env` of a new project, and
+  `gosei add db`, set it.
+- `gosei new --resource`, a choice of the wizard after the first module:
+  bare or a resource.
+- The architecture check reports `registration-order` — a module
+  registered in `main.go` before one it depends on — and `migration-order`
+  — a foreign key to a table a later migration creates —, each with its
+  fix ([The architecture check](docs/modules.md#the-architecture-check)).
 
 - `webtest.Connect(t, app, server)`: a client for the web server of an
   application the test already runs — with `rpctest.New`, to test both
@@ -320,6 +398,30 @@ minor version may change the API.
 
 
 ### Changed
+
+- **A migration without statements is never applied.** The skeleton of
+  `gosei gen migration` was applied by `gosei dev` seconds after it was
+  written, and once filled in could never be applied. The application now
+  skips an empty migration with a warning (`db.migration.empty`) while it
+  is the last one, and refuses to start while migrations after it wait;
+  `migrate status` shows it as `pending, no statements yet`.
+- **A module starts bare**, at `gosei new --first-module` and at
+  `gosei gen module`: `module.go`, an empty `api.go`, an empty service,
+  and no test of its own — `TestTheApplicationStarts` starts it. The
+  resource is `--resource`.
+- `--no-page` leaves the pages of a resource out in a project with
+  server-rendered pages too (it wrote them there).
+- The gRPC question of `gosei new` asks whether the service *serves*
+  gRPC, and says that a service that only calls another's answers no.
+- A site builds its view engine in `site.Views(cfg)`, which `main.go` and
+  the page tests of the modules call: a function the layout uses no longer
+  breaks every page test ("function … not defined").
+- The start page of a site is a heading and two links: no card of the
+  health of the application and its database.
+- A generated module is shorter: comments only where the code would
+  surprise (the guide explains the rest), and a concrete `Repository`
+  type instead of an interface with one implementation (in a pipeline
+  module too).
 
 - **The page of a generated module is built on the inputs of its API**:
   the form binds `CreateInput` (`view.Submit`), the list binds `ListInput`

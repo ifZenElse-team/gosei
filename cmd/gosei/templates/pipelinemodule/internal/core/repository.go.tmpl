@@ -10,30 +10,30 @@ import (
 	"github.com/ifzenelse-team/gosei/data"
 )
 
-// repository stores the items in PostgreSQL, in the table <%.Name%>.
+// Repository stores the items in PostgreSQL, in the table <%.Name%>.
 //
 // Every query goes through db.Conn(ctx): it returns the transaction the
 // context carries, if the caller started one with db.Tx, and the pool
 // otherwise. The repository does I/O only; decisions belong to the service.
-type repository struct {
+type Repository struct {
 	db *data.DB
 }
 
 // NewRepository returns the storage of the module in PostgreSQL.
-func NewRepository(db *data.DB) Repository {
-	return &repository{db: db}
+func NewRepository(db *data.DB) *Repository {
+	return &Repository{db: db}
 }
 
 // columns are the columns of Item, in the order of its fields.
 const columns = "id, state, created_at, updated_at"
 
-func (r *repository) Create(ctx context.Context, item *Item) error {
+func (r *Repository) Create(ctx context.Context, item *Item) error {
 	return r.db.Conn(ctx).
 		QueryRow(ctx, "INSERT INTO <%.Name%> (state) VALUES ($1) RETURNING "+columns, StatePending).
 		Scan(&item.ID, &item.State, &item.CreatedAt, &item.UpdatedAt)
 }
 
-func (r *repository) Get(ctx context.Context, id uuid.UUID) (*Item, error) {
+func (r *Repository) Get(ctx context.Context, id uuid.UUID) (*Item, error) {
 	rows, err := r.db.Conn(ctx).Query(ctx, "SELECT "+columns+" FROM <%.Name%> WHERE id = $1", id)
 	if err != nil {
 		return nil, err
@@ -41,7 +41,9 @@ func (r *repository) Get(ctx context.Context, id uuid.UUID) (*Item, error) {
 	return one(rows)
 }
 
-func (r *repository) Lock(ctx context.Context, id uuid.UUID) (*Item, error) {
+// Lock is Get that keeps every other transaction from locking the item
+// until the transaction of ctx ends: a job processing it twice waits.
+func (r *Repository) Lock(ctx context.Context, id uuid.UUID) (*Item, error) {
 	rows, err := r.db.Conn(ctx).Query(ctx, "SELECT "+columns+" FROM <%.Name%> WHERE id = $1 FOR UPDATE", id)
 	if err != nil {
 		return nil, err
@@ -49,7 +51,7 @@ func (r *repository) Lock(ctx context.Context, id uuid.UUID) (*Item, error) {
 	return one(rows)
 }
 
-func (r *repository) MarkDone(ctx context.Context, id uuid.UUID) error {
+func (r *Repository) MarkDone(ctx context.Context, id uuid.UUID) error {
 	tag, err := r.db.Conn(ctx).Exec(ctx,
 		"UPDATE <%.Name%> SET state = $2, updated_at = now() WHERE id = $1", id, StateDone)
 	if err != nil {
@@ -83,20 +85,20 @@ import (
 	"github.com/ifzenelse-team/gosei/data/gormdb"
 )
 
-// repository stores the items in PostgreSQL through GORM, in the table
+// Repository stores the items in PostgreSQL through GORM, in the table
 // <%.Name%>.
 //
 // Every query goes through orm.Conn(ctx): it returns the transaction the
 // context carries, if the caller started one with orm.Tx, and a regular
 // session otherwise. The repository does I/O only; decisions belong to the
 // service.
-type repository struct {
+type Repository struct {
 	orm *gormdb.DB
 }
 
 // NewRepository returns the storage of the module in PostgreSQL.
-func NewRepository(orm *gormdb.DB) Repository {
-	return &repository{orm: orm}
+func NewRepository(orm *gormdb.DB) *Repository {
+	return &Repository{orm: orm}
 }
 
 // row is how an item is stored. It is separate from the domain model, so
@@ -116,7 +118,7 @@ func (r row) toDomain() *Item {
 	return &Item{ID: r.ID, State: r.State, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
-func (r *repository) Create(ctx context.Context, item *Item) error {
+func (r *Repository) Create(ctx context.Context, item *Item) error {
 	rw := row{State: StatePending}
 	// RETURNING fills rw with the stored row.
 	if err := r.orm.Conn(ctx).Clauses(clause.Returning{}).Create(&rw).Error; err != nil {
@@ -126,15 +128,15 @@ func (r *repository) Create(ctx context.Context, item *Item) error {
 	return nil
 }
 
-func (r *repository) Get(ctx context.Context, id uuid.UUID) (*Item, error) {
+func (r *Repository) Get(ctx context.Context, id uuid.UUID) (*Item, error) {
 	return r.first(r.orm.Conn(ctx), id)
 }
 
-func (r *repository) Lock(ctx context.Context, id uuid.UUID) (*Item, error) {
+func (r *Repository) Lock(ctx context.Context, id uuid.UUID) (*Item, error) {
 	return r.first(r.orm.Conn(ctx).Clauses(clause.Locking{Strength: "UPDATE"}), id)
 }
 
-func (r *repository) first(conn *gorm.DB, id uuid.UUID) (*Item, error) {
+func (r *Repository) first(conn *gorm.DB, id uuid.UUID) (*Item, error) {
 	var rw row
 	err := conn.Where("id = ?", id).First(&rw).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -146,7 +148,7 @@ func (r *repository) first(conn *gorm.DB, id uuid.UUID) (*Item, error) {
 	return rw.toDomain(), nil
 }
 
-func (r *repository) MarkDone(ctx context.Context, id uuid.UUID) error {
+func (r *Repository) MarkDone(ctx context.Context, id uuid.UUID) error {
 	// Updates sets updated_at too.
 	res := r.orm.Conn(ctx).Model(&row{}).Where("id = ?", id).Updates(map[string]any{"state": StateDone})
 	if res.Error != nil {
@@ -166,22 +168,22 @@ import (
 	"github.com/google/uuid"
 )
 
-// repository keeps the items in memory: enough to run and test the module,
+// Repository keeps the items in memory: enough to run and test the module,
 // lost on restart. Replace it with a database-backed one when the
 // application gets a database; the service will not notice. It hands out
 // copies, so that what a caller does with an item does not change the
 // stored one.
-type repository struct {
+type Repository struct {
 	mu    sync.Mutex
 	items map[uuid.UUID]Item
 }
 
 // NewRepository returns the storage of the module in memory.
-func NewRepository() Repository {
-	return &repository{items: map[uuid.UUID]Item{}}
+func NewRepository() *Repository {
+	return &Repository{items: map[uuid.UUID]Item{}}
 }
 
-func (r *repository) Create(_ context.Context, item *Item) error {
+func (r *Repository) Create(_ context.Context, item *Item) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -191,7 +193,7 @@ func (r *repository) Create(_ context.Context, item *Item) error {
 	return nil
 }
 
-func (r *repository) Get(_ context.Context, id uuid.UUID) (*Item, error) {
+func (r *Repository) Get(_ context.Context, id uuid.UUID) (*Item, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -203,11 +205,11 @@ func (r *repository) Get(_ context.Context, id uuid.UUID) (*Item, error) {
 }
 
 // Lock is Get: the memory has no transactions to lock in.
-func (r *repository) Lock(ctx context.Context, id uuid.UUID) (*Item, error) {
+func (r *Repository) Lock(ctx context.Context, id uuid.UUID) (*Item, error) {
 	return r.Get(ctx, id)
 }
 
-func (r *repository) MarkDone(_ context.Context, id uuid.UUID) error {
+func (r *Repository) MarkDone(_ context.Context, id uuid.UUID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 

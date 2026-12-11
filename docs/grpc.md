@@ -81,7 +81,7 @@ and `buf.yaml` and `buf.gen.yaml` at the root of the project (see
 [Contracts and generated code](#contracts-and-generated-code)).
 
 `gosei add grpc` does not rewrite the existing modules; a module gets a gRPC
-service with `gosei gen module <name> --grpc`, or by hand as below.
+service with `gosei gen module <name> --resource --grpc`, or by hand as below.
 
 The gRPC server listens on a port of its own. HTTP and gRPC on one port is
 not supported: that takes an HTTP/2 server that hands gRPC streams and plain
@@ -110,7 +110,7 @@ server: TLS is terminated in front of it (a proxy, an ingress, a mesh).
 
 ## A module that serves gRPC
 
-`gosei gen module orders --grpc` generates the whole of it; this is what it
+`gosei gen module orders --resource --grpc` generates the whole of it; this is what it
 writes. A module serves gRPC by implementing `rpc.ServiceProvider`. The
 server finds such modules among those of the application and hands each a
 registrar — a `grpc.ServiceRegistrar` — to register the generated services
@@ -746,10 +746,12 @@ and `d.Fields` the field violations. `rpc.CallProblem(err)` is the problem of th
 
 ### A service that only calls
 
-`--grpc` of `gosei new` is a server: the proto files and generation of a
-service that serves gRPC. A service that only calls another needs none of
-it — the section `rpc.ClientConfig` in `config.go`, `rpc.NewClient` in
-`main.go`, and the generated client of the other service (below).
+`--grpc` of `gosei new` — the question "Serve gRPC?" — is a server: the
+proto files and generation of a service that serves gRPC. A service that
+only calls another answers no: it needs none of it, and generates nothing —
+the client code is in the other service's proto module, which it requires
+like any Go module. It needs the section `rpc.ClientConfig` in `config.go`,
+`rpc.NewClient` in `main.go`, and that module (below).
 
 ## Testing
 

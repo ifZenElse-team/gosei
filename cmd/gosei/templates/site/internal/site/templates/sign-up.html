@@ -11,11 +11,11 @@
   {{else}}
   <form method="post" action="/sign-up" class="stack">
     <input name="email" type="email" value="{{.Form.Value "email"}}" placeholder="E-mail" aria-label="E-mail" autocomplete="email" required />
-    {{with .Form.Error "email"}}<p class="error">{{.}}</p>{{end}}
+    {{range .Form.Errors "email"}}<p class="error">{{.}}</p>{{end}}
     <input name="name" value="{{.Form.Value "name"}}" placeholder="Your name (optional)" aria-label="Name" autocomplete="name" maxlength="100" />
-    {{with .Form.Error "name"}}<p class="error">{{.}}</p>{{end}}
+    {{range .Form.Errors "name"}}<p class="error">{{.}}</p>{{end}}
     <input name="password" type="password" placeholder="Password, at least {{.MinPasswordLength}} characters" aria-label="Password" autocomplete="new-password" minlength="{{.MinPasswordLength}}" required />
-    {{with .Form.Error "password"}}<p class="error">{{.}}</p>{{end}}
+    {{range .Form.Errors "password"}}<p class="error">{{.}}</p>{{end}}
     <button type="submit">Sign up</button>
   </form>
   {{end}}

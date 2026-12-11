@@ -43,7 +43,7 @@ func TestEnvExampleIsWhatTheConfigurationSays(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			e, out := testEnv(dir)
-			args := append([]string{"new", "--first-module", "hello", "shop", "--local", repo, "--git=false", "--no-install"}, flags...)
+			args := append([]string{"new", "--first-module", "hello", "--resource", "shop", "--local", repo, "--git=false", "--no-install"}, flags...)
 			if err := run(ctx, args, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
@@ -70,7 +70,7 @@ func TestEnvExampleIsWhatTheConfigurationSays(t *testing.T) {
 	t.Run("a missing setting", func(t *testing.T) {
 		dir := t.TempDir()
 		e, out := testEnv(dir)
-		if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--local", repo, "--git=false"}, e); err != nil {
+		if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--local", repo, "--git=false"}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		root := filepath.Join(dir, "shop")

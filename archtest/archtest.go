@@ -148,6 +148,12 @@ const (
 	RuleCannotTell          Rule = "cannot-tell"
 	RuleDirective           Rule = "directive"
 	RuleFrameworkTable      Rule = "framework-table"
+	// RuleMigrationOrder: a foreign key of a migration refers to a table a
+	// later migration creates, so the migration fails on an empty database.
+	RuleMigrationOrder Rule = "migration-order"
+	// RuleRegistrationOrder: main.go registers a module before a module it
+	// depends on, which then starts after it.
+	RuleRegistrationOrder Rule = "registration-order"
 )
 
 // Project is the analysis of one project.
@@ -267,6 +273,9 @@ func Describe(dir string) (*Project, error) {
 	if err := a.readQueryFiles(); err != nil {
 		return nil, err
 	}
+	if err := a.readRegistrations(); err != nil {
+		return nil, err
+	}
 	return a.result(), nil
 }
 
@@ -332,9 +341,19 @@ type analysis struct {
 	// a comment.
 	directives  map[string]map[int]string
 	commentOnly map[string]map[int]bool
-	violations  []Violation
-	notes       []Note
-	facts       eventFacts
+	// registered are the modules in the order main.go registers them, with
+	// the place of each.
+	registered []registration
+	violations []Violation
+	notes      []Note
+	facts      eventFacts
+}
+
+// registration is a module registered in the package of main.go.
+type registration struct {
+	module string
+	file   string
+	line   int
 }
 
 func (a *analysis) rel(file string) string {
@@ -700,6 +719,104 @@ func (a *analysis) queryInGo(m *moduleInfo, rel string, fset *token.FileSet, pie
 	}
 }
 
+// readRegistrations reads the order in which the package at the root of
+// the project — main.go — registers the modules: the arguments of every
+// call of a method Use, in the order of the source, each either a call of
+// New of a module's package or a variable assigned one. What it cannot
+// follow is left out: no order is reported for it.
+func (a *analysis) readRegistrations() error {
+	files, err := goFiles(a.root)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		fset := token.NewFileSet()
+		parsed, err := parser.ParseFile(fset, file, src, parser.ParseComments|parser.SkipObjectResolution)
+		if err != nil {
+			return fmt.Errorf("%s: %w", a.rel(file), err)
+		}
+		pkgs := map[string]string{} // the name a module's root package has in the file → the module
+		for _, imp := range parsed.Imports {
+			p, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				continue
+			}
+			name, ok := strings.CutPrefix(p, a.modulePath+"/internal/")
+			if !ok || strings.Contains(name, "/") || a.modules[name] == nil {
+				continue
+			}
+			local := name
+			if imp.Name != nil {
+				local = imp.Name.Name
+			}
+			pkgs[local] = name
+		}
+		if len(pkgs) == 0 {
+			continue
+		}
+		rel := a.rel(file)
+		a.markCommentLines(rel, string(src), "//")
+		for _, group := range parsed.Comments {
+			for _, c := range group.List {
+				a.directive(rel, fset.Position(c.Pos()).Line, strings.TrimPrefix(c.Text, "//"))
+			}
+		}
+		built := func(e ast.Expr) string {
+			call, ok := e.(*ast.CallExpr)
+			if !ok {
+				return ""
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "New" {
+				return ""
+			}
+			if x, ok := sel.X.(*ast.Ident); ok {
+				return pkgs[x.Name]
+			}
+			return ""
+		}
+		vars := map[string]string{} // a variable → the module it holds
+		ast.Inspect(parsed, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.AssignStmt:
+				for i, rhs := range n.Rhs {
+					if m := built(rhs); m != "" && i < len(n.Lhs) {
+						if id, ok := n.Lhs[i].(*ast.Ident); ok {
+							vars[id.Name] = m
+						}
+					}
+				}
+			case *ast.ValueSpec:
+				for i, v := range n.Values {
+					if m := built(v); m != "" && i < len(n.Names) {
+						vars[n.Names[i].Name] = m
+					}
+				}
+			case *ast.CallExpr:
+				sel, ok := n.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Use" {
+					return true
+				}
+				for _, arg := range n.Args {
+					m := built(arg)
+					if id, ok := arg.(*ast.Ident); ok && m == "" {
+						m = vars[id.Name]
+					}
+					if m != "" {
+						a.registered = append(a.registered, registration{module: m, file: rel, line: fset.Position(arg.Pos()).Line})
+					}
+				}
+			}
+			return true
+		})
+	}
+	return nil
+}
+
 // directive records an archtest:allow directive found in a comment.
 func (a *analysis) directive(file string, line int, text string) {
 	rest, ok := strings.CutPrefix(strings.TrimSpace(text), "archtest:allow")
@@ -1013,6 +1130,52 @@ func (a *analysis) result() *Project {
 					"so that a change in %s never deletes or rewrites rows of %s behind its back. Write ON %s RESTRICT or leave the action out, "+
 					"and let %s handle it in its own code.",
 					k.from, strings.Join(k.columns, ", "), k.to, act.event, strings.ToUpper(act.action), to, from, act.event, from)})
+		}
+	}
+
+	// The order of the migrations: a key to a table created later.
+	for _, k := range a.schema.keys {
+		t := a.schema.tables[k.to]
+		if !k.before || t == nil || frameworkTable(k.to) || !strings.HasPrefix(k.file, "migrations/") || !strings.HasPrefix(t.file, "migrations/") {
+			continue
+		}
+		if t.file == k.file {
+			a.violate(Violation{Rule: RuleMigrationOrder, File: k.file, Line: k.line, Module: a.owner(k.from), Other: a.owner(k.to),
+				Message: fmt.Sprintf("foreign key %s(%s) → %s: %s is created further down in this migration, so the statement fails (relation %q does not exist). "+
+					"Create %s first.", k.from, strings.Join(k.columns, ", "), k.to, k.to, k.to, k.to)})
+			continue
+		}
+		a.violate(Violation{Rule: RuleMigrationOrder, File: k.file, Line: k.line, Module: a.owner(k.from), Other: a.owner(k.to),
+			Message: fmt.Sprintf("foreign key %s(%s) → %s: %s creates %s, after this migration, so this one fails on an empty database (relation %q does not exist). "+
+				"While neither migration is applied anywhere but on your machine, renumber them so that %s comes first and run \"gosei db reset\"; "+
+				"otherwise add the key in a new migration, after both.",
+				k.from, strings.Join(k.columns, ", "), k.to, t.file, k.to, k.to, path.Base(t.file))})
+	}
+
+	// The order of registration: a module after those it depends on.
+	position := map[string]int{}
+	for i, r := range a.registered {
+		if _, ok := position[r.module]; !ok {
+			position[r.module] = i
+		}
+	}
+	for i, r := range a.registered {
+		if position[r.module] != i {
+			continue
+		}
+		deps := make([]string, 0, len(a.modules[r.module].deps))
+		for d := range a.modules[r.module].deps {
+			deps = append(deps, d)
+		}
+		slices.Sort(deps)
+		for _, d := range deps {
+			if at, ok := position[d]; !ok || at < i {
+				continue
+			}
+			a.violate(Violation{Rule: RuleRegistrationOrder, File: r.file, Line: r.line, Module: r.module, Other: d,
+				Message: fmt.Sprintf("%s is registered before %s, which it depends on: modules start in the order of registration and stop in the reverse, "+
+					"so %s would start before what it uses and stop after it. Register %s first: move %s.New above %s.New in %s.",
+					r.module, d, r.module, d, d, r.module, r.file)})
 		}
 	}
 

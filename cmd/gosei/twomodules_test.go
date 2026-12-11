@@ -35,7 +35,7 @@ func guideExample(t *testing.T) (steps [2]exampleStep) {
 			}
 		}
 	}
-	if len(steps[0].files) != 4 || len(steps[0].excerpts) != 4 || len(steps[1].files) != 6 || len(steps[1].excerpts) != 10 {
+	if len(steps[0].files) != 4 || len(steps[0].excerpts) != 4 || len(steps[1].files) != 6 || len(steps[1].excerpts) != 9 {
 		t.Fatalf("the example of docs/modules.md: %d+%d files, %d+%d excerpts",
 			len(steps[0].files), len(steps[1].files), len(steps[0].excerpts), len(steps[1].excerpts))
 	}
@@ -107,7 +107,7 @@ func TestTwoModules(t *testing.T) {
 	root := filepath.Join(dir, "shop")
 	project, out := testEnv(root)
 	for _, name := range []string{"users", "orders"} {
-		if err := run(ctx, []string{"gen", "module", name}, project); err != nil {
+		if err := run(ctx, []string{"gen", "module", "--resource", name}, project); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 	}
@@ -119,8 +119,8 @@ func TestTwoModules(t *testing.T) {
 		"type Module struct {\n\thandler *core.Handler\n}", "type Module struct {\n\tservice *core.Service\n\thandler *core.Handler\n}",
 		"\treturn &Module{handler: core.NewHandler(service)}", "\treturn &Module{service: service, handler: core.NewHandler(service)}")
 	replace(t, root, "internal/orders/internal/core/service.go",
-		"type Service struct {\n\trepo Repository\n}", "type Service struct {\n\trepo  Repository\n\tusers Users\n}",
-		"func NewService(repo Repository) *Service {\n\treturn &Service{repo: repo}\n}", "func NewService(repo Repository, users Users) *Service {\n\treturn &Service{repo: repo, users: users}\n}")
+		"type Service struct {\n\trepo *Repository\n}", "type Service struct {\n\trepo  *Repository\n\tusers Users\n}",
+		"func NewService(repo *Repository) *Service {\n\treturn &Service{repo: repo}\n}", "func NewService(repo *Repository, users Users) *Service {\n\treturn &Service{repo: repo, users: users}\n}")
 	replace(t, root, "internal/orders/module.go",
 		"\t\"example.com/shop/internal/orders/internal/core\"\n", "\t\"example.com/shop/internal/orders/internal/core\"\n\t\"example.com/shop/internal/users\"\n",
 		"// New creates the module.\nfunc New(db *data.DB) *Module {\n\tservice := core.NewService(core.NewRepository(db))",
@@ -133,15 +133,15 @@ func TestTwoModules(t *testing.T) {
 	steps[0].check(t, root)
 
 	// Second step: orders publishes orders.Created, notifications reacts.
-	if err := run(ctx, []string{"gen", "module", "notifications"}, project); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "notifications"}, project); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	steps[1].apply(t, root)
 	replace(t, root, "internal/orders/internal/core/service.go",
 		"\t\"github.com/ifzenelse-team/gosei/problem\"\n)", "\t\"github.com/ifzenelse-team/gosei/events\"\n\t\"github.com/ifzenelse-team/gosei/problem\"\n)",
-		"type Service struct {\n\trepo  Repository\n\tusers Users\n}", "type Service struct {\n\trepo   Repository\n\tusers  Users\n\ttx     Transactor\n\tevents events.Publisher\n}",
-		"func NewService(repo Repository, users Users) *Service {\n\treturn &Service{repo: repo, users: users}\n}",
-		"func NewService(repo Repository, users Users, tx Transactor, publisher events.Publisher) *Service {\n\treturn &Service{repo: repo, users: users, tx: tx, events: publisher}\n}",
+		"type Service struct {\n\trepo  *Repository\n\tusers Users\n}", "type Service struct {\n\trepo   *Repository\n\tusers  Users\n\ttx     Transactor\n\tevents events.Publisher\n}",
+		"func NewService(repo *Repository, users Users) *Service {\n\treturn &Service{repo: repo, users: users}\n}",
+		"func NewService(repo *Repository, users Users, tx Transactor, publisher events.Publisher) *Service {\n\treturn &Service{repo: repo, users: users, tx: tx, events: publisher}\n}",
 		"// Create stores a new order. The name is stored without the spaces\n// around it; ErrBlankName when nothing else is left.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\tname, err := cleanName(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\titem := &Order{Name: name}\n\tif err := s.repo.Create(ctx, item); err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}",
 		"// Create stores a new order and announces it, in one transaction.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\tname, err := cleanName(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\titem := &Order{Name: name}\n\terr = s.tx.Tx(ctx, func(ctx context.Context) error {\n\t\tif err := s.repo.Create(ctx, item); err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn s.events.Publish(ctx, Created{ID: item.ID, Name: item.Name})\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}")
 	replace(t, root, "internal/orders/module.go",
@@ -154,11 +154,9 @@ func TestTwoModules(t *testing.T) {
 		"\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n", "\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n\t\"github.com/ifzenelse-team/gosei/events/eventstest\"\n",
 		"orders.New(db, users.New(db))", "orders.New(db, users.New(db), &eventstest.Recorder{})")
 	replace(t, root, "internal/notifications/internal/core/service.go",
-		"\tDelete(ctx context.Context, id uuid.UUID) error\n}",
-		"\tDelete(ctx context.Context, id uuid.UUID) error\n\t// CreateOnce stores a notification of an event, once: a second call\n\t// with the same event ID does nothing.\n\tCreateOnce(ctx context.Context, eventID, name string) error\n}",
-		"type Service struct {\n\trepo Repository\n}", "type Service struct {\n\trepo  Repository\n\ttx    Transactor\n\tqueue jobs.Enqueuer\n}",
-		"func NewService(repo Repository) *Service {\n\treturn &Service{repo: repo}\n}",
-		"func NewService(repo Repository, tx Transactor, queue jobs.Enqueuer) *Service {\n\treturn &Service{repo: repo, tx: tx, queue: queue}\n}")
+		"type Service struct {\n\trepo *Repository\n}", "type Service struct {\n\trepo  *Repository\n\ttx    Transactor\n\tqueue jobs.Enqueuer\n}",
+		"func NewService(repo *Repository) *Service {\n\treturn &Service{repo: repo}\n}",
+		"func NewService(repo *Repository, tx Transactor, queue jobs.Enqueuer) *Service {\n\treturn &Service{repo: repo, tx: tx, queue: queue}\n}")
 	replace(t, root, "internal/notifications/internal/core/service.go",
 		"\t\"github.com/ifzenelse-team/gosei/problem\"\n)", "\t\"github.com/ifzenelse-team/gosei/jobs\"\n\t\"github.com/ifzenelse-team/gosei/problem\"\n)")
 	replace(t, root, "internal/notifications/internal/core/handler_test.go",
@@ -166,7 +164,8 @@ func TestTwoModules(t *testing.T) {
 		"notifications.New(db)", "notifications.New(db, &jobstest.Recorder{})")
 	write(t, filepath.Join(root, "internal/notifications/internal/core/repository.go"),
 		read(t, filepath.Join(root, "internal/notifications/internal/core/repository.go"))+"\n"+
-			"func (r *repository) CreateOnce(ctx context.Context, eventID, name string) error {\n"+
+			"// CreateOnce stores a notification of an event, once: a second call with\n// the same event ID does nothing.\n"+
+			"func (r *Repository) CreateOnce(ctx context.Context, eventID, name string) error {\n"+
 			"\t_, err := r.db.Conn(ctx).Exec(ctx,\n"+
 			"\t\t\"INSERT INTO notifications (name, event_id) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING\",\n"+
 			"\t\tname, eventID)\n\treturn err\n}\n")

@@ -49,7 +49,7 @@ func TestEveryProjectGetsADatabaseOfItsOwn(t *testing.T) {
 	name := regexp.MustCompile(`(?m)^name: (shop-[0-9a-f]{6})$`)
 	var names []string
 	for range 2 {
-		if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, e); err != nil {
+		if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		m := name.FindStringSubmatch(read(t, filepath.Join(dir, "shop", composeFile)))
@@ -96,7 +96,7 @@ func TestNewOffersToDeleteTheDatabaseOfAnEarlierProject(t *testing.T) {
 		docker(r, "shop")
 		e, out := r.env(t.TempDir())
 		e = withHome(t, e)
-		if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, e); err != nil {
+		if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		r.ran(t)
@@ -155,7 +155,7 @@ func TestNewOffersToDeleteTheDatabaseOfAnEarlierProject(t *testing.T) {
 		if err := os.MkdirAll(e.dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, e); err != nil {
+		if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		first := composeProject(filepath.Join(e.dir, "shop"))
@@ -167,7 +167,7 @@ func TestNewOffersToDeleteTheDatabaseOfAnEarlierProject(t *testing.T) {
 			t.Fatal(err)
 		}
 		out.Reset()
-		if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, other); err != nil {
+		if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, other); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		if strings.Contains(out.String(), "Earlier database") {
@@ -180,7 +180,7 @@ func TestNewOffersToDeleteTheDatabaseOfAnEarlierProject(t *testing.T) {
 		docker(r)
 		e, out := r.env(t.TempDir())
 		e = withHome(t, e)
-		if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--no-tidy", "--git=false"}, e); err != nil {
+		if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--no-tidy", "--git=false"}, e); err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(out.String(), "Earlier database") {
@@ -310,7 +310,7 @@ func TestRemoveDeletesOnlyWhatItRecorded(t *testing.T) {
 	docker(r)
 	e, out := r.env(dir)
 	e = withHome(t, e)
-	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
@@ -345,7 +345,7 @@ func TestRemoveDeletesOnlyWhatItRecorded(t *testing.T) {
 	if err := os.MkdirAll(e2.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--no-tidy", "--git=false"}, e2); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--no-tidy", "--git=false"}, e2); err != nil {
 		t.Fatal(err)
 	}
 	// From a directory where "shop" is not a path, the name is ambiguous.
@@ -391,7 +391,7 @@ func TestTwoProjectsWithOneName(t *testing.T) {
 				if err := os.MkdirAll(project.dir, 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, project); err != nil {
+				if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, project); err != nil {
 					t.Fatalf("%v\n%s", err, out)
 				}
 			}
@@ -478,7 +478,7 @@ func TestAProjectIsNotForgottenWhileDockerDoesNotAnswer(t *testing.T) {
 	docker(r)
 	e, out := r.env(dir)
 	e = withHome(t, e)
-	if err := run(ctx, []string{"new", "--first-module", "hello", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, e); err != nil {
+	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if err := os.RemoveAll(filepath.Join(dir, "shop")); err != nil {

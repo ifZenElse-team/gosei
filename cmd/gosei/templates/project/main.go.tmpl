@@ -23,9 +23,6 @@ import (
 	"github.com/ifzenelse-team/gosei/rpc"
 <%- end %>
 	"github.com/ifzenelse-team/gosei/web"
-<%- if eq .Frontend "templates" %>
-	"github.com/ifzenelse-team/gosei/web/view"
-<%- end %>
 <%- if or .ProjectMigrations (ne .Frontend "none") %>
 <% end %>
 <%- if eq .Frontend "templates" %>
@@ -108,9 +105,9 @@ func assemble(app *gosei.App, cfg Config) {
 
 <% end %>
 <%- if eq .Frontend "templates" %>
-	// Pages are rendered on the server. The view engine collects the
-	// templates of the modules; the site module is the shell around them.
-	pages := view.New(cfg.View, site.Files())
+	// Pages are rendered on the server. The view engine (internal/site)
+	// collects the templates of the modules; the site module is the shell.
+	pages := site.Views(cfg.View)
 	app.Use(pages)
 
 <% end %>

@@ -10,19 +10,13 @@ import (
 	"github.com/ifzenelse-team/gosei/problem"
 )
 
-// The errors of the service. Each carries its answer — a status and a
-// code clients branch on, so never rename a code — and module.go declares
-// them where an operation answers with them (web.Errors). The handlers
-// return them as they are; an error of no problem is an internal error.
+// The errors of the service carry their answer: a status and a code clients
+// branch on (never rename one). module.go declares them per operation.
 var (
-	// ErrNotFound: there is no live <%.EntityWords%> with the requested id; none
-	// was created with it, or it was deleted.
-	ErrNotFound = problem.NotFound("<%.EntitySnake%>_not_found", "no such <%.EntityWords%>")
-	// ErrNoChanges: an update that gives nothing to change, a valid request
-	// refused (409), not invalid input.
+	ErrNotFound  = problem.NotFound("<%.EntitySnake%>_not_found", "no such <%.EntityWords%>")
 	ErrNoChanges = problem.Conflict("no_changes", "the update changes nothing: give at least one member to change")
-	// ErrBlankName: a name of spaces only — a rule the tags of the API
-	// cannot express, answered like a failed tag, with the code of the rule.
+	// ErrBlankName is a rule the tags of the API cannot express, answered
+	// like a failed tag.
 	ErrBlankName = problem.Invalid(problem.FieldError("body.name", "must not be blank", nil).WithCode("blank"))
 )
 
@@ -42,35 +36,13 @@ type Changes struct {
 // empty reports whether the changes change nothing.
 func (c Changes) empty() bool { return c.Name == nil }
 
-// Repository is the storage the service needs. It is declared here, by its
-// consumer; repository.go implements it.
-//
-// A <%.EntityWords%> is deleted softly: it is kept, marked deleted, and from then on
-// every method acts as if it did not exist.
-type Repository interface {
-	// List returns one page of the live items, newest first (the ID breaks
-	// ties), and the number of live items.
-	List(ctx context.Context, limit, offset int) ([]*<%.Entity%>, int64, error)
-	// Get returns ErrNotFound when there is no live <%.EntityWords%> with the id.
-	Get(ctx context.Context, id uuid.UUID) (*<%.Entity%>, error)
-	// Create stores item and fills in its ID, CreatedAt and UpdatedAt.
-	Create(ctx context.Context, item *<%.Entity%>) error
-	// Update applies the changes to the live <%.EntityWords%> with the id, sets its
-	// UpdatedAt and returns it; ErrNotFound when there is none.
-	Update(ctx context.Context, id uuid.UUID, changes Changes) (*<%.Entity%>, error)
-	// Delete marks the live <%.EntityWords%> with the id deleted; ErrNotFound when
-	// there is none.
-	Delete(ctx context.Context, id uuid.UUID) error
-}
-
-// Service holds the logic of the module. It knows nothing about HTTP and
-// nothing about how the data is stored.
+// Service holds the logic of the module.
 type Service struct {
-	repo Repository
+	repo *Repository
 }
 
 // NewService creates the service.
-func NewService(repo Repository) *Service {
+func NewService(repo *Repository) *Service {
 	return &Service{repo: repo}
 }
 

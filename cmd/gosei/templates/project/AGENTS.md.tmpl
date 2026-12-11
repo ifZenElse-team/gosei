@@ -78,10 +78,12 @@ internal/frontend  embeds the built frontend (dist/) into the binary
 
 ```sh
 gosei dev                  # run everything; restarts on changes (keep one, in the background)
-gosei gen module <name>    # a module, registered in main.go<% if .Pages %>, with its page<% end %><% if .JSFrontend %>, its API in the frontend<% end %>
+gosei gen module <name>    # a bare module, registered in main.go (above the modules that will use it)
+gosei gen module <name> --resource   # list, get, create, update, delete<% if .Pages %>, with its page<% end %><% if .JSFrontend %>, its API in the frontend<% end %>
 <%- if ne .DB "none" %>
 <%- if .ProjectMigrations %>
-gosei gen migration <name> # the next SQL migration in migrations/
+gosei gen migration <name> # the next SQL migration in migrations/; applied once it has statements
+gosei migrate redo         # the last migration again, after editing it on your machine
 <%- end %>
 gosei db psql              # psql in the development database (also: up, down, reset)
 <%- end %>

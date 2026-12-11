@@ -4,17 +4,6 @@
   <p class="lead">This is the start page, <code>internal/site/templates/home.html</code>. The pages of the modules you may open are in the navigation above.</p>
 </header>
 
-<section class="card">
-  <div class="status"><span class="dot up"></span><span class="name">Application</span><span>running</span></div>
-  {{range .Checks}}
-  <div class="status">
-    <span class="dot {{if .Up}}up{{else}}down{{end}}"></span>
-    <span class="name">{{.Label}}</span>
-    <span>{{if .Up}}connected{{else}}not connected: {{.Error}}{{end}}</span>
-  </div>
-  {{end}}
-</section>
-
 <footer>
   <a href="/docs">API documentation</a>
   <a href="https://github.com/ifzenelse-team/gosei/tree/main/docs">gosei guide</a>

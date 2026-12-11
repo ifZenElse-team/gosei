@@ -10,51 +10,36 @@
 package site
 
 import (
-	"context"
 	"embed"
 	"io/fs"
-	"time"
 
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/web"
+	"github.com/ifzenelse-team/gosei/web/view"
 )
 
 //go:embed templates static
 var files embed.FS
 
-// Files returns the templates and the static files of the shell, for the
-// view engine.
+// Files returns the templates and the static files of the shell.
 func Files() fs.FS { return files }
 
-// Module serves the start page.
-type Module struct {
-	checks []check
+// Views is the view engine of the site. main.go and the tests of the pages
+// build it here, so that what is given to it — the functions of the
+// templates, view.WithFuncs(…) — is there for both.
+func Views(cfg view.Config) *view.Engine {
+	return view.New(cfg, files)
 }
 
-// check is a module that reports its health: the database, for one.
-type check struct {
-	name  string
-	check func(context.Context) error
-}
+// Module serves the start page.
+type Module struct{}
 
 // New creates the module.
 func New() *Module { return &Module{} }
 
 // Name implements gosei.Module.
 func (m *Module) Name() string { return "site" }
-
-// Init finds the modules that report their health, to show it on the start
-// page: the same checks /readyz runs.
-func (m *Module) Init(app *gosei.App) error {
-	for _, mod := range app.Modules() {
-		if hc, ok := mod.(gosei.HealthChecker); ok {
-			m.checks = append(m.checks, check{name: mod.Name(), check: hc.CheckHealth})
-		}
-	}
-	return nil
-}
 
 // Routes implements web.RouteProvider.
 func (m *Module) Routes(r *web.Router) {
@@ -66,39 +51,6 @@ func (m *Module) Routes(r *web.Router) {
 <%- end %>
 }
 
-type homeData struct {
-	Checks []checkResult
-}
-
-type checkResult struct {
-	Label string
-	Up    bool
-	Error string
-}
-
 func (m *Module) home(c fiber.Ctx) error {
-	return c.Render("home", m.homeData(c.Context()))
-}
-
-func (m *Module) homeData(ctx context.Context) homeData {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-
-	data := homeData{}
-	for _, ch := range m.checks {
-		err := ch.check(ctx)
-		result := checkResult{Label: label(ch.name), Up: err == nil}
-		if err != nil {
-			result.Error = err.Error()
-		}
-		data.Checks = append(data.Checks, result)
-	}
-	return data
-}
-
-func label(module string) string {
-	if module == "db" {
-		return "Database"
-	}
-	return module
+	return c.Render("home", nil)
 }

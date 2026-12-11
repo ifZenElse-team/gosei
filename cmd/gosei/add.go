@@ -656,7 +656,7 @@ func addPagesTo(e env, u *ui, state projectState, o addOptions) error {
 			"View view.Config",
 			"",
 			"// main.go, right after gosei.New:",
-			"pages := view.New(cfg.View, site.Files())",
+			"pages := site.Views(cfg.View)",
 			"app.Use(pages)",
 			"app.Use(site.New())",
 			"",
@@ -671,7 +671,7 @@ func addPagesTo(e env, u *ui, state projectState, o addOptions) error {
 	facts := [][2]string{
 		{"Site", fmt.Sprintf("http://127.0.0.1:%d  (Go templates + htmx)", state.port)},
 		{"Shell", "internal/site: layout, start page, static files"},
-		{"New modules", "gosei gen module <name> creates them with pages"},
+		{"New modules", "gosei gen module <name> --resource creates them with pages"},
 	}
 	if existing := modulesWithoutPages(e.dir); len(existing) > 0 {
 		facts = append(facts, [2]string{"Without pages", strings.Join(existing, ", ") + " — existing modules are not rewritten; see \"Giving a module pages\" in the pages guide"})
@@ -697,13 +697,10 @@ func wirePages(dir, module string) error {
 		return errors.New(`main.go already declares a variable named "pages"`)
 	}
 
-	statements := "\n\t// Pages are rendered on the server. The view engine collects the\n" +
-		"\t// templates of the modules; the site module is the shell around them.\n" +
-		"\tpages := view.New(cfg.View, site.Files())\n\tapp.Use(pages)\n\tapp.Use(site.New())\n"
+	statements := "\n\t// Pages are rendered on the server. The view engine (internal/site)\n" +
+		"\t// collects the templates of the modules; the site module is the shell.\n" +
+		"\tpages := site.Views(cfg.View)\n\tapp.Use(pages)\n\tapp.Use(site.New())\n"
 
-	if main, err = addImport(main, viewPath, corePath); err != nil {
-		return fmt.Errorf("main.go: %w", err)
-	}
 	if main, err = addImport(main, module+"/internal/site", module+"/"); err != nil {
 		return fmt.Errorf("main.go: %w", err)
 	}

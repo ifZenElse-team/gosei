@@ -58,6 +58,7 @@ type Querier interface {
 // DB is the database module.
 type DB struct {
 	cfg  Config
+	env  string // APP__ENV of the application
 	log  *slog.Logger
 	pool *pgxpool.Pool
 
@@ -104,6 +105,7 @@ func (db *DB) Name() string { return "db" }
 // application that implement Migrator, in registration order.
 func (db *DB) Init(app *gosei.App) error {
 	db.log = app.Logger()
+	db.env = app.Config().Env
 	db.migrations = nil
 	add := func(base bool) error {
 		for _, m := range app.Modules() {

@@ -21,7 +21,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei dev` | run the project — database, application, frontend — and restart on changes |
 | `gosei build` | build the frontend and the binary that embeds it |
 | `gosei db …` | manage the development database |
-| `gosei routes` | list the API operations |
+| `gosei routes` | list the API operations and the plain routes (pages, downloads), with their access and limits |
 | `gosei openapi` | print the OpenAPI document |
 | `gosei env [--write\|--check [.env]]` | the configuration variables; write or check `.env.example` from them, check `.env` |
 | `gosei migrate …` | apply or inspect database migrations |
@@ -72,12 +72,13 @@ the answers so far lead to: a database adds its port, gRPC its port.
 | 6 | authentication | `--auth` | `none`; `gateway` (a gateway in front signs users in); `session` (own accounts, only with a database) — see [Authentication](auth.md) | `none` | `gateway` | always |
 | 7 | frontend | `--frontend` | `none`; `react`, `vue`, `svelte`; `astro`; `templates` (Go templates with htmx) | `none` | `none` | for an app |
 | 8 | frontend layout | `--fsd` | flat (one App component) or Feature-Sliced Design — see [Frontend](frontend.md#two-layouts) | flat | flat | with `react`, `vue` or `svelte` |
-| 9 | gRPC | `--grpc` | no, or a gRPC server next to the HTTP API with the first module serving its contract — see [gRPC](grpc.md); needs buf | no | no | always |
+| 9 | serve gRPC | `--grpc` | no, or a gRPC server next to the HTTP API, for other services to call — see [gRPC](grpc.md); needs buf. A service that only *calls* another's gRPC answers no: it needs no server and nothing generated ("A service that only calls" in [gRPC](grpc.md#a-service-that-only-calls)) | no | no | always |
 | 10 | gRPC port | `--grpc-port` | must differ from the HTTP port | `9090` | `9090` | with gRPC |
 | 11 | broker | `--broker` | `none`; `nats` (NATS JetStream, fed by the outbox) — see [Events between services](broker.md) | `none` | `none` | for a service with a database |
-| 12 | first module | `--first-module` | the first module, named after what it holds (`orders`): a resource with its API, storage and tests; empty for none | none | none | always |
-| 13 | HTTP port | `--port` | | `8080` | `8080` | always |
-| 14 | git | `--git` | a repository with a first commit, `Initial commit`, when git knows your `user.name` and `user.email` | yes | yes | always |
+| 12 | first module | `--first-module` | the first module, named after what it holds (`orders`); empty for none | none | none | always |
+| 13 | what it starts as | `--resource` | bare (its wiring, its contract, an empty service) or a resource (list, get, create, update, delete of one entity with a name, with storage, pages and tests) | bare | bare | with a first module |
+| 14 | HTTP port | `--port` | | `8080` | `8080` | always |
+| 15 | git | `--git` | a repository with a first commit, `Initial commit`, when git knows your `user.name` and `user.email` | yes | yes | always |
 
 The choices 1, 4, 6, 7, 8, 9 and 11 are the **stack**; the others are
 settings of the project. Every project gets a `Dockerfile` and
@@ -157,10 +158,11 @@ shows in the output:
 | `--auth none\|gateway\|session` | `none` for an app, `gateway` for a service | how users sign in; `session` needs a database |
 | `--frontend none\|react\|vue\|svelte\|astro\|templates` | `none` | `react`, `vue`, `svelte`: a Vite application in `frontend/`; `astro`: a static site with a page per route in `frontend/`, see [Frontend](frontend.md); `templates`: pages rendered by the application with Go templates and htmx, see [Server-rendered pages](pages.md) |
 | `--fsd` | | lay the frontend out by Feature-Sliced Design; only with `react`, `vue` or `svelte` — with `astro`, `templates` or no frontend it is an error that says why |
-| `--grpc` | | serve gRPC next to the HTTP API (see [gRPC](grpc.md)); with a first module it needs `buf`, and fails before writing anything without it |
+| `--grpc` | | serve gRPC next to the HTTP API, for other services to call (see [gRPC](grpc.md)); with a first resource it needs `buf`, and fails before writing anything without it. Not for a service that only calls another's gRPC |
 | `--grpc-port n` | `9090` | gRPC port for local development; must differ from `--port` |
 | `--broker none\|nats` | `none` | a broker of events between services: NATS JetStream, fed by the outbox; needs a database |
-| `--first-module name` | none | the first module, `internal/<name>`, as `gosei gen module` writes it |
+| `--first-module name` | none | the first module, `internal/<name>`, as `gosei gen module` writes it: bare |
+| `--resource` | | the first module is a resource, as `gosei gen module --resource` writes it; with `--grpc` it serves its operations over gRPC too |
 | `--port n` | `8080` | HTTP port for local development |
 | `--git` | `true` | run `git init` and commit the generated project as `Initial commit` (skipped inside a repository, or without git; see below) |
 | `--no-install` | | do not install the dependencies of the frontend |
@@ -274,20 +276,21 @@ README.md  AGENTS.md  (CLAUDE.md, GEMINI.md → AGENTS.md)
 Dockerfile  .dockerignore     the image
 compose.yaml                  with a database
 migrations/                   with a database: migrations.go, and with a first
-                              module 00001_create_<first-module>.sql
+                              resource 00001_create_<first-module>.sql
 frontend/  internal/frontend/ with a JavaScript frontend
 internal/site/                with server-rendered pages
 internal/access/              with authentication: the names of the roles
-internal/<first-module>/      with --first-module: module.go api.go, and
-                              internal/core/: dto.go handler.go service.go
-                              repository.go handler_test.go
+internal/<first-module>/      with --first-module: module.go api.go
+                              internal/core/service.go; with --resource also
+                              dto.go handler.go repository.go handler_test.go
 architecture_test.go          the check of the boundaries between modules
 ```
 
 A new project holds nothing to delete before the first feature: no
-example module unless `--first-module` names one, and a start page that
-says whether the application and its database answer (with own accounts,
-who is signed in) — the page to replace with the application's own.
+example module unless `--first-module` names one — and that one bare unless
+`--resource` asks for the full resource —, and a start page with the name
+of the application (with own accounts, who is signed in) — the page to
+replace with the application's own.
 
 `main.go` assembles the application in a function, `assemble(app, cfg)`,
 which `main` runs and so does `run(t)` in `main_test.go`: the whole
@@ -512,38 +515,62 @@ resolved; then `go mod tidy` runs.
 ## gosei gen module
 
 ```sh
-gosei gen module orders
-gosei gen module people --entity Person
-gosei gen module cache --db none
-gosei gen module audits --no-page   # no page in the frontend
-gosei gen module orders --grpc
-gosei gen module notifications --bare
+gosei gen module notifications                # bare
+gosei gen module orders --resource
+gosei gen module people --resource --entity Person
+gosei gen module cache --resource --db none
+gosei gen module audits --resource --no-page  # no page, on the server or in the frontend
+gosei gen module orders --resource --grpc
 gosei gen module delivery --pipeline
 ```
 
-Creates `internal/<name>` — `module.go` with `New` and the routes for list,
-get, create, update and delete, an `api.go` for the contract with other
-modules, and in `internal/<name>/internal/core/`, closed to other modules,
-the API types (`dto.go`), the handlers (`handler.go`), a service, a
-repository and tests (see [Modules and their boundaries](modules.md)) —
-and registers the module in `main.go`: adds the import and a line above the
-`// gosei:modules` marker.
+Creates `internal/<name>` and registers the module in `main.go`: adds the
+import and a line above the `// gosei:modules` marker.
 
-The module is a complete resource ([HTTP](http.md#routes)): its key is a
-UUID the storage generates, a delete is soft, the list is newest first —
-the same with every storage, in memory, with pgx and with GORM
+**A module starts bare**: `module.go` (`New`, `Name`), `api.go` (its
+contract with other modules, empty) and `internal/core/service.go` (an
+empty `Service`), for what you write — operations, handlers of events,
+jobs, calls of another service (see [Modules and their
+boundaries](modules.md)). No table, no migration, no routes, nothing in the
+frontend, and no test of its own: `TestTheApplicationStarts` starts it with
+the rest. `--bare` is still taken: it is what a module is anyway.
+
+```
+Created internal/notifications, a bare module, and registered it in main.go.
+```
+
+**`--resource`** makes it a complete resource of one entity with a name
+([HTTP](http.md#routes)): `module.go` with the routes for list, get,
+create, update and delete, `api.go`, and in `internal/core/`, closed to
+other modules, the API types (`dto.go`), the handlers (`handler.go`), the
+service, the repository and tests. Its key is a UUID the storage
+generates, a delete is soft, the list is newest first — the same with
+every storage, in memory, with pgx and with GORM
 ([Data](data.md#keys-and-soft-delete)). Its tests cover every operation
-and the soft delete. Modules generated by v0.5.0 or earlier (integer keys,
-no soft delete) are left as they are; the new module is written next to
-them. The module always has this shape, also in a project whose other
-modules are flat. With a database the
-migration of the module's table goes to `migrations/` of the project as the
-next number, `migrations/00004_create_<name>.sql`:
+and the soft delete. `--entity`, `--db`, `--no-page` and `--grpc` describe
+a resource and need `--resource`. Modules generated by v0.5.0 or earlier
+(integer keys, no soft delete) are left as they are; the new module is
+written next to them. The module always has this shape, also in a project
+whose other modules are flat. With a database the migration of the
+module's table goes to `migrations/` of the project as the next number,
+`migrations/00004_create_<name>.sql`:
 
 ```
 Created internal/payments and registered the module in main.go.
 Created migrations/00004_create_payments.sql, the migration of its table.
 ```
+
+**The order of the modules.** `main.go` registers the modules in
+dependency order — what others use goes first — and the migrations are
+applied in the order of their numbers. A new module goes last, after the
+modules already there, and so does its migration: nothing depends on it
+yet. When an existing module comes to depend on it (`issues` takes the
+contract of a new `projects`, and its table refers to theirs), move it:
+its `New` above theirs in `main.go`, and — while its migration is applied
+nowhere but on your machine — its migration renumbered before theirs, then
+`gosei db reset`. `gosei modules --check` and the architecture test report
+a module registered before one it depends on, and a migration that refers
+to a table a later migration creates, with that fix.
 
 - The name is lower-case letters and digits, starting with a letter, with
   no underscores: `formtypes`, not `form_types` (see
@@ -555,10 +582,12 @@ Created migrations/00004_create_payments.sql, the migration of its table.
   `form_type_not_found`).
 - The storage is what the project uses, detected from the imports of
   `main.go`; `--db` overrides it.
-- In a project with server-rendered pages the module also gets
+- In a project with server-rendered pages the resource also gets
   `internal/core/pages.go`, `internal/core/pages_test.go` and
   `templates/index.html` next to `module.go`, and puts itself into the
-  navigation of the site.
+  navigation of the site; `--no-page` leaves them out. The page test builds
+  the view engine with `site.Views`, as `main.go` does (in a site generated
+  before it, with `view.New(view.Config{}, site.Files())`).
 - If `main.go` has no marker, or declares no `db` / `orm` variable the
   module needs, the files are still created and the command prints what to
   add by hand. `--db pgx` in a project without a database writes the
@@ -629,14 +658,6 @@ Created internal/payments and registered the module in main.go.
   ✔ Generated the API types · frontend/src/shared/api/schema.d.ts · 2.1s
 ```
 
-**A module without storage and routes** — one that reacts to the events of
-other modules, executes jobs or calls another service — is
-`gosei gen module <name> --bare`: `module.go` (`New`, `Name`, and in
-comments how to add `Subscribe` and `Jobs`), `api.go`, a service in
-`internal/core/service.go` and a test that the module starts, registered
-in `main.go`. No table, no migration, no routes, nothing in the frontend.
-It takes no `--db`, `--entity` or `--grpc`.
-
 **A pipeline** — work in the background, one job per item, with a table
 that records each item and no routes — is
 `gosei gen module <name> --pipeline`: `module.go` (`New`, `Name`, `Jobs`
@@ -646,8 +667,8 @@ the service with the handler — idempotent: it locks the item and leaves a
 done one alone — the repository of the items on the project's storage
 (pgx, GORM, or memory with `--db none`), the migration of the table in
 `migrations/`, and tests through the queue's `Wait` and `jobstest`.
-Nothing in the frontend. It takes `--db`, not `--entity`, `--grpc`,
-`--no-page` or `--bare`. The module's `New` takes the queue of jobs of the
+Nothing in the frontend. It takes `--db`, not `--resource`, `--entity`,
+`--grpc` or `--no-page`. The module's `New` takes the queue of jobs of the
 application, the variable `queue` of `main.go`: in a project that has it,
 the module is registered (`delivery.New(db, queue)`); in one that does
 not, `main.go` is left alone and the command prints the lines to add —
@@ -681,15 +702,22 @@ its path:
 -- +goose Down
 ```
 
-Write the change under `Up` and its reversal under `Down`; it is applied
-when the application starts next. The name must be snake_case: lower-case
+Write the change under `Up` and its reversal under `Down`. **A migration
+without statements is never applied**: the application skips it with a
+warning (`db.migration.empty`) while it is the last one, and refuses to
+start while migrations after it wait. So `gosei dev`, which restarts the
+application when the file appears, applies it at the first save that gives
+it a statement. The name must be snake_case: lower-case
 letters and digits in words joined by underscores. The command refuses a
 project without a database (add one with `gosei add db`) and a project whose
 modules carry their own migrations, with what to do instead. Never edit a
-migration that has been applied anywhere; add a new one. See
-[Data](data.md#migrations).
+migration that has been applied anywhere but on your machine; add a new
+one. On your machine, after an edit, `gosei migrate redo` rolls the last
+migration back — with the `Down` of the file as it was applied — and
+applies the file again; `gosei db reset` empties the database. The warning
+`db.migration.changed` names the one to run. See [Data](data.md#migrations).
 
-With `--grpc`, in a project that serves gRPC (`gosei add grpc`), the module
+With `--resource --grpc`, in a project that serves gRPC (`gosei add grpc`), the module
 also serves its operations over gRPC: `proto/<name>/v1/<name>.proto` (list,
 get, create, a partial update with `optional` fields and delete, like its
 HTTP API), `internal/<name>/grpc.go` (the
@@ -1049,7 +1077,7 @@ then the log of the application follows:
 
   In another terminal
     gosei gen module <name>   add a module: routes, handlers, service, tests
-    gosei routes              list the API operations
+    gosei routes              list the API operations and the plain routes
     gosei migrate status      the migrations and their state
     gosei gen migration <name>  add the next migration to migrations/
     gosei build               one binary with the frontend inside
@@ -1187,10 +1215,20 @@ application starts.
 
 **A database of your own is not gosei's.** When the database `.env` points
 to answers and Docker has no container of the project's `compose.yaml` —
-a PostgreSQL started some other way — `gosei db reset`, `down` and `psql`
-refuse before they do anything, and say what to run instead (`psql` against
-that server, `DROP DATABASE`/`CREATE DATABASE` to empty it); `gosei db up`
-says there is nothing to start. `gosei dev` uses such a database as it is.
+a PostgreSQL started some other way, or a project without `compose.yaml` —
+gosei does not stop, delete or open it: `gosei db down` and `psql` refuse
+before they do anything, and say what to run instead (`psql` against that
+server); `gosei db up` says there is nothing to start; `gosei dev` uses it
+as it is. `gosei db reset` **empties** it instead of deleting it: the
+application lists the schemas it uses with their tables, and the other
+schemas it leaves alone (`go run . migrate reset`), asks — `--yes` without
+a terminal — and drops them and applies every migration again
+(`migrate reset --yes`). A "no" runs nothing but the listing. The
+application does this only on a development database —
+`DATABASE__DEVELOPMENT=true`, which the `.env` of a new project sets, and
+`APP__ENV=local` — and refuses otherwise; `gosei db reset` shows its
+refusal. It needs a framework whose `migrate` command has `reset`; with an
+older one the command says to update `data`.
 
 ## Commands of the application
 
@@ -1223,6 +1261,10 @@ gosei openapi -json
 gosei migrate status
 gosei migrate down            # the last migration of the project
 gosei migrate down billing    # the last migration of a module that ships its own
+gosei migrate redo            # the last migration rolled back as it was applied, and applied again
+gosei migrate reset           # list the schemas the application uses; with --yes, empty them and
+                              # apply every migration again (gosei db reset runs it)
+                              # redo and reset: only with DATABASE__DEVELOPMENT=true and APP__ENV=local
 gosei events status           # the deliveries of events, per subscriber, and the failed ones;
                               # the events published to nobody (no subscriber);
                               # with a broker, the events published and received
@@ -1239,6 +1281,7 @@ gosei jobs retry              # run the failed jobs again
 gosei jobs retry campaigns.send    # … those of one kind; or give the ID of one job
 gosei jobs status --wide      # … with every error whole
 gosei jobs cancel <id>        # cancel a job that waits, a failed one included, for good; its ID is a UUID
+gosei jobs run weekly         # enqueue one run of a schedule now, as its tick would
 gosei jobs pause --group campaigns.mailing:42   # keep the waiting jobs of a group from starting
 gosei jobs resume --group campaigns.mailing:42  # … let them start again
 gosei jobs cancel --group campaigns.mailing:42  # cancel the waiting jobs of a group for good

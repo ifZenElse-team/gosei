@@ -99,6 +99,9 @@ func TestRoutesCommand(t *testing.T) {
 	}
 	want := [][]string{
 		{"METHOD", "PATH", "OPERATION", "TAGS", "ACCESS", "LIMIT"},
+		// The plain routes, which are not in the OpenAPI document.
+		{"GET", "/plain", "-", "(route)", "public", "-"},
+		{"GET", "/teapot", "-", "(route)", "public", "-"},
 		{"GET", "/v1/alpha/items", "get-v1-alpha-items", "[alpha]", "public", "-"},
 		{"GET", "/v1/beta/items", "get-v1-beta-items", "[beta]", "public", "-"},
 		{"POST", "/v1/notes", "post-v1-notes", "[custom]", "public", "-"},

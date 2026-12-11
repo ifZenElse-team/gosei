@@ -15,7 +15,7 @@ func newProject(t *testing.T, args ...string) string {
 	dir := t.TempDir()
 	r := &recorder{}
 	e, out := r.env(dir)
-	args = append([]string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, args...)
+	args = append([]string{"new", "--first-module", "hello", "--resource", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, args...)
 	if err := run(context.Background(), args, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -55,7 +55,7 @@ func TestPipelinesAndManifestsAreNotGenerated(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{{"--ci", "github"}, {"--deploy=k8s"}} {
 		e, _ := testEnv(dir)
-		err := run(context.Background(), append([]string{"new", "--first-module", "hello", "x", "--no-tidy", "--git=false", "--yes"}, args...), e)
+		err := run(context.Background(), append([]string{"new", "--first-module", "hello", "--resource", "x", "--no-tidy", "--git=false", "--yes"}, args...), e)
 		if err == nil || !strings.Contains(err.Error(), "unknown flag") || !strings.Contains(err.Error(), noPipelines) {
 			t.Errorf("%v: %v", args, err)
 		}

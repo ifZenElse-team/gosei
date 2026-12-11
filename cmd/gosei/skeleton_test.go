@@ -46,7 +46,7 @@ func TestAServiceWithAFrontendHasTheSkeleton(t *testing.T) {
 	dir := t.TempDir()
 	r := &recorder{}
 	e, out := r.env(dir)
-	args := []string{"new", "shop", "--kind", "service", "--frontend", "vue", "--fsd", "--first-module", "orders", "--no-install", "--no-tidy", "--git=false", "--yes"}
+	args := []string{"new", "shop", "--kind", "service", "--frontend", "vue", "--fsd", "--first-module", "orders", "--resource", "--no-install", "--no-tidy", "--git=false", "--yes"}
 	if err := run(context.Background(), args, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -101,7 +101,7 @@ func TestDocumentsOfAFrontendBeforeTheSkeleton(t *testing.T) {
 
 			// A module added later gets the calls this frontend has.
 			e, out = testEnv(root)
-			if err := run(ctx, []string{"gen", "module", "items", "--db", "none"}, e); err != nil {
+			if err := run(ctx, []string{"gen", "module", "--resource", "items", "--db", "none"}, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			has(t, root, tc.calls, "export async function latestItems", "export function createItem")

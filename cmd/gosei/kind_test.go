@@ -154,7 +154,7 @@ func TestNewWithAKind(t *testing.T) {
 		dir := t.TempDir()
 		r := &recorder{}
 		e, out := r.env(dir)
-		err := run(ctx, append([]string{"new", "--first-module", "hello", "svc", "--module", "example.com/acme/svc", "--git=false", "--no-install"}, args...), e)
+		err := run(ctx, append([]string{"new", "--first-module", "hello", "--resource", "svc", "--module", "example.com/acme/svc", "--git=false", "--no-install"}, args...), e)
 		return filepath.Join(dir, "svc"), out.String(), r, err
 	}
 
@@ -314,7 +314,7 @@ func TestWizardOfAService(t *testing.T) {
 		// The kind is asked before it is known: the count is that of an
 		// application until the answer.
 		"Kind of project [Application]  (1/10)", "Project directory  (2/9)", "Database [None]  (4/9)", "PostgreSQL port", "(5/11)",
-		"Authentication [Gateway headers]  (6/11)", "gRPC [No]  (7/11)", "gRPC port", "(8/12)", "Broker [None]  (9/12)",
+		"Authentication [Gateway headers]  (6/11)", "Serve gRPC? [No]  (7/11)", "gRPC port", "(8/12)", "Broker [None]  (9/12)",
 		"1. None — events stay inside the service", "2. NATS JetStream — events to and from other services",
 		"(10/12)", "Initialize a git repository?  (12/12)",
 		"✔ Kind           Microservice", "✔ Authentication Gateway headers", "✔ Broker         NATS JetStream",
@@ -580,7 +580,7 @@ func TestNewServicePassesItsTests(t *testing.T) {
 	dir := t.TempDir()
 	e, out := testEnv(dir)
 	ctx := context.Background()
-	args := []string{"new", "--first-module", "hello", "orders", "--explicit", "--kind", "service", "--db", "pgx", "--auth", "gateway", "--grpc", "--broker", "nats",
+	args := []string{"new", "--first-module", "hello", "--resource", "orders", "--explicit", "--kind", "service", "--db", "pgx", "--auth", "gateway", "--grpc", "--broker", "nats",
 		"--module", "example.com/acme/orders", "--local", repo, "--git=false"}
 	if err := run(ctx, args, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)

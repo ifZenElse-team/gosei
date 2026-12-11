@@ -42,22 +42,6 @@ type Item struct {
 	UpdatedAt time.Time
 }
 
-// Repository is the storage the service needs. It is declared here, by its
-// consumer; repository.go implements it.
-type Repository interface {
-	// Create stores a pending item and fills in its ID, State, CreatedAt
-	// and UpdatedAt.
-	Create(ctx context.Context, item *Item) error
-	// Get returns ErrNotFound when no item has the id.
-	Get(ctx context.Context, id uuid.UUID) (*Item, error)
-	// Lock is Get that also keeps every other transaction from locking the
-	// item until the transaction of ctx ends: a job processing it twice at
-	// once waits for the first.
-	Lock(ctx context.Context, id uuid.UUID) (*Item, error)
-	// MarkDone sets the item done, and its UpdatedAt.
-	MarkDone(ctx context.Context, id uuid.UUID) error
-}
-
 // Transactor runs fn in a transaction, which fn's context carries: what
 // the repository and the queue do with that context is committed together
 // or not at all.
@@ -68,13 +52,13 @@ type Transactor interface {
 // Service holds the logic of the module. It knows nothing about how the
 // items are stored.
 type Service struct {
-	repo  Repository
+	repo  *Repository
 	tx    Transactor
 	queue jobs.Enqueuer
 }
 
 // NewService creates the service.
-func NewService(repo Repository, tx Transactor, queue jobs.Enqueuer) *Service {
+func NewService(repo *Repository, tx Transactor, queue jobs.Enqueuer) *Service {
 	return &Service{repo: repo, tx: tx, queue: queue}
 }
 

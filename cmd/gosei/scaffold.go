@@ -120,6 +120,9 @@ type templateData struct {
 	// has a page (the list, the form, the route): the first module of a new
 	// single-page frontend, and "gosei gen module" without --no-page.
 	ModulePage bool
+	// SiteViews tells the tests of a module's pages that the site builds the
+	// view engine (site.Views); read from the project (siteViews).
+	SiteViews bool
 	// NoSkeleton is the shape of a single-page frontend without the skeleton
 	// (router, query layer): one start page and the plain calls of modules,
 	// as frontends generated before it have. The documents describe the
@@ -240,34 +243,35 @@ func newGenCommand(e env) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	entity, db, withGRPC, noPage, bare, pipeline := "", "", false, false, false, false
+	entity, db, withGRPC, noPage, bare, pipeline, resource := "", "", false, false, false, false, false
 	module := &cobra.Command{
 		Use:   "module <name>",
 		Short: "Add a module in internal/<name> and register it in main.go",
 		Long: `Add a module in internal/<name> and register it in main.go.
 
-In a project with a JavaScript frontend the command also writes the module
-for the frontend and regenerates the API types it is checked against
-(schema.d.ts). In a React, Vue or Svelte frontend that is the type, the
-queries and the mutations of the module — frontend/src/api/<name>.ts, or in a
-frontend laid out by Feature-Sliced Design the entity slice
-frontend/src/entities/<entity>/ — and its page: a list with pages, a form to
-add and rename, a button to delete, with its route and entry in the
-navigation added to src/routes.ts (src/app/routes.ts). --no-page leaves the
-page out. In an Astro site, and in a frontend generated before the router
-and the query layer, it is the calls of the module, as before.
+A module starts bare: module.go (New, Name), api.go (its contract, empty)
+and internal/core/service.go (an empty service), for the operations, the
+handlers of events and the jobs you write.
 
-With --grpc, in a project that serves gRPC ("gosei add grpc"), the module
-also serves its operations over gRPC: its contract in
+With --resource it is a resource of one entity with a name: list (paged,
+newest first), get, create, update and delete (soft), its storage, the
+migration of its table, its tests and, where the site renders pages, its
+page. In a project with a JavaScript frontend the command also writes the
+module for the frontend and regenerates the API types it is checked against
+(schema.d.ts): in a React, Vue or Svelte frontend the type, the queries and
+the mutations of the module — frontend/src/api/<name>.ts, or in a frontend
+laid out by Feature-Sliced Design the entity slice
+frontend/src/entities/<entity>/ — and its page, with its route and entry in
+the navigation added to src/routes.ts (src/app/routes.ts). --no-page leaves
+the page out, in the frontend and on the server. In an Astro site, and in a
+frontend generated before the router and the query layer, it is the calls of
+the module, as before.
+
+With --resource --grpc, in a project that serves gRPC ("gosei add grpc"),
+the resource also serves its operations over gRPC: its contract in
 proto/<name>/v1/<name>.proto, the handler that calls the same service in
 internal/<name>/internal/core/grpc.go, and the generated code, written by
 "gosei gen proto", which needs buf.
-
-With --bare the module has no storage and no routes: a module that reacts
-to the events of other modules, executes jobs or calls another service.
-It gets module.go (New, Name, and how to add Subscribe and Jobs), api.go,
-internal/core/service.go and a test that it starts, and is registered in
-main.go.
 
 With --pipeline the module is work in the background with a table and no
 routes: one job per item of work and the table that records each item. It
@@ -275,18 +279,24 @@ gets module.go (New, Name, Jobs with the handler of its job), api.go (the
 job <name>.process, Submit, Item), the service with the handler, the
 repository over its table, the migration of the table, and tests through
 the queue of jobs and jobstest. Its New takes the queue of the application,
-"queue" in main.go; without one, the command prints how to add it.`,
-		Example: `  gosei gen module orders
-  gosei gen module people --entity Person
-  gosei gen module audits --no-page
-  gosei gen module orders --grpc
-  gosei gen module notifications --bare
+"queue" in main.go; without one, the command prints how to add it.
+
+Modules are registered in dependency order: when an existing module comes
+to depend on the new one, move the new one above it in main.go (and, while
+its migration is applied nowhere but on your machine, renumber it before
+theirs); "gosei modules" and the architecture test say when the order is
+wrong.`,
+		Example: `  gosei gen module notifications
+  gosei gen module orders --resource
+  gosei gen module people --resource --entity Person
+  gosei gen module audits --resource --no-page
+  gosei gen module orders --resource --grpc
   gosei gen module delivery --pipeline`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if pipeline {
-				if bare || entity != "" || withGRPC || noPage {
-					return errors.New("--pipeline makes a module of jobs and a table, without routes: it takes no --bare, --entity, --grpc or --no-page")
+				if resource || entity != "" || withGRPC || noPage {
+					return errors.New("--pipeline makes a module of jobs and a table, without routes: it takes no --resource, --entity, --grpc or --no-page")
 				}
 				if db == "" {
 					db = projectDB(e.dir)
@@ -296,14 +306,17 @@ the queue of jobs and jobstest. Its New takes the queue of the application,
 				}
 				return generatePipelineModule(e, newUI(e), args[0], db)
 			}
-			if bare {
+			if bare && resource {
+				return errors.New("--bare and --resource exclude each other; a module is bare unless --resource is given")
+			}
+			if !resource {
 				if db != "" || entity != "" || withGRPC || noPage {
-					return errors.New("--bare makes a module without storage and routes: it takes no --db, --entity, --grpc or --no-page")
+					return fmt.Errorf("--db, --entity, --grpc and --no-page describe a resource: add --resource (gosei gen module %s --resource …)", args[0])
 				}
 				if err := generateBareModule(e, args[0]); err != nil {
 					return err
 				}
-				fmt.Fprintf(e.stdout, "Created internal/%s, a module without storage and routes, and registered it in main.go.\n", args[0])
+				fmt.Fprintf(e.stdout, "Created internal/%s, a bare module, and registered it in main.go.\n", args[0])
 				return nil
 			}
 			if db == "" {
@@ -317,7 +330,7 @@ the queue of jobs and jobstest. Its New takes the queue of the application,
 					return err
 				}
 			}
-			migration, err := generateModule(e, args[0], entity, db, withGRPC)
+			migration, err := generateModule(e, args[0], entity, db, withGRPC, noPage)
 			if err != nil {
 				return err
 			}
@@ -335,12 +348,14 @@ the queue of jobs and jobstest. Its New takes the queue of the application,
 			return nil
 		},
 	}
-	module.Flags().StringVar(&entity, "entity", "", "`name` of the main type of the module (default: the singular of the module name)")
-	module.Flags().StringVar(&db, "db", "", "storage of the module: none, pgx or gorm (default: what the project uses)")
-	module.Flags().BoolVar(&bare, "bare", false, "a module without storage and routes: one that reacts to events, executes jobs or calls another service")
+	module.Flags().BoolVar(&resource, "resource", false, "a resource of one entity: list, get, create, update, delete, with storage, migration, tests and pages")
+	module.Flags().StringVar(&entity, "entity", "", "with --resource: `name` of the main type of the module (default: the singular of the module name)")
+	module.Flags().StringVar(&db, "db", "", "with --resource or --pipeline: storage of the module: none, pgx or gorm (default: what the project uses)")
+	module.Flags().BoolVar(&bare, "bare", false, "a bare module, which is what a module starts as")
+	_ = module.Flags().MarkDeprecated("bare", "a module is bare unless --resource or --pipeline is given")
 	module.Flags().BoolVar(&pipeline, "pipeline", false, "a module of jobs and a table, without routes: one job per item of work, and the table that records each item")
-	module.Flags().BoolVar(&withGRPC, "grpc", false, "serve the module over gRPC too: a .proto mirroring its operations and the handler over the same service (needs a project that serves gRPC, and buf)")
-	module.Flags().BoolVar(&noPage, "no-page", false, "write no page of the module in a React, Vue or Svelte frontend: only its queries and mutations")
+	module.Flags().BoolVar(&withGRPC, "grpc", false, "with --resource: serve the module over gRPC too: a .proto mirroring its operations and the handler over the same service (needs a project that serves gRPC, and buf)")
+	module.Flags().BoolVar(&noPage, "no-page", false, "with --resource: write no page of the module, neither on the server nor in a React, Vue or Svelte frontend")
 	gen.AddCommand(module, newGenMigrationCommand(e), newGenAPICommand(e), newGenProtoCommand(e))
 	return gen
 }
@@ -713,10 +728,19 @@ func projectAuth(dir string) string {
 }
 
 // rendersPages reports whether the project at dir renders its pages on the
-// server: its main.go imports the view engine.
+// server: its main.go builds the view engine of the site, or — as projects
+// generated before site.Views do — imports the view engine.
 func rendersPages(dir string) bool {
 	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
-	return err == nil && bytes.Contains(main, []byte(`"`+viewPath+`"`))
+	return err == nil && (bytes.Contains(main, []byte(`"`+viewPath+`"`)) || bytes.Contains(main, []byte("site.Views(")))
+}
+
+// siteViews reports whether the site of the project at dir builds its view
+// engine (site.Views), which the tests of the pages of a module then use;
+// sites generated before it have only site.Files.
+func siteViews(dir string) bool {
+	src, err := os.ReadFile(filepath.Join(dir, "internal", "site", "site.go"))
+	return err == nil && bytes.Contains(src, []byte("func Views("))
 }
 
 // constructorArg is what main.go passes to the constructor of a module.
@@ -763,7 +787,7 @@ func generateBareModule(e env, name string) error {
 	return nil
 }
 
-func generateModule(e env, name, entity, db string, withGRPC bool) (string, error) {
+func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (string, error) {
 	if err := validateModuleName(name); err != nil {
 		return "", err
 	}
@@ -805,8 +829,9 @@ func generateModule(e env, name, entity, db string, withGRPC bool) (string, erro
 
 		ProjectMigrations: project,
 	}
-	if rendersPages(e.dir) {
+	if rendersPages(e.dir) && !noPage {
 		data.Frontend = feTemplates
+		data.SiteViews = siteViews(e.dir)
 	}
 	if err := render("templates/module", target, data); err != nil {
 		return "", err

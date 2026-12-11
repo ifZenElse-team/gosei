@@ -371,8 +371,10 @@ fails the start with the variable to change.
 
 ## Pages
 
-Server-rendered pages are tested the same way, with the view engine and the
-shell of the site among the modules; the body is HTML. See
+Server-rendered pages are tested the same way, with the view engine among
+the modules; the body is HTML. The test builds the engine with
+`site.Views(view.Config{})`, the function `main.go` builds it with, so that
+the functions the layout calls are there in the test too. See
 [Server-rendered pages](pages.md#testing).
 
 ## Without HTTP
@@ -567,7 +569,9 @@ func TestArchitecture(t *testing.T) {
 It reads the sources — no database — and fails on what breaks the
 boundaries between the modules: a table of no module, a foreign key
 between modules against the dependency or with `CASCADE`, an import past a
-contract, a query on another module's table. [Modules and their
+contract, a query on another module's table — and the order: a module
+registered in `main.go` before one it depends on, a foreign key to a table
+a later migration creates. [Modules and their
 boundaries](modules.md#the-architecture-check) lists what it checks and
 what it cannot see.
 

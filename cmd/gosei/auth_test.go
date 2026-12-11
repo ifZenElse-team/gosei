@@ -16,7 +16,7 @@ func TestNewWithAuthentication(t *testing.T) {
 		dir := t.TempDir()
 		r := &recorder{}
 		e, out := r.env(dir)
-		err := run(ctx, append([]string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, args...), e)
+		err := run(ctx, append([]string{"new", "--first-module", "hello", "--resource", "shop", "--module", "example.com/acme/shop", "--git=false", "--no-tidy", "--no-install"}, args...), e)
 		return filepath.Join(dir, "shop"), out.String(), err
 	}
 
@@ -143,7 +143,7 @@ func TestAddAuthentication(t *testing.T) {
 		}
 		// A module generated afterwards declares its access.
 		e, _ = r.env(root)
-		if err := run(ctx, []string{"gen", "module", "orders"}, e); err != nil {
+		if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, e); err != nil {
 			t.Fatal(err)
 		}
 		has(t, root, "internal/orders/module.go", "web.SignedIn()")
@@ -283,13 +283,13 @@ func TestAuthProjectsPassTheirTests(t *testing.T) {
 			dir := t.TempDir()
 			ctx := context.Background()
 			e, out := testEnv(dir)
-			args := append([]string{"new", "--first-module", "hello", "shop", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, tc.args...)
+			args := append([]string{"new", "--first-module", "hello", "--resource", "shop", "--module", "example.com/acme/shop", "--local", repo, "--git=false"}, tc.args...)
 			if err := run(ctx, args, e); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			root := filepath.Join(dir, "shop")
 			project, _ := testEnv(root)
-			if err := run(ctx, []string{"gen", "module", "orders"}, project); err != nil {
+			if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, project); err != nil {
 				t.Fatal(err)
 			}
 			goCmd := func(args ...string) string {

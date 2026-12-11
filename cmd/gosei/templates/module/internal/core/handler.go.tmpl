@@ -7,9 +7,7 @@ import (
 )
 
 // Handler serves the module over HTTP<% if .Pages %>: its API, and its pages (pages.go)<% end %>.
-// It translates between the API types (dto.go) and the service and holds no
-// logic of its own; the errors of the service are its answers. module.go
-// registers its methods as routes.
+// It translates between the API types (dto.go) and the service.
 type Handler struct {
 	service *Service
 }

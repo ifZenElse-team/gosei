@@ -37,7 +37,12 @@ commands are for doing it by hand.`,
 		Use:   "reset",
 		Short: "Delete the database with all its data and start an empty one",
 		Long: `Delete the database with all its data and start an empty one. The
-migrations are applied again the next time the application starts.`,
+migrations are applied again the next time the application starts.
+
+A database gosei did not start — your own container or server, where .env
+points — cannot be deleted by gosei: it is emptied instead. The application
+lists every schema of the database with its tables ("go run . migrate
+reset"), and once you confirm, drops them and applies every migration again.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return dbReset(cmd.Context(), e, newUI(e), yes)
@@ -183,7 +188,10 @@ func dbUp(ctx context.Context, e env, u *ui) error {
 }
 
 func dbReset(ctx context.Context, e env, u *ui, yes bool) error {
-	if err := requireOwnDatabase(ctx, e, "delete"); err != nil {
+	if addr := resetsForeign(ctx, e); addr != "" {
+		return resetForeign(ctx, e, u, yes, addr)
+	}
+	if err := requireCompose(e); err != nil {
 		return err
 	}
 	if !yes {
@@ -249,4 +257,87 @@ func ensureDatabase(ctx context.Context, e env, u *ui) error {
 		return fmt.Errorf("%w\n\nthe database at %s does not answer and could not be started; is Docker running, is the port free?", err, addr)
 	}
 	return nil
+}
+
+// resetsForeign returns the address of the database "gosei db reset"
+// empties through the application rather than through Docker: one that
+// answers and is not compose's, or any that answers in a project without
+// compose.yaml.
+func resetsForeign(ctx context.Context, e env) string {
+	if !exists(filepath.Join(e.dir, composeFile)) || !e.has("docker") {
+		if addr := databaseAddr(e.dir); addr != "" && answers(addr) {
+			return addr
+		}
+		return ""
+	}
+	return foreignDatabase(ctx, e)
+}
+
+// resetForeign empties a database gosei did not start: it cannot delete
+// the database, so the application drops every schema in it with
+// everything they hold and applies every migration again ("migrate
+// reset"). What goes is listed first, by the application itself, and
+// nothing is dropped without a yes.
+func resetForeign(ctx context.Context, e env, u *ui, yes bool, addr string) error {
+	if _, err := projectModulePath(e.dir); err != nil {
+		return err
+	}
+	var listing bytes.Buffer
+	err := e.exec(ctx, command{dir: e.dir, name: "go", args: []string{"run", ".", "migrate", "reset"}, stdout: &listing, stderr: &listing})
+	text := strings.TrimSpace(listing.String())
+	switch {
+	case strings.Contains(text, `unknown action "reset"`):
+		return fmt.Errorf("the database at %s answers, and it is not the one of %s: gosei did not start it, so it cannot delete it, "+
+			"and the framework of this project is too old to empty it (its migrate command has no reset: go get github.com/ifzenelse-team/gosei/data@latest).\n\n%s",
+			addr, composeFile, foreignHint(e, addr))
+	case strings.Contains(text, "refused: it destroys data"):
+		for _, line := range strings.Split(text, "\n") {
+			if i := strings.Index(line, "migrate reset: refused"); i >= 0 {
+				return fmt.Errorf("the database at %s is not the one of %s, and the application refuses to empty it: %s", addr, composeFile, line[i:])
+			}
+		}
+		return fmt.Errorf("the application refuses to empty the database at %s:\n\n%s", addr, text)
+	case err == nil || !strings.Contains(text, "pass --yes to drop it"):
+		if err == nil {
+			err = errors.New("the application listed nothing to drop")
+		}
+		return fmt.Errorf("could not list what the database holds: %w\n\n%s", err, text)
+	}
+	u.note("The database at " + addr + " is not the one of " + composeFile + ": gosei did not start it, so it empties it instead of deleting it.")
+	inListing := false
+	for _, line := range strings.Split(text, "\n") {
+		inListing = inListing || strings.HasPrefix(line, "Database ")
+		if inListing {
+			u.note(line)
+		}
+		if strings.HasPrefix(line, "Then every migration") {
+			break
+		}
+	}
+	if !yes {
+		if !e.interactive {
+			return errors.New("\"gosei db reset\" drops everything listed above; pass --yes to confirm")
+		}
+		confirmed := false
+		err := ask(e, huh.NewConfirm().
+			Title("Drop everything listed above?").
+			Description("Every table of the database goes, with its rows, for good.").
+			Affirmative("Drop").
+			Negative("Cancel").
+			Value(&confirmed))
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			return errCancelled
+		}
+	}
+	var output bytes.Buffer
+	return u.step("Emptying the database", "Emptied the database and applied every migration", func() (string, error) {
+		err := e.exec(ctx, command{dir: e.dir, name: "go", args: []string{"run", ".", "migrate", "reset", "--yes"}, stdout: &output, stderr: &output})
+		if err != nil {
+			return "", fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
+		}
+		return "", nil
+	})
 }

@@ -258,6 +258,7 @@ deploy and no CORS to configure.
 - [ ] Every required setting is set; every secret comes from the secret
       store; `gosei env` shows nothing secret in a file of the repository.
 - [ ] `APP__ENV` names the environment; `WEB__DOCS` is `false`.
+- [ ] `DATABASE__DEVELOPMENT` is not set (it allows `migrate reset` and `redo`).
 - [ ] Own accounts: served over HTTPS on a host of their own,
       `AUTH__LOCAL_HTTP=false`, `AUTH__LOG_LINKS=false`; with a flow on,
       `AUTH__BASE_URL` set and the links mailed (`session.WithSender`); the

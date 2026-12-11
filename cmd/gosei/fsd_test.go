@@ -44,7 +44,7 @@ func TestNewWithFeatureSlicedDesign(t *testing.T) {
 				dir := t.TempDir()
 				r := &recorder{}
 				e, out := r.env(dir)
-				args := []string{"new", "shop", "--frontend", frontend, "--fsd", "--db", "pgx", "--first-module", module, "--git=false", "--no-tidy"}
+				args := []string{"new", "shop", "--frontend", frontend, "--fsd", "--db", "pgx", "--first-module", module, "--resource", "--git=false", "--no-tidy"}
 				if err := run(context.Background(), args, e); err != nil {
 					t.Fatalf("%v\n%s", err, out)
 				}
@@ -189,7 +189,7 @@ func TestNewRefusesFeatureSlicedDesignWithoutASinglePageFrontend(t *testing.T) {
 		dir := t.TempDir()
 		r := &recorder{}
 		e, _ := r.env(dir)
-		err := run(context.Background(), []string{"new", "--first-module", "hello", "shop", "--frontend", frontend, "--fsd", "--no-tidy", "--git=false"}, e)
+		err := run(context.Background(), []string{"new", "--first-module", "hello", "--resource", "shop", "--frontend", frontend, "--fsd", "--no-tidy", "--git=false"}, e)
 		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "--fsd") {
 			t.Errorf("%s: got %v, want %q", frontend, err, want)
 		}
@@ -202,14 +202,14 @@ func TestNewRefusesFeatureSlicedDesignWithoutASinglePageFrontend(t *testing.T) {
 	// A first module whose entity slice would be named like shared/api.
 	r := &recorder{}
 	e, _ := r.env(t.TempDir())
-	err := run(context.Background(), []string{"new", "shop", "--frontend", "react", "--fsd", "--first-module", "apis", "--no-tidy", "--git=false"}, e)
+	err := run(context.Background(), []string{"new", "shop", "--frontend", "react", "--fsd", "--first-module", "apis", "--resource", "--no-tidy", "--git=false"}, e)
 	if err == nil || !strings.Contains(err.Error(), "src/entities/api, named like the segment src/shared/api") {
 		t.Errorf("got %v", err)
 	}
 	// The names the flat layout reserves are free here: the calls of a
 	// module do not live next to the client.
 	e, out := r.env(t.TempDir())
-	if err := run(context.Background(), []string{"new", "shop", "--frontend", "vue", "--fsd", "--first-module", "client", "--no-tidy", "--no-install", "--git=false"}, e); err != nil {
+	if err := run(context.Background(), []string{"new", "shop", "--frontend", "vue", "--fsd", "--first-module", "client", "--resource", "--no-tidy", "--no-install", "--git=false"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
@@ -335,7 +335,7 @@ func TestGenModuleWritesAnEntitySlice(t *testing.T) {
 	root, r, _ := fsdProject(t)
 	before := frontendFiles(t, root)
 	e, out := r.env(root)
-	if err := run(ctx, []string{"gen", "module", "payments", "--entity", "PaymentIntent"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "payments", "--entity", "PaymentIntent"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	// The entity — its queries and mutations, its list — the features that
@@ -379,7 +379,7 @@ func TestGenModuleWritesAnEntitySlice(t *testing.T) {
 	// --no-page: the entity slice of the module, without UI, and no route.
 	before = frontendFiles(t, root)
 	e, out = r.env(root)
-	if err := run(ctx, []string{"gen", "module", "audits", "--no-page"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "audits", "--no-page"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	want = append(append([]string{}, before...), "src/entities/audit/api/audits.ts", "src/entities/audit/index.ts")
@@ -396,7 +396,7 @@ func TestGenModuleWritesAnEntitySlice(t *testing.T) {
 
 	// "client" and "schema" are ordinary names here.
 	e, out = r.env(root)
-	if err := run(ctx, []string{"gen", "module", "client"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "client"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	has(t, root, "frontend/src/entities/client/index.ts", "clientQueries")
@@ -406,7 +406,7 @@ func TestGenModuleWritesAnEntitySlice(t *testing.T) {
 	routesFile := filepath.Join(root, "frontend/src/app/routes.ts")
 	write(t, routesFile, strings.ReplaceAll(read(t, routesFile), "// gosei:pages", ""))
 	e, out = r.env(root)
-	if err := run(ctx, []string{"gen", "module", "invoices"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "invoices"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	for _, want := range []string{"has 0 lines \"// gosei:pages\", want exactly one", "{ path: '/invoices', label: 'Invoices', load: () => import('@/pages/invoices').then((m) => m.InvoicesPage) },"} {
@@ -424,7 +424,7 @@ func TestGenModuleWritesAnEntitySlice(t *testing.T) {
 		{"apis", "– Frontend calls · an entity slice src/entities/api would be named like the segment frontend/src/shared/api"},
 	} {
 		e, out = r.env(root)
-		if err := run(ctx, []string{"gen", "module", tc.module}, e); err != nil {
+		if err := run(ctx, []string{"gen", "module", "--resource", tc.module}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		if !strings.Contains(out.String(), tc.want) {
@@ -440,7 +440,7 @@ func TestGenModuleWritesAnEntitySlice(t *testing.T) {
 	// whose public API then names no list.
 	write(t, filepath.Join(root, "frontend/src/pages/refunds/index.ts"), "// ours\n")
 	e, out = r.env(root)
-	if err := run(ctx, []string{"gen", "module", "refunds"}, e); err != nil {
+	if err := run(ctx, []string{"gen", "module", "--resource", "refunds"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if !strings.Contains(out.String(), "– Page of the module · frontend/src/pages/refunds already exists") {

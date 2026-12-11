@@ -52,6 +52,15 @@ type routeRule struct {
 	rule     accessRule
 }
 
+// plainRoute is a route registered on the Fiber router, for the routes
+// command.
+type plainRoute struct {
+	methods []string // nil for every method
+	path    string
+	rule    accessRule
+	limits  []rateLimit
+}
+
 func (s *Server) recordRoute(methods []string, path string, rule accessRule) {
 	s.routeRules = append(s.routeRules, routeRule{methods: methods, segments: segments(path), rule: rule})
 }

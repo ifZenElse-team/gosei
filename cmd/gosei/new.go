@@ -25,6 +25,7 @@ type newOptions struct {
 	Dir         string // project directory
 	Module      string // Go module path; empty means the directory name
 	FirstModule string // name of the first module; empty means none
+	Resource    bool   // the first module is a resource (list, get, create, …) rather than bare
 	Port        int    // HTTP port for local development
 	DB          string // storage: none, pgx or gorm
 	DBPort      int    // PostgreSQL port for local development
@@ -396,6 +397,14 @@ func databaseLabel(db string) string {
 	return "None — keep data in memory for now"
 }
 
+// resourceLabel is what the first module starts as, in a word or two.
+func resourceLabel(resource bool) string {
+	if resource {
+		return "a resource"
+	}
+	return "bare"
+}
+
 func yesNo(b bool) string {
 	if b {
 		return "yes"
@@ -465,8 +474,8 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		if o.GRPCPort == o.Port {
 			return fmt.Errorf("--grpc-port: the HTTP API listens on %d already; the gRPC server needs a port of its own", o.Port)
 		}
-		// The first module serves gRPC, and its code is generated with buf.
-		if o.FirstModule != "" && !e.has("buf") {
+		// A first resource serves gRPC, and its code is generated with buf.
+		if o.FirstModule != "" && o.Resource && !e.has("buf") {
 			return errBufMissing
 		}
 	}
@@ -521,7 +530,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	}
 	remember(e, target)
 
-	if o.GRPC && o.FirstModule != "" {
+	if o.GRPC && o.FirstModule != "" && o.Resource {
 		// The first module imports its generated code: the tools that
 		// generate it are resolved first, then the code is generated, then
 		// the dependencies are complete.
@@ -612,7 +621,7 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 	data := templateData{
 		App: app, Module: o.Module, Port: o.Port,
 		DB: o.DB, DBPort: o.DBPort, DBName: databaseName(app), ComposeName: newComposeProject(app),
-		Frontend: o.Frontend, FrontendName: frontendLabel(o.Frontend), FSD: o.FSD, FirstModule: o.FirstModule,
+		Frontend: o.Frontend, FrontendName: frontendLabel(o.Frontend), FSD: o.FSD, FirstModule: firstResource(o),
 		Auth: o.Auth, GRPC: o.GRPC, GRPCPort: o.GRPCPort,
 		Kind: o.Kind, Broker: o.Broker,
 		ProjectMigrations: o.DB != dbNone,
@@ -633,8 +642,8 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		}
 	}
 	if isJSFrontend(o.Frontend) {
-		// The first module has its API in the frontend, and its page.
-		if o.FirstModule != "" {
+		// A first resource has its API in the frontend, and its page.
+		if data.FirstModule != "" {
 			data = data.withDemo(o.FirstModule, entityName(o.FirstModule, ""))
 		}
 		if err := renderFrontend(target, data); err != nil {
@@ -677,8 +686,13 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 	for _, alias := range []string{"CLAUDE.md", "GEMINI.md"} {
 		_ = os.Symlink("AGENTS.md", filepath.Join(target, alias))
 	}
-	if o.FirstModule != "" {
-		if _, err := generateModule(project, o.FirstModule, "", o.DB, o.GRPC); err != nil {
+	switch {
+	case o.FirstModule != "" && o.Resource:
+		if _, err := generateModule(project, o.FirstModule, "", o.DB, o.GRPC, false); err != nil {
+			return "", err
+		}
+	case o.FirstModule != "":
+		if err := generateBareModule(project, o.FirstModule); err != nil {
 			return "", err
 		}
 	}
@@ -691,6 +705,15 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		return nil
 	})
 	return fmt.Sprintf("%d files", files), nil
+}
+
+// firstResource is the first module when it is a resource — the one the
+// frontend shows — or "".
+func firstResource(o newOptions) string {
+	if o.Resource {
+		return o.FirstModule
+	}
+	return ""
 }
 
 // kindTemplates is the directory of templates only the given kind of

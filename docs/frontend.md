@@ -277,7 +277,7 @@ mutationOptions('patch', '/v1/orders/{id}')
   twice more.
 
 The module of the API of each module of the backend names its queries and
-mutations, so that pages use names, not paths. `gosei gen module orders`
+mutations, so that pages use names, not paths. `gosei gen module orders --resource`
 writes it, `src/api/orders.ts` (`src/entities/order/api/orders.ts`):
 
 ```ts
@@ -452,7 +452,7 @@ signs users in in front of the application.
 
 ## What `gosei gen module` adds
 
-In a project with this frontend, `gosei gen module invoices` writes, next to
+In a project with this frontend, `gosei gen module invoices --resource` writes, next to
 the module of the backend:
 
 | | Flat | Feature-Sliced Design |

@@ -23,7 +23,7 @@ import (
 func (q *Queue) Commands() []gosei.Command {
 	return []gosei.Command{{
 		Name:    "jobs",
-		Summary: "inspect the queue of jobs, retry failed jobs, cancel waiting ones, steer groups (status, retry [kind|id], cancel <id>|--group <group>, pause|resume --group <group>)",
+		Summary: "inspect the queue of jobs, retry failed jobs, cancel waiting ones, steer groups, run a schedule now (status, retry [kind|id], cancel <id>|--group <group>, pause|resume --group <group>, run <schedule>)",
 		Run:     q.command,
 	}}
 }
@@ -44,6 +44,9 @@ Actions:
   cancel --group <group>   cancel the waiting jobs of a group, for good ("campaigns.mailing:42")
   pause --group <group>    keep the waiting jobs of a group from starting
   resume --group <group>   let the jobs of a paused group start again
+  run <schedule>           enqueue one run of a schedule now — of the code (jobs.Every) or
+                           dynamic — as its tick would, with now as its tick; its next ticks
+                           stay as they are
 `
 
 func (q *Queue) command(ctx context.Context, out io.Writer, args []string) error {
@@ -82,6 +85,12 @@ func (q *Queue) command(ctx context.Context, out io.Writer, args []string) error
 			wide = true
 		}
 		return q.db.Connected(ctx, func(ctx context.Context) error { return q.status(ctx, out, wide) })
+	case "run":
+		if fs.Arg(1) == "" {
+			fmt.Fprint(out, usage)
+			return errors.New("jobs run: name the schedule; \"jobs status\" lists them")
+		}
+		return q.db.Connected(ctx, func(ctx context.Context) error { return q.runSchedule(ctx, out, fs.Arg(1)) })
 	case "retry":
 		return q.db.Connected(ctx, func(ctx context.Context) error { return q.retry(ctx, out, fs.Arg(1)) })
 	case "":
@@ -480,4 +489,68 @@ func (q *Queue) knownKind(ctx context.Context, kind string) bool {
 	var found bool
 	_ = q.db.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM gosei_jobs WHERE kind = $1)`, kind).Scan(&found)
 	return found
+}
+
+// runSchedule enqueues one run of a schedule now, the way a tick does: the
+// job of the schedule, with now as its tick and the uniqueness key of that
+// tick, so that a tick of the same second is not run twice. The row of the
+// schedule is not moved: its next ticks come as before.
+func (q *Queue) runSchedule(ctx context.Context, out io.Writer, name string) error {
+	s := q.schedules[name]
+	if s == nil {
+		// A schedule of the code is named after its module, "newsletter:weekly";
+		// "weekly" names it when one module alone has it.
+		var found []string
+		for _, n := range q.scheduled {
+			if strings.HasSuffix(n, ":"+name) {
+				found = append(found, n)
+			}
+		}
+		if len(found) > 1 {
+			slices.Sort(found)
+			return fmt.Errorf("jobs run: %q names several schedules (%s): give the whole name", name, strings.Join(found, ", "))
+		}
+		if len(found) == 1 {
+			name, s = found[0], q.schedules[found[0]]
+		}
+	}
+	var kind *string
+	var spec, zone string
+	var payload []byte
+	err := q.db.Pool().QueryRow(ctx, `SELECT spec, zone, kind, payload FROM gosei_jobs_schedules WHERE name = $1 AND dynamic`, name).
+		Scan(&spec, &zone, &kind, &payload)
+	switch {
+	case err == nil:
+		if s, err = jobs.RestoreSchedule(name, spec, zone, *kind, payload); err != nil {
+			return fmt.Errorf("jobs run: %w", err)
+		}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return wrap("read schedule "+name, err)
+	case s == nil:
+		known := append([]string(nil), q.scheduled...)
+		slices.Sort(known)
+		return fmt.Errorf("jobs run: no schedule %q: not in the code of the application (%s) nor a dynamic one; \"jobs status\" lists them",
+			name, strings.Join(known, ", "))
+	}
+	if q.kinds[s.Kind] == nil {
+		return fmt.Errorf("jobs run: schedule %q enqueues %q, which no module of this application handles", name, s.Kind)
+	}
+	now := q.clock.Now()
+	tick := now.Truncate(time.Second)
+	var r jobRows
+	id := r.add(s.Kind, s.Payload, tick, s.UniqueKey(tick), "")
+	if _, err := q.db.Pool().Exec(ctx, insertJobs, r.args(ctx, now)...); err != nil {
+		return wrap("enqueue a run of schedule "+name, err)
+	}
+	var stored bool
+	if err := q.db.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM gosei_jobs WHERE uid = $1::uuid)`, id).Scan(&stored); err != nil {
+		return wrap("enqueue a run of schedule "+name, err)
+	}
+	if !stored {
+		fmt.Fprintf(out, "schedule %s: a run of this second (%s) is queued already; nothing added\n", name, tick.UTC().Format(timeFormat))
+		return nil
+	}
+	q.log.InfoContext(ctx, "jobs.scheduled", "schedule", name, "kind", s.Kind, "tick", tick, "manual", true)
+	fmt.Fprintf(out, "schedule %s: enqueued job %s (%s) to run now; a worker of the application runs it\n", name, id, s.Kind)
+	return nil
 }

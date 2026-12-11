@@ -106,8 +106,10 @@ not call. A refusal is a problem: 401 `unauthenticated` without an identity
 the role. Both are in the OpenAPI document of every operation that can
 answer them, with the operation's `security` — the schemes of the
 authenticators, the roles as their scopes — so `/docs` and the generated
-TypeScript types show them. `gosei routes` prints the access of every
-operation.
+TypeScript types show them. `gosei routes` prints the access and the
+rate limits of every operation, and of every plain route — a page, a
+download —, with no operation (`-`) and `(route)` in the column of the
+tags: those are not in the OpenAPI document.
 
 **The secure default.** An operation or a plain route that declares
 nothing **requires a signed-in user as soon as the application has an

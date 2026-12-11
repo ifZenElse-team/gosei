@@ -37,6 +37,11 @@ type Config struct {
 	ConnectTimeout  time.Duration `default:"5s" doc:"time allowed to establish a connection"`
 
 	Migrate bool `default:"true" doc:"apply the migrations at startup"`
+
+	// Development marks a database that may be emptied and whose last
+	// migration may be applied again: "migrate reset" and "migrate redo"
+	// refuse to run without it. Only the .env of a developer sets it.
+	Development bool `default:"false" doc:"development only: the database may be emptied (migrate reset) and its last migration applied again (migrate redo); never set it in production"`
 }
 
 // Validate implements config.Validator: the shape of what is given. It

@@ -400,6 +400,7 @@ func (g guardedRouter) handlers(methods []string, path string, handler any, hand
 		panic("web: a route declares its access or a rate limit but has no handler")
 	}
 	g.s.recordRoute(methods, g.prefix+path, *rule)
+	g.s.plainRoutes = append(g.s.plainRoutes, plainRoute{methods: methods, path: g.prefix + path, rule: *rule, limits: limits})
 	return g.s.guard(*rule, limits, refused), rest
 }
 

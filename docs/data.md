@@ -42,6 +42,7 @@ either by URL or by host, user and name; the URL wins.
 | `DATABASE__MAX_CONN_IDLE_TIME` | `5m` | |
 | `DATABASE__CONNECT_TIMEOUT` | `5s` | |
 | `DATABASE__MIGRATE` | `true` | apply migrations at startup |
+| `DATABASE__DEVELOPMENT` | `false` | development only: allows `migrate reset` and `migrate redo`; the `.env` of a new project sets it, a deployment never does |
 
 ## In development
 
@@ -66,7 +67,7 @@ A module generated without a database keeps its data in an in-memory
 flat module). Its service depends only on the `Repository` interface, so
 moving it is a change of that one file, plus a migration:
 
-1. Generate a reference: `gosei gen module scratch` creates a module with a
+1. Generate a reference: `gosei gen module scratch --resource` creates a module with a
    database-backed repository, and the migration of its table in
    `migrations/`, `…_create_scratch.sql`.
 2. Copy `internal/scratch/internal/core/repository.go` over the repository
@@ -88,7 +89,7 @@ The handlers, the DTOs and the service do not change.
 
 ## Keys and soft delete
 
-A module that `gosei gen module` (or `gosei new`) generates stores its
+A module that `gosei gen module --resource` (or `gosei new --resource`) generates stores its
 entity the same way with every storage — PostgreSQL through pgx or GORM, or
 memory:
 
@@ -227,7 +228,7 @@ CREATE INDEX orders_live ON orders (created_at DESC, id DESC) WHERE deleted_at I
 DROP TABLE orders;
 ```
 
-That is the table `gosei gen module` writes — see [Keys and soft
+That is the table `gosei gen module --resource` writes — see [Keys and soft
 delete](#keys-and-soft-delete).
 
 `migrations.go` makes them part of the binary, and `main.go` gives them to
@@ -320,10 +321,20 @@ Rules for writing them:
 
 - **Never edit a migration that has been applied anywhere.** Add a new one.
   Your own development database does not count. The migration
-  `gosei gen module` writes for a new module is a placeholder (a name);
+  `gosei gen module --resource` writes for a new module is a placeholder (a name);
   until it has been applied anywhere shared, shape the table in it rather
-  than in a second migration, and recreate the development database:
-  `gosei db reset --yes`, then `gosei dev` applies the migrations again.
+  than in a second migration, and apply it again: `gosei migrate redo`
+  when it is the last one, `gosei db reset` otherwise
+  ([below](#a-migration-changed-after-it-was-applied)).
+- **A migration without statements is never applied.** `gosei gen
+  migration` writes an empty skeleton, and `gosei dev` restarts the
+  application the moment the file appears: the application skips the
+  empty migration, logging `db.migration.empty` (WARN), and applies it at
+  the first start after it has a statement. Recorded as applied while
+  empty, it could never be applied once filled in. An empty migration
+  followed by pending ones stops the start, naming them: write its
+  statements, or delete the file. `migrate status` shows it as `pending, no
+  statements yet`.
 - Keep a migration compatible with the previous version of the code: during
   a rolling deploy both run against the same schema. Add a column first,
   start using it in the next release, drop the old one in the release after.
@@ -363,10 +374,35 @@ its version — is reported, not refused: the application starts and logs
 `db.migration.changed` (the file, the version, what to do) at WARN, and
 `migrate status` shows the state `applied …, file changed since` with a
 note under the table. The database has the schema the old file made; put
-the change into a new migration. On a development database, restore the
-file, `migrate down` until it is pending, edit it and `migrate up` — a
-migration rolled back is forgotten, and recorded again when it is applied
-— or empty the database.
+the change into a new migration.
+
+On a development database, apply the file again. gosei records the text of
+every file it applies next to its checksum, so a rollback runs the `Down`
+of the file **as it was applied** — the one that undoes what the database
+has — not the `Down` of the file as it is now, which may name a table the
+old `Up` never made:
+
+- `gosei migrate redo` rolls the last migration of the project back that
+  way and applies the file again;
+- `gosei migrate down` rolls it back that way;
+- `gosei db reset` empties the database, and the next start applies every
+  migration. On a database gosei did not start it empties the schemas the
+  application uses instead, after listing them with their tables and
+  asking ([gosei db](cli.md#gosei-db)).
+
+`redo` and `reset` destroy data, so **they run only on a development
+database**: `DATABASE__DEVELOPMENT=true` — which the `.env` of a new
+project sets and nothing else should — and `APP__ENV` `local` (its
+default). Anywhere else they refuse before they read anything, naming both
+settings; no flag overrides it, `--yes` included. Production data is never
+reset by them. `down` is not refused: it is the operator's rollback of a
+release, one named migration of one sequence, as it always was.
+
+The warning `db.migration.changed` names the one to run: `redo` for the
+last migration, `db reset` for an earlier one. A migration applied by a
+gosei that did not record the text — before this version — and changed
+since rolls back with the `Down` of its file, as before; when that fails,
+the error says so, and `gosei db reset` is the way out.
 
 A database migrated before gosei recorded checksums gets them at the first
 start: the files as they are then count as the ones applied. A file edited
@@ -409,6 +445,9 @@ go run . migrate status          # every migration and its state
 go run . migrate up              # apply what is pending
 go run . migrate down            # roll back the last migration of the project
 go run . migrate down billing    # roll back the last migration of a reusable module
+go run . migrate redo            # roll back the last migration of the project and apply it again
+go run . migrate reset           # list every schema and table of the database; --yes drops
+                                 # them and applies every migration again
 ```
 
 ```
@@ -424,7 +463,19 @@ exactly one sequence: without an argument, the project's — the one of its
 migrations applied last; with a module name, that module's. It never moves
 from one sequence to another, whichever was applied last. An application
 without `WithMigrations` has only module sequences, and `down` needs the
-module name. `gosei migrate …` runs the same command in the project.
+module name. `redo` is `down` and then `up` of that one migration, both
+with the file as described in [A migration changed after it was
+applied](#a-migration-changed-after-it-was-applied); a migration that has no
+statements now is rolled back only. `reset` is for a development database
+of one's own: it drops the schemas the application uses — those of its
+`search_path` that exist, `public` as a rule — with everything in them
+(gosei cannot tell the application's objects from others inside a schema:
+the listing says "everything in schema public"), creates them again and
+applies every migration. Other schemas are left alone and listed as such:
+they may be another application's, or an extension's; one the migrations
+create is dropped by hand. Without `--yes` it only lists. Both `redo` and
+`reset` refuse outside development (above). `gosei migrate …` runs the same
+command in the project.
 
 With `DATABASE__MIGRATE=false` nothing is applied at startup, and `migrate
 up` becomes a deliberate deployment step.

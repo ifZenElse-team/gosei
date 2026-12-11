@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"testing/fstest"
 	"text/tabwriter"
 
 	"github.com/jackc/pgx/v5"
@@ -218,7 +219,7 @@ func (db *DB) migrateUp(ctx context.Context) error {
 		if err != nil {
 			return ms.wrap(err)
 		}
-		results, err := p.Up(ctx)
+		results, err := ms.upToEmpty(ctx, db.log, p)
 		if err != nil {
 			return ms.wrap(err)
 		}
@@ -226,10 +227,10 @@ func (db *DB) migrateUp(ctx context.Context) error {
 		if err != nil {
 			return ms.wrap(err)
 		}
+		last, _ := p.GetDBVersion(ctx)
 		for _, c := range changed {
 			db.log.WarnContext(ctx, "db.migration.changed", "migrations", ms.name(), "version", c.version, "file", c.path,
-				"detail", "the file differs from the one applied; the database has the schema of the old file. "+
-					"Never edit an applied migration: put the change into a new one (in development: \"migrate down\" before the edit, then \"migrate up\")")
+				"detail", ms.changedAdvice(c.version == last))
 		}
 		version, _ := p.GetDBVersion(ctx)
 		if ms.module == "" {
@@ -239,6 +240,94 @@ func (db *DB) migrateUp(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// changedAdvice says what to do about an applied migration whose file
+// changed: in development, the commands that apply the new file; anywhere
+// else, a new migration. last tells that it is the last one applied.
+func (ms migrationSet) changedAdvice(last bool) string {
+	fix := `"gosei db reset" (empty the database; every migration is applied again)`
+	if last {
+		redo := "gosei migrate redo"
+		if ms.module != "" {
+			redo += " " + ms.module
+		}
+		fix = `"` + redo + `" (it rolls the migration back as it was applied and applies the file again)`
+	}
+	return "the file differs from the one applied; the database has the schema of the old file. " +
+		"In development run " + fix + ". Anywhere else, never edit an applied migration: put the change into a new one"
+}
+
+// An empty migration — the skeleton "gosei gen migration" writes, before
+// its statements are filled in — is never applied: recorded as applied, it
+// would stay so once filled in, and its Down would then run against a
+// schema its Up never made. "gosei dev" restarts the application the moment
+// the file appears; the migration waits until it has statements.
+
+// upToEmpty applies the pending migrations of the set up to the first one
+// that has no statements yet, and reports that one. It fails when pending
+// migrations come after it: they cannot be applied before it, and the
+// application would run without them.
+func (ms migrationSet) upToEmpty(ctx context.Context, log *slog.Logger, p *goose.Provider) ([]*goose.MigrationResult, error) {
+	statuses, err := p.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var below int64
+	for i, s := range statuses {
+		if s.State != goose.StatePending {
+			continue
+		}
+		if !ms.empty(s.Source.Path) {
+			below = s.Source.Version
+			continue
+		}
+		var after []string
+		for _, later := range statuses[i+1:] {
+			if later.State == goose.StatePending {
+				after = append(after, later.Source.Path)
+			}
+		}
+		if len(after) > 0 {
+			return nil, fmt.Errorf("%s has no statements, and the migrations after it wait for it (%s): "+
+				"write its statements, or delete the file; an empty migration is never applied", s.Source.Path, strings.Join(after, ", "))
+		}
+		log.WarnContext(ctx, "db.migration.empty", "migrations", ms.name(), "version", s.Source.Version, "file", s.Source.Path,
+			"detail", "the migration has no statements yet, so it is not applied; it is applied at the next start once it has some")
+		if below == 0 {
+			return nil, nil
+		}
+		return p.UpTo(ctx, below)
+	}
+	return p.Up(ctx)
+}
+
+// empty reports whether a SQL migration has no statement in its Up
+// section: nothing but comments and blank lines between "-- +goose Up" and
+// "-- +goose Down". A file that cannot be read, or a Go migration, is not
+// empty.
+func (ms migrationSet) empty(path string) bool {
+	if !strings.HasSuffix(path, ".sql") {
+		return false
+	}
+	src, err := fs.ReadFile(ms.fsys, path)
+	if err != nil {
+		return false
+	}
+	up := false
+	for _, line := range strings.Split(string(src), "\n") {
+		line = strings.TrimSpace(line)
+		annotation, isAnnotation := strings.CutPrefix(line, "-- +goose ")
+		switch {
+		case isAnnotation && strings.HasPrefix(strings.TrimSpace(annotation), "Up"):
+			up = true
+		case isAnnotation && strings.HasPrefix(strings.TrimSpace(annotation), "Down"):
+			up = false
+		case up && line != "" && !strings.HasPrefix(line, "--"):
+			return false
+		}
+	}
+	return true
 }
 
 // The checksums of the applied migrations.
@@ -252,8 +341,10 @@ func (db *DB) migrateUp(ctx context.Context) error {
 // forgets it when the version is rolled back. A file that differs from its
 // record is reported (db.migration.changed at the start, "file changed" in
 // "migrate status"); it is not refused: the schema is what the old file
-// made, and the remedy — a new migration, or down and up in development —
-// is the person's.
+// made, and the remedy — a new migration, or "migrate redo" in development —
+// is the person's. The text of the file applied is recorded with its sum,
+// so that a rollback runs the Down that belongs to the schema: the Down of
+// the file as it was applied, not of the file edited since.
 
 // checksumTable records the checksums. Its name cannot be the bookkeeping
 // table of a module (gosei_migrations_<module>).
@@ -267,6 +358,10 @@ const createChecksums = `CREATE TABLE IF NOT EXISTS ` + checksumTable + ` (
 	PRIMARY KEY (migrations, version)
 )`
 
+// addContent gives a table created by an earlier gosei the text of the
+// files; its rows have none until they are seen with their file unchanged.
+const addContent = `ALTER TABLE ` + checksumTable + ` ADD COLUMN IF NOT EXISTS content text`
+
 // changedMigration is an applied migration whose file is not the one
 // applied.
 type changedMigration struct {
@@ -278,12 +373,20 @@ type changedMigration struct {
 // read. Line ends are taken as LF, so that a checkout with CRLF (Git on
 // Windows) is the same file.
 func (ms migrationSet) sum(path string) string {
+	_, sum := ms.read(path)
+	return sum
+}
+
+// read returns the text of a migration file with LF line ends and its
+// SHA-256; "", "" when it cannot be read.
+func (ms migrationSet) read(path string) (text, sum string) {
 	data, err := fs.ReadFile(ms.fsys, path)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	h := sha256.Sum256(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")))
-	return hex.EncodeToString(h[:])
+	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	h := sha256.Sum256(data)
+	return string(data), hex.EncodeToString(h[:])
 }
 
 // syncChecksums records the checksums of the applied migrations of ms that
@@ -303,6 +406,9 @@ func (db *DB) syncChecksums(ctx context.Context, p *goose.Provider, ms migration
 		if _, err := tx.Exec(ctx, createChecksums); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, addContent); err != nil {
+			return err
+		}
 		recorded, err := readChecksums(ctx, tx, ms.table)
 		if err != nil {
 			return err
@@ -317,16 +423,21 @@ func (db *DB) syncChecksums(ctx context.Context, p *goose.Provider, ms migration
 				}
 				continue
 			}
-			sum := ms.sum(s.Source.Path)
+			text, sum := ms.read(s.Source.Path)
 			switch {
 			case sum == "":
 			case !ok:
-				if _, err := tx.Exec(ctx, `INSERT INTO `+checksumTable+` (migrations, version, sha256) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-					ms.table, s.Source.Version, sum); err != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO `+checksumTable+` (migrations, version, sha256, content) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+					ms.table, s.Source.Version, sum, text); err != nil {
 					return err
 				}
-			case old != sum:
+			case old.sum != sum:
 				changed = append(changed, changedMigration{s.Source.Version, s.Source.Path})
+			case !old.hasContent:
+				if _, err := tx.Exec(ctx, `UPDATE `+checksumTable+` SET content = $3 WHERE migrations = $1 AND version = $2 AND content IS NULL`,
+					ms.table, s.Source.Version, text); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -337,31 +448,81 @@ func (db *DB) syncChecksums(ctx context.Context, p *goose.Provider, ms migration
 	return changed, nil
 }
 
+// recordedFile is what the checksums record of an applied migration.
+type recordedFile struct {
+	sum        string
+	hasContent bool
+}
+
 // readChecksums returns the checksums recorded for a set, by version; none
 // when the table does not exist yet.
-func readChecksums(ctx context.Context, q Querier, table string) (map[int64]string, error) {
+func readChecksums(ctx context.Context, q Querier, table string) (map[int64]recordedFile, error) {
 	var exists bool
 	if err := q.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, checksumTable).Scan(&exists); err != nil {
 		return nil, err
 	}
-	out := map[int64]string{}
+	out := map[int64]recordedFile{}
 	if !exists {
 		return out, nil
 	}
-	rows, err := q.Query(ctx, `SELECT version, sha256 FROM `+checksumTable+` WHERE migrations = $1`, table)
+	rows, err := q.Query(ctx, `SELECT version, sha256, to_jsonb(c) ? 'content' AND to_jsonb(c)->>'content' IS NOT NULL FROM `+checksumTable+` c WHERE migrations = $1`, table)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var v int64
-		var sum string
-		if err := rows.Scan(&v, &sum); err != nil {
+		var r recordedFile
+		if err := rows.Scan(&v, &r.sum, &r.hasContent); err != nil {
 			return nil, err
 		}
-		out[v] = sum
+		out[v] = r
 	}
 	return out, rows.Err()
+}
+
+// appliedText returns the text of the file applied as the version of the
+// set, as recorded; "" when none is recorded (applied by an earlier gosei,
+// and never seen unchanged since).
+func appliedText(ctx context.Context, q Querier, table string, version int64) (string, error) {
+	var exists bool
+	if err := q.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, checksumTable).Scan(&exists); err != nil || !exists {
+		return "", err
+	}
+	var text *string
+	err := q.QueryRow(ctx, `SELECT to_jsonb(c)->>'content' FROM `+checksumTable+` c WHERE migrations = $1 AND version = $2`, table, version).Scan(&text)
+	if errors.Is(err, pgx.ErrNoRows) || text == nil {
+		return "", nil
+	}
+	return *text, err
+}
+
+// asApplied returns the set with the file of the version replaced by the
+// text recorded when it was applied, when that differs from the file: the
+// set whose Down undoes what the database has.
+func (db *DB) asApplied(ctx context.Context, ms migrationSet, version int64, path string) (migrationSet, bool, error) {
+	text, err := appliedText(ctx, db.pool, ms.table, version)
+	if err != nil || text == "" {
+		return ms, false, err
+	}
+	if current, _ := ms.read(path); current == text {
+		return ms, false, nil
+	}
+	ms.fsys = replacedFile{FS: ms.fsys, path: path, text: text}
+	return ms, true, nil
+}
+
+// replacedFile is a file system with one file's text replaced.
+type replacedFile struct {
+	fs.FS
+	path, text string
+}
+
+func (r replacedFile) Open(name string) (fs.File, error) {
+	if name == r.path {
+		return fstest.MapFS{name: {Data: []byte(r.text), Mode: 0o644}}.Open(name)
+	}
+	return r.FS.Open(name)
 }
 
 // Commands implements gosei.CommandProvider.
@@ -381,10 +542,18 @@ Actions:
   status           list the migrations and their state
   down             roll back the last applied migration of the project
   down <module>    roll back the last applied migration of a module that ships its own
+  redo [module]    roll back the last applied migration and apply it again: after its file
+                   was edited in development (the rollback runs the file as it was applied)
+  reset [--yes]    empty the schemas the application uses (its search_path) and apply every
+                   migration again. Without --yes it only lists what it would drop
+
+redo and reset run only on a development database: DATABASE__DEVELOPMENT=true and
+APP__ENV=local. No flag overrides that.
 `
 
 func (db *DB) migrateCommand(ctx context.Context, out io.Writer, args []string) error {
 	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	yes := fs.Bool("yes", false, "reset: drop without asking")
 	fs.SetOutput(out)
 	fs.Usage = func() { fmt.Fprint(out, migrateUsage) }
 	if err := fs.Parse(args); err != nil {
@@ -394,12 +563,25 @@ func (db *DB) migrateCommand(ctx context.Context, out io.Writer, args []string) 
 		return err
 	}
 	action := fs.Arg(0)
+	if action != "" {
+		// The flags may follow the action: "migrate reset --yes".
+		if err := fs.Parse(fs.Args()[1:]); err != nil {
+			return err
+		}
+	}
+	module := fs.Arg(0)
 	if action == "" {
 		fmt.Fprint(out, migrateUsage)
 		return errors.New("migrate: an action is required")
 	}
-	if action == "down" && fs.Arg(1) == "" && !db.hasProject {
-		return errors.New("migrate down: name the module, e.g. \"migrate down orders\"; the application has no project migrations (data.WithMigrations)")
+	if (action == "down" || action == "redo") && module == "" && !db.hasProject {
+		return fmt.Errorf("migrate %s: name the module, e.g. \"migrate %s orders\"; the application has no project migrations (data.WithMigrations)", action, action)
+	}
+
+	if action == "reset" || action == "redo" {
+		if err := db.development(action); err != nil {
+			return err
+		}
 	}
 
 	// A command runs without the Start phase, so it connects on its own.
@@ -420,7 +602,11 @@ func (db *DB) migrateCommand(ctx context.Context, out io.Writer, args []string) 
 	case "status":
 		return db.migrateStatus(ctx, out)
 	case "down":
-		return db.migrateDown(ctx, out, fs.Arg(1))
+		return db.migrateDown(ctx, out, module, false)
+	case "redo":
+		return db.migrateDown(ctx, out, module, true)
+	case "reset":
+		return db.migrateReset(ctx, out, *yes)
 	default:
 		fmt.Fprint(out, migrateUsage)
 		return fmt.Errorf("migrate: unknown action %q", action)
@@ -452,10 +638,13 @@ func (db *DB) migrateStatus(ctx context.Context, out io.Writer) error {
 		}
 		for _, s := range statuses {
 			state := "pending"
+			if ms.empty(s.Source.Path) {
+				state = "pending, no statements yet"
+			}
 			if s.State == goose.StateApplied {
 				state = "applied " + s.AppliedAt.UTC().Format("2006-01-02 15:04:05")
 				if old, ok := recorded[s.Source.Version]; ok {
-					if sum := ms.sum(s.Source.Path); sum != "" && sum != old {
+					if sum := ms.sum(s.Source.Path); sum != "" && sum != old.sum {
 						state += ", file changed since"
 						changed++
 					}
@@ -469,8 +658,8 @@ func (db *DB) migrateStatus(ctx context.Context, out io.Writer) error {
 	}
 	if changed > 0 {
 		fmt.Fprintf(out, "\n%d applied migration(s) changed after they were applied: the database has the schema of the old file.\n"+
-			"Never edit an applied migration; put the change into a new one. In development, restore the file, run \"migrate down\"\n"+
-			"until it is pending, edit it, and run \"migrate up\" (or empty the database).\n", changed)
+			"In development, \"gosei migrate redo\" applies the last one again (rolled back as it was applied), and\n"+
+			"\"gosei db reset\" empties the database. Anywhere else, never edit an applied migration: put the change into a new one.\n", changed)
 	}
 	return nil
 }
@@ -478,8 +667,10 @@ func (db *DB) migrateStatus(ctx context.Context, out io.Writer) error {
 // migrateDown rolls back the most recently applied migration of one set:
 // the project's when module is "", otherwise that of the named Migrator
 // module. Sets are never crossed: the project's down does not touch a
-// module's, whatever was applied last.
-func (db *DB) migrateDown(ctx context.Context, out io.Writer, module string) error {
+// module's, whatever was applied last. The Down that runs is that of the
+// file as it was applied, when its text is recorded. With redo, the file
+// is applied again right after, as it is now.
+func (db *DB) migrateDown(ctx context.Context, out io.Writer, module string, redo bool) error {
 	sqlDB := stdlib.OpenDBFromPool(db.pool)
 	defer func() { _ = sqlDB.Close() }()
 
@@ -499,24 +690,178 @@ func (db *DB) migrateDown(ctx context.Context, out io.Writer, module string) err
 		if err != nil {
 			return ms.wrap(err)
 		}
-		result, err := p.Down(ctx)
+		version, err := p.GetDBVersion(ctx)
+		if err != nil {
+			return ms.wrap(err)
+		}
+		if version == 0 {
+			fmt.Fprintf(out, "%s: nothing to roll back\n", subject)
+			return nil
+		}
+		down, replaced := p, false
+		if source := sourceOf(p, version); source != "" {
+			applied, differs, err := db.asApplied(ctx, ms, version, source)
+			if err != nil {
+				return ms.wrap(err)
+			}
+			if differs {
+				if down, err = applied.provider(sqlDB, true); err != nil {
+					return ms.wrap(err)
+				}
+				replaced = true
+			}
+		}
+		result, err := down.Down(ctx)
 		if errors.Is(err, goose.ErrNoNextVersion) || err == nil && result == nil {
 			fmt.Fprintf(out, "%s: nothing to roll back\n", subject)
 			return nil
 		}
 		if errors.Is(err, goose.ErrVersionNotFound) {
-			version, _ := p.GetDBVersion(ctx)
 			return ms.wrap(fmt.Errorf("version %d is the last one recorded as applied in %s, but no file of that version is there; "+
 				"restore the file (from version control) to roll it back", version, ms.table))
 		}
 		if err != nil {
+			if !replaced {
+				err = fmt.Errorf("%w (the Down of the file as it is now; the text of the file applied is not recorded: "+
+					"it was applied by an earlier gosei and changed since — restore the file, or empty the database with \"gosei db reset\")", err)
+			}
 			return ms.wrap(err)
+		}
+		how := ""
+		if replaced {
+			how = " (as it was applied)"
+		}
+		// The rolled back version's record goes.
+		if _, err := db.syncChecksums(ctx, p, ms); err != nil {
+			return ms.wrap(err)
+		}
+		if !redo {
+			fmt.Fprintf(out, "%s: rolled back %s%s\n", subject, result.Source.Path, how)
+			return nil
+		}
+		if ms.empty(result.Source.Path) {
+			fmt.Fprintf(out, "%s: rolled back %s%s; it has no statements now, so it is not applied again\n", subject, result.Source.Path, how)
+			return nil
+		}
+		if _, err := p.UpByOne(ctx); err != nil {
+			return ms.wrap(fmt.Errorf("rolled back %s%s, then applying it again failed: %w", result.Source.Path, how, err))
 		}
 		if _, err := db.syncChecksums(ctx, p, ms); err != nil {
 			return ms.wrap(err)
 		}
-		fmt.Fprintf(out, "%s: rolled back %s\n", subject, result.Source.Path)
+		fmt.Fprintf(out, "%s: rolled back %s%s and applied it again\n", subject, result.Source.Path, how)
 		return nil
 	}
-	return fmt.Errorf("migrate down: no module %q with migrations", module)
+	if module == "" {
+		return errors.New("migrate: the application has no project migrations (data.WithMigrations)")
+	}
+	return fmt.Errorf("migrate: no module %q with migrations", module)
+}
+
+// development refuses an action that destroys data — reset, redo — unless
+// the database is a development one: DATABASE__DEVELOPMENT is set, which
+// only the .env of a developer does, and APP__ENV, when set, is local. No
+// flag overrides it: production data is never reset by this command.
+func (db *DB) development(action string) error {
+	env := db.env
+	if db.cfg.Development && (env == "" || env == "local") {
+		return nil
+	}
+	if env == "" {
+		env = "local"
+	}
+	return fmt.Errorf("migrate %s: refused: it destroys data, so it runs only on a development database — DATABASE__DEVELOPMENT=true (it is %t), "+
+		"which only the .env of a developer sets, and APP__ENV=local (it is %q). Production data is never reset by this command, and no flag changes that; "+
+		"there, undo a migration with a new one", action, db.cfg.Development, env)
+}
+
+// sourceOf returns the path of the file of a version, or "".
+func sourceOf(p *goose.Provider, version int64) string {
+	for _, s := range p.ListSources() {
+		if s.Version == version {
+			return s.Path
+		}
+	}
+	return ""
+}
+
+// migrateReset empties the schemas the application uses — those of its
+// search_path that exist, public as a rule — with everything in them,
+// creates them again and applies every migration. Other schemas of the
+// database are left alone and listed as such: they may be another
+// application's, or an extension's. It runs only on a development database
+// (development); without yes it lists what it would drop and fails.
+func (db *DB) migrateReset(ctx context.Context, out io.Writer, yes bool) error {
+	rows, err := db.pool.Query(ctx, `
+		SELECT n.nspname, n.nspname = ANY (current_schemas(false)),
+			coalesce(string_agg(c.relname, ', ' ORDER BY c.relname), '')
+		FROM pg_namespace n
+		LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relkind IN ('r', 'p', 'v', 'm')
+		WHERE n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
+		GROUP BY n.nspname ORDER BY n.nspname`)
+	if err != nil {
+		return err
+	}
+	type schema struct {
+		name   string
+		used   bool
+		tables string
+	}
+	var used, others []schema
+	for rows.Next() {
+		var s schema
+		if err := rows.Scan(&s.name, &s.used, &s.tables); err != nil {
+			rows.Close()
+			return err
+		}
+		if s.tables == "" {
+			s.tables = "no tables"
+		}
+		if s.used {
+			used = append(used, s)
+		} else {
+			others = append(others, s)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(used) == 0 {
+		return errors.New("migrate reset: the search_path of the connection names no schema that exists; nothing to reset")
+	}
+	cfg := db.pool.Config().ConnConfig
+	fmt.Fprintf(out, "Database %s at %s:%d. Dropped, with everything in them, every row included:\n", cfg.Database, cfg.Host, cfg.Port)
+	for _, s := range used {
+		fmt.Fprintf(out, "  everything in schema %s: %s\n", s.name, s.tables)
+	}
+	if len(others) > 0 {
+		fmt.Fprintln(out, "Left alone (not in the search_path of the application; drop one yourself if the migrations create it):")
+		for _, s := range others {
+			fmt.Fprintf(out, "  schema %s: %s\n", s.name, s.tables)
+		}
+	}
+	fmt.Fprintln(out, "Then every migration is applied again.")
+	if !yes {
+		return errors.New("migrate reset: nothing was dropped; pass --yes to drop it")
+	}
+	for _, s := range used {
+		id := pgx.Identifier{s.name}.Sanitize()
+		if _, err := db.pool.Exec(ctx, "DROP SCHEMA "+id+" CASCADE"); err != nil {
+			return fmt.Errorf("migrate reset: drop schema %s: %w", s.name, err)
+		}
+		if _, err := db.pool.Exec(ctx, "CREATE SCHEMA "+id); err != nil {
+			return fmt.Errorf("migrate reset: create schema %s: %w", s.name, err)
+		}
+		if s.name == "public" {
+			if _, err := db.pool.Exec(ctx, "GRANT USAGE ON SCHEMA public TO PUBLIC"); err != nil {
+				return fmt.Errorf("migrate reset: %w", err)
+			}
+		}
+	}
+	if err := db.migrateUp(ctx); err != nil {
+		return err
+	}
+	fmt.Fprintln(out)
+	return db.migrateStatus(ctx, out)
 }

@@ -16,7 +16,7 @@
     <input name="name" value="{{.Form.Value "name"}}" placeholder="Name" aria-label="Name" required maxlength="200" />
     <button type="submit">Add</button>
   </form>
-  {{with .Form.Error "name"}}<p class="error">{{.}}</p>{{end}}
+  {{range .Form.Errors "name"}}<p class="error">{{.}}</p>{{end}}
   {{if .List.Items}}
   <ul class="items">{{range .List.Items}}<li>{{.Name}}</li>{{end}}</ul>
   <nav class="pager" hx-boost="true" hx-target="#<%.Name%>-panel" hx-swap="outerHTML">

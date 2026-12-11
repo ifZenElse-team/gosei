@@ -149,9 +149,13 @@ func newGenMigrationCommand(e env) *cobra.Command {
 		Long: `Add the next numbered SQL migration to migrations/.
 
 The project keeps its migrations in one sequence: the file gets the highest
-number in migrations/ plus one, and an empty goose skeleton to fill in. It
-is applied when the application starts next. Never edit a migration that
-has been applied anywhere: add a new one.`,
+number in migrations/ plus one, and an empty goose skeleton to fill in. A
+migration without statements is never applied: it is applied at the first
+start after you fill it in ("gosei dev" restarts on the save).
+
+Never edit a migration that has been applied anywhere but on your machine:
+add a new one. On your machine, "gosei migrate redo" applies the last one
+again after an edit, and "gosei db reset" empties the database.`,
 		Example: `  gosei gen migration add_status_to_orders`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {

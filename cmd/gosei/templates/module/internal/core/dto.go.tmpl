@@ -8,14 +8,9 @@ import (
 	"github.com/ifzenelse-team/gosei/web"
 )
 
-// This file is the HTTP API of the module: what a request may contain and
-// what a response looks like. The OpenAPI document is generated from these
-// types, and requests are validated against their tags.
-//
-// API types are separate from the domain model (service.go) on purpose: the
-// API is a contract with clients and changes on its own schedule. It is not
-// the contract with other modules of the application: that one is api.go of
-// the module, next to module.go.
+// The HTTP API of the module: the OpenAPI document is generated from these
+// types and requests are validated against their tags. They are a contract
+// with clients, separate from the domain model (service.go).
 
 // <%.Entity%>Response is how a <%.EntityWords%> looks in the API.
 type <%.Entity%>Response struct {
@@ -46,10 +41,6 @@ type Update<%.Entity%>Request struct {
 func (r Update<%.Entity%>Request) changes() Changes {
 	return Changes{Name: r.Name}
 }
-
-// Inputs and outputs of the operations. An input binds the parts of a
-// request by tag (path, query, header) and its JSON body as Body; an output
-// carries the response body.
 
 // ListInput is the input of the list operation: a page.
 type ListInput struct {
