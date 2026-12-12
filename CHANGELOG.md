@@ -284,7 +284,8 @@ minor version may change the API.
 - **The account flows of own accounts** (`auth/session`): how people get
   an account is a setting, `AUTH__SIGN_UP` — `closed` (administrators
   create them; the default), `invitation` (administrators also invite an
-  address with roles: `POST /v1/auth/invitations`, `gosei users invite`;
+  address with roles — any role, as when they create a user:
+  `POST /v1/auth/invitations`, `gosei users invite`;
   the person sets a password and is signed in), `open` (anybody also signs
   up, and the account signs in once the address is verified by a link) —
   and `AUTH__PASSWORD_RESET` adds the reset of a forgotten password by a

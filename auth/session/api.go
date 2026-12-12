@@ -531,7 +531,7 @@ func (m *Module) invitationsOp(ctx context.Context, _ *struct{}) (*invitationsOu
 type InviteRequest struct {
 	Email string   `json:"email" minLength:"3" maxLength:"254" doc:"The address to invite; the link is sent there"`
 	Name  string   `json:"name,omitempty" maxLength:"100" doc:"The display name to offer; the person may change it"`
-	Roles []string `json:"roles,omitempty" doc:"The roles the person gets — only roles the inviter has; none by default"`
+	Roles []string `json:"roles,omitempty" doc:"The roles the person gets; none by default"`
 }
 
 type inviteInput struct {

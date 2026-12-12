@@ -417,7 +417,10 @@ The repository holds several Go modules, tied together by `go.work`.
     (`TestTheFlowsOwnTheirTokenPurposes`); an account of the sign-up
     signs in only once its address is verified, and a second sign-up
     never changes its password (`TestSignUpAndVerification`); an
-    invitation grants only roles the inviter has (`TestInvitation`);
+    invitation grants any role when the administrator invites, as
+    creating a user does, and only the roles the inviter has when another
+    user is signed in in the context of `Invite`
+    (`TestTheAdministratorInvitesWithAnyRole`);
   - the role that administers users (`AUTH__ADMIN_ROLE`) is never taken
     from its last enabled holder, nor is that user disabled — API,
     `gosei users` and the methods alike, decided under a lock of the rows
