@@ -36,7 +36,8 @@ internal/orders/       package orders
   service.go           the logic, its errors, and what it needs of other modules
   repository.go        the storage: pgx, GORM or memory, as the project's
   handler_test.go      tests through the HTTP API (package orders_test)
-  templates/           the templates of its pages (server-rendered projects only)
+templates/orders/      the templates of its pages (server-rendered projects only)
+  index.html
 ```
 
 `gosei new` writes the first module the same way: bare, or a resource
@@ -76,9 +77,11 @@ decodes the answers into `orders.OrderResponse`. A test of the logic
 alone, with a stub, is package `orders` and builds what it needs —
 `newService(nil, stubUsers{})` ([below](#using-another-module)).
 
-The templates of the pages stay in `templates/` next to `module.go`,
-which embeds them: they are edited all the time, and they are in the same
-place in every module and in `internal/site`.
+The templates of its pages are in the directory of the project's
+templates named after it, `templates/orders/`, next to the layout they are
+rendered in; the directory is the module's as its tables are, and the
+architecture check reports another module rendering a page of it
+(`foreign-template`, [Server-rendered pages](pages.md#where-things-are)).
 
 ### A module with both transports
 
@@ -1060,6 +1063,7 @@ and let orders handle it in its own code.
 | `foreign-key-action` | a foreign key between modules with `CASCADE`, `SET NULL` or `SET DEFAULT` |
 | `import` | an import of a package of another module other than its own package (`internal/<name>`) |
 | `foreign-table` | a module's query naming another module's table |
+| `foreign-template` | a module rendering a page of another module's directory of templates (`c.Render("orders/index")` outside `orders`), named by a string constant |
 | `cannot-tell` | a migration statement the check cannot read (below), or a project the go command cannot list |
 | `directive` | an `archtest:allow` without a reason |
 | `registration-order` | `main.go` registers a module before a module it depends on (read from the arguments of `app.Use`: calls of `New`, and variables assigned one) |

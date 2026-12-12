@@ -17,27 +17,41 @@ own.
 ## Where things are
 
 ```
-internal/site/              the shell of the site — what belongs to no module
-  site.go                     the start page; Files() for the view engine
-  templates/layout.html       the layout every page is rendered in
-  templates/home.html         the start page
-  templates/error.html        how an error looks to a visitor
-  templates/partials/         templates shared by all pages
+templates/                  every template of the site, in one directory
+  templates.go                embeds the directory (templates.Files)
+  layout.html                 the layout every page is rendered in
+  home.html                   the start page
+  error.html                  how an error looks to a visitor
+  partials/                   templates shared by all pages
+  auth/                       the pages of the accounts: sign-in.html, account.html, …
+  orders/index.html           the page "orders/index" of the module orders
+internal/site/              the shell's Go code — what belongs to no module
+  site.go                     the start page; Views, the view engine
   static/                     app.css, htmx.min.js, images — served at /static
 internal/orders/            a module
-  module.go                   embeds templates/ and registers the page routes
-  templates/index.html        the page "orders/index"
+  module.go                   registers the page routes, next to its operations
   pages.go                    its pages: handlers that render templates
   pages_test.go
 ```
 
-Pages are owned the way routes are: **a module ships its
-pages, the application ships the shell around them.**
+The templates live in one directory at the root of the project, as in
+most web frameworks: the layout and the page that uses it are next to each
+other, a designer finds every page in one place, and a module's Go code
+stays Go. `templates/templates.go` embeds the directory — Go embeds only
+files under the package that embeds them, which is why the directory is a
+package, like `migrations/`. The static files stay with the site, in
+`internal/site/static/`: they are served by URL (`{{asset "app.css"}}`),
+never by a path a template names, and the engine gets them from
+`site.Views`.
 
-The templates of a module stay in `templates/` next to its `module.go`,
-which embeds them: templates are edited all the time, and they are in the
-same place in every module and in `internal/site`. The page handlers
-render a template by its name and never need the files.
+**A module renders only its own pages** — `templates/<module>/`, the
+directory named after it, which belongs to it as the tables named after
+it do — **and those of the shell** (`home`, `error`, `partials/`). The
+architecture check reports a page of another module's directory named
+by a string constant in `c.Render` or `view.Fragment` of a module (rule
+`foreign-template`, [Modules](modules.md#the-architecture-check)); a name
+built at run time is not seen. A page two modules need is a partial, or
+the other module offers what is on it through its contract.
 
 ## Wiring
 
@@ -53,22 +67,23 @@ app.Use(web.New(cfg.Web, web.WithViews(pages)))
 
 ```go
 // internal/site/site.go
+//go:embed static
+var static embed.FS
+
 func Views(cfg view.Config) *view.Engine {
-	return view.New(cfg, files)   // the shell; options of the engine go here
+	// The templates of templates/, the static files of static/; options
+	// of the engine go here.
+	return view.New(cfg, templates.Files(), view.WithStatic(static))
 }
 ```
 
 `site.Views` is the one place the engine is built: `main.go` and the tests
 of the pages call it, so that what is given to it — the functions of the
-templates — is there in both. A site generated before it has `site.Files()`
-alone, and `main.go` calls `view.New(cfg.View, site.Files())`; give it the
-function above when the layout starts to use a function of its own, and
-call it from `main.go` and the page tests.
+templates — is there in both.
 
 `view.Engine` (package `github.com/ifzenelse-team/gosei/web/view`) is a
-module. At startup it parses the templates of the shell and of every module
-that implements `view.TemplateProvider`; **a template that does not parse
-stops the application**, naming the page.
+module. At startup it parses every template of the directory; **a template
+that does not parse stops the application**, naming the page.
 
 `view.Config`, as the `View` section:
 
@@ -78,22 +93,10 @@ stops the application**, naming the page.
 
 ## A page
 
-A module ships its templates:
-
-```go
-//go:embed templates/*.html
-var templates embed.FS
-
-// Templates implements view.TemplateProvider: templates/index.html is the
-// page "orders/index".
-func (m *Module) Templates() fs.FS { return templates }
-```
-
-The view engine reads a file system that holds nothing but a directory
-`templates` from that directory — the embedded `templates/` as it is; one
-with the `.html` files at its root (`fs.Sub(templates, "templates")`) is
-read as it is. The module registers plain routes for its pages, next to
-its operations, and renders by name:
+A module's page is a file of its directory of templates,
+`templates/orders/index.html`. The module needs nothing to ship it: it
+registers plain routes for its pages, next to its operations, and renders
+by name:
 
 ```go
 func (m *Module) Routes(r *web.Router) {
@@ -109,11 +112,12 @@ func (h *handler) page(c fiber.Ctx) error {
 }
 ```
 
-**Names.** `templates/index.html` of the module `orders` is the page
-`orders/index`. A template of the shell is named after its file:
-`templates/home.html` is `home`.
+**Names.** A template is named after its path in `templates/`, without
+`.html`: `templates/orders/index.html` is the page `orders/index`,
+`templates/home.html` is `home`, `templates/auth/sign-in.html` is
+`auth/sign-in`.
 
-**Layout.** A page is rendered inside `templates/layout.html` of the shell.
+**Layout.** A page is rendered inside `templates/layout.html`.
 The layout declares blocks — `{{block "title" .}}`, `{{block "content" .}}`
 — and a page fills them:
 
@@ -130,7 +134,7 @@ The layout declares blocks — `{{block "title" .}}`, `{{block "content" .}}`
 {{end}}
 ```
 
-Files under `templates/partials/` of the shell are parsed into every page:
+Files under `templates/partials/` are parsed into every page:
 define shared markup there as `{{define "name"}}…{{end}}` and use it with
 `{{template "name" .}}`.
 
@@ -535,7 +539,7 @@ where they go:
 ```go
 // internal/site/site.go: main.go and the page tests both build the engine here
 func Views(cfg view.Config) *view.Engine {
-	return view.New(cfg, files, view.WithFuncs(template.FuncMap{
+	return view.New(cfg, templates.Files(), view.WithStatic(static), view.WithFuncs(template.FuncMap{
 		"lang": func(c fiber.Ctx) string { return viewer(c).Lang },                          // <html lang="{{lang}}">
 		"t":    func(c fiber.Ctx, s string, args ...any) string { return viewer(c).T(s, args...) }, // {{t "Orders"}}, {{t .Title}}
 		"when": func(c fiber.Ctx, at time.Time) string { return viewer(c).When(at) },        // {{when .CreatedAt}}
@@ -585,7 +589,7 @@ replace the file.
 A handler returns errors as everywhere else — `web.NotFound(code, detail)`,
 `web.Conflict(…)`. What the client gets depends on who asks:
 
-- a browser (`Accept: text/html`) gets `templates/error.html` of the shell,
+- a browser (`Accept: text/html`) gets `templates/error.html`,
   rendered in the layout, with the status. The template receives the
   problem: `.Status`, `.Title`, `.Detail`, `.Code`, `.RequestID`, and
   `.Errors`, the field errors of a refused input (`web.Invalid`), each with
@@ -676,8 +680,9 @@ A module created before the project had pages has only an API. To give it
 pages:
 
 1. Generate a reference: `gosei gen module scratch --resource` creates a module with
-   `pages.go`, `templates/index.html` and `pages_test.go`.
-2. Copy those three to the same places in your module, with `start` of
+   `pages.go` and `pages_test.go`, and its page `templates/scratch/index.html`.
+2. Copy those three to the same places for your module
+   (`templates/<module>/index.html`), with `start` of
    its `handler_test.go`, and rename `scratch` to its name; make
    `pageData` and the template show your entity; the form binds the
    `createInput` of your `dto.go`, the list its `listInput`. (A module
@@ -685,9 +690,45 @@ pages:
    its page does the same.) (In a module with a closed part, of v0.5.0 to
    v0.8.0, they go into `internal/core/`, with its exported names:
    `Handler`, `CreateInput`, `ListInput`, `package core_test`.)
-3. In `module.go`: embed `templates/*.html` and add `Templates()`, `Nav()`
-   and the two page routes, as `internal/scratch/module.go` does.
-4. Remove `internal/scratch` and its line in `main.go`.
+3. In `module.go`: add `Nav()` and the two page routes, as
+   `internal/scratch/module.go` does.
+4. Remove `internal/scratch`, `templates/scratch` and its line in
+   `main.go`.
+
+## Templates of the earlier layout
+
+A site generated by gosei v0.8.0 and before keeps the shell's templates in
+`internal/site/templates/` (the pages of the accounts among them, as
+`sign-in.html`), embedded with the static files by `internal/site`, and
+each module's in its own `templates/`, which its `module.go` embeds and
+hands over with `Templates()` (`view.TemplateProvider`). It keeps working:
+the engine tells the layouts apart by where `layout.html` is, the pages of
+the accounts are found under either name, and `gosei gen module` writes the
+page of a new module into the module there. A project has the layout of one
+directory when it has `templates/templates.go`. To move one by hand:
+
+1. Move the project to this version of gosei (`gosei pin <version>`).
+2. `mkdir -p templates/auth`; `git mv` the shell's templates —
+   `internal/site/templates/{layout,home,error}.html` and `partials/` — to
+   `templates/`, and the pages of the accounts (`sign-in.html`,
+   `account.html`, `sign-up.html`, `verify.html`, `invitation.html`,
+   `forgot-password.html`, `reset-password.html`, those the site has) to
+   `templates/auth/`.
+3. For each module with pages: `mkdir templates/<module>` and
+   `git mv internal/<module>/templates/*.html templates/<module>/`; in its
+   `module.go` delete `//go:embed templates/*.html`, `var templates
+   embed.FS` and the method `Templates`, and the imports `embed` and
+   `io/fs` left unused (`goimports -w`).
+4. Write `templates/templates.go` — the one of a new project
+   (`gosei new` in a scratch directory with `--frontend templates`), its
+   `//go:embed *` and `Files()`.
+5. In `internal/site/site.go`, embed `static` alone
+   (`//go:embed static` / `var static embed.FS`), delete `Files()`, build
+   the engine with `view.New(cfg, templates.Files(), view.WithStatic(static))`
+   and import `<module path>/templates`. A page test or `main.go` that
+   called `site.Files()` calls `site.Views` instead.
+6. Run `go vet ./...`, `go test ./...` and `gosei docs`: the documents now
+   describe the one directory, and `gosei gen module` writes there.
 
 ## Values of a request
 

@@ -100,7 +100,31 @@ The repository holds several Go modules, tied together by `go.work`.
   server, `gosei build`; `usesVite` (`.Vite`) what only Vite brings.
   `templates/site` is the shell of a site with server-rendered pages; its
   `.html` files are Go templates of the *generated project* (`{{ }}`), which
-  is exactly why the generator uses other delimiters. Its `layout.html` is
+  is exactly why the generator uses other delimiters. **The templates of a
+  site are one directory at the root of the project, `templates/`, as in
+  Symfony** (the owner's decision, 2026-12-13): `templates/templates.go`
+  embeds it (`//go:embed *`; Go embeds only below the embedding package,
+  as `migrations/migrations.go` does), with `layout.html`, `home.html`,
+  `error.html`, `partials/`, the pages of the accounts in `auth/`
+  (`sessionPages`) and each module's in `templates/<module>/`, which
+  belongs to it as its tables do (`archtest`, rule `foreign-template`).
+  `internal/site` keeps the Go code of the shell — the start page,
+  `site.Views`, which builds the engine with
+  `view.New(cfg, templates.Files(), view.WithStatic(static))` — and
+  `static/`, which is served by URL, not named by a template, so it did not
+  move. The layout of v0.8.0 and before — the shell's templates in
+  `internal/site/templates` with `static/`, each module's in its own
+  `templates/` handed over by `Templates()` (`view.TemplateProvider`) — is
+  read, never converted, never written for a new site: `rootTemplates`
+  (`templates/templates.go` exists, `.RootTemplates`) tells the two
+  apart like `projectMigrations` does the migrations; in the earlier one
+  `gosei gen module` embeds the page in the module (`generateModule`
+  renames the module's `templates/` to `templates/<module>` only in the new
+  one), `gosei add auth session` writes next to the shell's templates
+  (`sessionPagePath`), and the documents describe what the project has.
+  `web/view` tells them apart by where `layout.html` is, and
+  `auth/session` finds its pages as `auth/<name>` or `<name>`
+  (`Module.template`). Its `layout.html` is
   the same for every project: what differs by the choices (sign-in,
   sign-out) it asks at run time with `user` and `can`, so that
   `gosei add auth session` needs no edit of it. A file named `dot_x`
@@ -116,8 +140,7 @@ The repository holds several Go modules, tied together by `go.work`.
 - `cmd/gosei/templates/module` is a module of the current shape: **one
   package**, `internal/<name>` — `module.go` (the assembly), `api.go` (the
   contract, which starts as comments only), `dto.go`, `handler.go`,
-  `pages.go`, `service.go`, `repository.go`, `templates/` of the pages
-  (which `Templates()` hands over as embedded), `migrations/` in the old
+  `pages.go`, `service.go`, `repository.go`, `migrations/` in the old
   layout of migrations, and the tests, package `<name>_test`, which build
   the module by its `New`. What only the module uses is unexported —
   `handler`, `service`, `repository` and their constructors, the errors
@@ -145,9 +168,9 @@ The repository holds several Go modules, tied together by `go.work`.
   built on the inputs of its operations — the form on `createInput` with
   `view.Submit`, the list on `listInput` with `web.Bind` — so that it has
   no rule of its own; its test (`pages_test.go`) starts the module with
-  `start` of `handler_test.go`. The templates of the pages are in
-  `templates/` on purpose: they are edited all the time and are found in
-  the same place in every module and in `internal/site`.
+  `start` of `handler_test.go`. Its template is
+  `templates/module/templates/index.html.tmpl`, written to
+  `templates/<module>/index.html` of the project (above).
   **Earlier shapes are read, never converted, never written.** gosei
   v0.5.0 to v0.8.0 generated modules with a closed part: `module.go` and
   `api.go` in the root package, everything else in
@@ -223,7 +246,9 @@ The repository holds several Go modules, tied together by `go.work`.
   modules and their shapes (`Single`: one package with `api.go`;
   `Closed`: a closed part; `Flat`: neither), their dependencies (imports),
   the uses of their contracts, the tables of the migrations and
-  their foreign keys, the tables named in queries, the order in which
+  their foreign keys, the tables named in queries, the pages of another
+  module's directory of templates named in `Render`/`Fragment`
+  (`templateRefs`, string constants only), the order in which
   `main.go` registers the modules (`readRegistrations`: the arguments of
   `Use`) and the order of the migrations (a key to a table created later,
   `foreignKey.before`). It reads SQL with a
@@ -546,9 +571,10 @@ The repository holds several Go modules, tied together by `go.work`.
   refer to `gosei_auth_users (id)`); a change to them is a new migration
   there, compatible with the instances of the previous version still
   running (`TestAUserOfThePreviousVersionSignsIn`). The templates of the
-  pages of `session.WithPages` are the site's (`sessionPages` in
-  `cmd/gosei/scaffold.go`, which `gosei add auth session` writes too); a
-  page the module adds needs its template there, and the account page is
+  pages of `session.WithPages` are the site's, `templates/auth/<name>.html`
+  (`sessionPages` in `cmd/gosei/scaffold.go`, which `gosei add auth
+  session` writes too, to `internal/site/templates/<name>.html` in a site
+  of the earlier layout); a page the module adds needs its template there, and the account page is
   served only where the site has it, so that a site of an earlier version
   still starts. `archtest` allows exactly that reference (rule
   `framework-table`). In the templates, everything authentication adds is

@@ -32,8 +32,34 @@ minor version may change the API.
   `api.go` what its aliases named). The OpenAPI document and
   `schema.d.ts` do not change.
 
+- **Templates: nothing to move.** A site generated before — the shell's
+  templates in `internal/site/templates`, each module's in its own
+  `templates/` with `Templates()` — keeps working: the engine reads that
+  layout, the pages of the accounts are found as before, and
+  `gosei gen module` and `gosei add auth session` write into it. Moving
+  to the one directory is optional, by hand, in six steps: "Templates of
+  the earlier layout" in `docs/pages.md` (`git mv` the templates to
+  `templates/`, `templates/auth/` and `templates/<module>/`, drop the
+  modules' `Templates()`, add `templates/templates.go`, build the engine
+  with `view.New(cfg, templates.Files(), view.WithStatic(static))`).
+
 ### Changed
 
+- **The templates of a site are one directory, `templates/` at the root
+  of the project.** A new site (`--frontend templates`,
+  `gosei add frontend templates`) has `templates/templates.go` (it embeds
+  the directory), `layout.html`, `home.html`, `error.html`, the pages of
+  the accounts in `templates/auth/`, and the page of each module in
+  `templates/<module>/` (`orders/index`); `internal/site` keeps the start
+  page, `site.Views` and `static/`, and a module no longer embeds its
+  templates nor implements `Templates()`. `view.New` takes the directory of
+  the templates and the new option `view.WithStatic`; a file system of the
+  earlier layout is still read as before. The pages of `session.WithPages`
+  are `auth/sign-in`, `auth/account`, …, or the earlier names in a site
+  that has them there. The new rule `foreign-template` of the architecture
+  check reports a module rendering a page of another module's directory
+  (`c.Render("orders/index")` outside `orders`), named by a string
+  constant. `gosei gen module partials` is refused in a site.
 - **A module is one package** (#136). `gosei gen module`, `gosei new
   --first-module`, `--resource` (with its pages and every storage),
   `--pipeline` and `--grpc` write `internal/<name>` alone: `module.go`
