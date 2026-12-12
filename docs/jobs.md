@@ -33,9 +33,9 @@ step is committed with what caused it, or not at all.
 ## Declaring a job
 
 A job is a Go value type with a stable name, declared by the module that
-executes it, in its closed part (`internal/core`), where its handler is.
-When other modules enqueue it, the contract names it too —
-`type Send = core.Send` in `api.go`:
+executes it, where its handler is. A job only the module enqueues is
+unexported (`type send struct`); one other modules enqueue is part of the
+contract, declared in `api.go`:
 
 ```go
 // internal/campaigns/api.go — a job is a plain type; its handlers use "github.com/ifzenelse-team/gosei/jobs"
@@ -67,7 +67,7 @@ typed handler with `jobs.On`, with the settings of the kind:
 ```go
 // Jobs implements jobs.Worker: the jobs the module executes.
 func (m *Module) Jobs(r *jobs.Registry) {
-	jobs.On(r, m.service.Send,
+	jobs.On(r, m.service.send,
 		jobs.Rate(100, time.Second), // the mail provider's limit
 		jobs.Concurrency(8),
 		jobs.MaxAttempts(5),
@@ -133,10 +133,10 @@ string like the ID of an event (`events.DeliveryFrom(ctx).ID`), so one
 with the effect, under a unique constraint, in the same transaction:
 
 ```go
-func (s *Service) Send(ctx context.Context, j campaigns.Send) error {
+func (s *service) send(ctx context.Context, j campaigns.Send) error {
 	info, _ := jobs.InfoFrom(ctx)
 	return s.tx.Tx(ctx, func(ctx context.Context) error {
-		done, err := s.repo.MarkBatchSent(ctx, info.ID) // INSERT … ON CONFLICT DO NOTHING
+		done, err := s.repo.markBatchSent(ctx, info.ID) // INSERT … ON CONFLICT DO NOTHING
 		if err != nil || done {
 			return err
 		}
@@ -183,9 +183,9 @@ or of `orm.Tx` in a GORM project — so the job is committed with the
 change or not at all:
 
 ```go
-func (s *Service) Start(ctx context.Context, id int64) error {
+func (s *service) start(ctx context.Context, id int64) error {
 	return s.tx.Tx(ctx, func(ctx context.Context) error {
-		if err := s.repo.MarkStarted(ctx, id); err != nil {
+		if err := s.repo.markStarted(ctx, id); err != nil {
 			return err
 		}
 		return s.queue.Enqueue(ctx, Prepare{Campaign: id}, jobs.Unique(fmt.Sprint("campaign-", id)))
@@ -224,8 +224,8 @@ job, in the order given — **one statement**, in the transaction the
 context carries, all of them or none:
 
 ```go
-func (s *Service) Prepare(ctx context.Context, p Prepare) error {
-	batches, err := s.repo.Batches(ctx, p.Campaign, 500)
+func (s *service) prepare(ctx context.Context, p Prepare) error {
+	batches, err := s.repo.batches(ctx, p.Campaign, 500)
 	if err != nil {
 		return err
 	}
@@ -316,9 +316,9 @@ stored by the handlers in the module's own tables.
 ### Steering a group
 
 ```go
-func (s *Service) Pause(ctx context.Context, id uuid.UUID) error {
+func (s *service) pause(ctx context.Context, id uuid.UUID) error {
 	return s.tx.Tx(ctx, func(ctx context.Context) error {
-		if err := s.repo.SetState(ctx, id, StatePaused); err != nil {
+		if err := s.repo.setState(ctx, id, StatePaused); err != nil {
 			return err
 		}
 		return s.queue.PauseGroup(ctx, Mailings, id.String())
@@ -374,18 +374,18 @@ kind of groups:
 
 ```go
 func (m *Module) Jobs(r *jobs.Registry) {
-	jobs.OnGroupDone(r, "campaigns.mailing", m.service.MailingDone)
+	jobs.OnGroupDone(r, "campaigns.mailing", m.service.mailingDone)
 }
 
 // MailingDone marks the campaign sent: every message is final.
-func (s *Service) MailingDone(ctx context.Context, d jobs.GroupDone) error {
+func (s *service) mailingDone(ctx context.Context, d jobs.GroupDone) error {
 	id, err := uuid.Parse(d.Group.Key)
 	if err != nil {
 		return err
 	}
 	return s.tx.Tx(ctx, func(ctx context.Context) error {
 		// Idempotent: a campaign that is sent already stays as it is.
-		return s.repo.MarkSent(ctx, id, d.Counts.Done, d.Counts.Failed, d.Counts.Cancelled)
+		return s.repo.markSent(ctx, id, d.Counts.Done, d.Counts.Failed, d.Counts.Cancelled)
 	})
 }
 ```
@@ -519,9 +519,9 @@ durable queue, keeps such schedules:
 
 ```go
 // Create stores the newsletter and its schedule together.
-func (s *Service) Create(ctx context.Context, n Newsletter) error {
+func (s *service) create(ctx context.Context, n Newsletter) error {
 	return s.tx.Tx(ctx, func(ctx context.Context) error {
-		if err := s.repo.Create(ctx, &n); err != nil {
+		if err := s.repo.create(ctx, &n); err != nil {
 			return err
 		}
 		return s.scheduler.Schedule(ctx, "newsletters.issue-"+n.ID.String(), n.Cron, n.Zone, Issue{Newsletter: n.ID})
@@ -529,9 +529,9 @@ func (s *Service) Create(ctx context.Context, n Newsletter) error {
 }
 
 // Delete deletes it, and its schedule.
-func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
+func (s *service) delete(ctx context.Context, id uuid.UUID) error {
 	return s.tx.Tx(ctx, func(ctx context.Context) error {
-		if err := s.repo.Delete(ctx, id); err != nil {
+		if err := s.repo.delete(ctx, id); err != nil {
 			return err
 		}
 		return s.scheduler.Unschedule(ctx, "newsletters.issue-"+id.String())

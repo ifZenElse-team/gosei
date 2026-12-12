@@ -139,7 +139,7 @@ The newsletter module puts a link into every e-mail; the link works
 without a session, for ever, and names the subscriber and the mailing:
 
 ```go
-// internal/newsletter/internal/core/links.go
+// internal/newsletter/links.go
 const purposeUnsubscribe = "newsletter.unsubscribe"
 
 type unsubscribeRef struct {
@@ -147,39 +147,39 @@ type unsubscribeRef struct {
 	Mailing    uuid.UUID
 }
 
-type Links struct {
+type links struct {
 	tokens  sign.CompactToken[unsubscribeRef]
 	baseURL string
 }
 
-func NewLinks(signer *sign.Signer, baseURL string) *Links {
-	return &Links{tokens: sign.Compact[unsubscribeRef](signer, purposeUnsubscribe), baseURL: baseURL}
+func newLinks(signer *sign.Signer, baseURL string) *links {
+	return &links{tokens: sign.Compact[unsubscribeRef](signer, purposeUnsubscribe), baseURL: baseURL}
 }
 
-// Unsubscribe is the URL of the link in an e-mail of the mailing.
-func (l *Links) Unsubscribe(subscriber, mailing uuid.UUID) string {
+// unsubscribe is the URL of the link in an e-mail of the mailing.
+func (l *links) unsubscribe(subscriber, mailing uuid.UUID) string {
 	return l.baseURL + "/v1/newsletter/unsubscribe/" + l.tokens.Issue(unsubscribeRef{Subscriber: subscriber, Mailing: mailing})
 }
 
-// internal/newsletter/internal/core/handler.go
-type UnsubscribeInput struct {
+// internal/newsletter/handler.go
+type unsubscribeInput struct {
 	Token string `path:"token" maxLength:"512"`
 }
 
-func (h *Handler) Unsubscribe(ctx context.Context, in *UnsubscribeInput) (*struct{}, error) {
+func (h *handler) unsubscribe(ctx context.Context, in *unsubscribeInput) (*struct{}, error) {
 	ref, err := h.links.tokens.Verify(in.Token)
 	if err != nil {
-		return nil, web.NotFound(CodeLinkNotFound, "this link is not known: open it again from the e-mail")
+		return nil, web.NotFound(codeLinkNotFound, "this link is not known: open it again from the e-mail")
 	}
-	return nil, h.service.Unsubscribe(ctx, ref.Subscriber, ref.Mailing)
+	return nil, h.service.unsubscribe(ctx, ref.Subscriber, ref.Mailing)
 }
 
 // internal/newsletter/module.go
-huma.Post(api, "/unsubscribe/{token}", m.handler.Unsubscribe, func(op *huma.Operation) {
+huma.Post(api, "/unsubscribe/{token}", m.handler.unsubscribe, func(op *huma.Operation) {
 	op.OperationID, op.Summary = "newsletter-unsubscribe", "Unsubscribe by the link of an e-mail"
 	op.DefaultStatus = http.StatusNoContent
 }, web.Public(), web.RateLimit(30, time.Minute, web.ByIP()),
-	web.ErrorCodes(http.StatusNotFound, core.CodeLinkNotFound))
+	web.ErrorCodes(http.StatusNotFound, codeLinkNotFound))
 ```
 
 The operation is public — the reader of an e-mail has no account — and
@@ -207,7 +207,7 @@ subscriber's ID and an HMAC-SHA256 of it under its own key, cut to 16
 bytes:
 
 ```go
-// internal/subscribers/internal/core/token.go
+// internal/subscribers/token.go
 type Tokens struct {
 	tokens sign.Token[unsubscribe]
 	legacy [][]byte // SUBSCRIBERS__TOKEN_SECRET and its previous keys; none: no earlier token verifies

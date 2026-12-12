@@ -824,7 +824,7 @@ declares what it needs of the accounts as an interface of its own, which
 `*session.Module` satisfies:
 
 ```go
-// internal/issues/internal/core/service.go
+// internal/issues/service.go
 type People interface {
 	UsersByID(ctx context.Context, ids []string) (map[string]session.User, error)
 	FindUsers(ctx context.Context, text string, limit int) ([]session.User, error)

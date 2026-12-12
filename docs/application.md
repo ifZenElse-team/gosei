@@ -111,9 +111,9 @@ app.Use(people, orders.New(db, people)) // orders takes the contract of users
 app.Use(web.New(cfg.Web))       // stops accepting requests first
 ```
 
-How one module uses another — the contract in its `api.go`, the closed
-`internal/` part, the rules for tables — is in [Modules and their
-boundaries](modules.md).
+How one module uses another — the contract in its `api.go`, which the
+architecture test keeps the others to, the rules for tables — is in
+[Modules and their boundaries](modules.md).
 
 A publisher of [events](events.md) (`events.NewBus`, `outbox.New`) is
 created before the modules that publish, so that they can take it, and

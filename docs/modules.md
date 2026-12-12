@@ -997,23 +997,25 @@ deliveries of the running application and `gosei jobs status` its jobs; see
 When the event comes from **another service** — the orders service
 publishes `orders.created`, a billing module of this application reacts —
 the module cannot import the package that declares it. It declares the
-event itself, unexported, with the stable name and the fields it reads,
-next to its other subscriptions in `events.go`, and subscribes with
+event itself, with the stable name and the fields it reads, next to its
+other subscriptions in `events.go`, and subscribes with
 `events.OnExternal` instead of `events.On`:
 
 ```go
 // internal/billing/events.go
 
-// orderCreated is published by the orders service.
-type orderCreated struct {
+// OrderCreated is published by the orders service. It is exported for the
+// tests of billing (package billing_test); it is not in api.go, so it is no
+// part of the contract.
+type OrderCreated struct {
 	ID   uuid.UUID `json:"id"`
 	Name string    `json:"name"`
 }
 
-func (orderCreated) EventName() string { return "orders.created" }
+func (OrderCreated) EventName() string { return "orders.created" }
 
 func (m *Module) Subscribe(s *events.Subscriptions) {
-	events.OnExternal(s, m.service.onOrderCreated)
+	events.OnExternal(s, m.service.orderCreated)
 }
 ```
 

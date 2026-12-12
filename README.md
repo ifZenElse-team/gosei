@@ -49,7 +49,7 @@ gosei dev      # starts PostgreSQL, the API and the frontend dev server
 The API is at http://127.0.0.1:8080, its documentation at `/docs`. Then:
 
 ```sh
-gosei gen module invoices --resource # internal/invoices: its contract (api.go), routes; handlers, service, repository, tests in internal/invoices/internal/core; its migration in migrations/
+gosei gen module invoices --resource # internal/invoices, one package: its contract (api.go), routes, handlers, service, repository, tests; its migration in migrations/
 gosei modules --check     # the modules, their dependencies and tables; the check of their boundaries
 gosei gen migration add_status_to_orders   # the next SQL migration in migrations/
 gosei add                 # add a database, a frontend, authentication, gRPC or a broker to a project created without one
@@ -150,11 +150,13 @@ what they need to their constructors. For open-ended extension points use
 
 ## Module boundaries
 
-A generated module is its root package — `module.go` (the assembly) and
-`api.go`, its **contract** — and a closed part, `internal/<name>/internal/core`,
-that the Go compiler keeps every other module out of. A module that needs
-another imports that module's root package and takes its contract in the
-constructor; the imports are the dependency graph, and Go refuses cycles.
+A generated module is one package, `internal/<name>`: `module.go` (the
+assembly), `api.go` — its **contract** — and the rest, unexported where
+nothing else needs it. Other modules use only what `api.go` declares; the
+architecture test reports any other use of the package, with the file,
+the line and the fix. A module that needs another imports that module's
+package and takes its contract in the constructor; the imports are the
+dependency graph, and Go refuses cycles.
 
 A table belongs to the module it is named after (`orders`, `orders_lines`);
 a module queries only its own tables; a foreign key to another module's
@@ -236,7 +238,7 @@ app.Use(rpc.New(cfg.GRPC)) // GRPC__PORT, GRPC__REFLECTION, …
 
 // a module: its generated service over the same service layer as HTTP
 func (m *Module) Services(r *rpc.Registrar) {
-	ordersv1.RegisterOrderServiceServer(r, core.NewGRPCHandler(m.handler))
+	ordersv1.RegisterOrderServiceServer(r, &grpcHandler{service: m.handler.service})
 }
 ```
 
@@ -409,7 +411,7 @@ func (m *Module) get(ctx context.Context, in *getInput) (*orderOutput, error) {
   implementing `gosei.CommandProvider`.
 - **Tests.** `webtest.New(t, modules)` runs the application on a free port
   and returns a client; see the generated
-  `internal/<name>/internal/core/handler_test.go`.
+  `internal/<name>/handler_test.go`.
 
 ## Data
 

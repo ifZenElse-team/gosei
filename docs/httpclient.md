@@ -147,7 +147,7 @@ func (m *Module) Subscribe(s *events.Subscriptions) {
 	if m.service == nil {
 		return // off: nothing is kept for it
 	}
-	events.On(s, m.service.OnOrderCreated)
+	events.On(s, m.service.onOrderCreated)
 }
 ```
 
@@ -158,13 +158,13 @@ interface with only what it uses, like any other dependency:
 
 ```go
 // internal/notifications/module.go
-func New(db *data.DB, notifier core.Notifier) *Module {
-	return &Module{service: core.NewService(core.NewRepository(db), notifier)}
+func New(db *data.DB, notifier Notifier) *Module {
+	return &Module{service: newService(newRepository(db), notifier)}
 }
 ```
 
 ```go
-// internal/notifications/internal/core/service.go
+// internal/notifications/service.go
 
 // Notifier is the notifier service. *httpclient.Client implements it.
 type Notifier interface {
@@ -180,8 +180,8 @@ type sendResponse struct {
 	ID string `json:"id"`
 }
 
-// Send asks the notifier to send a message now, from a request.
-func (s *Service) Send(ctx context.Context, to, message string) (string, error) {
+// send asks the notifier to send a message now, from a request.
+func (s *service) send(ctx context.Context, to, message string) (string, error) {
 	req, err := httpclient.NewJSONRequest(ctx, http.MethodPost, "/notifications", sendRequest{To: to, Message: message})
 	if err != nil {
 		return "", err
@@ -204,7 +204,7 @@ status and the first 512 bytes of the body:
 ```go
 var se *httpclient.StatusError
 if errors.As(err, &se) && se.Status == http.StatusNotFound {
-	return ErrNoSuchRecipient
+	return errNoSuchRecipient
 }
 ```
 
@@ -225,8 +225,8 @@ what tells the calls apart (`d.ID + ":" + recipient`): with the same key
 the service would take the second call for the first one applied again.
 
 ```go
-// OrderCreated sends the notification of a new order.
-func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
+// orderCreated sends the notification of a new order.
+func (s *service) orderCreated(ctx context.Context, e orders.Created) error {
 	d, _ := events.DeliveryFrom(ctx)
 	req, err := httpclient.NewJSONRequest(ctx, http.MethodPost, "/notifications",
 		sendRequest{To: e.Email, Message: "Order " + e.Name + " is placed"})

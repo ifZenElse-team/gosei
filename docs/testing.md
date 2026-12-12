@@ -16,8 +16,8 @@ to run on every save.
 ## A module through HTTP
 
 ```go
-// internal/orders/internal/core/handler_test.go
-package core_test
+// internal/orders/handler_test.go
+package orders_test
 
 import (
 	"net/http"
@@ -27,13 +27,12 @@ import (
 	"github.com/ifzenelse-team/gosei/web/webtest"
 
 	"example.com/shop/internal/orders"
-	"example.com/shop/internal/orders/internal/core"
 )
 
 func TestCreateOrder(t *testing.T) {
 	c := webtest.New(t, []gosei.Module{orders.New()})
 
-	var created core.OrderResponse
+	var created orders.OrderResponse
 	c.Post("/v1/orders", map[string]any{"name": "first"}).
 		RequireStatus(http.StatusCreated).
 		JSON(&created)
@@ -46,10 +45,13 @@ func TestCreateOrder(t *testing.T) {
 }
 ```
 
-The test of a generated module lives in its closed part, next to the
-handlers, in the package `core_test`: it builds the module with `New` of
-the root package (`internal/orders`), as `main.go` does, and uses the API
-types of `core`. A test package may import both; no cycle arises.
+The test of a generated module lives next to its handlers, in the package
+`orders_test`: it builds the module with `New`, as `main.go` does, and
+decodes the answers into the API types of `dto.go`. They are the module's
+own: a test of another module that used them would fail the architecture
+test. A test of the logic alone, which needs what is unexported — the
+service with a stub of what it takes — is in the package itself,
+`package orders` ([Modules](modules.md#using-another-module)).
 
 The generated tests cover every operation — `TestCreateGetAndList` (the
 list newest first, page by page), `TestUpdate` (a partial update, 409
@@ -146,7 +148,7 @@ a gRPC server on a free local port, and a connection to it for the
 generated client.
 
 ```go
-// internal/orders/internal/core/grpc_test.go
+// internal/orders/grpc_test.go
 func TestGRPCErrors(t *testing.T) {
 	c := rpctest.New(t, []gosei.Module{orders.New()})
 	client := ordersv1.NewOrderServiceClient(c.Conn)
@@ -452,7 +454,7 @@ stub of it — see [Modules and their boundaries](modules.md#using-another-modul
   `broker := events.NewMemoryBroker(events.BrokerConfig{})`. After `Wait`,
   `broker.Published()` holds what was announced (decode it with
   `events.DecodeEnvelope`); an event of another service is
-  `broker.Announce(ctx, "billing", core.PaymentCaptured{…})`, received
+  `broker.Announce(ctx, "billing", orders.PaymentCaptured{…})`, received
   once `broker.Wait(ctx)` returns and handled once `box.Wait(ctx)` does.
   Two applications in one test share one `MemoryBroker`;
   `broker.SetDown(err)` takes it away. A handler of `events.OnExternal`

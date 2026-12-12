@@ -151,16 +151,16 @@ line that every field its handlers read is sent, with a type that decodes,
 and that a field it requires is always sent:
 
 ```go
-// internal/orders/internal/core/contract_test.go
+// internal/orders/contract_test.go
 func TestTheEventsOfBillingAreReadAsItPublishesThem(t *testing.T) {
-	eventstest.CheckContract(t, "../../../../contracts/billing.events.json",
-		core.PaymentCaptured{}, core.PaymentFailed{})
+	eventstest.CheckContract(t, "../../contracts/billing.events.json",
+		orders.PaymentCaptured{}, orders.PaymentFailed{})
 }
 ```
 
 ```
 events: what this service reads of the events of billing is not in their contract:
-  payments.captured (core.PaymentCaptured): "orderId" is read and not sent: renamed or removed by the publisher
+  payments.captured (orders.PaymentCaptured): "orderId" is read and not sent: renamed or removed by the publisher
 ```
 
 **What changes a contract, and how.**
@@ -252,9 +252,10 @@ event itself — the stable name and the fields it reads — and subscribes
 with `events.OnExternal`:
 
 ```go
-// internal/billing/internal/core/foreign.go
+// internal/billing/events.go
 
-// OrderCreated is published by the orders service.
+// OrderCreated is published by the orders service. It is exported for the
+// tests of billing; not being in api.go, it is no part of its contract.
 type OrderCreated struct {
 	ID   uuid.UUID `json:"id"`
 	Name string    `json:"name"`
@@ -265,9 +266,9 @@ func (OrderCreated) EventName() string { return "orders.created" }
 ```
 
 ```go
-// internal/billing/module.go
+// internal/billing/events.go
 func (m *Module) Subscribe(s *events.Subscriptions) {
-	events.OnExternal(s, m.service.OrderCreated) // func(ctx context.Context, e core.OrderCreated) error
+	events.OnExternal(s, m.service.orderCreated) // func(ctx context.Context, e OrderCreated) error
 }
 ```
 
@@ -331,7 +332,7 @@ retry changes a stored payload. `events status` shows it with the event,
 the field and the publisher:
 
 ```
-events: payments.captured from billing carries no "orderId", which core.PaymentCaptured requires: the publisher renamed or removed it; …
+events: payments.captured from billing carries no "orderId", which orders.PaymentCaptured requires: the publisher renamed or removed it; …
 ```
 
 Deploy a consumer that reads what the publisher sends (or a publisher
@@ -574,7 +575,7 @@ broker returns once the inbox has stored it, and `Wait` of the outbox
 once the handlers ran — no polling:
 
 ```go
-if err := broker.Announce(ctx, "orders", core.OrderCreated{ID: id, Name: "Lamp"}); err != nil { … }
+if err := broker.Announce(ctx, "orders", billing.OrderCreated{ID: id, Name: "Lamp"}); err != nil { … }
 if err := broker.Wait(ctx); err != nil { … } // received and stored by the inbox
 if err := box.Wait(ctx); err != nil { … }    // handled
 ```
@@ -584,7 +585,7 @@ contract of the publisher with one line, `eventstest.CheckContract` (see
 [The contract of the public events](#the-contract-of-the-public-events)).
 
 The handler alone is tested like any handler, with
-`eventstest.Deliver(ctx, billing.New(db), core.OrderCreated{…})`.
+`eventstest.Deliver(ctx, billing.New(db), billing.OrderCreated{…})`.
 Two applications in one test share one `MemoryBroker`, each with its own
 database and outbox. `broker.SetDown(err)` makes the broker unavailable
 until `SetDown(nil)`, to test what the application does meanwhile.

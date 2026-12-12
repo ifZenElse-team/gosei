@@ -27,18 +27,17 @@ internal/site/              the shell of the site — what belongs to no module
 internal/orders/            a module
   module.go                   embeds templates/ and registers the page routes
   templates/index.html        the page "orders/index"
-  internal/core/pages.go      its pages: handlers that render templates
-  internal/core/pages_test.go
+  pages.go                    its pages: handlers that render templates
+  pages_test.go
 ```
 
 Pages are owned the way routes are: **a module ships its
 pages, the application ships the shell around them.**
 
-The templates of a module stay next to its `module.go`, not in its closed
-part (`internal/core`, see [Modules and their boundaries](modules.md)):
-templates are edited all the time, and they are in the same place in every
-module and in `internal/site`. The closed part holds the Go code — the page
-handlers render a template by its name and never need the files.
+The templates of a module stay in `templates/` next to its `module.go`,
+which embeds them: templates are edited all the time, and they are in the
+same place in every module and in `internal/site`. The page handlers
+render a template by its name and never need the files.
 
 ## Wiring
 
@@ -99,12 +98,12 @@ its operations, and renders by name:
 ```go
 func (m *Module) Routes(r *web.Router) {
 	…
-	r.Fiber().Get("/orders", web.SignedIn(), m.handler.Page)
-	r.Fiber().Post("/orders", web.SignedIn(), m.handler.Submit)
+	r.Fiber().Get("/orders", web.SignedIn(), m.handler.page)
+	r.Fiber().Post("/orders", web.SignedIn(), m.handler.submit)
 }
 
-// internal/orders/internal/core/pages.go
-func (h *Handler) Page(c fiber.Ctx) error {
+// internal/orders/pages.go
+func (h *handler) page(c fiber.Ctx) error {
 	…
 	return c.Render("orders/index", data)
 }
@@ -174,24 +173,24 @@ type CreateOrderRequest struct {
 	Count int    `json:"count" minimum:"1" maximum:"99"`
 }
 
-type CreateInput struct {
+type createInput struct {
 	Body CreateOrderRequest
 }
 
 // service.go: a rule the tags cannot express, at the member it is about
-var ErrBlankName = problem.Invalid(problem.FieldError("body.name", "must not be blank", nil).WithCode("blank"))
+var errBlankName = problem.Invalid(problem.FieldError("body.name", "must not be blank", nil).WithCode("blank"))
 
 // pages.go
-func (h *Handler) Submit(c fiber.Ctx) error {
-	return view.Submit(c, func(in *CreateInput) (string, error) {
-		_, err := h.service.Create(c.Context(), in.Body.Name, in.Body.Count)
+func (h *handler) submit(c fiber.Ctx) error {
+	return view.Submit(c, func(in *createInput) (string, error) {
+		_, err := h.service.create(c.Context(), in.Body.Name, in.Body.Count)
 		return "/orders", err // where the browser goes when it succeeded
 	}, func(form view.Form) error {
-		return h.page(c, form) // the page again, with the form as it was sent
+		return h.render(c, form) // the page again, with the form as it was sent
 	})
 }
 
-func (h *Handler) page(c fiber.Ctx, form view.Form) error {
+func (h *handler) render(c fiber.Ctx, form view.Form) error {
 	data := pageData{Form: form}
 	… // the rest of the page
 	return c.Render(view.Fragment(c, "orders/index", "panel"), data)
@@ -241,15 +240,15 @@ that edits an item is filled from it, by the JSON names of its members —
 the input, or the response of the API, which has the same names:
 
 ```go
-func (h *Handler) Edit(c fiber.Ctx) error {
-	item, err := h.service.Get(c.Context(), id)
+func (h *handler) edit(c fiber.Ctx) error {
+	item, err := h.service.get(c.Context(), id)
 	…
 	return h.editPage(c, item, view.FormOf(toResponse(item)))
 }
 
-func (h *Handler) Update(c fiber.Ctx) error {
+func (h *handler) update(c fiber.Ctx) error {
 	return view.Submit(c, func(in *UpdateInput) (string, error) { // ID `path:"id"`, Body UpdateOrderRequest
-		_, err := h.service.Update(c.Context(), in.ID, in.Body.changes())
+		_, err := h.service.update(c.Context(), in.ID, in.Body.changes())
 		return "/orders/" + in.ID.String(), err
 	}, func(form view.Form) error { … })
 }
@@ -308,7 +307,7 @@ request that changes something is a form with `method="post"`, never a
 link. See [Authentication](auth.md#cross-site-requests-csrf).
 
 **Access.** A page declares who may open it, like an operation:
-`r.Fiber().Get("/orders", web.SignedIn(), m.handler.Page)`. With
+`r.Fiber().Get("/orders", web.SignedIn(), m.handler.page)`. With
 `web.WithSignInPage`, a browser refused a page for signed-in users is sent
 to the sign-in page, and comes back after signing in; own accounts serve
 that page (`session.WithPages`, the template `sign-in` of the site), the
@@ -325,31 +324,31 @@ request.
 
 ```go
 // dto.go
-type ListInput struct {
+type listInput struct {
 	web.PageQuery                                                        // page, pageSize
 	Status string `query:"status" enum:"open,done"`                       // a filter
 	Q      string `query:"q" maxLength:"200"`                             // a search
 	Sort   string `query:"sort" enum:"created,-created,name,-name" default:"-created"` // the orders offered
 }
 
-func (in ListInput) filter() Filter {
+func (in listInput) filter() Filter {
 	return Filter{Status: in.Status, Query: in.Q, Sort: in.Sort, Limit: in.Limit(), Offset: in.Offset()}
 }
 
 // handler.go: the operation
-func (h *Handler) List(ctx context.Context, in *ListInput) (*ListOutput, error) {
-	items, total, err := h.service.List(ctx, in.filter())
+func (h *handler) list(ctx context.Context, in *listInput) (*listOutput, error) {
+	items, total, err := h.service.list(ctx, in.filter())
 	…
-	return &ListOutput{Body: web.NewPage(out, total, in.PageQuery)}, nil
+	return &listOutput{Body: web.NewPage(out, total, in.PageQuery)}, nil
 }
 
 // pages.go: the page
-func (h *Handler) ListPage(c fiber.Ctx) error {
-	var in ListInput
+func (h *handler) listPage(c fiber.Ctx) error {
+	var in listInput
 	if err := web.Bind(c, &in); err != nil {
 		return err // 422, the error page — the same refusal as the API's
 	}
-	items, total, err := h.service.List(c.Context(), in.filter())
+	items, total, err := h.service.list(c.Context(), in.filter())
 	if err != nil {
 		return err
 	}
@@ -405,7 +404,7 @@ so no column and no fragment a client sends ever reaches a query. With
 pgx, named arguments spare the numbering:
 
 ```go
-// orders are the orders of the list, by the keys of ListInput.Sort; the ID
+// orders are the orders of the list, by the keys of listInput.Sort; the ID
 // breaks ties, so that a page is the same on every request.
 var orders = map[string]string{
 	"created": "created_at, id", "-created": "created_at DESC, id DESC",
@@ -647,9 +646,9 @@ Production needs nothing special: `gosei build`, or `go build`.
 
 A page test runs the module with the view engine and the shell, as `main.go`
 does, and reads HTML. It lives next to the page handlers, in
-`internal/core/pages_test.go` (package `core_test`), and builds the module
-with its `New` from the root package — which hands the templates to the
-engine, so the test needs no path to them. The generated one starts the
+`pages_test.go` (package `orders_test`), and builds the module with its
+`New` — which hands the templates to the engine, so the test needs no path
+to them. The generated one starts the
 module as `handler_test.go` does, with the engine first:
 
 ```go
@@ -677,15 +676,15 @@ A module created before the project had pages has only an API. To give it
 pages:
 
 1. Generate a reference: `gosei gen module scratch --resource` creates a module with
-   `internal/core/pages.go`, `templates/index.html` and
-   `internal/core/pages_test.go`.
+   `pages.go`, `templates/index.html` and `pages_test.go`.
 2. Copy those three to the same places in your module, with `start` of
-   its `internal/core/handler_test.go`, and rename `scratch` to its name;
-   make `pageData` and the template show your entity; the form binds the
-   `CreateInput` of your `dto.go`, the list its `ListInput`. (A module
+   its `handler_test.go`, and rename `scratch` to its name; make
+   `pageData` and the template show your entity; the form binds the
+   `createInput` of your `dto.go`, the list its `listInput`. (A module
    generated by v0.5.0 or earlier lists oldest first and has integer IDs:
-   its page does the same.) (In a flat module, put `pages.go` and
-   `pages_test.go` next to `module.go`, as methods of `Module`.)
+   its page does the same.) (In a module with a closed part, of v0.5.0 to
+   v0.8.0, they go into `internal/core/`, with its exported names:
+   `Handler`, `CreateInput`, `ListInput`, `package core_test`.)
 3. In `module.go`: embed `templates/*.html` and add `Templates()`, `Nav()`
    and the two page routes, as `internal/scratch/module.go` does.
 4. Remove `internal/scratch` and its line in `main.go`.

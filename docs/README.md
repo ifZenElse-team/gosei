@@ -80,14 +80,13 @@ main_test.go       runs it in a test, as main.go assembles it
 config.go          the Config struct: one section per part of the application
 migrations/        SQL migrations of the whole project, one numbered sequence
 architecture_test.go  checks the boundaries between the modules
-internal/orders/   a module
+internal/orders/   a module: one package
   module.go        its name, its routes, its dependencies: the assembly
-  api.go           its contract: what other modules may use
-  internal/core/   the rest, closed to other modules by the Go compiler
-    dto.go         the HTTP API: request and response types
-    handler.go     HTTP handlers
-    service.go     logic and its errors
-    repository.go  storage
+  api.go           its contract: the only part other modules may use
+  dto.go           the HTTP API: request and response types
+  handler.go       HTTP handlers
+  service.go       logic and its errors
+  repository.go    storage
 ```
 
 ```go
