@@ -770,7 +770,7 @@ func TestNewFromWizardAndFromFlags(t *testing.T) {
 	if env := read(t, filepath.Join(dir, "blank", ".env")); !strings.Contains(env, "WEB__PORT=8123") {
 		t.Errorf(".env:\n%s", env)
 	}
-	if gomod := read(t, filepath.Join(dir, "blank", "go.mod")); !strings.HasPrefix(gomod, "module example.com/blank\n") {
+	if gomod := read(t, filepath.Join(dir, "blank", "go.mod")); gomod != "module example.com/blank\n\ngo 1.27\n\ntoolchain go1.27.5\n" {
 		t.Errorf("go.mod:\n%s", gomod)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "blank", ".git")); err == nil {

@@ -286,6 +286,13 @@ internal/<first-module>/      with --first-module: module.go api.go
 architecture_test.go          the check of the boundaries between modules
 ```
 
+`go.mod` says `go 1.27` and `toolchain go1.27.5`: the standard library
+before Go 1.27.5 has vulnerabilities the binary would carry (GO-2026-7052,
+GO-2026-7038). With `GOTOOLCHAIN=auto`, the default, an older Go 1.27
+downloads and runs 1.27.5 for the project, and a newer Go is used as it
+is; with `GOTOOLCHAIN=local` the line is ignored — build with 1.27.5 or
+later yourself. The image builds with the latest 1.27 (`golang:1.27-…`).
+
 A new project holds nothing to delete before the first feature: no
 example module unless `--first-module` names one — and that one bare unless
 `--resource` asks for the full resource —, and a start page with the name

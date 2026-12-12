@@ -82,8 +82,9 @@ request or response type in Go shows up in the frontend's type check;
 | session | `github.com/ifzenelse-team/gosei/auth/session` | core, web, data; `golang.org/x/crypto` (argon2id) |
 | CLI    | `github.com/ifzenelse-team/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
-Every module requires Go 1.27 or newer. The CLI only generates and runs
-code; applications never import it.
+Every module requires Go 1.27 or newer; build applications with Go
+1.27.5 or newer, which a generated project's `toolchain go1.27.5` asks
+for. The CLI only generates and runs code; applications never import it.
 
 ## A minimal application
 

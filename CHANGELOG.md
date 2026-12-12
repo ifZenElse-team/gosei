@@ -525,6 +525,8 @@ minor version may change the API.
 - `golang.org/x/net` v0.64.0 in `web`, `rpc` and `auth/session`
   (GO-2026-7052). The same report and GO-2026-7038 are also in the standard
   library before Go 1.27.5: build applications with Go 1.27.5 or later.
+  The `go.mod` of a new project says `toolchain go1.27.5`, so that an
+  older Go 1.27 switches to it ([CLI](docs/cli.md#gosei-new)).
 
 - **A stopping instance hands its events and jobs over at once.** An
   event received from the broker while the application stopped failed

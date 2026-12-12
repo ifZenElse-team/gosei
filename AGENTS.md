@@ -629,6 +629,13 @@ current tag of the image (Docker Hub, `gcr.io/distroless`), change it
 everywhere it is named (`grep -rn` for the old one), and run
 `TestNewWritesTheFilesOfShipping` and `TestTheImagesOfTheTwoKinds`.
 `bufVersion` (`grpc.go`) is the one buf of the CLI and the CI.
+Every module of the repository says `go 1.27.0`: the language its code
+needs, which every dependent's `go` line must reach — never raise it for
+a security fix of the standard library, which would force the toolchain
+of every user (`GOTOOLCHAIN=local` on an older patch fails). The patch
+release applications must be built with is the `toolchain` line of a
+generated `go.mod` (`goToolchain` in `ship.go`); move it, and say so under
+"Upgrading", when the changelog asks for a newer one.
 
 ## Workflow
 
