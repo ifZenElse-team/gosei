@@ -489,6 +489,8 @@ minor version may change the API.
   `DATABASE__SSLMODE`, `DATABASE__MIGRATE`, `BROKER__PREFIX`, …) is listed
   commented out with its default, as `gosei env --write` lists every
   variable.
+- `migrate status` (`gosei migrate status`) says that the times it prints
+  are UTC, as `jobs status` does.
 
 ### Fixed
 
