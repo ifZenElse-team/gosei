@@ -160,6 +160,13 @@ func TestViolations(t *testing.T) {
 			"contract internal/orders/users.go:17",
 			"contract main.go:11",
 		}},
+		// A page of another module's directory, rendered or as a fragment;
+		// the module's own, the shell's, the accounts', a constant and a
+		// directive pass.
+		{"templates", []string{
+			"foreign-template internal/invoices/module.go:14",
+			"foreign-template internal/invoices/module.go:17",
+		}},
 		{"cannot_tell", []string{
 			"cannot-tell migrations/00001_init.sql:3",
 			"cannot-tell migrations/00001_init.sql:9",
@@ -322,7 +329,7 @@ func TestAliasedEvents(t *testing.T) {
 // The messages say where, which modules, which rule and what to do.
 func TestMessages(t *testing.T) {
 	messages := map[archtest.Rule]string{}
-	for _, name := range []string{"ownership", "module_names", "foreign_keys", "direction", "queries", "imports", "cannot_tell", "contracts"} {
+	for _, name := range []string{"ownership", "module_names", "foreign_keys", "direction", "queries", "imports", "cannot_tell", "contracts", "templates"} {
 		for _, v := range describe(t, name).Violations {
 			if _, ok := messages[v.Rule]; !ok {
 				messages[v.Rule] = v.String()
@@ -338,6 +345,7 @@ func TestMessages(t *testing.T) {
 		archtest.RuleImport:              {"orders imports example.com/shop/internal/users/internal/core, which is not the root package of users", "api.go"},
 		archtest.RuleCannotTell:          {"cannot tell", "DO block", "-- archtest:allow <reason>"},
 		archtest.RuleDirective:           {"without a reason"},
+		archtest.RuleForeignTemplate:     {"internal/invoices/module.go:14:", `invoices renders "orders/index", a page of orders`, "templates/orders/ belongs to orders", "templates/partials/"},
 		archtest.RuleContract: {"internal/orders/orders_test.go:10:", "orders uses users.UserResponse (internal/users/dto.go:3)",
 			"not in the contract of users", "only what internal/users/api.go declares", "Declare what is needed in internal/users/api.go", "or stop using it"},
 	} {

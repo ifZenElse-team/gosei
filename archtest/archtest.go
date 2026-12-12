@@ -38,6 +38,12 @@
 //     a closed module the compiler enforces it for internal/; the check also
 //     reports other packages of it. Imports of a flat module are reported as
 //     notes: it has no contract to protect.
+//   - A module renders only its own pages — those of its directory of
+//     templates, templates/<module>/ — and those of the shell: a string
+//     constant that names a page of another module's directory
+//     ("orders/index", "orders/index#list") handed to a function or method
+//     named Render or Fragment is a violation (rule foreign-template). A
+//     name built at run time or held in a variable is not seen.
 //   - Outside the directory of a module with an api.go, only what its
 //     api.go declares may be used — and, to assemble it, what its module.go
 //     declares (New, Module): a type, function, variable or constant of its
@@ -177,6 +183,9 @@ const (
 	// RuleContract: code outside a module uses a name of its root package
 	// that neither its api.go nor its module.go declares.
 	RuleContract Rule = "contract"
+	// RuleForeignTemplate: a module renders a page of another module's
+	// directory of templates (templates/<module>/).
+	RuleForeignTemplate Rule = "foreign-template"
 )
 
 // Project is the analysis of one project.
@@ -626,6 +635,8 @@ func (a *analysis) readGoFile(m *moduleInfo, file string) error {
 					}
 				}
 			}
+		case *ast.CallExpr:
+			a.templateRefs(m, rel, fset, x)
 		case *ast.BinaryExpr:
 			if x.Op != token.ADD || isConcat(parent) {
 				return true
@@ -648,6 +659,50 @@ func (a *analysis) readGoFile(m *moduleInfo, file string) error {
 		return true
 	})
 	return nil
+}
+
+// templateName is the name of a page of a module's directory of
+// templates as a handler spells it: orders/index, orders/index#list.
+var templateName = regexp.MustCompile(`^([a-z][a-z0-9]*)/[A-Za-z0-9_./-]+(#[A-Za-z0-9_-]+)?$`)
+
+// templateRefs reports the pages of other modules a call renders: a string
+// constant handed to a function or method named Render or Fragment
+// (c.Render("orders/index", …), view.Fragment(c, "orders/index", "list")).
+// A name built at run time, or held in a variable, is not seen.
+func (a *analysis) templateRefs(m *moduleInfo, rel string, fset *token.FileSet, call *ast.CallExpr) {
+	var fn string
+	switch f := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		fn = f.Sel.Name
+	case *ast.Ident:
+		fn = f.Name
+	}
+	if fn != "Render" && fn != "Fragment" {
+		return
+	}
+	for _, arg := range call.Args {
+		lit, ok := arg.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			continue
+		}
+		v, err := strconv.Unquote(lit.Value)
+		if err != nil {
+			continue
+		}
+		match := templateName.FindStringSubmatch(v)
+		if match == nil {
+			continue
+		}
+		owner := match[1]
+		if _, ok := a.modules[owner]; !ok || owner == m.name {
+			continue
+		}
+		page, _, _ := strings.Cut(v, "#")
+		a.violate(Violation{Rule: RuleForeignTemplate, File: rel, Line: fset.Position(lit.Pos()).Line, Module: m.name, Other: owner,
+			Message: fmt.Sprintf("%s renders %q, a page of %s: the directory templates/%s/ belongs to %s, and a module renders only its own pages and those of the shell. "+
+				"Have %s offer what %s needs through its contract (internal/%s/api.go), put a template both use into templates/partials/, or move the page to templates/%s/.",
+				m.name, page, owner, owner, owner, owner, m.name, owner, m.name)})
+	}
 }
 
 func isConcat(n ast.Node) bool {
