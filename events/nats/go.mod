@@ -3,7 +3,7 @@ module github.com/ifzenelse-team/gosei/events/nats
 go 1.27.0
 
 require (
-	github.com/ifzenelse-team/gosei v0.7.0
+	github.com/ifzenelse-team/gosei v0.8.0
 	github.com/nats-io/nats.go v1.56.0
 )
 
