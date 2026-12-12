@@ -177,7 +177,7 @@ func TestAddServerRenderedPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	has(t, root, "internal/orders/pages.go", `"orders/index"`)
-	if exists(filepath.Join(root, "internal/hello/pages.go")) || exists(filepath.Join(root, "internal/hello/pages.go")) {
+	if exists(filepath.Join(root, "internal/hello/pages.go")) {
 		t.Error("an existing module must not be rewritten")
 	}
 

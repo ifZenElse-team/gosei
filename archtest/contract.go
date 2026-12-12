@@ -16,7 +16,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -229,13 +228,9 @@ func inside(file, dir string) bool {
 // loadExports asks the go command for the export data of every package
 // the project and its tests import.
 func (c *contractCheck) loadExports() error {
-	goTool := "go"
-	if root := runtime.GOROOT(); root != "" {
-		if p := filepath.Join(root, "bin", "go"); fileExists(p) {
-			goTool = p
-		}
-	}
-	cmd := exec.Command(goTool, "list", "-e", "-export", "-deps", "-test", "-json=ImportPath,Export", "./...")
+	// go test and go run put the go command that runs them first on the
+	// PATH.
+	cmd := exec.Command("go", "list", "-e", "-export", "-deps", "-test", "-json=ImportPath,Export", "./...")
 	cmd.Dir = c.a.root
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

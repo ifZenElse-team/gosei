@@ -1105,7 +1105,7 @@ func TestReleasedProjectStillWorks(t *testing.T) {
 			if err := run(ctx, []string{"modules"}, modules); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"customers  (contract in api.go, the rest closed in internal/)\n  depends on  —\n  tables      customers",
+			for _, want := range []string{"customers  (one package, its contract in api.go)\n  depends on  —\n  tables      customers",
 				"orders  (flat: everything it exports is reachable)\n  depends on  —\n  tables      orders"} {
 				if !strings.Contains(listing.String(), want) {
 					t.Errorf("gosei modules lacks %q:\n%s", want, listing.String())
