@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/gofiber/fiber/v3"
 
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/problem"
@@ -94,4 +95,50 @@ func TestErrorsRefuseAnErrorWithoutAProblem(t *testing.T) {
 		}
 	}()
 	web.Errors(errors.New("plain"))
+}
+
+// Rules about a member whose place is known only at run time, declared
+// once — with problem and with web — and returned located with problem.At.
+var (
+	errDuplicateKey = problem.Invalid(problem.FieldError("body.fields[].key", "duplicate key", nil).WithCode("duplicate_key"))
+	errBlankLabel   = web.Invalid(web.FieldError("body.fields[].label", "must not be blank", nil).WithCode("blank_label"))
+)
+
+type locatedInput struct {
+	Rule string `path:"rule"`
+}
+
+type located struct{}
+
+func (located) Name() string { return "located" }
+
+func (located) Routes(r *web.Router) {
+	rule := func(name string) error {
+		if name == "label" {
+			return problem.At(errBlankLabel, "body.fields[1].label", "")
+		}
+		return problem.At(errDuplicateKey, "body.fields[2].key", "email")
+	}
+	huma.Post(r.Group("/v1"), "/fields/{rule}", func(_ context.Context, in *locatedInput) (*struct{}, error) {
+		return nil, rule(in.Rule)
+	}, func(op *huma.Operation) { op.OperationID = "fields" }, web.Errors(errDuplicateKey, errBlankLabel))
+	r.Fiber().Post("/plain/fields/:rule", func(c fiber.Ctx) error { return rule(c.Params("rule")) })
+}
+
+func TestARuleIsAnsweredAtThePlaceItWasReturnedAt(t *testing.T) {
+	c := webtest.New(t, []gosei.Module{located{}})
+	for _, path := range []string{"/v1/fields/", "/plain/fields/"} {
+		for _, tc := range []struct{ rule, location, code string }{
+			{"key", "body.fields[2].key", "duplicate_key"},
+			{"label", "body.fields[1].label", "blank_label"},
+		} {
+			p := c.Post(path+tc.rule, nil).RequireProblem(http.StatusUnprocessableEntity, web.CodeInvalidArgument)
+			if len(p.Errors) != 1 || p.Errors[0].Code != tc.code || p.Errors[0].Location != tc.location {
+				t.Errorf("%s%s: field errors %+v", path, tc.rule, p.Errors)
+			}
+		}
+	}
+	if !errors.Is(problem.At(errBlankLabel, "body.fields[0].label", nil), errBlankLabel) {
+		t.Error("errors.Is does not find the rule declared with web")
+	}
 }

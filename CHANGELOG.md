@@ -183,6 +183,13 @@ minor version may change the API.
 
 ### Added
 
+- **`problem.At(rule, location, value)`** returns a rule declared once —
+  `problem.Invalid(problem.FieldError("body.fields[].key", …).WithCode(…))` —
+  at the place found at run time, `body.fields[2].key`: the declared
+  status and codes, so `web.Errors(rule)` declares it, and
+  `errors.Is(err, rule)` holds. A hand-written `problem.Carrier` with a
+  placeholder location is no longer needed
+  ([HTTP](docs/http.md#declaring-the-codes-of-an-operation)).
 - `jobs run <schedule>` (`gosei jobs run`): one run of a schedule of the
   code or a dynamic one, enqueued now as its tick would be — the tick's
   uniqueness holds, the next tick does not move — to try a scheduled job
