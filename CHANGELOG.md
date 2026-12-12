@@ -7,6 +7,8 @@ minor version may change the API.
 
 ## [Unreleased]
 
+## [v0.8.0] — 2026-12-12
+
 ### Upgrading from v0.7.0
 
 - **After moving a project to this version, run, in this order:**
@@ -2269,7 +2271,8 @@ The first release.
 - The guide in `docs/` and `AGENTS.md` for AI agents, in the repository and
   in every generated project.
 
-[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.8.0...HEAD
+[v0.8.0]: https://github.com/ifZenElse-team/gosei/compare/v0.7.0...v0.8.0
 [v0.7.0]: https://github.com/ifZenElse-team/gosei/compare/v0.6.0...v0.7.0
 [v0.6.0]: https://github.com/ifZenElse-team/gosei/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/ifZenElse-team/gosei/compare/v0.4.0...v0.5.0
