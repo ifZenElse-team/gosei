@@ -4,8 +4,8 @@ go 1.27.0
 
 require (
 	github.com/google/uuid v1.6.0
-	github.com/ifzenelse-team/gosei v0.7.0
-	github.com/ifzenelse-team/gosei/data v0.7.0
+	github.com/ifzenelse-team/gosei v0.8.0
+	github.com/ifzenelse-team/gosei/data v0.8.0
 	github.com/jackc/pgx/v5 v5.13.0
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2

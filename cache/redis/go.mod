@@ -3,7 +3,7 @@ module github.com/ifzenelse-team/gosei/cache/redis
 go 1.27.0
 
 require (
-	github.com/ifzenelse-team/gosei v0.7.0
+	github.com/ifzenelse-team/gosei v0.8.0
 	github.com/redis/go-redis/v9 v9.24.1
 )
 

@@ -4,8 +4,8 @@ go 1.27.0
 
 require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
-	github.com/ifzenelse-team/gosei v0.7.0
-	github.com/ifzenelse-team/gosei/web v0.7.0
+	github.com/ifzenelse-team/gosei v0.8.0
+	github.com/ifzenelse-team/gosei/web v0.8.0
 	github.com/prometheus/client_golang v1.25.0
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1
 	google.golang.org/grpc v1.85.0
