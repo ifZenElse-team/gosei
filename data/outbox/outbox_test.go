@@ -734,3 +734,19 @@ func TestADeliveryCutByTheShutdownIsReleased(t *testing.T) {
 		}
 	}
 }
+
+// TestAnIdleOutboxStopsAfterItsDeadline: a deadline already over when an
+// instance holding nothing stops interrupts nothing — no error, nothing
+// reported as cut.
+func TestAnIdleOutboxStopsAfterItsDeadline(t *testing.T) {
+	_, box := start(t, datatest.Config(t), fast, &subscriber{"mail", newLog().handle})
+	if err := box.Publish(context.Background(), Created{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, box) // delivered: nothing in hand
+	deadline, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := box.Stop(deadline); err != nil {
+		t.Errorf("an idle outbox failed to stop: %v", err)
+	}
+}

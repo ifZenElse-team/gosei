@@ -625,6 +625,11 @@ minor version may change the API.
   look into; the JSON has them as `packages`. The guide said
   `internal/access` was the only such package; `internal/frontend` is one
   too, and a project may have its own ([Modules](docs/modules.md)).
+- **An idle instance stops without an error whatever the deadline.** With
+  the deadline of the shutdown already over (`APP__SHUTDOWN_TIMEOUT=1ms`),
+  the outbox and the queue of jobs reported handlers "cut and 0
+  released" and the application ended with that error, with nothing in
+  hand; they report a cut only when work was in hand.
 - **`events status` counts a delivery in hand as pending, not retrying.**
   The claim counts the attempt, so a delivery on its first attempt,
   delivered a moment later, was listed as retrying — and among the
