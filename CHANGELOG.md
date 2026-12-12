@@ -9,19 +9,24 @@ minor version may change the API.
 
 ### Upgrading from v0.7.0
 
-- **Own accounts refuse to take the admin role from the last
-  administrator, or to disable them** (409 `last_admin`, see Fixed): a
-  script or a test that demoted every administrator gives the role to
-  another user first. A frontend's `schema.d.ts` gains the 409 of
-  `PATCH /v1/auth/users/{id}` with its next `gosei gen api`.
-- **An empty field of a `*bool` binds as `null`** (it was `false`), like
-  every member that may be null but a plain string (see Fixed).
-- **A caller of another gosei service over gRPC gets its problems with
-  their own status** (see Fixed): a test or a handler that expected
-  `422` for a `400` with field errors, `404` for a `410`, `409` for a
-  `412`, `429` for a `413`, or `502` for a `402` of the other service
-  expects that status. Both services take this version for it: the status
-  travels in the `ErrorInfo` of the server.
+- **After moving a project to this version, run, in this order:**
+  `gosei pin v0.8.0` — every gosei module of the project at this
+  version (before `gosei gen module`, below); `gosei docs` — the
+  documents and the files of shipping (below); `gosei env --write` —
+  `.env.example` gains the settings of this version, and
+  `gosei env --check` fails until it has them: `DATABASE__DEVELOPMENT`
+  with a database; `AUTH__SIGN_UP`, `AUTH__PASSWORD_RESET`,
+  `AUTH__BASE_URL` and `AUTH__LOG_LINKS` with own accounts;
+  `<CLIENT>__KEY` (the service keys) for every section of an
+  `httpclient` and of an `rpc.Client`, and `<CLIENT>__MAX_ATTEMPTS` for
+  an `rpc.Client`. `env --write` lists them commented out with their
+  defaults; for development set `DATABASE__DEVELOPMENT=true` (and, with
+  own accounts, `AUTH__LOG_LINKS=true`) in `.env.example` and `.env`, as a
+  new project has them — `env --write` keeps a value once it is set. Add
+  `toolchain go1.27.5` to `go.mod` (`go get toolchain@go1.27.5`), as a new
+  project has it (see Fixed). Then check: `gosei env --check`,
+  `gosei docs --check`, and `go test ./...` — `architecture_test.go` now
+  checks the order of the registrations and of the migrations (below).
 - **Move the project to this version before `gosei gen module`**
   (`gosei pin <version>`): a module it writes declares its errors with
   `web.Errors` and hands its `templates/` over as embedded, neither of
@@ -35,39 +40,74 @@ minor version may change the API.
   once a cookie signs users in; it does not — the framework refuses an
   unsafe request another site sends ([Authentication](docs/auth.md#cross-site-requests-csrf)).
   A project that added such tokens may keep or drop them.
+- **`architecture_test.go` checks the order**: a module registered in
+  `main.go` before one it depends on (`registration-order`), and a foreign
+  key of a migration to a table a later migration creates
+  (`migration-order`). A project that has either fails its tests after
+  moving to this version; the message says how to fix it, and
+  `archtest:allow <reason>` on the line accepts it.
+- **`gosei db reset` and `gosei migrate redo` on a database gosei did not
+  start need `DATABASE__DEVELOPMENT=true`** in the `.env` of the developer
+  (never in a deployment); without it they refuse and say so.
+  `gosei db reset` empties such a database through the application
+  (`migrate reset`) after listing what it drops and asking; `gosei db
+  down` and `psql` refuse it — manage it with its own tools, as the
+  message says.
+- The first start records, in a new table `gosei_migration_checksums`,
+  the checksums of the migrations applied so far — the files as they are
+  then count as the ones applied — and the text of each file applied (its
+  column `content`, recorded from now on and for every applied file still
+  unchanged), so that `migrate down` and `redo` roll a migration back as
+  it was applied. Instances of v0.7.0 still running keep working with it.
+- A migration that v0.7.0's `gosei dev` applied while it was empty and was
+  filled in afterwards stays recorded as applied, and its text was not
+  recorded: `gosei db reset` (which now also empties a database gosei did
+  not start) applies everything again.
+- **Times read from the database are UTC.** A page that formats a time
+  read from PostgreSQL with `Format` shows it in UTC now, not in the zone
+  of the server's machine: convert it to the user's zone there
+  ([Times are UTC](docs/data.md#times-are-utc)).
+- **`gosei gen module <name>` writes a bare module**, and so does
+  `gosei new --first-module <name>`: `module.go`, an empty `api.go` and an
+  empty service. The full resource (list, get, create, update, delete with
+  storage, pages and tests) is `--resource`: a script or an agent that
+  generated a resource with `gosei gen module orders` passes
+  `gosei gen module orders --resource` (and `--resource` with
+  `--first-module`). `--entity`, `--db`, `--grpc` and `--no-page` need
+  `--resource`; `--bare` is still taken.
+- `gosei new` without `--first-module` creates no module (it was `hello`):
+  a script that relied on `internal/hello` passes `--first-module hello`.
 - A project of v0.7.0 keeps its `main.go`: `gosei gen module` and
   `gosei add` edit it as before, and its documents describe it as it is.
   To get `main_test.go` and the assembly in a function, move the body of
   `main` after `app := gosei.New(…)` into `func assemble(app *gosei.App,
   cfg Config)`, call it before `app.Main()`, and copy `main_test.go` from
   a project generated with the same choices.
-- `gosei new` without `--first-module` creates no module (it was `hello`):
-  a script that relied on `internal/hello` passes `--first-module hello`.
-- **A broker adapter of the application's own** (an `events.Broker` other
-  than `events/nats`) follows the stop that `eventstest.RunBrokerTests`
-  now checks: when the context of `Consume` ends, the handler of the
-  message in hand gets a context that is not cancelled with it, and the
-  messages received and not handled are handed back at once
-  ([Another broker](docs/broker.md#another-broker)).
-- The first start records the checksums of the migrations applied so far,
-  in a new table `gosei_migration_checksums`: the files as they are then
-  count as the ones applied.
-- **Times read from the database are UTC.** A page that formats a time
-  read from PostgreSQL with `Format` shows it in UTC now, not in the zone
-  of the server's machine: convert it to the user's zone there
-  ([Times are UTC](docs/data.md#times-are-utc)).
-- The record `http.request.completed` of a streamed response comes when
-  the stream ends, with its whole duration: a dashboard of `latency_ms`
-  or `http_request_duration_seconds` sees downloads and event streams as
-  long as they are.
-- A shutdown that cuts deliveries or jobs takes up to 3 s each for the
-  outbox and the queue past `APP__SHUTDOWN_TIMEOUT`, to release them: give
-  the orchestrator the timeout plus 10 s
-  ([Shutdown](docs/deployment.md#shutdown)).
-- `gosei db down` and `psql` refuse a database that gosei did not start;
-  manage it with its own tools, as the message says. `gosei db reset`
-  empties such a database through the application (`migrate reset`) after
-  listing what it drops and asking.
+- **Page tests and the functions of the layout.** A site of v0.7.0 builds
+  its view engine in `main.go` (`view.New(cfg.View, site.Files(), …)`)
+  and each generated page test builds its own, without the functions the
+  layout may call. To give both the same engine, add to
+  `internal/site/site.go`
+
+  ```go
+  func Views(cfg view.Config) *view.Engine {
+  	return view.New(cfg, files /* , view.WithFuncs(…) */)
+  }
+  ```
+
+  and call `site.Views(cfg.View)` in `main.go` and
+  `site.Views(view.Config{})` in the `pages` function of every
+  `pages_test.go`. `gosei gen module --resource` writes the tests of a new
+  module with `site.Views` once the site has it, and with `view.New` until
+  then.
+- To have htmx swap a refused form (409, 422) as the generated pages do,
+  add to the `<head>` of `internal/site/templates/layout.html` the
+  `<meta name="htmx-config">` of a new site
+  ([The layout and the request](docs/pages.md#the-layout-and-the-request));
+  the layout of a new site also shows who is signed in and the sign-out
+  form, which the start page no longer does. The pages of a module of
+  v0.7.0 keep working as they are; `view.Submit` and `web.Bind` are there
+  to move them to ([A form](docs/pages.md#a-form)).
 - **Server-rendered pages: the navigation follows the access of the
   routes.** `{{range nav}}` lists only the links whose route lets the user
   of the request in: a link to a page for a role is no longer shown to the
@@ -78,14 +118,11 @@ minor version may change the API.
   now given the request (it was called with the first argument of the
   template). A function of the project named `user`, `can`, `path` or
   `link` keeps its meaning, in place of the engine's.
-- To have htmx swap a refused form (409, 422) as the generated pages do,
-  add to the `<head>` of `internal/site/templates/layout.html` the
-  `<meta name="htmx-config">` of a new site
-  ([The layout and the request](docs/pages.md#the-layout-and-the-request));
-  the layout of a new site also shows who is signed in and the sign-out
-  form, which the start page no longer does. The pages of a module of
-  v0.7.0 keep working as they are; `view.Submit` and `web.Bind` are there
-  to move them to ([A form](docs/pages.md#a-form)).
+- **Own accounts refuse to take the admin role from the last
+  administrator, or to disable them** (409 `last_admin`, see Fixed): a
+  script or a test that demoted every administrator gives the role to
+  another user first. A frontend's `schema.d.ts` gains the 409 of
+  `PATCH /v1/auth/users/{id}` with its next `gosei gen api`.
 - **Own accounts: nothing changes until a flow is switched on.** The
   accounts migrate their tables when the application starts: a column
   `name` and a column `pending` on `gosei_auth_users`, a table
@@ -109,7 +146,14 @@ minor version may change the API.
   answer 403 `email_not_verified` (only with the open sign-up). The `users
   list` command has a column `NAME`. `IssueToken` and `RedeemToken` refuse
   the purposes starting with `auth.`, now the module's own.
-
+- **An empty field of a `*bool` binds as `null`** (it was `false`), like
+  every member that may be null but a plain string (see Fixed).
+- **A caller of another gosei service over gRPC gets its problems with
+  their own status** (see Fixed): a test or a handler that expected
+  `422` for a `400` with field errors, `404` for a `410`, `409` for a
+  `412`, `429` for a `413`, or `502` for a `402` of the other service
+  expects that status. Both services take this version for it: the status
+  travels in the `ErrorInfo` of the server.
 - **A handler that returns the error of a gRPC call as it is** now
   answers the problem of that error (`rpc.CallProblem`) instead of 500:
   the other service's refusals with their status and errorCode, 503 and
@@ -127,6 +171,12 @@ minor version may change the API.
   the handler as a zero value. Mark a field the publisher may leave out as
   optional. A payload that does not decode is parked at once too, not
   retried ([A broken contract at run time](docs/broker.md#a-broken-contract-at-run-time)).
+- **A broker adapter of the application's own** (an `events.Broker` other
+  than `events/nats`) follows the stop that `eventstest.RunBrokerTests`
+  now checks: when the context of `Consume` ends, the handler of the
+  message in hand gets a context that is not cancelled with it, and the
+  messages received and not handled are handed back at once
+  ([Another broker](docs/broker.md#another-broker)).
 - A service with public events writes their contract once,
   `gosei events contract --write`, and commits `events.json`; its
   consumers take a copy and check against it
@@ -136,53 +186,24 @@ minor version may change the API.
   ([Idempotency-Key](docs/http.md#idempotency-key)); methods made
   `rpc.Public()` for want of an identity between services, to
   `servicekey` ([Calls between services](docs/auth.md#calls-between-services)).
-- **`gosei gen module <name>` writes a bare module**, and so does
-  `gosei new --first-module <name>`: `module.go`, an empty `api.go` and an
-  empty service. The full resource (list, get, create, update, delete with
-  storage, pages and tests) is `--resource`: a script or an agent that
-  generated a resource with `gosei gen module orders` passes
-  `gosei gen module orders --resource` (and `--resource` with
-  `--first-module`). `--entity`, `--db`, `--grpc` and `--no-page` need
-  `--resource`; `--bare` is still taken.
-- **Page tests and the functions of the layout.** A site of v0.7.0 builds
-  its view engine in `main.go` (`view.New(cfg.View, site.Files(), …)`)
-  and each generated page test builds its own, without the functions the
-  layout may call. To give both the same engine, add to
-  `internal/site/site.go`
-
-  ```go
-  func Views(cfg view.Config) *view.Engine {
-  	return view.New(cfg, files /* , view.WithFuncs(…) */)
-  }
-  ```
-
-  and call `site.Views(cfg.View)` in `main.go` and
-  `site.Views(view.Config{})` in the `pages` function of every
-  `pages_test.go`. `gosei gen module --resource` writes the tests of a new
-  module with `site.Views` once the site has it, and with `view.New` until
-  then.
-- **`architecture_test.go` checks the order**: a module registered in
-  `main.go` before one it depends on (`registration-order`), and a foreign
-  key of a migration to a table a later migration creates
-  (`migration-order`). A project that has either fails its tests after
-  moving to this version; the message says how to fix it, and
-  `archtest:allow <reason>` on the line accepts it.
-- **`gosei db reset` and `gosei migrate redo` on a database gosei did not
-  start need `DATABASE__DEVELOPMENT=true`** in the `.env` of the developer
-  (never in a deployment); without it they refuse and say so.
-- The first start of this version adds a column `content` to
-  `gosei_migration_checksums`: the text of each migration file applied,
-  recorded from now on (and for every applied file still unchanged), so
-  that `migrate down` and `redo` roll a migration back as it was applied.
-  Instances of v0.7.0 still running keep working with it.
-- A migration that v0.7.0's `gosei dev` applied while it was empty and was
-  filled in afterwards stays recorded as applied, and its text was not
-  recorded: `gosei db reset` (which now also empties a database gosei did
-  not start) applies everything again.
-
+- The record `http.request.completed` of a streamed response comes when
+  the stream ends, with its whole duration: a dashboard of `latency_ms`
+  or `http_request_duration_seconds` sees downloads and event streams as
+  long as they are.
+- A shutdown that cuts deliveries or jobs takes up to 3 s each for the
+  outbox and the queue past `APP__SHUTDOWN_TIMEOUT`, to release them: give
+  the orchestrator the timeout plus 10 s
+  ([Shutdown](docs/deployment.md#shutdown)).
 
 ### Added
 
+- **`problem.At(rule, location, value)`** returns a rule declared once —
+  `problem.Invalid(problem.FieldError("body.fields[].key", …).WithCode(…))` —
+  at the place found at run time, `body.fields[2].key`: the declared
+  status and codes, so `web.Errors(rule)` declares it, and
+  `errors.Is(err, rule)` holds. A hand-written `problem.Carrier` with a
+  placeholder location is no longer needed
+  ([HTTP](docs/http.md#declaring-the-codes-of-an-operation)).
 - `jobs run <schedule>` (`gosei jobs run`): one run of a schedule of the
   code or a dynamic one, enqueued now as its tick would be — the tick's
   uniqueness holds, the next tick does not move — to try a scheduled job
@@ -239,7 +260,8 @@ minor version may change the API.
   the service it calls is down, and after it returns.
 - **Metrics of the outbox and of the queue of jobs**, served by the web
   module at `/metrics`, read from their tables when it is scraped:
-  `events_deliveries{subscriber,state}` (pending, retrying, parked),
+  `events_deliveries{subscriber,state}` (pending, retrying — a failed
+  attempt recorded —, parked),
   `events_deliveries_oldest_seconds{subscriber}`,
   `events_outcomes_total{subscriber,outcome}`, `jobs_queued{kind,state}`
   (pending, running, retrying, parked), `jobs_late_seconds{kind}`,
@@ -251,7 +273,9 @@ minor version may change the API.
 - **`events discard <event ID|subscriber|module>`** deletes failed (parked)
   deliveries for good — one that can never succeed was removed with SQL
   only. It lists what it is about to delete and asks; without a terminal
-  it needs `--yes`. Pending and retrying deliveries are left alone.
+  it needs `--yes`. Pending and retrying deliveries are left alone, but
+  for those of a subscriber the application no longer has, which
+  `events status` now points to it instead of a `DELETE` by hand.
   A parked job is dropped with `jobs cancel <id>`, which the guide now says.
 - `events status --wide` and `jobs status --wide` show every error whole;
   without it the error is still cut at 80 characters, and the command says
@@ -262,7 +286,8 @@ minor version may change the API.
 - **The account flows of own accounts** (`auth/session`): how people get
   an account is a setting, `AUTH__SIGN_UP` — `closed` (administrators
   create them; the default), `invitation` (administrators also invite an
-  address with roles: `POST /v1/auth/invitations`, `gosei users invite`;
+  address with roles — any role, as when they create a user:
+  `POST /v1/auth/invitations`, `gosei users invite`;
   the person sets a password and is signed in), `open` (anybody also signs
   up, and the account signs in once the address is verified by a link) —
   and `AUTH__PASSWORD_RESET` adds the reset of a forgotten password by a
@@ -464,6 +489,8 @@ minor version may change the API.
   `DATABASE__SSLMODE`, `DATABASE__MIGRATE`, `BROKER__PREFIX`, …) is listed
   commented out with its default, as `gosei env --write` lists every
   variable.
+- `migrate status` (`gosei migrate status`) says that the times it prints
+  are UTC, as `jobs status` does.
 
 ### Fixed
 
@@ -517,6 +544,8 @@ minor version may change the API.
 - `golang.org/x/net` v0.64.0 in `web`, `rpc` and `auth/session`
   (GO-2026-7052). The same report and GO-2026-7038 are also in the standard
   library before Go 1.27.5: build applications with Go 1.27.5 or later.
+  The `go.mod` of a new project says `toolchain go1.27.5`, so that an
+  older Go 1.27 switches to it ([CLI](docs/cli.md#gosei-new)).
 
 - **A stopping instance hands its events and jobs over at once.** An
   event received from the broker while the application stopped failed
@@ -600,6 +629,21 @@ minor version may change the API.
   look into; the JSON has them as `packages`. The guide said
   `internal/access` was the only such package; `internal/frontend` is one
   too, and a project may have its own ([Modules](docs/modules.md)).
+- The guide says that `/metrics`, `/healthz` and `/readyz` answer without
+  authentication on the application's port, and that the proxy in front
+  must not route them from the internet: `/metrics` tells the volume of
+  the business ([Deployment](docs/deployment.md#probes)).
+- **An idle instance stops without an error whatever the deadline.** With
+  the deadline of the shutdown already over (`APP__SHUTDOWN_TIMEOUT=1ms`),
+  the outbox and the queue of jobs reported handlers "cut and 0
+  released" and the application ended with that error, with nothing in
+  hand; they report a cut only when work was in hand.
+- **`events status` counts a delivery in hand as pending, not retrying.**
+  The claim counts the attempt, so a delivery on its first attempt,
+  delivered a moment later, was listed as retrying — and among the
+  deliveries with errors, with none. A delivery is retrying once a failed
+  attempt is recorded; `events_deliveries{state="retrying"}` counts the
+  same ([Events](docs/events.md#metrics)).
 
 ## [v0.7.0] — 2026-12-10
 

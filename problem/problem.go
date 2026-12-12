@@ -183,6 +183,55 @@ func FieldError(location, message string, value any) Field {
 	return Field{Location: location, Message: message, Value: value}
 }
 
+// At returns the error declared as rule — a sentinel of a rule about a
+// member whose place is known only at run time, such as the key of the
+// third field of a body — at that place: its field errors moved to
+// location with value, everything else as declared. errors.Is(err, rule)
+// holds and the codes are the declared ones, so the operation declares
+// rule once with web.Errors and returns it located:
+//
+//	var ErrDuplicateKey = problem.Invalid(
+//		problem.FieldError("body.fields[].key", "duplicate key", nil).WithCode("duplicate_key"))
+//
+//	return problem.At(ErrDuplicateKey, fmt.Sprintf("body.fields[%d].key", i), f.Key)
+//
+// A rule declared without field errors gets one at location, its detail
+// as the message. A rule that carries no problem details is returned as it
+// is.
+func At(rule error, location string, value any) error {
+	d, ok := From(rule)
+	if !ok {
+		return rule
+	}
+	if len(d.Fields) == 0 {
+		d.Fields = []Field{{Message: d.Detail}}
+	}
+	for i := range d.Fields {
+		d.Fields[i].Location, d.Fields[i].Value = location, value
+	}
+	return &located{rule: rule, d: d}
+}
+
+// located is a rule at a place: what At returns.
+type located struct {
+	rule error
+	d    Details
+}
+
+func (e *located) Error() string { return e.d.Fields[0].Location + ": " + e.d.Fields[0].Message }
+
+// Is reports whether target is the rule (or in its chain). The rule is not
+// unwrapped: errors.As finds this error's details, never the rule's
+// unlocated ones — of a rule declared with web.Invalid, say.
+func (e *located) Is(target error) bool { return errors.Is(e.rule, target) }
+
+// ProblemDetails implements Carrier.
+func (e *located) ProblemDetails() Details {
+	d := e.d
+	d.Fields = append([]Field(nil), d.Fields...)
+	return d
+}
+
 type problemError struct{ d Details }
 
 func (e *problemError) Error() string {

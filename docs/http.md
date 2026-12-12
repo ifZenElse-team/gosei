@@ -523,6 +523,53 @@ is not 4xx or 5xx, on no codes and on a code that is not lower
 snake_case. With `web.Errors`, the codes of the rules are those of the
 field errors of the errors it is given.
 
+A rule about a member whose place is known only at run time — the key of
+the third field of a body, `body.fields[2].key` — is still declared once,
+with its code and a location that names the member in general; the
+service returns it at the place it found with `problem.At(rule, location,
+value)`:
+
+```go
+// internal/forms/internal/core/service.go
+var (
+	ErrDuplicateKey = problem.Invalid(
+		problem.FieldError("body.fields[].key", "duplicate key", nil).WithCode("duplicate_key"))
+	ErrOptionsRequired = problem.Invalid(
+		problem.FieldError("body.fields[].options", "a choice needs options", nil).WithCode("options_required"))
+)
+
+func checkFields(fields []Field) error {
+	seen := map[string]bool{}
+	for i, f := range fields {
+		if seen[f.Key] {
+			return problem.At(ErrDuplicateKey, fmt.Sprintf("body.fields[%d].key", i), f.Key)
+		}
+		seen[f.Key] = true
+		if f.Type == "select" && len(f.Options) == 0 {
+			return problem.At(ErrOptionsRequired, fmt.Sprintf("body.fields[%d].options", i), nil)
+		}
+	}
+	return nil
+}
+
+// internal/forms/module.go
+huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "forms-create", "Create"
+}, web.Errors(core.ErrDuplicateKey, core.ErrOptionsRequired))
+```
+
+The answer is the declared rule at that place — 422 `invalid_argument`,
+one field error with the code `duplicate_key`, the location
+`body.fields[2].key` and the value found there —, and
+`errors.Is(err, core.ErrDuplicateKey)` holds, so a test or a caller
+compares with the rule as with any other. The rule may be declared with
+`web.Invalid` or a refusal of another status (`problem.Conflict` with a
+field error) alike; every field error of the rule moves to the place.
+An error type of one's own that wraps the rule (`Unwrap`) is not the way:
+where the rule is a `*web.Problem`, the server finds the rule in the
+chain and answers its general location. `problem.At` does not unwrap to
+the rule; it only answers `errors.Is` for it.
+
 ### Declaring who may call an operation
 
 Next to its error codes, an operation declares its access:
@@ -960,7 +1007,9 @@ In this order:
 | `/metrics` | Prometheus metrics, including Go runtime and process collectors; the caches ([Cache](cache.md)), the outbox ([Events](events.md#metrics)) and the queue of jobs ([Jobs](jobs.md#metrics)) of the application |
 
 They are registered ahead of application middleware — the orchestrator and
-the scraper come without credentials — and are left out of the access log
+the scraper come without credentials, so none of the three asks for any:
+keep them, `/metrics` above all, from the internet at the proxy
+([Deployment](deployment.md#probes)) — and are left out of the access log
 and of the HTTP metrics. What is ahead of the middleware is the routes:
 `GET` and `HEAD`. Another method on those paths (`POST /healthz`) matches no
 route and goes through `web.WithMiddleware` like any other request, to the

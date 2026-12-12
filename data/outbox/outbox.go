@@ -373,6 +373,8 @@ func (o *Outbox) Start(context.Context) error {
 // The release runs past the deadline, on its own context: a stop that
 // cuts work takes at most relay.CutGrace + relay.ReleaseTimeout (3 s)
 // longer than ctx allows, and returns before the database is closed.
+// It returns an error only when the deadline cut work; an instance that
+// holds nothing stops without one, whatever the deadline.
 func (o *Outbox) Stop(ctx context.Context) error {
 	o.mu.Lock()
 	stop, cancel := o.stop, o.cancel
@@ -384,16 +386,20 @@ func (o *Outbox) Stop(ctx context.Context) error {
 	stop()
 	done := make(chan struct{})
 	go func() { o.running.Wait(); close(done) }()
+	// Cut is what the deadline interrupted: work held, or loops that did
+	// not end within the grace. A deadline that was over before an idle
+	// instance stopped interrupts nothing, and the stop succeeds.
 	cut := false
 	select {
 	case <-done:
 	case <-ctx.Done():
-		cut = true
 		cancel()
 		select {
 		case <-done:
 		case <-time.After(relay.CutGrace):
+			cut = true
 		}
+		cut = cut || len(o.held.IDs()) > 0
 	}
 	cancel()
 	released := o.releaseHeld("the instance stopped before the handler finished")

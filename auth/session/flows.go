@@ -495,10 +495,11 @@ func scanInvitation(row pgx.Row) (Invitation, error) {
 // Invite invites an address with roles, with AUTH__SIGN_UP=invitation or
 // open: it sends a LinkInvitation to it, which works once, for
 // InvitationLifetime. Inviting an address again replaces its invitation —
-// the roles, the name, the link: the old link dies. A user signed in in
-// ctx grants only roles they have themselves (*InputError at "roles"); with
-// nobody in ctx — the command, a job — any. ErrEmailTaken when a user has
-// the address.
+// the roles, the name, the link: the old link dies. The holder of
+// AUTH__ADMIN_ROLE signed in in ctx grants any role, as CreateUser does;
+// another user signed in in ctx only roles they have themselves
+// (*InputError at "roles"); with nobody in ctx — the command, a job — any.
+// ErrEmailTaken when a user has the address.
 func (m *Module) Invite(ctx context.Context, email, name string, roles []string) (Invitation, error) {
 	in, _, err := m.invite(ctx, email, name, roles, true)
 	return in, err
@@ -522,7 +523,10 @@ func (m *Module) invite(ctx context.Context, email, name string, roles []string,
 	}
 	roles = auth.NormalizeRoles(roles)
 	inviter, signedIn := auth.From(ctx)
-	if signedIn {
+	if signedIn && !inviter.HasRole(m.cfg.AdminRole) {
+		// The administrator grants any role, as when creating a user;
+		// another user — application code inviting on their behalf —
+		// only the roles they have.
 		for _, r := range roles {
 			if !inviter.HasRole(r) {
 				return Invitation{}, "", &InputError{Field: "roles", Reason: fmt.Sprintf("may not grant %q: you do not have that role yourself", r)}

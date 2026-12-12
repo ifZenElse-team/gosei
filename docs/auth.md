@@ -431,9 +431,11 @@ inv, err := userAccounts.Invite(ctx, "ann@example.com", "Ann", []string{access.E
 - The link works once, for seven days (`session.InvitationLifetime`).
 - Inviting the address again replaces the invitation — its roles, its name
   and its link: the old link dies. That is how an invitation is sent again.
-- An administrator grants only roles they have themselves (422 at
-  `body.roles` otherwise); `Invite` with nobody signed in in `ctx` — the
-  command, a job — grants any.
+- The administrator (`AUTH__ADMIN_ROLE`) grants any role, by invitation
+  as by creating the user, also a role they do not hold. `Invite` called
+  by the application's code with another user signed in in `ctx` grants
+  only the roles that user has (422 at `body.roles` otherwise); with
+  nobody signed in — the command, a job — any.
 - An address that has an account is refused (409 `email_taken`).
 - `GET /v1/auth/invitations` (`Invitations`) lists the invitations whose
   links still work; `DELETE /v1/auth/invitations/{id}` (`RevokeInvitation`,

@@ -435,6 +435,8 @@ func (q *Queue) Start(context.Context) error {
 // lease. The release runs past the deadline, on its own context: a stop
 // that cuts work takes at most relay.CutGrace + relay.ReleaseTimeout (3 s)
 // longer than ctx allows, and returns before the database is closed.
+// It returns an error only when the deadline cut work; an instance that
+// holds nothing stops without one, whatever the deadline.
 func (q *Queue) Stop(ctx context.Context) error {
 	q.mu.Lock()
 	stop, cancel := q.stop, q.cancel
@@ -452,16 +454,20 @@ func (q *Queue) Stop(ctx context.Context) error {
 		q.recorder.Wait()
 		close(done)
 	}()
+	// Cut is what the deadline interrupted: work held, or loops that did
+	// not end within the grace. A deadline that was over before an idle
+	// instance stopped interrupts nothing, and the stop succeeds.
 	cut := false
 	select {
 	case <-done:
 	case <-ctx.Done():
-		cut = true
 		cancel()
 		select {
 		case <-done:
 		case <-time.After(relay.CutGrace):
+			cut = true
 		}
+		cut = cut || len(q.held.IDs()) > 0
 	}
 	cancel()
 	released := q.releaseHeld("the instance stopped before the job finished")

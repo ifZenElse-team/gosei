@@ -48,6 +48,14 @@ const (
 // say one: the one "gosei new" writes.
 const defaultGoVersion = "1.27"
 
+// goToolchain is the toolchain line "gosei new" writes into go.mod: the
+// first patch release of defaultGoVersion without the vulnerabilities of
+// the standard library the changelog names (GO-2026-7052, GO-2026-7038).
+// With GOTOOLCHAIN=auto, the default, an older go switches to it; a newer
+// one is used as it is; GOTOOLCHAIN=local ignores it. The go line stays
+// defaultGoVersion: the code needs no more.
+const goToolchain = "go1.27.5"
+
 // The ports of the image: the defaults of web.Config and rpc.Config, which
 // apply in a container that sets none.
 const (

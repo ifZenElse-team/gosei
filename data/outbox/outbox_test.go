@@ -469,7 +469,7 @@ func TestDeliveriesToAnUnknownSubscriberDoNotWedgeTheRelay(t *testing.T) {
 	}
 	out, err := command(t, box, "status")
 	if err != nil || !strings.Contains(out, "audit:orders.created (not subscribed in this application)  1") ||
-		!strings.Contains(out, "DELETE FROM gosei_outbox_deliveries WHERE subscriber = '<subscriber>'") {
+		!strings.Contains(out, "delete them with\nevents discard <subscriber>.") {
 		t.Errorf("status: %v\n%s", err, out)
 	}
 }
@@ -732,5 +732,21 @@ func TestADeliveryCutByTheShutdownIsReleased(t *testing.T) {
 		if len(ds) != 1 || ds[0].Attempt != 1 {
 			t.Errorf("deliveries at the other instance: %+v; want one, the first attempt", ds)
 		}
+	}
+}
+
+// TestAnIdleOutboxStopsAfterItsDeadline: a deadline already over when an
+// instance holding nothing stops interrupts nothing — no error, nothing
+// reported as cut.
+func TestAnIdleOutboxStopsAfterItsDeadline(t *testing.T) {
+	_, box := start(t, datatest.Config(t), fast, &subscriber{"mail", newLog().handle})
+	if err := box.Publish(context.Background(), Created{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, box) // delivered: nothing in hand
+	deadline, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := box.Stop(deadline); err != nil {
+		t.Errorf("an idle outbox failed to stop: %v", err)
 	}
 }

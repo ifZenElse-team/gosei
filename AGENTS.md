@@ -417,7 +417,10 @@ The repository holds several Go modules, tied together by `go.work`.
     (`TestTheFlowsOwnTheirTokenPurposes`); an account of the sign-up
     signs in only once its address is verified, and a second sign-up
     never changes its password (`TestSignUpAndVerification`); an
-    invitation grants only roles the inviter has (`TestInvitation`);
+    invitation grants any role when the administrator invites, as
+    creating a user does, and only the roles the inviter has when another
+    user is signed in in the context of `Invite`
+    (`TestTheAdministratorInvitesWithAnyRole`);
   - the role that administers users (`AUTH__ADMIN_ROLE`) is never taken
     from its last enabled holder, nor is that user disabled — API,
     `gosei users` and the methods alike, decided under a lock of the rows
@@ -629,6 +632,13 @@ current tag of the image (Docker Hub, `gcr.io/distroless`), change it
 everywhere it is named (`grep -rn` for the old one), and run
 `TestNewWritesTheFilesOfShipping` and `TestTheImagesOfTheTwoKinds`.
 `bufVersion` (`grpc.go`) is the one buf of the CLI and the CI.
+Every module of the repository says `go 1.27.0`: the language its code
+needs, which every dependent's `go` line must reach — never raise it for
+a security fix of the standard library, which would force the toolchain
+of every user (`GOTOOLCHAIN=local` on an older patch fails). The patch
+release applications must be built with is the `toolchain` line of a
+generated `go.mod` (`goToolchain` in `ship.go`); move it, and say so under
+"Upgrading", when the changelog asks for a newer one.
 
 ## Workflow
 

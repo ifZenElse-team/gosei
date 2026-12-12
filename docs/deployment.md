@@ -144,6 +144,16 @@ With gRPC, `grpc.health.v1.Health` answers the same checks for gRPC load
 balancers; one readiness probe on HTTP takes the instance out of both
 ports. See [HTTP](http.md#probes-and-metrics).
 
+**Keep `/metrics` from the internet.** The three paths are served on the
+application's port without authentication — the orchestrator and the
+scraper come without credentials —, and `/metrics` tells the volume of the
+business: requests by route, jobs by kind, deliveries by subscriber. The
+proxy or load balancer in front routes to the instances only the paths of
+the application (`/v1/…`, the frontend, the pages) and none of
+`/metrics`, `/healthz`, `/readyz`; the scraper and the orchestrator reach
+the instances directly, on the network of the cluster. gosei has no
+setting that protects them: who reaches a port is the network's decision.
+
 ## Shutdown
 
 On SIGTERM — `docker stop`, a rolling update — the application
@@ -282,4 +292,6 @@ deploy and no CORS to configure.
       what the in-memory cache holds may differ for a moment between them;
       rate limits hold for the whole application only with the Redis store.
 - [ ] Logs are collected from the standard output; `/metrics` is scraped;
-      readiness is on `/readyz`, liveness on `/healthz`.
+      readiness is on `/readyz`, liveness on `/healthz`; the proxy in
+      front does not route `/metrics`, `/healthz` or `/readyz` from the
+      internet ([Probes](#probes)).

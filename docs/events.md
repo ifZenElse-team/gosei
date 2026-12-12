@@ -543,8 +543,9 @@ $ gosei events retry notifications
 re-queued 1 failed delivery of notifications
 ```
 
-- `PENDING` waits for its first attempt, `RETRYING` has failed at least
-  once and will be tried again (its next attempt is listed), `FAILED` is
+- `PENDING` has not failed yet — it waits for its first attempt, or is
+  in it —, `RETRYING` has failed at least once and will be tried again
+  (its next attempt is listed), `FAILED` is
   parked, `DELIVERED` is delivered and not yet deleted by the retention.
   `LAST ERROR` is the first line of the error, cut at 80 characters;
   `gosei events status --wide` shows it whole, and the log
@@ -564,12 +565,15 @@ re-queued 1 failed delivery of notifications
   those of one module, `… notifications:orders.created` of one
   subscription. It lists what it is about to delete and asks; without a
   terminal it deletes nothing unless given `--yes`. Only failed deliveries
-  are deleted: those pending or retrying are left alone. A discarded
+  are deleted: those pending or retrying are left alone, but for those
+  of a subscriber the application no longer has (below). A discarded
   delivery is never delivered; its event goes with the retention.
 - A delivery to a subscriber the application no longer has is listed as
   `(not subscribed in this application)`. If the subscription was removed
-  for good, delete its deliveries:
-  `DELETE FROM gosei_outbox_deliveries WHERE subscriber = 'audit:orders.created'`.
+  for good, delete its deliveries — pending ones included, which nothing
+  in the application delivers — with
+  `gosei events discard audit:orders.created` (or `… discard audit`, the
+  module), which lists them and asks like any discard.
 
 The command, like `migrate`, connects to the database itself; it works
 while the application runs.
@@ -587,7 +591,7 @@ subscriptions of the code, so the series are few:
 
 | Metric | Type | |
 |---|---|---|
-| `events_deliveries{subscriber,state}` | gauge | deliveries `pending`, `retrying`, `parked` (failed, waiting for `events retry` or `events discard`) |
+| `events_deliveries{subscriber,state}` | gauge | deliveries `pending` (no attempt failed yet: waiting for the first, or in it), `retrying` (a failed attempt recorded: waiting for the next, or in it), `parked` (failed, waiting for `events retry` or `events discard`) |
 | `events_deliveries_oldest_seconds{subscriber}` | gauge | age of the event of the oldest delivery pending or retrying; 0 for none |
 | `events_outcomes_total{subscriber,outcome}` | counter | outcomes this instance recorded: `delivered`, `retried`, `parked` |
 

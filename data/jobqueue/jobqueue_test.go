@@ -1008,3 +1008,19 @@ func TestAJobCutByTheShutdownIsReleased(t *testing.T) {
 		}
 	}
 }
+
+// TestAnIdleQueueStopsAfterItsDeadline: a deadline already over when an
+// instance holding nothing stops interrupts nothing — no error, nothing
+// reported as cut.
+func TestAnIdleQueueStopsAfterItsDeadline(t *testing.T) {
+	_, q := start(t, datatest.Config(t), fast, nil, handles(func(context.Context, Send) error { return nil }))
+	if err := q.Enqueue(context.Background(), Send{Batch: 1}); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, q) // done: nothing in hand
+	deadline, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := q.Stop(deadline); err != nil {
+		t.Errorf("an idle queue failed to stop: %v", err)
+	}
+}

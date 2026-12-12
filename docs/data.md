@@ -452,9 +452,9 @@ go run . migrate reset           # list every schema and table of the database; 
 
 ```
 MODULE     VERSION  MIGRATION                       STATE
-(project)  1        00001_create_orders.sql         applied 2026-12-02 07:07:51
+(project)  1        00001_create_orders.sql         applied 2026-12-02 07:07:51 UTC
 (project)  2        00002_add_status_to_orders.sql  pending
-billing    1        00001_create_invoices.sql       applied 2026-12-02 07:07:51
+billing    1        00001_create_invoices.sql       applied 2026-12-02 07:07:51 UTC
 ```
 
 `status` lists the project's migrations as the group `(project)`, then

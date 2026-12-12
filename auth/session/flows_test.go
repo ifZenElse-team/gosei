@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/auth"
 	"github.com/ifzenelse-team/gosei/auth/session"
 	"github.com/ifzenelse-team/gosei/data"
 	"github.com/ifzenelse-team/gosei/data/datatest"
@@ -151,12 +152,6 @@ func TestInvitation(t *testing.T) {
 	admin := f.c.NewBrowser()
 	signIn(admin, "root@example.com", password).RequireStatus(http.StatusOK)
 
-	// An administrator grants only roles they have.
-	p := admin.Post("/v1/auth/invitations", map[string]any{"email": "ann@example.com", "roles": []string{"owner"}}).
-		RequireProblem(http.StatusUnprocessableEntity, web.CodeInvalidArgument)
-	if p.Errors[0].Location != "body.roles" || len(box.all()) != 0 {
-		t.Errorf("a role the inviter lacks: %+v, links %+v", p.Errors, box.all())
-	}
 	var inv session.Invitation
 	admin.Post("/v1/auth/invitations", map[string]any{"email": "ann@example.com", "name": "Ann", "roles": []string{"editor"}}).
 		RequireStatus(http.StatusCreated).JSON(&inv)
@@ -216,6 +211,35 @@ func TestInvitation(t *testing.T) {
 	// Only administrators invite.
 	signIn(ann, "ann@example.com", password).RequireStatus(http.StatusOK)
 	ann.Post("/v1/auth/invitations", map[string]any{"email": "dan@example.com"}).RequireForbidden()
+}
+
+// TestTheAdministratorInvitesWithAnyRole: inviting follows the rule of
+// creating a user — the holder of AUTH__ADMIN_ROLE grants any role, also
+// one they do not have —, and application code inviting on behalf of
+// another user grants only the roles that user has.
+func TestTheAdministratorInvitesWithAnyRole(t *testing.T) {
+	f, box := flows(t, session.Config{SignUp: session.SignUpInvitation})
+	f.user("root@example.com", "admin")
+	admin := f.c.NewBrowser()
+	signIn(admin, "root@example.com", password).RequireStatus(http.StatusOK)
+	var inv session.Invitation
+	admin.Post("/v1/auth/invitations", map[string]any{"email": "ann@example.com", "roles": []string{"operator"}}).
+		RequireStatus(http.StatusCreated).JSON(&inv)
+	if len(inv.Roles) != 1 || inv.Roles[0] != "operator" || len(box.all()) != 1 {
+		t.Errorf("an invitation with a role the administrator lacks: %+v, links %+v", inv, box.all())
+	}
+	admin.Post("/v1/auth/users", map[string]any{"email": "bob@example.com", "password": password, "roles": []string{"operator"}}).
+		RequireStatus(http.StatusCreated)
+
+	editor := auth.With(context.Background(), auth.Identity{UserID: "6f1f8a52-3c5e-4a8f-9d43-2b7e0c1d9a10", Roles: []string{"editor"}})
+	_, err := f.m.Invite(editor, "dan@example.com", "", []string{"owner"})
+	var ie *session.InputError
+	if !errors.As(err, &ie) || ie.Field != "roles" || len(box.all()) != 1 {
+		t.Errorf("another user granting a role they lack: %v, links %+v", err, box.all())
+	}
+	if inv, err := f.m.Invite(editor, "dan@example.com", "", []string{"editor"}); err != nil || inv.Roles[0] != "editor" {
+		t.Errorf("another user granting their own role: %+v %v", inv, err)
+	}
 }
 
 // TestAnInvitationFromCodeGrantsAnyRole: with nobody signed in — the

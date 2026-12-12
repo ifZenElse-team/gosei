@@ -642,7 +642,7 @@ func (db *DB) migrateStatus(ctx context.Context, out io.Writer) error {
 				state = "pending, no statements yet"
 			}
 			if s.State == goose.StateApplied {
-				state = "applied " + s.AppliedAt.UTC().Format("2006-01-02 15:04:05")
+				state = "applied " + s.AppliedAt.UTC().Format("2006-01-02 15:04:05") + " UTC"
 				if old, ok := recorded[s.Source.Version]; ok {
 					if sum := ms.sum(s.Source.Path); sum != "" && sum != old.sum {
 						state += ", file changed since"

@@ -109,3 +109,42 @@ func TestARefusalNamesTheMembersItIsAbout(t *testing.T) {
 		t.Fatalf("no fields given: %+v", d.Fields)
 	}
 }
+
+// A rule declared once is returned at the place found at run time: the
+// declared codes, errors.Is, and the declaration left as it was.
+func TestARuleIsReturnedAtItsPlace(t *testing.T) {
+	rule := problem.Invalid(problem.FieldError("body.fields[].key", "duplicate key", nil).WithCode("duplicate_key"))
+	err := problem.At(rule, "body.fields[2].key", "email")
+	if !errors.Is(err, rule) {
+		t.Error("errors.Is does not find the rule")
+	}
+	if err.Error() != "body.fields[2].key: duplicate key" {
+		t.Errorf("message: %q", err.Error())
+	}
+	d, ok := problem.From(fmt.Errorf("wrapped: %w", err))
+	if !ok || d.Status != http.StatusUnprocessableEntity || d.Code != problem.CodeInvalidArgument || len(d.Fields) != 1 {
+		t.Fatalf("details: %+v %v", d, ok)
+	}
+	if f := d.Fields[0]; f != (problem.Field{Location: "body.fields[2].key", Message: "duplicate key", Value: "email", Code: "duplicate_key"}) {
+		t.Errorf("field error: %+v", f)
+	}
+	if d, _ := problem.From(rule); d.Fields[0].Location != "body.fields[].key" || d.Fields[0].Value != nil {
+		t.Errorf("the declaration changed: %+v", d.Fields[0])
+	}
+	d.Fields[0].Location = "changed"
+	if d, _ := problem.From(err); d.Fields[0].Location != "body.fields[2].key" {
+		t.Errorf("the details of the error are shared: %+v", d.Fields[0])
+	}
+
+	// A refusal without field errors gets one; an error without details
+	// is left as it is.
+	conflict := problem.Conflict("form_not_live", "the form is not live")
+	if d, _ := problem.From(problem.At(conflict, "body.subscriptions[1].formId", "f-1")); d.Code != "form_not_live" ||
+		len(d.Fields) != 1 || d.Fields[0] != (problem.Field{Location: "body.subscriptions[1].formId", Message: "the form is not live", Value: "f-1"}) {
+		t.Errorf("a conflict at a place: %+v", d)
+	}
+	plain := errors.New("plain")
+	if problem.At(plain, "body.x", nil) != plain {
+		t.Error("an error without details changed")
+	}
+}
