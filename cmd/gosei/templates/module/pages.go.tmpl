@@ -1,0 +1,42 @@
+package <%.Name%>
+
+import (
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/ifzenelse-team/gosei/web"
+	"github.com/ifzenelse-team/gosei/web/view"
+)
+
+// The pages read the inputs of the operations (dto.go), with their rules,
+// and call the same service.
+
+// pageData is what the page "<%.Name%>/index" is rendered with.
+type pageData struct {
+	List web.Page[*<%.Model%>]
+	Form view.Form // empty, or refused
+}
+
+// page shows a page of the list — or, when htmx asks, only its panel.
+func (h *handler) page(c fiber.Ctx) error { return h.render(c, view.Form{}) }
+
+// submit adds a <%.EntityWords%> from the form: accepted, back to the list;
+// refused, the form again with what was typed and why.
+func (h *handler) submit(c fiber.Ctx) error {
+	return view.Submit(c, func(in *createInput) (string, error) {
+		_, err := h.service.create(c.Context(), in.Body.Name)
+		return "/<%.Name%>", err
+	}, func(form view.Form) error { return h.render(c, form) })
+}
+
+func (h *handler) render(c fiber.Ctx, form view.Form) error {
+	var in listInput // the query of the list operation: page, pageSize
+	if err := web.Bind(c, &in); err != nil {
+		return err
+	}
+	items, total, err := h.service.list(c.Context(), in.Limit(), in.Offset())
+	if err != nil {
+		return err
+	}
+	data := pageData{List: web.NewPage(items, total, in.PageQuery), Form: form}
+	return c.Render(view.Fragment(c, "<%.Name%>/index", "panel"), data)
+}

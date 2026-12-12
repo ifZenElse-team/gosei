@@ -77,8 +77,8 @@ Its service declares what it needs, as for any dependency; the view is a
 // internal/segments/module.go
 func New(db *data.DB, store cache.Store) *Module {
 	sizes := cache.Of[int](store, "segments", 10*time.Minute,
-		cache.WithNotFound(core.ErrNotFound, 30*time.Second))
-	return &Module{service: core.NewService(db, core.NewRepository(db), sizes)}
+		cache.WithNotFound(errNotFound, 30*time.Second))
+	return &Module{service: newService(db, newRepository(db), sizes)}
 }
 ```
 
@@ -87,37 +87,37 @@ running a function after the commit, which both `*data.DB` and
 `*gormdb.DB` have:
 
 ```go
-// internal/segments/internal/core/service.go
+// internal/segments/service.go
 
-// Transactor runs a function in a transaction and, after the commit,
+// transactor runs a function in a transaction and, after the commit,
 // what must wait for it.
-type Transactor interface {
+type transactor interface {
 	Tx(ctx context.Context, fn func(ctx context.Context) error) error
 	AfterCommit(ctx context.Context, fn func(ctx context.Context))
 }
 
-type Service struct {
-	tx    Transactor
-	repo  Repository
+type service struct {
+	tx    transactor
+	repo  *repository
 	sizes *cache.Cache[int]
 }
 ```
 
 ```go
-// internal/segments/internal/core/service.go
+// internal/segments/service.go
 
-// Size returns the number of subscribers of a segment: an expensive count,
+// size returns the number of subscribers of a segment: an expensive count,
 // cached for ten minutes.
-func (s *Service) Size(ctx context.Context, id string) (int, error) {
+func (s *service) size(ctx context.Context, id string) (int, error) {
 	return s.sizes.GetOrLoad(ctx, id, func(ctx context.Context) (int, error) {
-		return s.repo.CountMembers(ctx, id) // returns ErrNotFound for an unknown segment
+		return s.repo.countMembers(ctx, id) // returns errNotFound for an unknown segment
 	})
 }
 
-// AddMember adds a subscriber and forgets the size, once it is committed.
-func (s *Service) AddMember(ctx context.Context, id, email string) error {
+// addMember adds a subscriber and forgets the size, once it is committed.
+func (s *service) addMember(ctx context.Context, id, email string) error {
 	return s.tx.Tx(ctx, func(ctx context.Context) error {
-		if err := s.repo.AddMember(ctx, id, email); err != nil {
+		if err := s.repo.addMember(ctx, id, email); err != nil {
 			return err
 		}
 		s.tx.AfterCommit(ctx, func(ctx context.Context) {
@@ -282,12 +282,12 @@ the absence:
 
 ```go
 prefs := cache.Of[Prefs](store, "prefs", 10*time.Minute,
-	cache.WithNotFound(core.ErrNotFound, 30*time.Second))
+	cache.WithNotFound(errNotFound, 30*time.Second))
 ```
 
-When `load` returns an error that `errors.Is(err, core.ErrNotFound)`, the
+When `load` returns an error that `errors.Is(err, errNotFound)`, the
 absence is stored for 30 seconds, and until then `GetOrLoad` returns
-`core.ErrNotFound` itself without calling `load`. Other errors are never
+`errNotFound` itself without calling `load`. Other errors are never
 stored. Keep the time short, and delete the key when the value is
 created, if it must be seen at once.
 

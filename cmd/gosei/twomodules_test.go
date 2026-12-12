@@ -35,7 +35,7 @@ func guideExample(t *testing.T) (steps [2]exampleStep) {
 			}
 		}
 	}
-	if len(steps[0].files) != 4 || len(steps[0].excerpts) != 4 || len(steps[1].files) != 6 || len(steps[1].excerpts) != 9 {
+	if len(steps[0].files) != 4 || len(steps[0].excerpts) != 4 || len(steps[1].files) != 5 || len(steps[1].excerpts) != 8 {
 		t.Fatalf("the example of docs/modules.md: %d+%d files, %d+%d excerpts",
 			len(steps[0].files), len(steps[1].files), len(steps[0].excerpts), len(steps[1].excerpts))
 	}
@@ -86,7 +86,8 @@ func replace(t *testing.T, root, file string, pairs ...string) {
 // notifications, reacts to it by enqueueing a job that records the
 // notification. The project builds and passes its tests, the architecture
 // test and the tests through the outbox and the queue included; then each way of
-// breaking the boundaries fails with a message a person can act on.
+// breaking the boundaries — a use past the contract among them — fails
+// with a message a person can act on.
 func TestTwoModules(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a project; skipped with -short")
@@ -116,17 +117,17 @@ func TestTwoModules(t *testing.T) {
 	steps := guideExample(t)
 	steps[0].apply(t, root)
 	replace(t, root, "internal/users/module.go",
-		"type Module struct {\n\thandler *core.Handler\n}", "type Module struct {\n\tservice *core.Service\n\thandler *core.Handler\n}",
-		"\treturn &Module{handler: core.NewHandler(service)}", "\treturn &Module{service: service, handler: core.NewHandler(service)}")
-	replace(t, root, "internal/orders/internal/core/service.go",
-		"type Service struct {\n\trepo *Repository\n}", "type Service struct {\n\trepo  *Repository\n\tusers Users\n}",
-		"func NewService(repo *Repository) *Service {\n\treturn &Service{repo: repo}\n}", "func NewService(repo *Repository, users Users) *Service {\n\treturn &Service{repo: repo, users: users}\n}")
+		"type Module struct {\n\thandler *handler\n}", "type Module struct {\n\tservice *service\n\thandler *handler\n}",
+		"\treturn &Module{handler: newHandler(service)}", "\treturn &Module{service: service, handler: newHandler(service)}")
+	replace(t, root, "internal/orders/service.go",
+		"type service struct {\n\trepo *repository\n}", "type service struct {\n\trepo  *repository\n\tusers Users\n}",
+		"func newService(repo *repository) *service {\n\treturn &service{repo: repo}\n}", "func newService(repo *repository, users Users) *service {\n\treturn &service{repo: repo, users: users}\n}")
 	replace(t, root, "internal/orders/module.go",
-		"\t\"example.com/shop/internal/orders/internal/core\"\n", "\t\"example.com/shop/internal/orders/internal/core\"\n\t\"example.com/shop/internal/users\"\n",
-		"// New creates the module.\nfunc New(db *data.DB) *Module {\n\tservice := core.NewService(core.NewRepository(db))",
-		"// The users module is what main.go passes as core.Users.\nvar _ core.Users = (*users.Module)(nil)\n\n// New creates the module.\nfunc New(db *data.DB, users core.Users) *Module {\n\tservice := core.NewService(core.NewRepository(db), users)")
-	replace(t, root, "internal/orders/internal/core/handler_test.go",
-		"\t\"example.com/shop/internal/orders/internal/core\"\n", "\t\"example.com/shop/internal/orders/internal/core\"\n\t\"example.com/shop/internal/users\"\n",
+		"\t\"github.com/ifzenelse-team/gosei/web\"\n)", "\t\"github.com/ifzenelse-team/gosei/web\"\n\n\t\"example.com/shop/internal/users\"\n)",
+		"// New creates the module.\nfunc New(db *data.DB) *Module {\n\tservice := newService(newRepository(db))",
+		"// The users module is what main.go passes as Users.\nvar _ Users = (*users.Module)(nil)\n\n// New creates the module.\nfunc New(db *data.DB, users Users) *Module {\n\tservice := newService(newRepository(db), users)")
+	replace(t, root, "internal/orders/handler_test.go",
+		"\t\"example.com/shop/internal/orders\"\n", "\t\"example.com/shop/internal/orders\"\n\t\"example.com/shop/internal/users\"\n",
 		"orders.New(db)", "orders.New(db, users.New(db))")
 	replace(t, root, "main.go",
 		"\tapp.Use(\n\t\tusers.New(db),\n\t\torders.New(db),\n", "\tusersModule := users.New(db)\n\tapp.Use(\n\t\tusersModule,\n\t\torders.New(db, usersModule),\n")
@@ -137,50 +138,46 @@ func TestTwoModules(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	steps[1].apply(t, root)
-	replace(t, root, "internal/orders/internal/core/service.go",
+	replace(t, root, "internal/orders/service.go",
 		"\t\"github.com/ifzenelse-team/gosei/problem\"\n)", "\t\"github.com/ifzenelse-team/gosei/events\"\n\t\"github.com/ifzenelse-team/gosei/problem\"\n)",
-		"type Service struct {\n\trepo  *Repository\n\tusers Users\n}", "type Service struct {\n\trepo   *Repository\n\tusers  Users\n\ttx     Transactor\n\tevents events.Publisher\n}",
-		"func NewService(repo *Repository, users Users) *Service {\n\treturn &Service{repo: repo, users: users}\n}",
-		"func NewService(repo *Repository, users Users, tx Transactor, publisher events.Publisher) *Service {\n\treturn &Service{repo: repo, users: users, tx: tx, events: publisher}\n}",
-		"// Create stores a new order. The name is stored without the spaces\n// around it; ErrBlankName when nothing else is left.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\tname, err := cleanName(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\titem := &Order{Name: name}\n\tif err := s.repo.Create(ctx, item); err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}",
-		"// Create stores a new order and announces it, in one transaction.\nfunc (s *Service) Create(ctx context.Context, name string) (*Order, error) {\n\tname, err := cleanName(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\titem := &Order{Name: name}\n\terr = s.tx.Tx(ctx, func(ctx context.Context) error {\n\t\tif err := s.repo.Create(ctx, item); err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn s.events.Publish(ctx, Created{ID: item.ID, Name: item.Name})\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}")
+		"// service holds the logic of the module.\ntype service struct {\n\trepo  *repository\n\tusers Users\n}",
+		"// transactor runs a function in a transaction.\ntype transactor interface {\n\tTx(ctx context.Context, fn func(ctx context.Context) error) error\n}\n\n"+
+			"// service holds the logic of the module.\ntype service struct {\n\trepo   *repository\n\tusers  Users\n\ttx     transactor\n\tevents events.Publisher\n}",
+		"func newService(repo *repository, users Users) *service {\n\treturn &service{repo: repo, users: users}\n}",
+		"func newService(repo *repository, users Users, tx transactor, publisher events.Publisher) *service {\n\treturn &service{repo: repo, users: users, tx: tx, events: publisher}\n}",
+		"// create stores a new order. The name is stored without the spaces\n// around it; errBlankName when nothing else is left.\nfunc (s *service) create(ctx context.Context, name string) (*order, error) {\n\tname, err := cleanName(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\titem := &order{Name: name}\n\tif err := s.repo.create(ctx, item); err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}",
+		"// create stores a new order and announces it, in one transaction.\nfunc (s *service) create(ctx context.Context, name string) (*order, error) {\n\tname, err := cleanName(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\titem := &order{Name: name}\n\terr = s.tx.Tx(ctx, func(ctx context.Context) error {\n\t\tif err := s.repo.create(ctx, item); err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn s.events.Publish(ctx, Created{ID: item.ID, Name: item.Name})\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn item, nil\n}")
 	replace(t, root, "internal/orders/module.go",
 		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/events\"\n",
-		"func New(db *data.DB, users core.Users) *Module {\n\tservice := core.NewService(core.NewRepository(db), users)",
-		"func New(db *data.DB, users core.Users, publisher events.Publisher) *Module {\n\tservice := core.NewService(core.NewRepository(db), users, db, publisher)")
-	replace(t, root, "internal/orders/internal/core/users_test.go",
-		"core.NewService(nil, stubUsers{})", "core.NewService(nil, stubUsers{}, nil, nil)")
-	replace(t, root, "internal/orders/internal/core/handler_test.go",
+		"func New(db *data.DB, users Users) *Module {\n\tservice := newService(newRepository(db), users)",
+		"func New(db *data.DB, users Users, publisher events.Publisher) *Module {\n\tservice := newService(newRepository(db), users, db, publisher)")
+	replace(t, root, "internal/orders/users_test.go",
+		"newService(nil, stubUsers{})", "newService(nil, stubUsers{}, nil, nil)")
+	replace(t, root, "internal/orders/handler_test.go",
 		"\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n", "\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n\t\"github.com/ifzenelse-team/gosei/events/eventstest\"\n",
 		"orders.New(db, users.New(db))", "orders.New(db, users.New(db), &eventstest.Recorder{})")
-	replace(t, root, "internal/notifications/internal/core/service.go",
-		"type Service struct {\n\trepo *Repository\n}", "type Service struct {\n\trepo  *Repository\n\ttx    Transactor\n\tqueue jobs.Enqueuer\n}",
-		"func NewService(repo *Repository) *Service {\n\treturn &Service{repo: repo}\n}",
-		"func NewService(repo *Repository, tx Transactor, queue jobs.Enqueuer) *Service {\n\treturn &Service{repo: repo, tx: tx, queue: queue}\n}")
-	replace(t, root, "internal/notifications/internal/core/service.go",
+	replace(t, root, "internal/notifications/service.go",
+		"type service struct {\n\trepo *repository\n}", "type service struct {\n\trepo  *repository\n\ttx    transactor\n\tqueue jobs.Enqueuer\n}",
+		"func newService(repo *repository) *service {\n\treturn &service{repo: repo}\n}",
+		"func newService(repo *repository, tx transactor, queue jobs.Enqueuer) *service {\n\treturn &service{repo: repo, tx: tx, queue: queue}\n}")
+	replace(t, root, "internal/notifications/service.go",
 		"\t\"github.com/ifzenelse-team/gosei/problem\"\n)", "\t\"github.com/ifzenelse-team/gosei/jobs\"\n\t\"github.com/ifzenelse-team/gosei/problem\"\n)")
-	replace(t, root, "internal/notifications/internal/core/handler_test.go",
+	replace(t, root, "internal/notifications/handler_test.go",
 		"\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n", "\t\"github.com/ifzenelse-team/gosei/data/datatest\"\n\t\"github.com/ifzenelse-team/gosei/jobs/jobstest\"\n",
 		"notifications.New(db)", "notifications.New(db, &jobstest.Recorder{})")
-	write(t, filepath.Join(root, "internal/notifications/internal/core/repository.go"),
-		read(t, filepath.Join(root, "internal/notifications/internal/core/repository.go"))+"\n"+
-			"// CreateOnce stores a notification of an event, once: a second call with\n// the same event ID does nothing.\n"+
-			"func (r *Repository) CreateOnce(ctx context.Context, eventID, name string) error {\n"+
+	write(t, filepath.Join(root, "internal/notifications/repository.go"),
+		read(t, filepath.Join(root, "internal/notifications/repository.go"))+"\n"+
+			"// createOnce stores a notification of an event, once: a second call with\n// the same event ID does nothing.\n"+
+			"func (r *repository) createOnce(ctx context.Context, eventID, name string) error {\n"+
 			"\t_, err := r.db.Conn(ctx).Exec(ctx,\n"+
 			"\t\t\"INSERT INTO notifications (name, event_id) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING\",\n"+
 			"\t\tname, eventID)\n\treturn err\n}\n")
 	replace(t, root, "internal/notifications/module.go",
-		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/events\"\n\t\"github.com/ifzenelse-team/gosei/jobs\"\n",
-		"type Module struct {\n\thandler *core.Handler\n}", "type Module struct {\n\tservice *core.Service\n\thandler *core.Handler\n}",
-		"func New(db *data.DB) *Module {\n\tservice := core.NewService(core.NewRepository(db))",
-		"func New(db *data.DB, queue jobs.Enqueuer) *Module {\n\tservice := core.NewService(core.NewRepository(db), db, queue)",
-		"\treturn &Module{handler: core.NewHandler(service)}", "\treturn &Module{service: service, handler: core.NewHandler(service)}")
-	write(t, filepath.Join(root, "internal/notifications/module.go"),
-		read(t, filepath.Join(root, "internal/notifications/module.go"))+"\n"+
-			"// Subscribe implements events.Subscriber: the handlers of the events of\n// other modules.\n"+
-			"func (m *Module) Subscribe(s *events.Subscriptions) {\n\tevents.On(s, m.service.OrderCreated)\n}\n\n"+
-			"// Jobs implements jobs.Worker: the jobs the module executes.\n"+
-			"func (m *Module) Jobs(r *jobs.Registry) {\n\tjobs.On(r, m.service.Notify)\n}\n")
+		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/jobs\"\n",
+		"type Module struct {\n\thandler *handler\n}", "type Module struct {\n\tservice *service\n\thandler *handler\n}",
+		"func New(db *data.DB) *Module {\n\tservice := newService(newRepository(db))",
+		"func New(db *data.DB, queue jobs.Enqueuer) *Module {\n\tservice := newService(newRepository(db), db, queue)",
+		"\treturn &Module{handler: newHandler(service)}", "\treturn &Module{service: service, handler: newHandler(service)}")
 	replace(t, root, "main.go",
 		"\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/data/jobqueue\"\n\t\"github.com/ifzenelse-team/gosei/data/outbox\"\n",
 		"\tusersModule := users.New(db)\n\tapp.Use(\n\t\tusersModule,\n\t\torders.New(db, usersModule),\n\t\tnotifications.New(db),\n",
@@ -228,11 +225,11 @@ func TestTwoModules(t *testing.T) {
 	if err := run(ctx, []string{"modules"}, project); err != nil {
 		t.Fatal(err)
 	}
-	want := "notifications  (contract in api.go, the rest closed in internal/)\n  depends on  orders\n  tables      notifications\n" +
+	want := "notifications  (one package, its contract in api.go)\n  depends on  orders\n  tables      notifications\n" +
 		"  subscribes  orders.created (from orders)\n  jobs        notifications.notify\n\n" +
-		"orders  (contract in api.go, the rest closed in internal/)\n  depends on  users\n  tables      orders\n" +
+		"orders  (one package, its contract in api.go)\n  depends on  users\n  tables      orders\n" +
 		"  publishes   orders.created → notifications\n\n" +
-		"users  (contract in api.go, the rest closed in internal/)\n  depends on  —\n  tables      users\n\nNo violations of the module boundaries.\n"
+		"users  (one package, its contract in api.go)\n  depends on  —\n  tables      users\n\nNo violations of the module boundaries.\n"
 	if listing.String() != want {
 		t.Errorf("gosei modules:\n%s", listing.String())
 	}
@@ -279,27 +276,54 @@ func TestTwoModules(t *testing.T) {
 	}
 
 	// 3. orders reading the table of users.
-	peek := filepath.Join(root, "internal", "orders", "internal", "core", "peek.go")
-	write(t, peek, "package core\n\nconst buyerName = \"SELECT name FROM users WHERE id = $1\"\n")
-	architecture(`internal/orders/internal/core/peek.go:3: orders names the table "users" (after FROM), which belongs to users`,
+	peek := filepath.Join(root, "internal", "orders", "peek.go")
+	write(t, peek, "package orders\n\nconst buyerName = \"SELECT name FROM users WHERE id = $1\"\n")
+	architecture(`internal/orders/peek.go:3: orders names the table "users" (after FROM), which belongs to users`,
 		"Get the data through the contract of users (internal/users/api.go)")
 
-	// 4. orders importing the closed part of users: the compiler refuses.
-	write(t, peek, "package core\n\nimport _ \"example.com/shop/internal/users/internal/core\"\n")
-	output, err := goCmd("build", "./...")
-	if err == nil || !strings.Contains(output, "use of internal package example.com/shop/internal/users/internal/core not allowed") {
-		t.Errorf("the compiler must refuse the import: %v\n%s", err, output)
+	// 4. orders importing a package of users other than its own.
+	write(t, filepath.Join(root, "internal", "users", "admin", "admin.go"), "package admin\n")
+	write(t, peek, "package orders\n\nimport _ \"example.com/shop/internal/users/admin\"\n")
+	architecture("internal/orders/peek.go:3: orders imports example.com/shop/internal/users/admin, which is not the root package of users")
+	if err := os.RemoveAll(filepath.Join(root, "internal", "users", "admin")); err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("go build:\n%s", output)
 
 	// 5. The publisher importing its subscriber: an import cycle, which the
 	// compiler refuses.
-	write(t, peek, "package core\n\nimport _ \"example.com/shop/internal/notifications\"\n")
-	output, err = goCmd("build", "./...")
+	write(t, peek, "package orders\n\nimport _ \"example.com/shop/internal/notifications\"\n")
+	output, err := goCmd("build", "./...")
 	if err == nil || !strings.Contains(output, "import cycle not allowed") {
 		t.Errorf("the compiler must refuse the cycle: %v\n%s", err, output)
 	}
 	t.Logf("go build:\n%s", output)
+
+	// 6. orders using what users exports but its contract does not
+	// declare: its HTTP DTO, its repository and its service, made
+	// reachable. The unexported ones the compiler refuses.
+	write(t, peek, "package orders\n\nimport \"example.com/shop/internal/users\"\n\nvar _ = users.newRepository\n")
+	if output, err := goCmd("build", "./internal/orders"); err == nil || !strings.Contains(output, "newRepository not exported") {
+		t.Errorf("the compiler must refuse an unexported name: %v\n%s", err, output)
+	}
+	write(t, peek, "package orders\n\nimport \"example.com/shop/internal/users\"\n\nvar _ = users.UserResponse{}\n")
+	architecture("internal/orders/peek.go:5: orders uses users.UserResponse (internal/users/dto.go:",
+		"which is not in the contract of users", "Declare what is needed in internal/users/api.go", "or stop using it")
+	exported := filepath.Join(root, "internal", "users", "exported.go")
+	write(t, exported, "package users\n\nimport (\n\t\"context\"\n\n\t\"github.com/google/uuid\"\n)\n\n"+
+		"// Repository is the storage, exported.\ntype Repository = repository\n\n"+
+		"// Service is the service, reachable from the module.\nfunc (m *Module) Service() *Service { return (*Service)(m.service) }\n\n"+
+		"// Service is the service, exported.\ntype Service service\n\n"+
+		"// Get is get, exported.\nfunc (s *Service) Get(ctx context.Context, id uuid.UUID) error {\n\t_, err := (*service)(s).get(ctx, id)\n\treturn err\n}\n")
+	write(t, peek, "package orders\n\nimport \"example.com/shop/internal/users\"\n\nvar _ *users.Repository\n")
+	architecture("internal/orders/peek.go:5: orders uses users.Repository (internal/users/exported.go:",
+		"which is not in the contract of users")
+	write(t, peek, "package orders\n\nimport (\n\t\"context\"\n\n\t\"github.com/google/uuid\"\n\n\t\"example.com/shop/internal/users\"\n)\n\n"+
+		"func peekUser(m *users.Module) error {\n\treturn m.Service().Get(context.Background(), uuid.Nil)\n}\n")
+	architecture("internal/orders/peek.go:12: orders uses users.Module.Service (internal/users/exported.go:",
+		"which is not in the contract of users")
+	if err := os.Remove(exported); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(peek); err != nil {
 		t.Fatal(err)
 	}

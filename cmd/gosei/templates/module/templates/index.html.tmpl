@@ -1,5 +1,5 @@
 {{/* The page of the <%.Name%> module, rendered inside the layout of the site
-     (internal/site/templates/layout.html), which lays out the blocks
+     (<% if .RootTemplates %>templates/layout.html<% else %>internal/site/templates/layout.html<% end %>), which lays out the blocks
      "title" and "content" defined here. */}}
 {{define "title"}}<%.Name%> · {{appName}}{{end}}
 

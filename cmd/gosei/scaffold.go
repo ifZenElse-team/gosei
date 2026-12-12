@@ -9,6 +9,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"os"
 	"path"
@@ -82,12 +83,23 @@ type templateData struct {
 	// it is written into migrations/ of the project, the current layout,
 	// which renders it with ProjectMigrations off.
 	IntoProjectMigrations bool
-	// ModuleContracts tells that the project is laid out for modules with
-	// a contract and a closed part (internal/<name>/internal/core), and
-	// checks their boundaries with its architecture test. README.md and
-	// AGENTS.md of projects generated before that keep describing their
-	// flat modules (see refreshDocs).
+	// RootTemplates tells that the templates of the pages are one
+	// directory at the root of the project, templates/: the shell's, the
+	// accounts' (auth/) and each module's (templates/<module>/). Sites
+	// generated before keep them in internal/site/templates and in each
+	// module, which embeds its own (Templates). Read by rootTemplates.
+	RootTemplates bool
+	// ModuleContracts tells that the modules of the project have a
+	// contract (api.go), which its architecture test keeps the other
+	// modules to. README.md and AGENTS.md of projects generated before that
+	// keep describing their flat modules (see refreshDocs).
 	ModuleContracts bool
+	// ClosedModules tells that modules of the project keep the rest of
+	// their code in a closed part, internal/<name>/internal/core, as gosei
+	// v0.5.0 to v0.8.0 generated them; the documents describe that shape
+	// next to the current one, which new modules get. It is read from the
+	// project (closedModules), never stored.
+	ClosedModules bool
 	// Events tells that README.md and AGENTS.md describe events between
 	// modules (docs/events.md). Those of projects generated before keep
 	// their text (see refreshDocs). It is set only with ModuleContracts.
@@ -133,6 +145,9 @@ type templateData struct {
 	Name        string // module (package) name: orders
 	Entity      string // main type of the module: Order
 	EntityLower string // order
+	// Model is the domain model of a module, unexported: order, or
+	// orderModel where order is taken in the package (modelName).
+	Model string
 	// Auth is how users sign in: none, gateway or session. It is never
 	// stored: projectAuth reads it from main.go. Everything it adds to a
 	// template is behind it, so a project without authentication renders
@@ -249,9 +264,10 @@ func newGenCommand(e env) *cobra.Command {
 		Short: "Add a module in internal/<name> and register it in main.go",
 		Long: `Add a module in internal/<name> and register it in main.go.
 
-A module starts bare: module.go (New, Name), api.go (its contract, empty)
-and internal/core/service.go (an empty service), for the operations, the
-handlers of events and the jobs you write.
+A module is one package: internal/<name>. It starts bare: module.go (New,
+Name), api.go (its contract, empty) and service.go (an empty service), for
+the operations, the handlers of events and the jobs you write. Other
+modules use only what api.go declares; the architecture test checks it.
 
 With --resource it is a resource of one entity with a name: list (paged,
 newest first), get, create, update and delete (soft), its storage, the
@@ -270,7 +286,7 @@ the module, as before.
 With --resource --grpc, in a project that serves gRPC ("gosei add grpc"),
 the resource also serves its operations over gRPC: its contract in
 proto/<name>/v1/<name>.proto, the handler that calls the same service in
-internal/<name>/internal/core/grpc.go, and the generated code, written by
+internal/<name>/grpc.go, and the generated code, written by
 "gosei gen proto", which needs buf.
 
 With --pipeline the module is work in the background with a table and no
@@ -656,14 +672,34 @@ func fsdPath(rel string) (to string, keep bool) {
 
 // sessionPages are the templates of the site that own accounts bring: the
 // pages session.WithPages serves.
+// In a site of the earlier layout they are written to internal/site/templates
+// under the same file names (sessionPagePath).
 var sessionPages = []string{
-	"internal/site/templates/sign-in.html",
-	"internal/site/templates/account.html",
-	"internal/site/templates/sign-up.html",
-	"internal/site/templates/verify.html",
-	"internal/site/templates/invitation.html",
-	"internal/site/templates/forgot-password.html",
-	"internal/site/templates/reset-password.html",
+	"templates/auth/sign-in.html",
+	"templates/auth/account.html",
+	"templates/auth/sign-up.html",
+	"templates/auth/verify.html",
+	"templates/auth/invitation.html",
+	"templates/auth/forgot-password.html",
+	"templates/auth/reset-password.html",
+}
+
+// sessionPagePath is where a page of sessionPages goes in the project at
+// dir: in templates/auth/, or in internal/site/templates/ of a site of the
+// earlier layout.
+func sessionPagePath(dir, rel string) string {
+	if rootTemplates(dir) {
+		return rel
+	}
+	return "internal/site/templates/" + path.Base(rel)
+}
+
+// rootTemplates reports whether the templates of the project at dir are
+// one directory at its root, templates/ with its templates.go, rather than
+// in internal/site/templates and in each module (the layout of gosei v0.8.0
+// and before). It is read, never stored, like the layout of migrations.
+func rootTemplates(dir string) bool {
+	return exists(filepath.Join(dir, "templates", "templates.go"))
 }
 
 // isSessionFile reports whether a file of a frontend template is there for
@@ -795,6 +831,10 @@ func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (stri
 	if !token.IsExported(entity) || !token.IsIdentifier(entity) {
 		return "", fmt.Errorf("entity name %q must be an exported Go identifier", entity)
 	}
+	if entity == "Module" || entity == "New" {
+		// The module is one package: its type would be declared twice.
+		return "", fmt.Errorf("entity name %q is taken by the module itself (Module, New in module.go); choose another with --entity", entity)
+	}
 
 	modulePath, err := projectModulePath(e.dir)
 	if err != nil {
@@ -806,6 +846,9 @@ func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (stri
 	target := filepath.Join(e.dir, "internal", name)
 	if _, err := os.Stat(target); err == nil {
 		return "", fmt.Errorf("internal/%s already exists", name)
+	}
+	if name == "partials" && rendersPages(e.dir) {
+		return "", errors.New(`templates/partials holds the templates every page may use; choose another name for the module`)
 	}
 	if withGRPC && exists(filepath.Join(e.dir, "proto", name)) {
 		return "", fmt.Errorf("proto/%s already exists", name)
@@ -823,6 +866,7 @@ func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (stri
 		Name:        name,
 		Entity:      entity,
 		EntityLower: strings.ToLower(entity[:1]) + entity[1:],
+		Model:       modelName(entity),
 		DB:          db,
 		Frontend:    feNone,
 		Auth:        projectAuth(e.dir),
@@ -832,9 +876,23 @@ func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (stri
 	if rendersPages(e.dir) && !noPage {
 		data.Frontend = feTemplates
 		data.SiteViews = siteViews(e.dir)
+		data.RootTemplates = rootTemplates(e.dir)
+	}
+	pagesDir := filepath.Join(e.dir, "templates", name)
+	if data.RootTemplates {
+		if _, err := os.Stat(pagesDir); err == nil {
+			return "", fmt.Errorf("templates/%s already exists", name)
+		}
 	}
 	if err := render("templates/module", target, data); err != nil {
 		return "", err
+	}
+	if data.RootTemplates {
+		// The pages of the module go to its directory of the templates of
+		// the project.
+		if err := os.Rename(filepath.Join(target, "templates"), pagesDir); err != nil {
+			return "", err
+		}
 	}
 	if withGRPC {
 		// The contract at the root of the project, where the clients of
@@ -862,6 +920,35 @@ func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (stri
 		}
 	}
 	return migration, nil
+}
+
+// takenInAModule are the names the files of a generated module declare
+// or import at the level of the package, and those of their variables
+// that a function would shadow the model with: the domain model must take
+// none of them.
+var takenInAModule = []string{
+	// The packages its files import.
+	"bytes", "clause", "context", "data", "embed", "errors", "fiber", "fs", "gorm", "gormdb", "http", "huma", "pgx", "problem",
+	"rpc", "slices", "strings", "sync", "time", "timestamppb", "utf8", "uuid", "view", "web",
+	// What it declares.
+	"changes", "checkName", "cleanName", "columns", "createInput", "deleteInput", "errBlankName", "errNoChanges", "errNotFound",
+	"getInput", "grpcHandler", "handler", "itemOutput", "listInput", "listOutput", "migrations", "newHandler", "newRepository",
+	"newService", "one", "pageData", "parseID", "repository", "row", "service", "stored", "templates", "toMessage", "toResponse",
+	// Its variables.
+	"api", "ch", "ctx", "err", "form", "id", "in", "item", "items", "live", "name", "out", "page", "query", "res", "rows", "rw",
+	"set", "tag", "total",
+}
+
+// modelName is the name of the domain model of a module of the entity: the
+// entity unexported, order — or orderModel when that is a keyword or a
+// predeclared identifier of Go, or a name the module takes already
+// (takenInAModule): the module errors has the model errorModel, not error.
+func modelName(entity string) string {
+	name := strings.ToLower(entity[:1]) + entity[1:]
+	if token.IsKeyword(name) || types.Universe.Lookup(name) != nil || slices.Contains(takenInAModule, name) {
+		return name + "Model"
+	}
+	return name
 }
 
 // registerModule adds the import of internal/<name> of the project and the

@@ -1,0 +1,33 @@
+A module renders the pages of its own directory of templates and those of
+the shell; a page of another module's directory is reported, a name it
+cannot read is not.
+
+-- go.mod --
+module example.com/shop
+-- internal/orders/module.go --
+package orders
+
+type Module struct{}
+
+func (m *Module) Name() string { return "orders" }
+
+func (m *Module) page(c ctx) error { return c.Render("orders/index", nil) }
+-- internal/invoices/module.go --
+package invoices
+
+type Module struct{}
+
+func (m *Module) Name() string { return "invoices" }
+
+const other = "orders/index"
+
+func (m *Module) page(c ctx) error {
+	_ = c.Render("invoices/index", nil)
+	_ = c.Render("home", nil)
+	_ = c.Render("auth/sign-in", nil)
+	_ = c.Render(other, nil)
+	_ = c.Status(422).Render("orders/index#list", nil)
+	// archtest:allow the summary of an order, by design
+	_ = c.Render("orders/summary", nil)
+	return c.Render(view.Fragment(c, "orders/index", "list"), nil)
+}

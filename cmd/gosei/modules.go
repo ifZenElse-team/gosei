@@ -23,8 +23,10 @@ func newModulesCommand(e env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "modules",
 		Short: "List the modules of the project, what each depends on, its tables and events",
-		Long: `List the modules of the project: for each, its shape — a contract (api.go)
-and a closed part (internal/<name>/internal/), or flat — the modules it
+		Long: `List the modules of the project: for each, its shape — one package with
+its contract in api.go; a contract and a closed part
+(internal/<name>/internal/), as gosei v0.5.0 to v0.8.0 generated them; or
+flat, without a contract — the modules it
 depends on (whose root package it imports), the tables it owns (named
 after it), and — when it has any — the events it publishes with who
 receives each (the subscribing modules, the broker, or no subscriber), the
@@ -34,8 +36,9 @@ published by it; "events status" of the application shows what ran.
 
 With --check the command lists what breaks the boundaries between the
 modules — a table of no module, a foreign key between modules against the
-dependency or with CASCADE / SET NULL, an import past a contract, a query on
-another module's table — and fails when there is any. It is the check the
+dependency or with CASCADE / SET NULL, an import past a contract, a use of
+what another module's api.go does not declare, a query on another module's
+table — and fails when there is any. It is the check the
 architecture test of the project (architecture_test.go) runs.
 
 The command runs "go run ` + archtestCommand + `" in the

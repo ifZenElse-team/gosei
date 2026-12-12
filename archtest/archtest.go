@@ -15,10 +15,13 @@
 // # What a module is
 //
 // A module is a directory internal/<name> whose package declares a method
-// Name — the gosei.Module. Its shape is "closed" when it has Go packages in
-// internal/<name>/internal/: its root package is then its contract, and the
-// Go compiler keeps every other module out of the rest. Without such
-// packages it is "flat": everything it exports is reachable.
+// Name — the gosei.Module. Its shape is "single" when it is one package
+// with an api.go: what gosei generates. It is "closed" when it has Go
+// packages in internal/<name>/internal/ (gosei v0.5.0 to v0.8.0): its root
+// package is then its contract, and the Go compiler keeps every other
+// module out of the rest. A module of one package without api.go is
+// "flat" (gosei v0.4.0 and before): it has no contract, and everything it
+// exports is reachable.
 //
 // # The rules
 //
@@ -34,7 +37,23 @@
 //   - A module imports nothing of another module but its root package. For
 //     a closed module the compiler enforces it for internal/; the check also
 //     reports other packages of it. Imports of a flat module are reported as
-//     notes: it has no closed part to protect.
+//     notes: it has no contract to protect.
+//   - A module renders only its own pages — those of its directory of
+//     templates, templates/<module>/ — and those of the shell: a string
+//     constant that names a page of another module's directory
+//     ("orders/index", "orders/index#list") handed to a function or method
+//     named Render or Fragment is a violation (rule foreign-template). A
+//     name built at run time or held in a variable is not seen.
+//   - Outside the directory of a module with an api.go, only what its
+//     api.go declares may be used — and, to assemble it, what its module.go
+//     declares (New, Module): a type, function, variable or constant of its
+//     root package, a method or a field of one of its types, reached by
+//     name, through an embedded field, or as the method that satisfies an
+//     interface a value of the module is converted to. Other modules, their
+//     tests, main.go and every other package of the project are held to it
+//     (rule contract); the module's own tests are not. The code is read
+//     with go/types, its dependencies through the go command ("go list
+//     -export"), so names are followed as the compiler resolves them.
 //   - A table belongs to the module it is named after: orders, or
 //     orders_<anything> — the part of its name before the first
 //     underscore. (A module whose name breaks the rule above owns the
@@ -126,11 +145,18 @@ import (
 type Shape string
 
 const (
+	// Single is a module of one package with its contract in api.go:
+	// outside the module, only what api.go declares (and module.go, for
+	// the assembly) may be used, which the check enforces (rule contract).
+	// It is what gosei generates.
+	Single Shape = "single"
 	// Closed is a module whose root package is its contract and whose
-	// other packages are in internal/, closed to other modules.
+	// other packages are in internal/, closed to other modules by the
+	// compiler: what gosei v0.5.0 to v0.8.0 generated.
 	Closed Shape = "closed"
-	// Flat is a module without packages in internal/: everything it
-	// exports is reachable by other modules.
+	// Flat is a module of one package without api.go: it has no contract,
+	// and everything it exports is reachable by other modules — what gosei
+	// v0.4.0 and before generated.
 	Flat Shape = "flat"
 )
 
@@ -154,6 +180,12 @@ const (
 	// RuleRegistrationOrder: main.go registers a module before a module it
 	// depends on, which then starts after it.
 	RuleRegistrationOrder Rule = "registration-order"
+	// RuleContract: code outside a module uses a name of its root package
+	// that neither its api.go nor its module.go declares.
+	RuleContract Rule = "contract"
+	// RuleForeignTemplate: a module renders a page of another module's
+	// directory of templates (templates/<module>/).
+	RuleForeignTemplate Rule = "foreign-template"
 )
 
 // Project is the analysis of one project.
@@ -274,6 +306,9 @@ func Describe(dir string) (*Project, error) {
 		return nil, err
 	}
 	if err := a.readRegistrations(); err != nil {
+		return nil, err
+	}
+	if err := a.checkContracts(); err != nil {
 		return nil, err
 	}
 	return a.result(), nil
@@ -420,6 +455,9 @@ func (a *analysis) findModules() error {
 		})
 		if err != nil {
 			return err
+		}
+		if m.shape == Flat && fileExists(filepath.Join(dir, "api.go")) {
+			m.shape = Single
 		}
 		a.modules[m.name] = m
 		a.names = append(a.names, m.name)
@@ -597,6 +635,8 @@ func (a *analysis) readGoFile(m *moduleInfo, file string) error {
 					}
 				}
 			}
+		case *ast.CallExpr:
+			a.templateRefs(m, rel, fset, x)
 		case *ast.BinaryExpr:
 			if x.Op != token.ADD || isConcat(parent) {
 				return true
@@ -619,6 +659,50 @@ func (a *analysis) readGoFile(m *moduleInfo, file string) error {
 		return true
 	})
 	return nil
+}
+
+// templateName is the name of a page of a module's directory of
+// templates as a handler spells it: orders/index, orders/index#list.
+var templateName = regexp.MustCompile(`^([a-z][a-z0-9]*)/[A-Za-z0-9_./-]+(#[A-Za-z0-9_-]+)?$`)
+
+// templateRefs reports the pages of other modules a call renders: a string
+// constant handed to a function or method named Render or Fragment
+// (c.Render("orders/index", …), view.Fragment(c, "orders/index", "list")).
+// A name built at run time, or held in a variable, is not seen.
+func (a *analysis) templateRefs(m *moduleInfo, rel string, fset *token.FileSet, call *ast.CallExpr) {
+	var fn string
+	switch f := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		fn = f.Sel.Name
+	case *ast.Ident:
+		fn = f.Name
+	}
+	if fn != "Render" && fn != "Fragment" {
+		return
+	}
+	for _, arg := range call.Args {
+		lit, ok := arg.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			continue
+		}
+		v, err := strconv.Unquote(lit.Value)
+		if err != nil {
+			continue
+		}
+		match := templateName.FindStringSubmatch(v)
+		if match == nil {
+			continue
+		}
+		owner := match[1]
+		if _, ok := a.modules[owner]; !ok || owner == m.name {
+			continue
+		}
+		page, _, _ := strings.Cut(v, "#")
+		a.violate(Violation{Rule: RuleForeignTemplate, File: rel, Line: fset.Position(lit.Pos()).Line, Module: m.name, Other: owner,
+			Message: fmt.Sprintf("%s renders %q, a page of %s: the directory templates/%s/ belongs to %s, and a module renders only its own pages and those of the shell. "+
+				"Have %s offer what %s needs through its contract (internal/%s/api.go), put a template both use into templates/partials/, or move the page to templates/%s/.",
+				m.name, page, owner, owner, owner, owner, m.name, owner, m.name)})
+	}
 }
 
 func isConcat(n ast.Node) bool {
@@ -1069,8 +1153,8 @@ func (a *analysis) result() *Project {
 				noted[[2]string{imp.module, target}] = true
 				a.notes = append(a.notes, Note{File: imp.file, Line: imp.line, Module: imp.module, Other: target,
 					Message: fmt.Sprintf("%s imports %s, a flat module: everything %s exports is reachable from %s. "+
-						"Give %s a contract (internal/%s/api.go) and move the rest into internal/%s/internal/, as described in \"Moving a flat module\" of docs/modules.md.",
-						imp.module, target, target, imp.module, target, target, target)})
+						"Give %s a contract — internal/%s/api.go, which the check then keeps other modules to — as described in \"A module without a contract\" of docs/modules.md.",
+						imp.module, target, target, imp.module, target, target)})
 			}
 			continue
 		}
@@ -1142,10 +1226,10 @@ func (a *analysis) result() *Project {
 				Message: fmt.Sprintf("foreign key %s(%s) → %s: %s does not depend on %s. A foreign key between modules may only point at a module "+
 					"the table's module depends on (imports its root package), so that the database holds no dependency the code does not show. "+
 					"If %s already takes %s in its constructor through an interface of its own whose methods name no type of %s, it never imports %s: "+
-					"assert it with var _ core.%s = (*%s.Module)(nil) in internal/%s/module.go, which declares the dependency. "+
+					"assert it with var _ %s%s = (*%s.Module)(nil) in internal/%s/module.go, which declares the dependency. "+
 					"Make %s take the contract of %s in its constructor if it really depends on it; otherwise drop the key and keep the ID as a plain column.",
 					k.from, strings.Join(k.columns, ", "), k.to, from, to,
-					from, to, to, to, exported(to), to, from,
+					from, to, to, to, qualifier(a.modules[from].shape), exported(to), to, from,
 					from, to)})
 		}
 		for _, act := range []struct{ event, action string }{{"DELETE", k.onDelete}, {"UPDATE", k.onUpdate}} {
@@ -1300,6 +1384,15 @@ const frameworkUsers = "gosei_auth_users"
 // frameworkTable reports whether a table is named like a table of the
 // framework.
 func frameworkTable(table string) bool { return strings.HasPrefix(table, "gosei_") }
+
+// qualifier is how module.go names a type of the rest of a module of the
+// shape: core. in a closed part, nothing in one package.
+func qualifier(s Shape) string {
+	if s == Closed {
+		return "core."
+	}
+	return ""
+}
 
 // exported is a module name as the start of an exported Go identifier:
 // orders is Orders.

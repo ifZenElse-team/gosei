@@ -626,6 +626,7 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		Kind: o.Kind, Broker: o.Broker,
 		ProjectMigrations: o.DB != dbNone,
 		ModuleContracts:   true,
+		RootTemplates:     true,
 		// Every project gets the Dockerfile.
 		Docker:    true,
 		Assembled: true,

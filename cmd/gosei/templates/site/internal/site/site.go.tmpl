@@ -1,35 +1,32 @@
-// Package site is the shell of the site: what belongs to no module.
+// Package site is the shell of the site: what belongs to no module — the
+// start page, the view engine, and the static files:
 //
-//	templates/layout.html   the layout every page is rendered in
-//	templates/home.html     the start page
-//	templates/error.html    how an error looks to a visitor
-//	templates/partials/     templates shared by all pages
-//	static/                 styles, scripts, images — served at /static
+//	static/   styles, scripts, images — served at /static
 //
-// Pages of a module live in the module, in its templates/ directory.
+// The templates, the shell's and the modules', are in templates/ at the
+// root of the project.
 package site
 
 import (
 	"embed"
-	"io/fs"
 
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/ifzenelse-team/gosei/web"
 	"github.com/ifzenelse-team/gosei/web/view"
+
+	"<%.Module%>/templates"
 )
 
-//go:embed templates static
-var files embed.FS
+//go:embed static
+var static embed.FS
 
-// Files returns the templates and the static files of the shell.
-func Files() fs.FS { return files }
-
-// Views is the view engine of the site. main.go and the tests of the pages
-// build it here, so that what is given to it — the functions of the
-// templates, view.WithFuncs(…) — is there for both.
+// Views is the view engine of the site: the templates of templates/, the
+// static files of static/. main.go and the tests of the pages build it
+// here, so that what is given to it — the functions of the templates,
+// view.WithFuncs(…) — is there for both.
 func Views(cfg view.Config) *view.Engine {
-	return view.New(cfg, files)
+	return view.New(cfg, templates.Files(), view.WithStatic(static))
 }
 
 // Module serves the start page.

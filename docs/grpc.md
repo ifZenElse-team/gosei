@@ -123,66 +123,60 @@ package orders
 import (
 	"github.com/ifzenelse-team/gosei/rpc"
 
-	"example.com/shop/internal/orders/internal/core"
 	ordersv1 "example.com/shop/proto/orders/v1"
 )
 
 // Services implements rpc.ServiceProvider.
 func (m *Module) Services(r *rpc.Registrar) {
-	ordersv1.RegisterOrderServiceServer(r, core.NewGRPCHandler(m.handler))
+	ordersv1.RegisterOrderServiceServer(r, &grpcHandler{service: m.handler.service})
 }
 ```
 
-The handler sits in the closed part next to `handler.go`, and is to gRPC
-what `handler.go` is to HTTP: it translates and calls the **same service**.
-It is the one place that maps between the messages of the contract and the
-domain model:
+The handler is in the same file, and is to gRPC what `handler.go` is to
+HTTP: it translates and calls the **same service**. It is the one place
+that maps between the messages of the contract and the domain model:
 
 ```go
-// internal/orders/internal/core/grpc.go
-type GRPCHandler struct {
+// internal/orders/grpc.go
+type grpcHandler struct {
 	ordersv1.UnimplementedOrderServiceServer
 
-	service *Service
+	service *service
 }
 
-func NewGRPCHandler(h *Handler) *GRPCHandler {
-	return &GRPCHandler{service: h.service}
-}
-
-func (g *GRPCHandler) Get(ctx context.Context, in *ordersv1.GetRequest) (*ordersv1.GetResponse, error) {
+func (g *grpcHandler) Get(ctx context.Context, in *ordersv1.GetRequest) (*ordersv1.GetResponse, error) {
 	id, err := parseID(in.GetId()) // web.Invalid at "id" when it is not a UUID
 	if err != nil {
 		return nil, err
 	}
-	item, err := g.service.Get(ctx, id)
+	item, err := g.service.get(ctx, id)
 	if err != nil {
-		return nil, err // the errors of the service carry their answer: ErrNotFound is NOT_FOUND
+		return nil, err // the errors of the service carry their answer: errNotFound is NOT_FOUND
 	}
 	return &ordersv1.GetResponse{Item: toMessage(item)}, nil
 }
 
 // Update: a field the request does not set is left as it is.
-func (g *GRPCHandler) Update(ctx context.Context, in *ordersv1.UpdateRequest) (*ordersv1.UpdateResponse, error) {
+func (g *grpcHandler) Update(ctx context.Context, in *ordersv1.UpdateRequest) (*ordersv1.UpdateResponse, error) {
 	id, err := parseID(in.GetId())
 	if err != nil {
 		return nil, err
 	}
-	var changes Changes
+	var ch changes
 	if in.Name != nil {
 		if err := checkName(in.GetName()); err != nil {
 			return nil, err
 		}
-		changes.Name = in.Name
+		ch.Name = in.Name
 	}
-	item, err := g.service.Update(ctx, id, changes) // ErrNoChanges: no_changes
+	item, err := g.service.update(ctx, id, ch) // errNoChanges: no_changes
 	if err != nil {
 		return nil, err
 	}
 	return &ordersv1.UpdateResponse{Item: toMessage(item)}, nil
 }
 
-func toMessage(item *Order) *ordersv1.Order {
+func toMessage(item *order) *ordersv1.Order {
 	return &ordersv1.Order{
 		Id:         item.ID.String(),
 		Name:       item.Name,

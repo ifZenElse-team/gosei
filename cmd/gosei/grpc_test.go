@@ -65,10 +65,10 @@ func TestNewWithGRPC(t *testing.T) {
 		"service HelloService {", "rpc Get(GetRequest) returns (GetResponse);", "rpc Update(UpdateRequest) returns (UpdateResponse);",
 		"rpc Delete(DeleteRequest) returns (DeleteResponse);", "optional string name = 2;", "string id = 1;", "hello_not_found")
 	has(t, root, "proto/hello/v1/hello.pb.go", "package hellov1")
-	has(t, root, "internal/hello/grpc.go", "func (m *Module) Services(r *rpc.Registrar)", "hellov1.RegisterHelloServiceServer(r, core.NewGRPCHandler(m.handler))")
-	has(t, root, "internal/hello/internal/core/grpc.go", "type GRPCHandler struct", "g.service.Get(ctx, id)", "changes.Name = in.Name", "return nil, err",
+	has(t, root, "internal/hello/grpc.go", "func (m *Module) Services(r *rpc.Registrar)", "hellov1.RegisterHelloServiceServer(r, &grpcHandler{service: m.handler.service})")
+	has(t, root, "internal/hello/grpc.go", "type grpcHandler struct", "g.service.get(ctx, id)", "ch.Name = in.Name", "return nil, err",
 		`web.Invalid(web.FieldError("name", "expected length >= 1", name))`, `web.Invalid(web.FieldError("id", "expected string to be RFC 4122 uuid", s))`)
-	has(t, root, "internal/hello/internal/core/grpc_test.go", "rpctest.New(t, []gosei.Module{hello.New()})", `d.Code != "hello_not_found"`)
+	has(t, root, "internal/hello/grpc_test.go", "rpctest.New(t, []gosei.Module{hello.New()})", `d.Code != "hello_not_found"`)
 	has(t, root, "README.md", "the gRPC server at\n127.0.0.1:9400")
 	has(t, root, "AGENTS.md", "| `grpc.md` |", "proto/<name>/v1  the gRPC contracts", "gosei gen proto")
 	for _, w := range []string{"✔ Generated the gRPC code · proto/hello/v1", "gRPC           127.0.0.1:9400"} {
@@ -170,7 +170,7 @@ func TestAddGRPC(t *testing.T) {
 	has(t, root, "proto/orders/v1/orders.proto", "service OrderService {")
 	has(t, root, "proto/orders/v1/orders.pb.go", "package ordersv1")
 	has(t, root, "internal/orders/grpc.go", "ordersv1.RegisterOrderServiceServer")
-	has(t, root, "internal/orders/internal/core/grpc_test.go", "rpctest.New(t, []gosei.Module{orders.New()})", `"order_not_found"`)
+	has(t, root, "internal/orders/grpc_test.go", "rpctest.New(t, []gosei.Module{orders.New()})", `"order_not_found"`)
 	if err := run(ctx, []string{"gen", "module", "--resource", "orders", "--grpc"}, e); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("again: %v", err)
 	}

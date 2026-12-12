@@ -279,3 +279,38 @@ func TestPagesOfASiteWithoutTheirTemplates(t *testing.T) {
 	c.Get("/sign-in").RequireStatus(http.StatusOK)
 	c.Get("/account").RequireStatus(http.StatusNotFound)
 }
+
+// rootSite is site in the layout of one directory of templates: the
+// shell at its top, the pages of the accounts in auth/.
+func rootSite(without ...string) fstest.MapFS {
+	out := fstest.MapFS{}
+	for name, f := range site(without...) {
+		name = strings.TrimPrefix(name, "templates/")
+		if name != "layout.html" && name != "error.html" {
+			name = "auth/" + name
+		}
+		out[name] = f
+	}
+	return out
+}
+
+// The pages of a site whose templates are one directory are its auth/
+// templates; a missing one is named there.
+func TestThePagesInTheDirectoryAuth(t *testing.T) {
+	c, _, _ := pagesOf(t, session.Config{PasswordReset: true}, rootSite())
+	if got := body(c.Get("/sign-in").RequireStatus(http.StatusOK)); got != "sign in||" {
+		t.Errorf("sign-in: %q", got)
+	}
+	if got := body(c.Get("/forgot-password").RequireStatus(http.StatusOK)); got != "forgot|false|" {
+		t.Errorf("forgot-password: %q", got)
+	}
+
+	engine := view.New(view.Config{}, rootSite("invitation"))
+	db := data.New(datatest.Config(t))
+	accounts := session.New(db, session.Config{SignUp: session.SignUpInvitation, BaseURL: baseURL, LogLinks: true}, session.WithPages())
+	app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(logger.Discard()))
+	app.Use(db, accounts, engine, web.New(web.Config{}, web.WithViews(engine)))
+	if err := app.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "add templates/auth/invitation.html") {
+		t.Errorf("err = %v", err)
+	}
+}

@@ -46,18 +46,17 @@ A module exposes its API by implementing `web.RouteProvider`:
 func (m *Module) Routes(r *web.Router) {
 	api := r.Group("/v1/orders")
 
-	huma.Get(api, "", m.handler.List)
-	huma.Get(api, "/{id}", m.handler.Get)
-	huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
+	huma.Get(api, "", m.handler.list)
+	huma.Get(api, "/{id}", m.handler.get)
+	huma.Post(api, "", m.handler.create, func(op *huma.Operation) {
 		op.DefaultStatus = http.StatusCreated
 	})
 }
 ```
 
 In a generated module `Routes` is in `module.go` and the handlers are
-methods of `core.Handler`, in the closed part of the module
-(`internal/orders/internal/core/handler.go`; see [Modules and their
-boundaries](modules.md)).
+methods of the unexported `handler`, in `internal/orders/handler.go` (see
+[Modules and their boundaries](modules.md)).
 
 A generated module has the five operations of a resource:
 
@@ -104,10 +103,10 @@ type orderOutput struct {
 	Body OrderResponse
 }
 
-func (h *Handler) Get(ctx context.Context, in *getInput) (*orderOutput, error) {
-	order, err := h.service.Get(ctx, in.ID)
+func (h *handler) get(ctx context.Context, in *getInput) (*orderOutput, error) {
+	order, err := h.service.get(ctx, in.ID)
 	if err != nil {
-		return nil, err // core.ErrNotFound carries its answer: 404 order_not_found
+		return nil, err // errNotFound carries its answer: 404 order_not_found
 	}
 	return &orderOutput{Body: toResponse(order)}, nil
 }
@@ -204,10 +203,13 @@ type Node struct {
 ```
 
 Keep API types separate from domain types, and keep them together: by
-convention a module has a `dto.go` (in `internal/core/`) with its request
-bodies (`CreateOrderRequest`), its responses (`OrderResponse`), the input
-and output structs of its operations and the conversions from domain types
-(`toResponse`). The API is a contract with clients and changes on its own
+convention a module has a `dto.go` with its request bodies
+(`CreateOrderRequest`), its responses (`OrderResponse`), the input and
+output structs of its operations (`createInput`, unexported: they name no
+schema) and the conversions from domain types (`toResponse`). The bodies
+and responses are exported because their names are the names of the
+schemas; they are still not the contract with other modules (`api.go`),
+and the architecture test reports another module that uses them. The API is a contract with clients and changes on its own
 schedule; `handler.go` then holds only the handlers. The
 contract with the other modules of the application is a different one, the
 module's `api.go`.
@@ -278,14 +280,14 @@ and code, and the handlers return them as they are. Anything else is an
 internal error.
 
 ```go
-// internal/orders/internal/core/service.go
+// internal/orders/service.go
 var (
-	ErrNotFound    = problem.NotFound("order_not_found", "no such order")
-	ErrAlreadyPaid = problem.Conflict("order_already_paid", "the order is already paid")
+	errNotFound    = problem.NotFound("order_not_found", "no such order")
+	errAlreadyPaid = problem.Conflict("order_already_paid", "the order is already paid")
 )
 ```
 
-`errors.Is(err, core.ErrNotFound)` works as with any sentinel error, and
+`errors.Is(err, errNotFound)` works as with any sentinel error, and
 the operation declares them by the errors themselves, `web.Errors`
 ([below](#declaring-the-codes-of-an-operation)). A module whose service
 has errors of another kind — those of a library it wraps — translates them
@@ -447,11 +449,11 @@ at any status, the code as their `reason`.
 registered, the problems it answers with at a status — once per status:
 
 ```go
-huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
+huma.Get(api, "/{id}", m.handler.get, func(op *huma.Operation) {
 	op.OperationID, op.Summary = "orders-get", "Get one by ID"
 }, web.ErrorCodes(http.StatusNotFound, "order_not_found"))
 
-huma.Post(api, "/{id}/pay", m.handler.Pay, func(op *huma.Operation) {
+huma.Post(api, "/{id}/pay", m.handler.pay, func(op *huma.Operation) {
 	op.OperationID, op.Summary = "orders-pay", "Pay"
 },
 	web.ErrorCodes(http.StatusNotFound, "order_not_found"),
@@ -490,8 +492,8 @@ response `default` stays — a `Problem` with any code — for what no
 operation declares: a refusal of a middleware, a body over the limit.
 
 Declare every code the operation can answer with. A generated module
-declares them by its errors, `web.Errors(core.ErrNotFound,
-core.ErrNoChanges)`: each error declares its status and code as
+declares them by its errors, `web.Errors(errNotFound,
+errNoChanges)`: each error declares its status and code as
 `web.ErrorCodes` does, and the codes of its field errors as
 `web.FieldCodes` does, so that a code is written once, where its error is
 declared. Without codes,
@@ -505,12 +507,12 @@ lower snake_case, and on 422 with a code other than `invalid_argument`.
 `ErrorCodes`:
 
 ```go
-huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
+huma.Post(api, "", m.handler.create, func(op *huma.Operation) {
 	op.OperationID, op.Summary = "forms-create", "Create"
 },
-	web.FieldCodes(http.StatusUnprocessableEntity, core.RuleDuplicateKey, core.RuleOptionsRequired),
-	web.ErrorCodes(http.StatusConflict, core.CodeFormUnknown),
-	web.FieldCodes(http.StatusConflict, core.RuleFormNotLive),
+	web.FieldCodes(http.StatusUnprocessableEntity, ruleDuplicateKey, ruleOptionsRequired),
+	web.ErrorCodes(http.StatusConflict, codeFormUnknown),
+	web.FieldCodes(http.StatusConflict, ruleFormNotLive),
 )
 ```
 
@@ -530,11 +532,11 @@ service returns it at the place it found with `problem.At(rule, location,
 value)`:
 
 ```go
-// internal/forms/internal/core/service.go
+// internal/forms/service.go
 var (
-	ErrDuplicateKey = problem.Invalid(
+	errDuplicateKey = problem.Invalid(
 		problem.FieldError("body.fields[].key", "duplicate key", nil).WithCode("duplicate_key"))
-	ErrOptionsRequired = problem.Invalid(
+	errOptionsRequired = problem.Invalid(
 		problem.FieldError("body.fields[].options", "a choice needs options", nil).WithCode("options_required"))
 )
 
@@ -542,26 +544,26 @@ func checkFields(fields []Field) error {
 	seen := map[string]bool{}
 	for i, f := range fields {
 		if seen[f.Key] {
-			return problem.At(ErrDuplicateKey, fmt.Sprintf("body.fields[%d].key", i), f.Key)
+			return problem.At(errDuplicateKey, fmt.Sprintf("body.fields[%d].key", i), f.Key)
 		}
 		seen[f.Key] = true
 		if f.Type == "select" && len(f.Options) == 0 {
-			return problem.At(ErrOptionsRequired, fmt.Sprintf("body.fields[%d].options", i), nil)
+			return problem.At(errOptionsRequired, fmt.Sprintf("body.fields[%d].options", i), nil)
 		}
 	}
 	return nil
 }
 
 // internal/forms/module.go
-huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
+huma.Post(api, "", m.handler.create, func(op *huma.Operation) {
 	op.OperationID, op.Summary = "forms-create", "Create"
-}, web.Errors(core.ErrDuplicateKey, core.ErrOptionsRequired))
+}, web.Errors(errDuplicateKey, errOptionsRequired))
 ```
 
 The answer is the declared rule at that place — 422 `invalid_argument`,
 one field error with the code `duplicate_key`, the location
 `body.fields[2].key` and the value found there —, and
-`errors.Is(err, core.ErrDuplicateKey)` holds, so a test or a caller
+`errors.Is(err, errDuplicateKey)` holds, so a test or a caller
 compares with the rule as with any other. The rule may be declared with
 `web.Invalid` or a refusal of another status (`problem.Conflict` with a
 field error) alike; every field error of the rule moves to the place.
@@ -577,11 +579,11 @@ Next to its error codes, an operation declares its access:
 roles). A plain route takes the same value before its handlers:
 
 ```go
-huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
+huma.Post(api, "", m.handler.create, func(op *huma.Operation) {
 	op.OperationID, op.Summary = "orders-create", "Create"
 }, web.SignedIn(), web.ErrorCodes(http.StatusConflict, "order_exists"))
 
-r.Fiber().Get("/orders", web.SignedIn(), m.handler.Page)
+r.Fiber().Get("/orders", web.SignedIn(), m.handler.page)
 ```
 
 The access is checked before the handler and before the input is
@@ -599,11 +601,11 @@ A public endpoint — a form, a sign-up, a link in an e-mail, a webhook —
 declares how often a client may call it, next to its access:
 
 ```go
-huma.Post(api, "/subscribe", m.handler.Subscribe, func(op *huma.Operation) {
+huma.Post(api, "/subscribe", m.handler.subscribe, func(op *huma.Operation) {
 	op.OperationID, op.Summary = "newsletter-subscribe", "Subscribe to the newsletter"
 }, web.Public(), web.RateLimit(10, time.Minute, web.ByIP()))
 
-r.Fiber().Post("/contact", web.Public(), web.RateLimit(5, time.Hour, web.ByIP()), m.handler.Contact)
+r.Fiber().Post("/contact", web.Public(), web.RateLimit(5, time.Hour, web.ByIP()), m.handler.contact)
 ```
 
 `web.RateLimit(n, per, key)` serves at most `n` requests per window of the
@@ -698,7 +700,7 @@ app.Use(db, idemstore.New(db))
 
 ```go
 // module.go
-huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
+huma.Post(api, "", m.handler.create, func(op *huma.Operation) {
 	op.OperationID, op.Summary = "orders-create", "Place an order"
 	op.DefaultStatus = http.StatusCreated
 }, web.SignedIn(), web.Idempotent(24*time.Hour))
@@ -794,7 +796,7 @@ type Config struct {
 	WebhookSecret string `required:"true" secret:"true" doc:"secret shared with the payment provider: it signs every request of the webhook (HMAC-SHA256); at least 16 characters"`
 }
 
-// internal/billing/internal/core/dto.go
+// internal/billing/dto.go
 type Event struct {
 	ID   string `json:"id" minLength:"1" doc:"The ID of the event at the provider"`
 	Type string `json:"type" enum:"payment.succeeded,payment.failed"`
@@ -809,11 +811,11 @@ type WebhookOutput struct {
 	Status int
 }
 
-// internal/billing/internal/core/handler.go
-func (h *Handler) Webhook(ctx context.Context, in *WebhookInput) (*WebhookOutput, error) {
+// internal/billing/handler.go
+func (h *handler) webhook(ctx context.Context, in *WebhookInput) (*WebhookOutput, error) {
 	// Stored with its job in one transaction; ON CONFLICT (provider_id) DO
 	// NOTHING takes a retry or a replay once.
-	if err := h.service.Take(ctx, in.Body.ID, in.Body.Type, in.RawBody); err != nil {
+	if err := h.service.take(ctx, in.Body.ID, in.Body.Type, in.RawBody); err != nil {
 		return nil, err
 	}
 	return &WebhookOutput{Status: http.StatusAccepted}, nil
@@ -822,7 +824,7 @@ func (h *Handler) Webhook(ctx context.Context, in *WebhookInput) (*WebhookOutput
 // internal/billing/module.go
 func (m *Module) Routes(r *web.Router) {
 	api := r.Group("/v1/billing")
-	huma.Post(api, "/webhook", m.handler.Webhook, func(op *huma.Operation) {
+	huma.Post(api, "/webhook", m.handler.webhook, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "billing-webhook", "Take an event of the payment provider (signed)"
 		op.DefaultStatus = http.StatusAccepted
 	}, web.Signed(web.HMAC{Secret: m.cfg.WebhookSecret}), web.RateLimit(600, time.Minute, web.ByIP()))
@@ -889,7 +891,7 @@ type listOutput struct {
 }
 
 func (m *Module) list(ctx context.Context, in *listInput) (*listOutput, error) {
-	items, total, err := m.service.List(ctx, in.Limit(), in.Offset())
+	items, total, err := m.service.list(ctx, in.Limit(), in.Offset())
 	…
 	return &listOutput{Body: web.NewPage(out, total, in.PageQuery)}, nil
 }
@@ -934,9 +936,10 @@ an upper-case letter or nothing — `OrdersListResponse` and `APIKey` in
 packages `orders` and `api` stay, while `OrderSummaryResponse`, which
 starts with "Orders" only letter by letter, becomes
 `OrdersOrderSummaryResponse`. A package in the
-closed part of a module — `…/internal/orders/internal/core` — is named
-after the module, `orders`: `core.CreateRequest` there is
-`OrdersCreateRequest` too.
+closed part of a module of gosei v0.5.0 to v0.8.0 —
+`…/internal/orders/internal/core` — is named after the module, `orders`:
+`core.CreateRequest` there is `OrdersCreateRequest` too, so moving the
+module to one package changes no schema.
 
 A `uuid.UUID` (of `github.com/google/uuid`) is a string of format `uuid` in
 the document — a member, an item of a list, a path or query parameter. A
@@ -1074,7 +1077,7 @@ rules are written once. `web.Bind` reads a request into the input of an
 operation the way the operation reads it, and validates it the same way:
 
 ```go
-var in core.CreateInput // {Body: CreateOrderRequest}, the input of huma.Post
+var in createInput // {Body: CreateOrderRequest}, the input of huma.Post
 if err := web.Bind(c, &in); err != nil {
 	return err // *web.Problem: 422 invalid_argument, errors[] at body.name, as the API answers
 }
@@ -1119,7 +1122,7 @@ with a file. The operation declares the parts in a struct and takes it as
 `RawBody huma.MultipartFormFiles[T]`:
 
 ```go
-// internal/imports/internal/core/dto.go
+// internal/imports/dto.go
 type ImportForm struct {
 	File   huma.FormFile `form:"file" contentType:"text/csv" required:"true" doc:"The CSV file of the subscribers"`
 	ListID string        `form:"listId" required:"false" doc:"The list to import into"`
@@ -1132,22 +1135,22 @@ type ImportInput struct {
 
 ```go
 // module.go
-huma.Post(api, "", m.handler.Import, func(op *huma.Operation) {
+huma.Post(api, "", m.handler.importAddresses, func(op *huma.Operation) {
 	op.OperationID, op.Summary = "imports-create", "Import a CSV file"
 	op.MaxBodyBytes = 8 << 20 // at most WEB__BODY_LIMIT
-}, web.SignedIn(), web.FieldCodes(http.StatusUnprocessableEntity, core.RuleNotAnEmail))
+}, web.SignedIn(), web.FieldCodes(http.StatusUnprocessableEntity, ruleNotAnEmail))
 ```
 
 The handler reads the file as an `io.Reader` — `huma.FormFile` embeds a
 `multipart.File` — with its `Filename`, `ContentType` and `Size`:
 
 ```go
-func (h *Handler) Import(ctx context.Context, in *ImportInput) (*ImportOutput, error) {
+func (h *handler) importAddresses(ctx context.Context, in *ImportInput) (*ImportOutput, error) {
 	form := in.RawBody.Data()
 	rows := csv.NewReader(form.File)
 	…
 	// a rule the file breaks is invalid input at the part:
-	return nil, web.Invalid(web.FieldError("body.file", fmt.Sprintf("line %d is not an e-mail address", line), nil).WithCode(core.RuleNotAnEmail))
+	return nil, web.Invalid(web.FieldError("body.file", fmt.Sprintf("line %d is not an e-mail address", line), nil).WithCode(ruleNotAnEmail))
 }
 ```
 
@@ -1191,7 +1194,7 @@ reads the reader *after* the handler has returned, while it sends the
 response:
 
 ```go
-// internal/issues/internal/core/pages.go
+// internal/issues/pages.go
 import (
 	"bufio"
 	"encoding/csv"
@@ -1279,9 +1282,9 @@ func (m *Module) Routes(r *web.Router) {
 		Summary: "The notifications of the user, as they come",
 	}
 	web.SignedIn()(&op) // sse.Register takes no options: declare the access on the operation
-	sse.Register(r.Group("/v1/notifications"), op, map[string]any{"notification": core.Notification{}},
+	sse.Register(r.Group("/v1/notifications"), op, map[string]any{"notification": Notification{}},
 		func(ctx context.Context, _ *struct{}, send sse.Sender) {
-			for n := range m.service.Follow(ctx) { // ends when the client goes away
+			for n := range m.service.follow(ctx) { // ends when the client goes away
 				if send.Data(n) != nil {
 					return
 				}

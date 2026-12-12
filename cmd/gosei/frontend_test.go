@@ -538,7 +538,7 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 
 			// The backend changes: a field more in the response of the
 			// module. --check notices, gen api follows.
-			dto := filepath.Join(root, "internal", tc.module, "internal", "core", "dto.go")
+			dto := filepath.Join(root, "internal", tc.module, "dto.go")
 			src := read(t, dto)
 			field := "\tName      string    `json:\"name\"`\n"
 			if !strings.Contains(src, field) {

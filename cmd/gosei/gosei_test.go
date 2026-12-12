@@ -68,8 +68,7 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
-	// The module: its assembly and its contract in the root package,
-	// everything else in its closed part.
+	// The module: one package — its assembly, its contract, the rest.
 	var tree []string
 	_ = filepath.WalkDir(filepath.Join(dir, "internal", "orders"), func(p string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
@@ -78,38 +77,38 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 		}
 		return nil
 	})
-	if want := []string{"api.go", "internal/core/dto.go", "internal/core/handler.go", "internal/core/handler_test.go",
-		"internal/core/repository.go", "internal/core/service.go", "module.go"}; !slices.Equal(tree, want) {
+	if want := []string{"api.go", "dto.go", "handler.go", "handler_test.go",
+		"module.go", "repository.go", "service.go"}; !slices.Equal(tree, want) {
 		t.Errorf("internal/orders: %v, want %v", tree, want)
 	}
-	core := filepath.Join(dir, "internal", "orders", "internal", "core")
+	core := filepath.Join(dir, "internal", "orders")
 	service := read(t, filepath.Join(core, "service.go"))
-	if !strings.Contains(service, "package core") || !strings.Contains(service, "type Order struct") || strings.Contains(service, "<%") {
+	if !strings.Contains(service, "package orders") || !strings.Contains(service, "type order struct") || strings.Contains(service, "<%") {
 		t.Errorf("service.go:\n%s", service)
 	}
-	if people := read(t, filepath.Join(dir, "internal", "people", "internal", "core", "service.go")); !strings.Contains(people, `"person_not_found"`) {
+	if people := read(t, filepath.Join(dir, "internal", "people", "service.go")); !strings.Contains(people, `"person_not_found"`) {
 		t.Errorf("-entity is not applied:\n%s", people)
 	}
 	// The API types live in dto.go, and only there.
 	dto := read(t, filepath.Join(core, "dto.go"))
-	for _, want := range []string{"type OrderResponse struct", "type CreateOrderRequest struct", "func toResponse(", "type ListInput struct", "Body CreateOrderRequest"} {
+	for _, want := range []string{"type OrderResponse struct", "type CreateOrderRequest struct", "func toResponse(", "type listInput struct", "Body CreateOrderRequest"} {
 		if !strings.Contains(dto, want) {
 			t.Errorf("dto.go lacks %q:\n%s", want, dto)
 		}
 	}
-	if handler := read(t, filepath.Join(core, "handler.go")); strings.Count(handler, "struct {") != 1 || !strings.Contains(handler, "type Handler struct {") {
-		t.Errorf("handler.go must declare the Handler alone:\n%s", handler)
+	if handler := read(t, filepath.Join(core, "handler.go")); strings.Count(handler, "struct {") != 1 || !strings.Contains(handler, "type handler struct {") {
+		t.Errorf("handler.go must declare the handler alone:\n%s", handler)
 	}
 	if test := read(t, filepath.Join(core, "handler_test.go")); !strings.Contains(test, `"example.com/shop/internal/orders"`) ||
-		!strings.Contains(test, `"example.com/shop/internal/orders/internal/core"`) || !strings.Contains(test, "package core_test") {
-		t.Errorf("handler_test.go must assemble the module by its New and use the types of core:\n%s", test)
+		!strings.Contains(test, "package orders_test") || !strings.Contains(test, "orders.OrderResponse") {
+		t.Errorf("handler_test.go must assemble the module by its New, from outside the package:\n%s", test)
 	}
-	// The root package: the assembly imports the closed part; the
-	// contract starts empty, saying what goes there.
+	// The assembly builds the unexported parts; the contract starts
+	// empty, saying what goes there.
 	module := read(t, filepath.Join(dir, "internal", "orders", "module.go"))
-	for _, want := range []string{"package orders", `"example.com/shop/internal/orders/internal/core"`, "core.NewService(core.NewRepository())", "core.NewHandler(service)", "m.handler.List",
-		`huma.Patch(api, "/{id}", m.handler.Update`, `"orders-update"`, "web.Errors(core.ErrBlankName, core.ErrNotFound, core.ErrNoChanges)",
-		`huma.Delete(api, "/{id}", m.handler.Delete`, `"orders-delete"`, "op.DefaultStatus = http.StatusNoContent"} {
+	for _, want := range []string{"package orders", "newService(newRepository())", "newHandler(service)", "m.handler.list",
+		`huma.Patch(api, "/{id}", m.handler.update`, `"orders-update"`, "web.Errors(errBlankName, errNotFound, errNoChanges)",
+		`huma.Delete(api, "/{id}", m.handler.delete`, `"orders-delete"`, "op.DefaultStatus = http.StatusNoContent"} {
 		if !strings.Contains(module, want) {
 			t.Errorf("module.go lacks %q:\n%s", want, module)
 		}
@@ -129,11 +128,11 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 	if err := run(context.Background(), []string{"gen", "module", "--resource", "formtypes", "--entity", "FormType"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	formtypes := filepath.Join(dir, "internal", "formtypes", "internal", "core")
+	formtypes := filepath.Join(dir, "internal", "formtypes")
 	for file, wants := range map[string][]string{
 		"handler.go":      {"[]FormTypeResponse"},
-		"handler_test.go": {`"form_type_not_found"`, "core.FormTypeResponse"},
-		"service.go":      {`problem.NotFound("form_type_not_found", "no such form type")`, "type FormType struct"},
+		"handler_test.go": {`"form_type_not_found"`, "formtypes.FormTypeResponse"},
+		"service.go":      {`problem.NotFound("form_type_not_found", "no such form type")`, "type formType struct"},
 		"dto.go":          {`doc:"Name of the form type"`, "type CreateFormTypeRequest struct"},
 	} {
 		got := read(t, filepath.Join(formtypes, file))
@@ -142,7 +141,7 @@ func TestGenModuleCreatesFilesAndRegistersTheModule(t *testing.T) {
 				t.Errorf("formtypes %s lacks %s:\n%s", file, want, got)
 			}
 		}
-		if strings.Contains(got, "formType") {
+		if file == "handler_test.go" && strings.Contains(got, "formType") {
 			t.Errorf("formtypes %s writes the entity as formType:\n%s", file, got)
 		}
 	}
@@ -847,13 +846,13 @@ func TestNewWithADatabase(t *testing.T) {
 			}
 			contains("main.go", want.main)
 			contains("config.go", []string{"Database data.Config"})
-			contains("internal/hello/internal/core/repository.go", want.repository)
-			contains("internal/hello/internal/core/handler_test.go", want.test)
+			contains("internal/hello/repository.go", want.repository)
+			contains("internal/hello/handler_test.go", want.test)
 			// The migrations live in one directory of the project, not in the module.
 			contains("migrations/migrations.go", []string{"package migrations", "//go:embed *", "func Files() fs.FS"})
 			contains("migrations/00001_create_hello.sql", []string{"-- +goose Up", "CREATE TABLE hello", "-- +goose Down"})
 			lacks("internal/hello/module.go", "migrations", "Migrations()", "embed")
-			lacks("internal/hello/internal/core/handler_test.go", "data.New(")
+			lacks("internal/hello/handler_test.go", "data.New(")
 			if exists(filepath.Join(root, "internal", "hello", "migrations")) {
 				t.Error("a module of a new project carries no migrations of its own")
 			}
@@ -873,7 +872,7 @@ func TestNewWithADatabase(t *testing.T) {
 			if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, project); err != nil {
 				t.Fatal(err)
 			}
-			contains("internal/orders/internal/core/repository.go", want.repository[:2])
+			contains("internal/orders/repository.go", want.repository[:2])
 			contains("migrations/00002_create_orders.sql", []string{"CREATE TABLE orders"})
 			contains("main.go", []string{"orders.New(" + constructorArg(db) + "),"})
 
@@ -881,7 +880,7 @@ func TestNewWithADatabase(t *testing.T) {
 			if err := run(ctx, []string{"gen", "module", "--resource", "cache", "--db", "none"}, project); err != nil {
 				t.Fatal(err)
 			}
-			contains("internal/cache/internal/core/repository.go", []string{"keeps the module's data in memory"})
+			contains("internal/cache/repository.go", []string{"keeps the module's data in memory"})
 			contains("main.go", []string{"cache.New(),"})
 			if _, err := os.Stat(filepath.Join(root, "internal", "cache", "migrations")); err == nil {
 				t.Error("a module without a database has no migrations")
@@ -1106,7 +1105,7 @@ func TestReleasedProjectStillWorks(t *testing.T) {
 			if err := run(ctx, []string{"modules"}, modules); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"customers  (contract in api.go, the rest closed in internal/)\n  depends on  —\n  tables      customers",
+			for _, want := range []string{"customers  (one package, its contract in api.go)\n  depends on  —\n  tables      customers",
 				"orders  (flat: everything it exports is reachable)\n  depends on  —\n  tables      orders"} {
 				if !strings.Contains(listing.String(), want) {
 					t.Errorf("gosei modules lacks %q:\n%s", want, listing.String())
@@ -1421,7 +1420,7 @@ func TestGenBareModule(t *testing.T) {
 		}
 		return nil
 	})
-	want := "internal/notifications/api.go internal/notifications/internal/core/service.go internal/notifications/module.go"
+	want := "internal/notifications/api.go internal/notifications/module.go internal/notifications/service.go"
 	if strings.Join(files, " ") != want {
 		t.Fatalf("files: %v", files)
 	}
@@ -1459,6 +1458,21 @@ func TestGenBareModule(t *testing.T) {
 		}
 		if args[0] == "test" && (!strings.Contains(string(output), "--- PASS: TestTheApplicationStarts") || !strings.Contains(string(output), "--- PASS: TestArchitecture")) {
 			t.Fatalf("the tests did not run:\n%s", output)
+		}
+	}
+}
+
+// The domain model of a module is the entity unexported, unless that name
+// is taken in the package: by Go, or by what the module declares and
+// imports.
+func TestModelName(t *testing.T) {
+	for entity, want := range map[string]string{
+		"Order": "order", "FormType": "formType", "Person": "person",
+		"Error": "errorModel", "Type": "typeModel", "String": "stringModel", "Map": "mapModel",
+		"Service": "serviceModel", "Problem": "problemModel", "Name": "nameModel", "Item": "itemModel", "Time": "timeModel",
+	} {
+		if got := modelName(entity); got != want {
+			t.Errorf("modelName(%q) = %q, want %q", entity, got, want)
 		}
 	}
 }

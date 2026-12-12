@@ -34,18 +34,13 @@ own; [Jobs](jobs.md#event-or-job) compares them.
 
 ## Declaring an event
 
-An event is a Go value type with a stable name, declared next to the
-service that publishes it, in the closed part of its module
-(`internal/orders/internal/core/events.go`), and named in the contract,
-`api.go`, which is what other modules import:
+An event is a Go value type with a stable name. It is a message for other
+modules to read, so it is part of the contract of the module that
+publishes it, and declared in its `api.go` — the one part of a module
+other modules may use:
 
 ```go
 // internal/orders/api.go
-type Created = core.Created
-```
-
-```go
-// internal/orders/internal/core/events.go
 import "github.com/google/uuid"
 
 // Created is published when an order is placed, in the transaction that
@@ -82,12 +77,12 @@ handler for each event with `events.On`:
 ```go
 // Subscribe implements events.Subscriber.
 func (m *Module) Subscribe(s *events.Subscriptions) {
-	events.On(s, m.service.OrderCreated) // func(ctx context.Context, e orders.Created) error
+	events.On(s, m.service.orderCreated) // func(ctx context.Context, e orders.Created) error
 }
 ```
 
 The handler names the event type of the publisher, so the subscriber
-imports the root package of the publisher: the dependency subscriber →
+imports the package of the publisher: the dependency subscriber →
 publisher is in the code, the compiler refuses a cycle, and `gosei modules`
 shows it. The publisher never names its subscribers.
 
@@ -107,21 +102,22 @@ shows it. The publisher never names its subscribers.
 
   ```
   $ gosei modules
-  notifications  (contract in api.go, the rest closed in internal/)
+  notifications  (one package, its contract in api.go)
     depends on  orders
     tables      notifications
     subscribes  orders.created (from orders)
     jobs        notifications.notify
 
-  orders  (contract in api.go, the rest closed in internal/)
+  orders  (one package, its contract in api.go)
     depends on  —
     tables      orders
     publishes   orders.cancelled → no subscriber; orders.created → notifications
   ```
 
-  It reads the conventions of this page: an event in the `api.go` of a
-  module — declared there, or named there by an alias — is published by
-  it; a module with `Subscribe` subscribes to the
+  It reads the conventions of this page: an event declared in the
+  `api.go` of a module — or, in a module with a closed part of gosei
+  v0.5.0 to v0.8.0, named there by an alias (`type Created = core.Created`)
+  — is published by it; a module with `Subscribe` subscribes to the
   events its functions take as a handler does (`func(ctx, E) error`); an
   event a module declares and handles itself is one of another service; an
   event listed in `outbox.WithBroker` in `main.go` goes to the broker.
@@ -141,10 +137,10 @@ that does not encode to JSON is an error, and nothing of the call is
 published.
 
 The service of a module publishes the events of its contract itself: they
-are declared in its package, `core`, and `api.go` only names them.
+are declared in its own package, in `api.go`.
 
 ```go
-// internal/orders/internal/core/service.go
+// internal/orders/service.go
 return s.events.Publish(ctx, Created{ID: item.ID, Name: item.Name})
 ```
 
@@ -264,10 +260,10 @@ writes into the transaction the context carries — of `db.Tx`, or of
 the change:
 
 ```go
-func (s *Service) Create(ctx context.Context, name string) (*Order, error) {
-	item := &Order{Name: name}
+func (s *service) create(ctx context.Context, name string) (*order, error) {
+	item := &order{Name: name}
 	err := s.tx.Tx(ctx, func(ctx context.Context) error {
-		if err := s.repo.Create(ctx, item); err != nil {
+		if err := s.repo.create(ctx, item); err != nil {
 			return err
 		}
 		return s.events.OrderCreated(ctx, item)
@@ -327,17 +323,17 @@ on in the event, in three steps:
 3. **the service puts them into the event** it publishes.
 
 ```go
-// internal/submissions/internal/core/dto.go
+// internal/submissions/dto.go
 type createInput struct {
 	ClientID  string `header:"X-Analytics-Client-Id" maxLength:"256" doc:"The analytics client ID of the browser. Optional."`
 	SessionID string `header:"X-Analytics-Session-Id" maxLength:"256" doc:"The analytics session ID of the browser. Optional."`
 	Body      CreateRequest
 }
 
-// internal/submissions/internal/core/handler.go
-sub, err := h.service.Create(ctx, in.Body.toParams(), Attribution{ClientID: in.ClientID, SessionID: in.SessionID})
+// internal/submissions/handler.go
+sub, err := h.service.create(ctx, in.Body.toParams(), Attribution{ClientID: in.ClientID, SessionID: in.SessionID})
 
-// internal/submissions/internal/core/events.go, named in api.go
+// internal/submissions/api.go
 type Created struct {
 	ID          uuid.UUID   `json:"id"`
 	FormID      uuid.UUID   `json:"formId"`
@@ -383,9 +379,9 @@ ALTER TABLE notifications ADD COLUMN event_id uuid UNIQUE;
 ```
 
 ```go
-func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
+func (s *service) orderCreated(ctx context.Context, e orders.Created) error {
 	d, _ := events.DeliveryFrom(ctx)
-	return s.repo.CreateOnce(ctx, d.ID, fmt.Sprintf("order %s placed: %s", e.ID, e.Name))
+	return s.repo.createOnce(ctx, d.ID, fmt.Sprintf("order %s placed: %s", e.ID, e.Name))
 }
 
 func (r *repository) CreateOnce(ctx context.Context, eventID, name string) error {
@@ -417,7 +413,7 @@ service that takes its key in the body is called with
 `httpclient.Idempotent(ctx)` ([Retries](httpclient.md#what-every-call-gets)).
 
 ```go
-func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
+func (s *service) orderCreated(ctx context.Context, e orders.Created) error {
 	d, _ := events.DeliveryFrom(ctx)
 	req, err := httpclient.NewJSONRequest(ctx, http.MethodPost, "/notifications",
 		map[string]any{"order": e.ID, "text": "Order " + e.Name + " is placed"})

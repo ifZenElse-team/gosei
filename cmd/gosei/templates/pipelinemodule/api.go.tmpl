@@ -2,32 +2,37 @@ package <%.Name%>
 
 // This file is the contract of the <%.Name%> module: what other modules may
 // use. Another module hands the pipeline an item of work with Submit and
-// reads how far it got with Item; the job does the work. Everything in
-// internal/core stays closed to other modules; the Go compiler refuses
-// their imports of it.
+// reads how far it got with Item; the job does the work. Nothing else of
+// the package is theirs; the architecture test checks it.
 //
 // See "Modules and their boundaries" in the guide (docs/modules.md).
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
-
-	"<%.Module%>/internal/<%.Name%>/internal/core"
 )
 
 // Process processes one item of the pipeline: the job the module executes
-// ("<%.Name%>.process"). It is declared where its service enqueues and
-// handles it, and named here.
-type Process = core.Process
+// ("<%.Name%>.process"). It carries the ID of the item, not the item: the
+// handler loads what it needs. It only ever gains fields — a job enqueued
+// before a deployment runs after it.
+type Process struct {
+	Item uuid.UUID `json:"item"`
+}
+
+// JobName implements jobs.Job. The name is stored with every job: never
+// change it.
+func (Process) JobName() string { return "<%.Name%>.process" }
 
 // The states of an item.
 const (
 	// Pending: submitted, its job has not processed it yet.
-	Pending = core.StatePending
+	Pending = "pending"
 	// Done: processed. Processing it again changes nothing.
-	Done = core.StateDone
+	Done = "done"
 )
 
 // Item is an item of work of the pipeline, as other modules see it.
@@ -39,7 +44,7 @@ type Item struct {
 }
 
 // ErrNotFound is returned by Item for an ID no item has.
-var ErrNotFound = core.ErrNotFound
+var ErrNotFound = errors.New("<%.Name%>: item not found")
 
 <% if eq .DB "none" -%>
 // Submit records a new item and enqueues the job that processes it. It
@@ -51,7 +56,7 @@ var ErrNotFound = core.ErrNotFound
 // the item. It returns the ID of the item.
 <% end -%>
 func (m *Module) Submit(ctx context.Context) (uuid.UUID, error) {
-	item, err := m.service.Submit(ctx)
+	item, err := m.service.submit(ctx)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -60,7 +65,7 @@ func (m *Module) Submit(ctx context.Context) (uuid.UUID, error) {
 
 // Item returns the item with the given ID, or ErrNotFound.
 func (m *Module) Item(ctx context.Context, id uuid.UUID) (Item, error) {
-	item, err := m.service.Get(ctx, id)
+	item, err := m.service.get(ctx, id)
 	if err != nil {
 		return Item{}, err
 	}
