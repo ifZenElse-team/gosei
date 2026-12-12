@@ -1266,32 +1266,41 @@ architecture check holds the code outside them to their root package —
 `api.go`, `module.go` — like any contract. To move one to one package, say
 `orders` (a person or an agent can follow these steps as they are):
 
-1. Move the files of the closed part next to `module.go`:
+1. Find the names both packages declare: after the move they are
+   declared twice. The usual ones are the domain model and the type of
+   the contract (`User` in `core` and `User` in `api.go`), the errors and
+   events the contract re-exports (`var ErrNotFound = core.ErrNotFound`,
+   `type Created = core.Created`), and an interface both declare (the
+   `Queue` the module and its service take). While the module still
+   builds, rename the closed part's model to a name of its own with your
+   editor or `gopls rename -w internal/orders/internal/core/service.go:#<offset of User> UserRecord`
+   — it renames every use, in the root package too.
+2. Move the files of the closed part next to `module.go`:
    `git mv internal/orders/internal/core/*.go internal/orders/`. A file of
    the same name at both places — `grpc.go` in a module with gRPC — is
    moved under another name first
    (`git mv internal/orders/internal/core/grpc.go internal/orders/grpchandler.go`).
-2. In the moved files, change `package core` to `package orders` and
+3. In the moved files, change `package core` to `package orders` and
    `package core_test` to `package orders_test`.
-3. Everywhere in `internal/orders`, drop the import of
+4. Everywhere in `internal/orders`, drop the import of
    `<module path>/internal/orders/internal/core`; in the files of
    `package orders`, drop the qualifier `core.` (`core.NewService(…)` →
    `NewService(…)`); in the tests of `package orders_test`, write
-   `orders.` for it (`core.OrderResponse` → `orders.OrderResponse`) and
-   drop a second import of `orders` if the test had one.
-4. In `api.go`, delete the aliases of the closed part
-   (`type Created = core.Created`, `var ErrNotFound = core.ErrNotFound`):
-   the names are now declared twice. Move what they named into `api.go`
-   instead — the declaration of the event (type and `EventName`), of the
-   error — so that it stays the contract.
-5. Run `go build ./...`. A type of the contract and a type of the closed
-   part with the same name (`User` in `api.go` and the domain model
-   `User`) are now declared twice: rename the domain model (`user`).
+   `orders.` for it (`core.OrderResponse` → `orders.OrderResponse`).
+5. Run `go build ./...`: it lists each name declared twice. A line of
+   `api.go` that named the closed part is now `var ErrNotFound =
+   ErrNotFound` or `type Created = Created`: replace it with the
+   declaration itself, moved from the closed part's file into `api.go`,
+   so that it stays the contract. Of two declarations of the same thing —
+   the interface `Queue` — keep one. Then, now that it builds, give the
+   renamed model its final, unexported name (`gopls rename`, `userRecord`
+   → `user`).
 6. Run `go vet ./...`, `go test ./...` and `gosei modules --check`; what
    another module used past `api.go` is listed — declare it there, or
    stop using it. The OpenAPI document does not change: `web` names the
-   schemas of either package after the module (`OrdersCreateOrderRequest`),
-   which `gosei gen api --check` confirms.
+   schemas of either package after the module (`OrdersCreateOrderRequest`):
+   `go run . openapi` gives the same bytes before and after, and
+   `gosei gen api --check` passes.
 7. Optionally unexport what only the module uses — `Service`, `Handler`,
-   `Repository`, `NewService`, the errors — so that the compiler keeps it
-   in, as in a module gosei generates now.
+   `Repository`, `NewService`, the errors no other module needs — so that
+   the compiler keeps it in, as in a module gosei generates now.
