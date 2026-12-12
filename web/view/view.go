@@ -1,14 +1,16 @@
 // Package view renders the pages of a gosei application on the server, with
 // html/template.
 //
-// Templates are owned the way routes are: a module ships its
-// pages, the application ships the shell around them — the layout, shared
-// partials, the pages that belong to no module (home, error) and the static
-// files.
+// The templates of an application are one directory, templates/ at the
+// root of the project, embedded by its package templates: the shell — the
+// layout, shared partials, the pages that belong to no module (home, error)
+// —, the pages of the accounts (auth/) and the pages of every module, each
+// in the directory named after it (orders/). The static files come with the
+// option WithStatic.
 //
-//	pages := view.New(cfg.View, site.Files())   // the shell
+//	pages := view.New(cfg.View, templates.Files(), view.WithStatic(static))
 //	app.Use(pages)
-//	app.Use(orders.New(db))                     // implements view.TemplateProvider
+//	app.Use(orders.New(db))
 //	app.Use(web.New(cfg.Web, web.WithViews(pages)))
 //
 // A handler renders a page by name, through Fiber:
@@ -17,9 +19,15 @@
 //		return c.Render("orders/index", data)
 //	}
 //
-// Names. A template of the shell is named after its file: templates/home.html
-// is "home". A template of a module is prefixed with the module name:
-// index.html of the orders module is "orders/index".
+// Names. A template is named after its path in the directory, without
+// .html: home.html is "home", orders/index.html is "orders/index".
+// layout.html is the layout, and partials/ holds the templates every page
+// may use.
+//
+// The shell of a project generated before that layout is a file system
+// with templates/ (the shell's templates) and static/, and its modules hand
+// over their own templates (TemplateProvider), named after the module; New
+// tells the two apart by where layout.html is.
 //
 // Layout. A page is rendered inside the layout — templates/layout.html of
 // the shell — which lays out the blocks the page defines, by convention
@@ -73,7 +81,9 @@ type Config struct {
 	LiveReload bool `default:"false" doc:"make the page in the browser reload when the application restarts; for development"`
 }
 
-// TemplateProvider is implemented by modules that have pages. Templates
+// TemplateProvider is implemented by modules that keep their pages
+// themselves — the layout of projects generated before the templates went
+// to one directory; a module of that directory needs nothing. Templates
 // returns a file system with the .html files of the module; a file
 // "index.html" of the module "orders" becomes the page "orders/index". A
 // file system that holds nothing but a directory templates — the module's
@@ -115,6 +125,19 @@ const layoutName = "layout"
 // Option customises an Engine.
 type Option func(*Engine)
 
+// WithStatic gives the engine the static files it serves at /static: a
+// file system of the files, or one that holds nothing but a directory
+// static — the directory embedded as it is (//go:embed static). A shell of
+// the earlier layout brings its static/ itself.
+func WithStatic(fsys fs.FS) Option {
+	return func(e *Engine) {
+		if dir, ok := onlyDir(fsys, "static"); ok {
+			fsys = dir
+		}
+		e.staticFS = fsys
+	}
+}
+
 // WithFuncs adds template functions, available in every template. A
 // function whose first parameter is a fiber.Ctx is given the request the
 // template is rendered for, and is called in the template without it: the
@@ -139,9 +162,12 @@ func WithFuncs(funcs template.FuncMap) Option {
 // Engine is the view module. It implements fiber.Views, so pages are
 // rendered with c.Render.
 type Engine struct {
-	cfg   Config
-	shell fs.FS
-	funcs template.FuncMap
+	cfg      Config
+	shell    fs.FS // the shell as given to New
+	tmpl     fs.FS // the directory of the templates
+	root     bool  // tmpl holds the templates of the modules too
+	staticFS fs.FS // the static files, from WithStatic or the shell
+	funcs    template.FuncMap
 
 	log    *slog.Logger
 	app    string
@@ -152,12 +178,25 @@ type Engine struct {
 	hashes map[string]string // static file → hash of its content
 }
 
-// New creates the view engine. shell is the file system of the application
-// shell: its templates/ directory holds layout.html, the pages that belong
-// to no module and, under partials/, templates shared by all pages; its
-// static/ directory, if any, is served at /static.
-func New(cfg Config, shell fs.FS, opts ...Option) *Engine {
-	e := &Engine{cfg: cfg, shell: shell, funcs: template.FuncMap{}, log: slog.New(slog.DiscardHandler)}
+// New creates the view engine. templates is the directory of the
+// templates: layout.html, the pages that belong to no module, partials/
+// with the templates shared by all pages, and a directory of pages per
+// module (orders/index.html is "orders/index"). A file system of the
+// earlier layout — templates/ with the shell's templates and static/ with
+// its static files, the modules' pages handed over by TemplateProvider — is
+// read as such.
+func New(cfg Config, templates fs.FS, opts ...Option) *Engine {
+	e := &Engine{cfg: cfg, shell: templates, tmpl: templates, root: true, funcs: template.FuncMap{}, log: slog.New(slog.DiscardHandler)}
+	if _, err := fs.Stat(templates, layoutName+".html"); err != nil {
+		if sub, err := fs.Sub(templates, "templates"); err == nil {
+			if _, err := fs.Stat(sub, layoutName+".html"); err == nil {
+				e.tmpl, e.root = sub, false
+				if static, err := fs.Sub(templates, "static"); err == nil {
+					e.staticFS = static
+				}
+			}
+		}
+	}
 	for _, opt := range opts {
 		opt(e)
 	}
@@ -193,22 +232,33 @@ func (e *Engine) Init(app *gosei.App) error {
 	}
 	e.pages = map[string]*page{}
 
-	// Pages of the shell: every template at the top of templates/ but the
-	// layout itself.
-	shell, err := fs.Sub(e.shell, "templates")
-	if err != nil {
-		return err
-	}
-	entries, err := fs.ReadDir(shell, ".")
-	if err != nil {
-		return fmt.Errorf("view: the shell has no templates directory: %w", err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".html") || entry.Name() == layoutName+".html" {
-			continue
-		}
-		if err := e.addPage(base, shell, entry.Name(), strings.TrimSuffix(entry.Name(), ".html")); err != nil {
+	if e.root {
+		// Every template of the directory but the layout and the partials,
+		// named after its path.
+		err := fs.WalkDir(e.tmpl, ".", func(file string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(file, ".html") ||
+				file == layoutName+".html" || strings.HasPrefix(file, partialsDir+"/") {
+				return err
+			}
+			return e.addPage(base, e.tmpl, file, strings.TrimSuffix(file, ".html"))
+		})
+		if err != nil {
 			return err
+		}
+	} else {
+		// Pages of the shell: every template at the top of templates/ but
+		// the layout itself.
+		entries, err := fs.ReadDir(e.tmpl, ".")
+		if err != nil {
+			return fmt.Errorf("view: the shell has no templates directory: %w", err)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".html") || entry.Name() == layoutName+".html" {
+				continue
+			}
+			if err := e.addPage(base, e.tmpl, entry.Name(), strings.TrimSuffix(entry.Name(), ".html")); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -240,14 +290,21 @@ func (e *Engine) Init(app *gosei.App) error {
 
 // templatesDir returns the directory templates of a file system that
 // holds nothing else: what //go:embed templates/*.html embeds.
-func templatesDir(fsys fs.FS) (fs.FS, bool) {
+func templatesDir(fsys fs.FS) (fs.FS, bool) { return onlyDir(fsys, "templates") }
+
+// onlyDir returns the directory name of a file system that holds nothing
+// else.
+func onlyDir(fsys fs.FS, name string) (fs.FS, bool) {
 	entries, err := fs.ReadDir(fsys, ".")
-	if err != nil || len(entries) != 1 || !entries[0].IsDir() || entries[0].Name() != "templates" {
+	if err != nil || len(entries) != 1 || !entries[0].IsDir() || entries[0].Name() != name {
 		return nil, false
 	}
-	dir, err := fs.Sub(fsys, "templates")
+	dir, err := fs.Sub(fsys, name)
 	return dir, err == nil
 }
+
+// partialsDir is the directory of the templates every page may use.
+const partialsDir = "partials"
 
 // base builds what every page starts from: the functions, the layout and
 // the shared partials.
@@ -267,26 +324,27 @@ func (e *Engine) base() (*template.Template, error) {
 		funcs[name] = fn
 	}
 
-	layout, err := fs.ReadFile(e.shell, "templates/"+layoutName+".html")
+	layout, err := fs.ReadFile(e.tmpl, layoutName+".html")
 	if err != nil {
-		return nil, fmt.Errorf("view: the shell needs templates/%s.html: %w", layoutName, err)
+		return nil, fmt.Errorf("view: the templates need templates/%s.html: %w", layoutName, err)
 	}
 	base, err := template.New(layoutName).Funcs(funcs).Parse(string(layout))
 	if err != nil {
 		return nil, fmt.Errorf("view: templates/%s.html: %w", layoutName, err)
 	}
 
-	partials, err := fs.Glob(e.shell, "templates/partials/*.html")
+	partials, err := fs.Glob(e.tmpl, partialsDir+"/*.html")
 	if err != nil {
 		return nil, err
 	}
 	for _, file := range partials {
-		content, err := fs.ReadFile(e.shell, file)
+		content, err := fs.ReadFile(e.tmpl, file)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := base.New(file).Parse(string(content)); err != nil {
-			return nil, fmt.Errorf("view: %s: %w", file, err)
+		// Named as the earlier layout named them, for {{template}}.
+		if _, err := base.New("templates/" + file).Parse(string(content)); err != nil {
+			return nil, fmt.Errorf("view: templates/%s: %w", file, err)
 		}
 	}
 	return base, nil
@@ -574,12 +632,12 @@ func Fragment(c fiber.Ctx, page, block string) string {
 // --- static files -----------------------------------------------------------
 
 func (e *Engine) loadStatic() error {
-	static, err := fs.Sub(e.shell, "static")
-	if err != nil {
-		return err
-	}
+	static := e.staticFS
 	e.hashes = map[string]string{}
-	err = fs.WalkDir(static, ".", func(file string, d fs.DirEntry, err error) error {
+	if static == nil {
+		return nil // no static files
+	}
+	err := fs.WalkDir(static, ".", func(file string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

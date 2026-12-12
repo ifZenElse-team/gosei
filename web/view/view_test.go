@@ -250,7 +250,7 @@ func TestBrokenTemplatesFailTheStartup(t *testing.T) {
 		shell fs.FS
 		want  string
 	}{
-		"no layout":    {fstest.MapFS{"templates/home.html": file("x")}, "the shell needs templates/layout.html"},
+		"no layout":    {fstest.MapFS{"templates/home.html": file("x")}, "need templates/layout.html"},
 		"syntax error": {fstest.MapFS{"templates/layout.html": file(layout), "templates/home.html": file("{{if}}")}, `page "home"`},
 		"unknown func": {fstest.MapFS{"templates/layout.html": file(layout), "templates/home.html": file("{{nope}}")}, `function "nope" not defined`},
 	} {
@@ -265,4 +265,50 @@ func TestBrokenTemplatesFailTheStartup(t *testing.T) {
 			t.Errorf("%s: got %v", name, err)
 		}
 	}
+}
+
+// The templates of one directory — the layout, the shell's pages, the
+// partials and a directory per module — with the static files given apart:
+// the pages are named after their paths, and a module needs no Templates.
+func TestOneDirectoryOfTemplates(t *testing.T) {
+	templates := fstest.MapFS{}
+	for name, f := range shell {
+		if rest, ok := strings.CutPrefix(name, "templates/"); ok {
+			templates[rest] = f
+		}
+	}
+	templates["templates.go"] = file("package templates") // what embeds them, ignored
+	templates["orders/index.html"] = file(`{{define "content"}}<h1>Orders</h1>{{template "list" .}}{{end}}
+{{define "list"}}<ul id="list">{{range .}}<li>{{.Name}}</li>{{end}}</ul>{{end}}`)
+	templates["auth/sign-in.html"] = file(`{{define "content"}}<h1>Sign in</h1>{{end}}`)
+	static := fstest.MapFS{"static/app.css": shell["static/app.css"], "static/img/logo.svg": shell["static/img/logo.svg"]}
+
+	pages := view.New(view.Config{}, templates, view.WithStatic(static), view.WithFuncs(template.FuncMap{"shout": strings.ToUpper}))
+	routes := routesOnly{}
+	c := webtest.New(t, []gosei.Module{pages, routes}, web.WithViews(pages))
+	if got := strings.Join(pages.Pages(), " "); got != "auth/sign-in error home orders/index" {
+		t.Fatalf("pages: %s", got)
+	}
+	home := string(c.Get("/").RequireStatus(http.StatusOK).Body)
+	if !strings.Contains(home, "<h1>Welcome</h1>") || !strings.Contains(home, "MADE WITH GOSEI") || !strings.Contains(home, "/static/app.css?v=") {
+		t.Errorf("the start page:\n%s", home)
+	}
+	list := string(c.With("HX-Request", "true").Get("/orders").RequireStatus(http.StatusOK).Body)
+	if !strings.HasPrefix(list, `<ul id="list">`) {
+		t.Errorf("the fragment:\n%s", list)
+	}
+	c.Get("/static/img/logo.svg").RequireStatus(http.StatusOK)
+}
+
+// routesOnly is a module with pages in the directory of the templates: it
+// has routes and no Templates.
+type routesOnly struct{}
+
+func (routesOnly) Name() string { return "orders" }
+
+func (routesOnly) Routes(r *web.Router) {
+	r.Fiber().Get("/", func(c fiber.Ctx) error { return c.Render("home", nil) })
+	r.Fiber().Get("/orders", func(c fiber.Ctx) error {
+		return c.Render(view.Fragment(c, "orders/index", "list"), []order{{"first"}})
+	})
 }
