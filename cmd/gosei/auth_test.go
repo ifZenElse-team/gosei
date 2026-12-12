@@ -60,8 +60,8 @@ func TestNewWithAuthentication(t *testing.T) {
 			"userAccounts := session.New(db, cfg.Auth, session.WithPages())", "app.Use(userAccounts)", "web.WithSignInPage(session.SignInPath)")
 		has(t, root, "config.go", "Auth     session.Config")
 		has(t, root, ".env", "AUTH__LOCAL_HTTP=true")
-		has(t, root, "internal/site/templates/sign-in.html", `action="/sign-in"`, `name="next"`)
-		has(t, root, "internal/site/templates/layout.html", `action="/sign-out"`, "{{with user}}", `{{if can "POST /sign-out"}}`)
+		has(t, root, "templates/auth/sign-in.html", `action="/sign-in"`, `name="next"`)
+		has(t, root, "templates/layout.html", `action="/sign-out"`, "{{with user}}", `{{if can "POST /sign-out"}}`)
 		has(t, root, "internal/site/site.go", `r.Fiber().Get("/", web.Public(), m.home)`)
 		has(t, root, "internal/hello/module.go", `r.Fiber().Get("/hello", web.SignedIn(), m.handler.page)`)
 		has(t, root, "internal/hello/pages_test.go", "start(t, []gosei.Module{engine}, web.WithViews(engine))")
@@ -174,7 +174,7 @@ func TestAddAuthentication(t *testing.T) {
 		}
 		has(t, root, "config.go", "Auth     session.Config")
 		has(t, root, ".env", "AUTH__LOCAL_HTTP=true")
-		has(t, root, "internal/site/templates/sign-in.html", `action="/sign-in"`)
+		has(t, root, "templates/auth/sign-in.html", `action="/sign-in"`)
 		has(t, root, "AGENTS.md", "gosei users create")
 		// The dependencies are resolved with the module of the accounts.
 		joined := strings.Join(r.calls, "\n")

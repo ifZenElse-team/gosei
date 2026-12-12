@@ -83,6 +83,12 @@ type templateData struct {
 	// it is written into migrations/ of the project, the current layout,
 	// which renders it with ProjectMigrations off.
 	IntoProjectMigrations bool
+	// RootTemplates tells that the templates of the pages are one
+	// directory at the root of the project, templates/: the shell's, the
+	// accounts' (auth/) and each module's (templates/<module>/). Sites
+	// generated before keep them in internal/site/templates and in each
+	// module, which embeds its own (Templates). Read by rootTemplates.
+	RootTemplates bool
 	// ModuleContracts tells that the modules of the project have a
 	// contract (api.go), which its architecture test keeps the other
 	// modules to. README.md and AGENTS.md of projects generated before that
@@ -666,14 +672,34 @@ func fsdPath(rel string) (to string, keep bool) {
 
 // sessionPages are the templates of the site that own accounts bring: the
 // pages session.WithPages serves.
+// In a site of the earlier layout they are written to internal/site/templates
+// under the same file names (sessionPagePath).
 var sessionPages = []string{
-	"internal/site/templates/sign-in.html",
-	"internal/site/templates/account.html",
-	"internal/site/templates/sign-up.html",
-	"internal/site/templates/verify.html",
-	"internal/site/templates/invitation.html",
-	"internal/site/templates/forgot-password.html",
-	"internal/site/templates/reset-password.html",
+	"templates/auth/sign-in.html",
+	"templates/auth/account.html",
+	"templates/auth/sign-up.html",
+	"templates/auth/verify.html",
+	"templates/auth/invitation.html",
+	"templates/auth/forgot-password.html",
+	"templates/auth/reset-password.html",
+}
+
+// sessionPagePath is where a page of sessionPages goes in the project at
+// dir: in templates/auth/, or in internal/site/templates/ of a site of the
+// earlier layout.
+func sessionPagePath(dir, rel string) string {
+	if rootTemplates(dir) {
+		return rel
+	}
+	return "internal/site/templates/" + path.Base(rel)
+}
+
+// rootTemplates reports whether the templates of the project at dir are
+// one directory at its root, templates/ with its templates.go, rather than
+// in internal/site/templates and in each module (the layout of gosei v0.8.0
+// and before). It is read, never stored, like the layout of migrations.
+func rootTemplates(dir string) bool {
+	return exists(filepath.Join(dir, "templates", "templates.go"))
 }
 
 // isSessionFile reports whether a file of a frontend template is there for
@@ -821,6 +847,9 @@ func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (stri
 	if _, err := os.Stat(target); err == nil {
 		return "", fmt.Errorf("internal/%s already exists", name)
 	}
+	if name == "partials" && rendersPages(e.dir) {
+		return "", errors.New(`templates/partials holds the templates every page may use; choose another name for the module`)
+	}
 	if withGRPC && exists(filepath.Join(e.dir, "proto", name)) {
 		return "", fmt.Errorf("proto/%s already exists", name)
 	}
@@ -847,9 +876,23 @@ func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (stri
 	if rendersPages(e.dir) && !noPage {
 		data.Frontend = feTemplates
 		data.SiteViews = siteViews(e.dir)
+		data.RootTemplates = rootTemplates(e.dir)
+	}
+	pagesDir := filepath.Join(e.dir, "templates", name)
+	if data.RootTemplates {
+		if _, err := os.Stat(pagesDir); err == nil {
+			return "", fmt.Errorf("templates/%s already exists", name)
+		}
 	}
 	if err := render("templates/module", target, data); err != nil {
 		return "", err
+	}
+	if data.RootTemplates {
+		// The pages of the module go to its directory of the templates of
+		// the project.
+		if err := os.Rename(filepath.Join(target, "templates"), pagesDir); err != nil {
+			return "", err
+		}
 	}
 	if withGRPC {
 		// The contract at the root of the project, where the clients of

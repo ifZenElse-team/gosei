@@ -220,6 +220,7 @@ func (p projectState) data() templateData {
 		// of the modules: one generated before the skeleton keeps it.
 		NoSkeleton:      usesVite(frontend) && !frontendSkeleton(p.dir, p.fsd),
 		ModuleContracts: p.contracts,
+		RootTemplates:   rootTemplates(p.dir),
 		ClosedModules:   p.contracts && p.closed,
 		// Events is the shape of documents before the marker; refreshDocs
 		// tells which ones a project without the marker has.
@@ -630,11 +631,14 @@ func addPagesTo(e env, u *ui, state projectState, o addOptions) error {
 	if exists(filepath.Join(e.dir, "internal", "site")) {
 		return errors.New("internal/site/ already exists; move it away or remove it first")
 	}
+	if exists(filepath.Join(e.dir, "templates")) {
+		return errors.New("templates/ already exists; move it away or remove it first: the templates of the pages go there")
+	}
 	before := state.data()
 	after := before
 	after.Frontend, after.FrontendName = feTemplates, frontendLabel(feTemplates)
 
-	err := u.step("Writing the site", "Wrote the site · internal/site/", func() (string, error) {
+	err := u.step("Writing the site", "Wrote the site · templates/, internal/site/", func() (string, error) {
 		if err := render("templates/site", e.dir, after); err != nil {
 			return "", err
 		}
@@ -675,7 +679,8 @@ func addPagesTo(e env, u *ui, state projectState, o addOptions) error {
 
 	facts := [][2]string{
 		{"Site", fmt.Sprintf("http://127.0.0.1:%d  (Go templates + htmx)", state.port)},
-		{"Shell", "internal/site: layout, start page, static files"},
+		{"Templates", "templates/: layout, start page, error page; a directory per module"},
+		{"Shell", "internal/site: the start page, the view engine, static files"},
 		{"New modules", "gosei gen module <name> --resource creates them with pages"},
 	}
 	if existing := modulesWithoutPages(e.dir); len(existing) > 0 {
@@ -1077,12 +1082,13 @@ func writeSessionPieces(e env, u *ui, state projectState, data templateData) ([]
 	var facts [][2]string
 	switch {
 	case state.frontend == feTemplates && exists(filepath.Join(e.dir, "internal", "site")):
-		if exists(filepath.Join(e.dir, "internal", "site", "templates", "sign-in.html")) {
-			return nil, errors.New("internal/site/templates/sign-in.html already exists; move it away or remove it first")
+		if signIn := sessionPagePath(e.dir, sessionPages[0]); exists(filepath.Join(e.dir, filepath.FromSlash(signIn))) {
+			return nil, fmt.Errorf("%s already exists; move it away or remove it first", signIn)
 		}
 		var written []string
 		for _, rel := range sessionPages {
-			page := filepath.Join(e.dir, filepath.FromSlash(rel))
+			to := sessionPagePath(e.dir, rel)
+			page := filepath.Join(e.dir, filepath.FromSlash(to))
 			if exists(page) {
 				continue
 			}
@@ -1093,7 +1099,7 @@ func writeSessionPieces(e env, u *ui, state projectState, data templateData) ([]
 			if err := writeFile(page, content); err != nil {
 				return nil, err
 			}
-			written = append(written, rel)
+			written = append(written, to)
 		}
 		u.done("Wrote the pages of the accounts · " + strings.Join(written, ", "))
 		facts = append(facts, [2]string{"Layout", "internal/site is not rewritten: its layout shows who is signed in and the sign-out form when it asks user and can (\"The layout and the request\" in the pages guide)"})

@@ -42,10 +42,10 @@ architecture_test.go  the boundaries between the modules
 internal/access  the names of the roles (access.Admin): not a module
 <%- end %>
 internal/<name>  a module: one package
-  module.go        New, Name, Routes<% if .Pages %>, Templates, Nav<% end %>
+  module.go        New, Name, Routes<% if .Pages %>, <% if not .RootTemplates %>Templates, <% end %>Nav<% end %>
   api.go           its contract: what other modules may use
   dto.go, handler.go, <% if .Pages %>pages.go, <% end %>service.go (its errors), repository.go, tests
-<%- if .Pages %>
+<%- if and .Pages (not .RootTemplates) %>
   templates/       its pages
 <%- end %>
 <%- if .ClosedModules %>
@@ -56,7 +56,11 @@ internal/<name>  a module: one package
 internal/<name>  a module: module.go, dto.go, handler.go, service.go, repository.go<% if .OwnMigrations %>,
                  migrations/<% end %><% if .Pages %>, pages.go, templates/<% end %>
 <%- end %>
-<%- if .Pages %>
+<%- if and .Pages .RootTemplates %>
+templates/       the pages: layout.html, home.html, error.html, partials/<% if .AuthSession %>, auth/ (the
+                 accounts)<% end %>, and <module>/ — a module's own; it renders no other module's
+internal/site    the shell's Go code: the start page, site.Views, static/
+<%- else if .Pages %>
 internal/site    the shell of the site: templates/ (layout, home, error), static/
 <%- end %>
 <%- if .GRPC %>
@@ -185,6 +189,11 @@ In development the frontend is at <%.DevServerURL%>.<% end %>
   only from the layers strictly below its own, and only through their
   `index.ts` (`'@/entities/order'`); `npm run lint:fsd` (Steiger) checks
   it (`frontend.md`, "Two layouts").
+<%- end %>
+<%- if and .Pages .RootTemplates .ModuleContracts %>
+- **A module renders only its own pages**, `templates/<module>/`, and
+  those of the shell; the architecture test reports a page of another
+  module's directory (`c.Render("orders/index")` outside `orders`).
 <%- end %>
 <%- if .Pages %>
 - **Forms carry no token** against cross-site request forgery: <% if .AuthSession %>the

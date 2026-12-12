@@ -10,7 +10,7 @@ import (
 // The pages read the inputs of the operations (dto.go), with their rules,
 // and call the same service.
 
-// pageData is what templates/index.html is rendered with.
+// pageData is what the page "<%.Name%>/index" is rendered with.
 type pageData struct {
 	List web.Page[*<%.Model%>]
 	Form view.Form // empty, or refused

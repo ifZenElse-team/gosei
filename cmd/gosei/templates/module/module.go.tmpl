@@ -3,7 +3,7 @@
 package <%.Name%>
 
 import (
-<%- if or .OwnMigrations .Pages %>
+<%- if or .OwnMigrations (and .Pages (not .RootTemplates)) %>
 	"embed"
 	"io/fs"
 <%- end %>
@@ -25,7 +25,7 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 <% end -%>
-<% if .Pages %>
+<% if and .Pages (not .RootTemplates) %>
 //go:embed templates/*.html
 var templates embed.FS
 <% end %>
@@ -82,11 +82,13 @@ func (m *Module) Routes(r *web.Router) {
 	r.Fiber().Post("/<%.Name%>", <% if .HasAuth %>web.SignedIn(), <% end %>m.handler.submit)
 <%- end %>
 }
-<%- if .Pages %>
+<%- if and .Pages (not .RootTemplates) %>
 
 // Templates implements view.TemplateProvider: templates/index.html is
 // "<%.Name%>/index".
 func (m *Module) Templates() fs.FS { return templates }
+<%- end %>
+<%- if .Pages %>
 
 // Nav implements view.NavProvider.
 func (m *Module) Nav() []view.Link {

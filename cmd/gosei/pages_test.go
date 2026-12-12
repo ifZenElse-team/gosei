@@ -20,36 +20,46 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	root := filepath.Join(dir, "shop")
 
 	// The shell of the site.
-	has(t, root, "internal/site/site.go", "//go:embed templates static", "func Files() fs.FS", `r.Fiber().Get("/", m.home)`, "func Views(cfg view.Config) *view.Engine")
-	has(t, root, "internal/site/templates/layout.html", `{{asset "htmx.min.js"}}`, `{{block "content" .}}`, "{{range nav}}", "{{liveReload}}")
-	home := has(t, root, "internal/site/templates/home.html", "<h1>{{appName}}</h1>", "internal/site/templates/home.html")
+	has(t, root, "internal/site/site.go", "//go:embed static", "view.New(cfg, templates.Files(), view.WithStatic(static))", `"shop/templates"`,
+		`r.Fiber().Get("/", m.home)`, "func Views(cfg view.Config) *view.Engine")
+	has(t, root, "templates/templates.go", "package templates", "//go:embed *", "func Files() fs.FS")
+	has(t, root, "templates/layout.html", `{{asset "htmx.min.js"}}`, `{{block "content" .}}`, "{{range nav}}", "{{liveReload}}")
+	home := has(t, root, "templates/home.html", "<h1>{{appName}}</h1>", "<code>templates/home.html</code>")
 	for _, demo := range []string{"logo", "Try it", `hx-get="/status"`, "{{range nav}}", "connected"} {
 		if strings.Contains(home, demo) {
 			t.Errorf("the start page has %q:\n%s", demo, home)
 		}
 	}
-	has(t, root, "internal/site/templates/error.html", "{{.Status}}", "{{.Detail}}", "{{with .Errors}}")
+	has(t, root, "templates/error.html", "{{.Status}}", "{{.Detail}}", "{{with .Errors}}")
+	if exists(filepath.Join(root, "internal/site/templates")) {
+		t.Error("the templates of the shell are in templates/, not in internal/site")
+	}
 	for _, file := range []string{"internal/site/static/htmx.min.js", "internal/site/static/app.css", "internal/site/static/gosei.svg", "internal/site/static/favicon.svg"} {
 		if info, err := os.Stat(filepath.Join(root, file)); err != nil || info.Size() == 0 {
 			t.Errorf("%s: %v", file, err)
 		}
 	}
 
-	// The pages of the module, next to its API.
-	has(t, root, "internal/orders/module.go",
-		"//go:embed templates/*.html", "func (m *Module) Templates() fs.FS", "func (m *Module) Nav() []view.Link",
+	// The handlers of the pages of the module, next to its API; their
+	// templates in its directory of templates/.
+	if module := has(t, root, "internal/orders/module.go", "func (m *Module) Nav() []view.Link",
 		`r.Fiber().Get("/orders", m.handler.page)`, `r.Fiber().Post("/orders", m.handler.submit)`,
-		`huma.Get(api, "", m.handler.list,`) // the API is still there
+		`huma.Get(api, "", m.handler.list,`); strings.Contains(module, "embed") || strings.Contains(module, "Templates()") { // the API is still there
+		t.Errorf("a module of the layout of one directory of templates embeds none:\n%s", module)
+	}
 	has(t, root, "migrations/00001_create_orders.sql", "CREATE TABLE orders")
 	has(t, root, "internal/orders/pages.go", `view.Fragment(c, "orders/index", "panel")`, "view.Submit(c, func(in *createInput)", "web.Bind(c, &in)", "h.service.create")
-	page := has(t, root, "internal/orders/templates/index.html", `{{define "panel"}}`, `hx-post="/orders"`, `method="post" action="/orders"`, `hx-target="#orders-panel"`,
+	if exists(filepath.Join(root, "internal/orders/templates")) {
+		t.Error("the page of the module is in templates/orders/")
+	}
+	page := has(t, root, "templates/orders/index.html", `{{define "panel"}}`, `hx-post="/orders"`, `method="post" action="/orders"`, `hx-target="#orders-panel"`,
 		`{{.Form.Value "name"}}`, `{{range .Form.Errors "name"}}`, `{{link "page" .}}`)
 	if strings.Contains(page, "Try it") || strings.Contains(page, "<%") {
 		t.Errorf("the page of a module:\n%s", page)
 	}
 	has(t, root, "internal/orders/pages_test.go", "site.Views(view.Config{})", "web.WithViews(engine)")
 	has(t, root, "internal/orders/handler_test.go", "datatest.DB(t, migrations.Files())", `"shop/migrations"`)
-	has(t, root, "internal/site/templates/layout.html", "{{range nav}}", `<meta name="htmx-config"`, `"409|422"`)
+	has(t, root, "templates/layout.html", "{{range nav}}", `<meta name="htmx-config"`, `"409|422"`)
 
 	// The wiring.
 	main := has(t, root, "main.go", `"shop/internal/site"`,
@@ -60,7 +70,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	has(t, root, "config.go", "view.Config")
 	has(t, root, ".env", "VIEW__LIVE_RELOAD=true")
 	has(t, root, "README.md", "Go templates + htmx", "the site, and the API")
-	has(t, root, "AGENTS.md", "`pages.md`", "internal/site", "**Forms carry no token**")
+	has(t, root, "AGENTS.md", "`pages.md`", "internal/site", "templates/       the pages", "**Forms carry no token**")
 	has(t, root, "main_test.go", `c.Get("/").RequireStatus(http.StatusOK)`)
 
 	// No Node.js anywhere.
@@ -84,7 +94,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	if err := run(ctx, []string{"gen", "module", "--resource", "notes", "--db", "none"}, project); err != nil {
 		t.Fatal(err)
 	}
-	has(t, root, "internal/notes/templates/index.html", `hx-post="/notes"`)
+	has(t, root, "templates/notes/index.html", `hx-post="/notes"`)
 	has(t, root, "internal/notes/pages.go", `"notes/index"`)
 	has(t, root, "main.go", "notes.New(),")
 
@@ -92,7 +102,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	if err := run(ctx, []string{"gen", "module", "--resource", "audits", "--no-page", "--db", "none"}, project); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{"internal/audits/pages.go", "internal/audits/pages_test.go", "internal/audits/templates"} {
+	for _, file := range []string{"internal/audits/pages.go", "internal/audits/pages_test.go", "internal/audits/templates", "templates/audits"} {
 		if exists(filepath.Join(root, file)) {
 			t.Errorf("--no-page wrote %s", file)
 		}
@@ -101,15 +111,6 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 		t.Errorf("module.go of --no-page:\n%s", module)
 	}
 
-	// A site generated before site.Views: the page tests build the engine
-	// as main.go there does.
-	site := read(t, filepath.Join(root, "internal/site/site.go"))
-	write(t, filepath.Join(root, "internal/site/site.go"), strings.Replace(site, "func Views(", "func views(", 1))
-	if err := run(ctx, []string{"gen", "module", "--resource", "tags", "--db", "none"}, project); err != nil {
-		t.Fatal(err)
-	}
-	has(t, root, "internal/tags/pages_test.go", "view.New(view.Config{}, site.Files())")
-
 	// A first module is bare unless --resource: no storage, no pages.
 	e, _ = r.env(dir)
 	if err := run(ctx, []string{"new", "bare", "--frontend", "templates", "--db", "pgx", "--first-module", "issues", "--no-tidy", "--git=false"}, e); err != nil {
@@ -117,7 +118,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	}
 	has(t, dir, "bare/internal/issues/module.go", "func New() *Module")
 	has(t, dir, "bare/main.go", "issues.New(),")
-	for _, file := range []string{"bare/internal/issues/templates", "bare/internal/issues/repository.go", "bare/internal/issues/module_test.go", "bare/migrations/00001_create_issues.sql"} {
+	for _, file := range []string{"bare/internal/issues/templates", "bare/templates/issues", "bare/internal/issues/repository.go", "bare/internal/issues/module_test.go", "bare/migrations/00001_create_issues.sql"} {
 		if exists(filepath.Join(dir, file)) {
 			t.Errorf("a bare first module has %s", file)
 		}
@@ -146,7 +147,9 @@ func TestAddServerRenderedPages(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 
-	has(t, root, "internal/site/site.go", "func Files() fs.FS")
+	has(t, root, "internal/site/site.go", "templates.Files()")
+	has(t, root, "templates/templates.go", "func Files() fs.FS")
+	has(t, root, "templates/layout.html", "{{range nav}}")
 	has(t, root, "internal/site/static/htmx.min.js")
 	has(t, root, "main.go", `"example.com/acme/shop/internal/site"`,
 		"pages := site.Views(cfg.View)", "app.Use(pages)", "app.Use(site.New())",
@@ -177,6 +180,7 @@ func TestAddServerRenderedPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	has(t, root, "internal/orders/pages.go", `"orders/index"`)
+	has(t, root, "templates/orders/index.html", `hx-post="/orders"`)
 	if exists(filepath.Join(root, "internal/hello/pages.go")) {
 		t.Error("an existing module must not be rewritten")
 	}
@@ -284,5 +288,112 @@ func TestTheErrorPage(t *testing.T) {
 				t.Errorf("the page tests of the generated project did not all run:\n%s", result)
 			}
 		})
+	}
+}
+
+// earlierSite is internal/site/site.go as gosei v0.8.0 and before wrote it:
+// the shell's templates and static files in the site, embedded together.
+const earlierSite = `// Package site is the shell of the site.
+package site
+
+import (
+	"embed"
+	"io/fs"
+
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/ifzenelse-team/gosei/web"
+	"github.com/ifzenelse-team/gosei/web/view"
+)
+
+//go:embed templates static
+var files embed.FS
+
+// Files returns the templates and the static files of the shell.
+func Files() fs.FS { return files }
+
+// Views is the view engine of the site.
+func Views(cfg view.Config) *view.Engine {
+	return view.New(cfg, files)
+}
+
+// Module serves the start page.
+type Module struct{}
+
+// New creates the module.
+func New() *Module { return &Module{} }
+
+// Name implements gosei.Module.
+func (m *Module) Name() string { return "site" }
+
+// Routes implements web.RouteProvider.
+func (m *Module) Routes(r *web.Router) {
+	r.Fiber().Get("/", m.home)
+}
+
+func (m *Module) home(c fiber.Ctx) error {
+	return c.Render("home", nil)
+}
+`
+
+// TestPagesOfTheEarlierLayout: a site generated before the templates went
+// to one directory — the shell's in internal/site/templates, each
+// module's in its own templates/ — keeps that layout: a new module embeds
+// its page, the pages of the accounts go next to the shell's, and the
+// documents describe what the project has.
+func TestPagesOfTheEarlierLayout(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	r := &recorder{}
+	e, out := r.env(dir)
+	if err := run(ctx, []string{"new", "shop", "--frontend", "templates", "--db", "pgx", "--git=false"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	root := filepath.Join(dir, "shop")
+	// The layout of v0.8.0.
+	for _, name := range []string{"layout.html", "home.html", "error.html"} {
+		write(t, filepath.Join(root, "internal/site/templates", name), read(t, filepath.Join(root, "templates", name)))
+	}
+	if err := os.RemoveAll(filepath.Join(root, "templates")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "internal/site/site.go"), earlierSite)
+	if rootTemplates(root) {
+		t.Fatal("the earlier layout is not recognised")
+	}
+
+	project, out := r.env(root)
+	if err := run(ctx, []string{"gen", "module", "--resource", "notes"}, project); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	has(t, root, "internal/notes/templates/index.html", `hx-post="/notes"`)
+	has(t, root, "internal/notes/module.go", "//go:embed templates/*.html", "func (m *Module) Templates() fs.FS { return templates }")
+	has(t, root, "internal/notes/pages_test.go", "site.Views(view.Config{})")
+	if exists(filepath.Join(root, "templates")) {
+		t.Error("a module of the earlier layout wrote templates/ at the root")
+	}
+
+	// A site generated before site.Views: the page tests build the engine
+	// as main.go there does.
+	site := read(t, filepath.Join(root, "internal/site/site.go"))
+	write(t, filepath.Join(root, "internal/site/site.go"), strings.Replace(site, "func Views(", "func views(", 1))
+	if err := run(ctx, []string{"gen", "module", "--resource", "tags", "--db", "none"}, project); err != nil {
+		t.Fatal(err)
+	}
+	has(t, root, "internal/tags/pages_test.go", "view.New(view.Config{}, site.Files())")
+	write(t, filepath.Join(root, "internal/site/site.go"), site)
+
+	// The pages of the accounts go next to the shell's.
+	project, out = r.env(root)
+	if err := run(ctx, []string{"add", "auth", "session"}, project); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	has(t, root, "internal/site/templates/sign-in.html", `action="/sign-in"`)
+	if exists(filepath.Join(root, "templates")) {
+		t.Error("add auth session wrote templates/ at the root of a site of the earlier layout")
+	}
+	agents := has(t, root, "AGENTS.md", "internal/site    the shell of the site: templates/ (layout, home, error), static/", "  templates/       its pages")
+	if strings.Contains(agents, "templates/       the pages") || strings.Contains(agents, "renders only its own pages") {
+		t.Errorf("AGENTS.md describes a layout the project does not have:\n%s", agents)
 	}
 }

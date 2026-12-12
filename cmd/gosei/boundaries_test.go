@@ -42,7 +42,7 @@ func TestGeneratedModuleShape(t *testing.T) {
 				root := filepath.Join(dir, "shop")
 				want := append([]string{"api.go"}, rest...)
 				if frontend == feTemplates {
-					want = append(want, "pages.go", "pages_test.go", "templates/index.html")
+					want = append(want, "pages.go", "pages_test.go")
 				}
 				want = append(want, "module.go")
 				slices.Sort(want)
@@ -63,8 +63,9 @@ func TestGeneratedModuleShape(t *testing.T) {
 					has(t, root, "AGENTS.md", "A table belongs to the module it is named after", "never cascades")
 				}
 				if frontend == feTemplates {
-					has(t, root, "internal/orders/module.go", "//go:embed templates/*.html", "func (m *Module) Templates() fs.FS { return templates }")
-					has(t, root, "AGENTS.md", "  templates/       its pages")
+					has(t, root, "templates/orders/index.html", `{{define "panel"}}`)
+					has(t, root, "internal/orders/module.go", "func (m *Module) Nav() []view.Link")
+					has(t, root, "AGENTS.md", "templates/       the pages", "**A module renders only its own pages**")
 				}
 			})
 		}

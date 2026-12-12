@@ -1,0 +1,25 @@
+// Package templates holds the templates of the pages, in one directory at
+// the root of the project:
+//
+//	layout.html          the layout every page is rendered in
+//	home.html            the start page
+//	error.html           how an error looks to a visitor
+//	partials/            templates every page may use
+//	auth/                the pages of the accounts (sign-in, …)
+//	<module>/            the pages of a module: orders/index.html is "orders/index"
+//
+// A module renders only its own pages and those of the shell; the
+// architecture test checks it. The handlers stay in the modules
+// (internal/<module>/pages.go).
+package templates
+
+import (
+	"embed"
+	"io/fs"
+)
+
+//go:embed *
+var files embed.FS
+
+// Files returns the templates; internal/site hands them to the view engine.
+func Files() fs.FS { return files }
