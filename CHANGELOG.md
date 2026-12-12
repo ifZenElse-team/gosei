@@ -239,7 +239,8 @@ minor version may change the API.
   the service it calls is down, and after it returns.
 - **Metrics of the outbox and of the queue of jobs**, served by the web
   module at `/metrics`, read from their tables when it is scraped:
-  `events_deliveries{subscriber,state}` (pending, retrying, parked),
+  `events_deliveries{subscriber,state}` (pending, retrying — a failed
+  attempt recorded —, parked),
   `events_deliveries_oldest_seconds{subscriber}`,
   `events_outcomes_total{subscriber,outcome}`, `jobs_queued{kind,state}`
   (pending, running, retrying, parked), `jobs_late_seconds{kind}`,
@@ -600,6 +601,12 @@ minor version may change the API.
   look into; the JSON has them as `packages`. The guide said
   `internal/access` was the only such package; `internal/frontend` is one
   too, and a project may have its own ([Modules](docs/modules.md)).
+- **`events status` counts a delivery in hand as pending, not retrying.**
+  The claim counts the attempt, so a delivery on its first attempt,
+  delivered a moment later, was listed as retrying — and among the
+  deliveries with errors, with none. A delivery is retrying once a failed
+  attempt is recorded; `events_deliveries{state="retrying"}` counts the
+  same ([Events](docs/events.md#metrics)).
 
 ## [v0.7.0] — 2026-12-10
 

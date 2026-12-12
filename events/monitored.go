@@ -25,8 +25,9 @@ type Monitored interface {
 type DeliveryStats struct {
 	Subscriber string
 
-	// In the store: waiting for their first attempt (or in it), waiting
-	// to be tried again (or in a later attempt), and parked — failed for
+	// In the store: pending — no attempt failed yet: waiting for the
+	// first, or in it —, retrying — a failed attempt recorded: waiting to
+	// be tried again, or in a later attempt —, and parked — failed for
 	// good, until somebody retries or discards them.
 	Pending, Retrying, Parked int64
 	// Oldest is how long the oldest delivery that is pending or retrying

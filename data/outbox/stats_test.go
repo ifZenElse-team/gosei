@@ -3,6 +3,9 @@ package outbox_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -58,4 +61,75 @@ func TestTheDeliveriesAreCountedForMetrics(t *testing.T) {
 	if s := stats["gone:orders.created"]; s.Pending != 1 || s.Oldest < time.Hour || s.Oldest > 2*time.Hour {
 		t.Errorf("a waiting delivery: %+v", s)
 	}
+}
+
+// TestADeliveryInHandIsNotRetrying: the claim counts the attempt, but a
+// delivery is retrying only once an attempt has failed — in the metric and
+// in "events status" alike.
+func TestADeliveryInHandIsNotRetrying(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	held := &subscriber{"billing", func(context.Context, Created) error {
+		entered <- struct{}{}
+		<-release
+		return errors.New("the billing service is down")
+	}}
+	slow := outbox.Config{PollInterval: 200 * time.Millisecond, MinBackoff: time.Hour, MaxBackoff: time.Hour, MaxAttempts: 3}
+	db, box := start(t, datatest.Config(t), slow, held)
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(free) // before the application stops
+	if err := box.Publish(context.Background(), Created{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the handler was never called")
+	}
+
+	// In hand on its first attempt: claimed, attempts = 1, no outcome yet.
+	if n := count(t, db, `SELECT attempts FROM gosei_outbox_deliveries`); n != 1 {
+		t.Fatalf("attempts of the delivery in hand: %d", n)
+	}
+	if s := statsOf(t, box)["billing:orders.created"]; s.Pending != 1 || s.Retrying != 0 {
+		t.Errorf("a delivery in hand on its first attempt: %+v", s)
+	}
+	status := statusRow(t, box, "billing:orders.created")
+	if want := []string{"1", "0", "0", "0"}; !slices.Equal(status, want) {
+		t.Errorf("events status, a delivery in hand: %v, want %v", status, want)
+	}
+
+	// The attempt fails: retrying, the next attempt an hour away.
+	free()
+	deadline := time.Now().Add(30 * time.Second)
+	for count(t, db, `SELECT count(*) FROM gosei_outbox_deliveries WHERE last_error IS NOT NULL`) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the failure was never recorded")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s := statsOf(t, box)["billing:orders.created"]; s.Pending != 0 || s.Retrying != 1 {
+		t.Errorf("a delivery waiting after a failure: %+v", s)
+	}
+	status = statusRow(t, box, "billing:orders.created")
+	if want := []string{"0", "1", "0", "0"}; !slices.Equal(status, want) {
+		t.Errorf("events status, a delivery waiting after a failure: %v, want %v", status, want)
+	}
+}
+
+// statusRow returns the counts "events status" prints for subscriber:
+// pending, retrying, failed, delivered.
+func statusRow(t *testing.T, box *outbox.Outbox, subscriber string) []string {
+	t.Helper()
+	out, err := command(t, box, "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(out) {
+		if f := strings.Fields(line); len(f) == 5 && f[0] == subscriber {
+			return f[1:]
+		}
+	}
+	t.Fatalf("no line of %s in:\n%s", subscriber, out)
+	return nil
 }

@@ -89,8 +89,8 @@ type counts struct{ pending, retrying, failed, delivered int }
 
 func (o *Outbox) status(ctx context.Context, out io.Writer, wide bool) error {
 	rows, err := o.db.Pool().Query(ctx, `SELECT subscriber,
-		count(*) FILTER (WHERE state = 'pending' AND attempts = 0),
-		count(*) FILTER (WHERE state = 'pending' AND attempts > 0),
+		count(*) FILTER (WHERE state = 'pending' AND last_error IS NULL),
+		count(*) FILTER (WHERE state = 'pending' AND last_error IS NOT NULL),
 		count(*) FILTER (WHERE state = 'failed'),
 		count(*) FILTER (WHERE state = 'delivered')
 		FROM gosei_outbox_deliveries GROUP BY subscriber`)
@@ -283,7 +283,7 @@ const listed = 20
 func (o *Outbox) errorList(ctx context.Context, out io.Writer, wide bool) error {
 	var total int
 	if err := o.db.Pool().QueryRow(ctx,
-		"SELECT count(*) FROM gosei_outbox_deliveries WHERE state = 'failed' OR (state = 'pending' AND attempts > 0)").Scan(&total); err != nil {
+		"SELECT count(*) FROM gosei_outbox_deliveries WHERE state = 'failed' OR (state = 'pending' AND last_error IS NOT NULL)").Scan(&total); err != nil {
 		return wrap("read the deliveries", err)
 	}
 	if total == 0 {
@@ -291,7 +291,7 @@ func (o *Outbox) errorList(ctx context.Context, out io.Writer, wide bool) error 
 	}
 	rows, err := o.db.Pool().Query(ctx, `SELECT e.id::text, e.name, d.subscriber, d.state, d.attempts, d.next_attempt_at, coalesce(d.last_error, '')
 		FROM gosei_outbox_deliveries d JOIN gosei_outbox_events e ON e.id = d.event_id
-		WHERE d.state = 'failed' OR (d.state = 'pending' AND d.attempts > 0)
+		WHERE d.state = 'failed' OR (d.state = 'pending' AND d.last_error IS NOT NULL)
 		ORDER BY d.id DESC LIMIT $1`, listed)
 	if err != nil {
 		return wrap("read the deliveries", err)

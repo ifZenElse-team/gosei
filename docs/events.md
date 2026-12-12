@@ -543,8 +543,9 @@ $ gosei events retry notifications
 re-queued 1 failed delivery of notifications
 ```
 
-- `PENDING` waits for its first attempt, `RETRYING` has failed at least
-  once and will be tried again (its next attempt is listed), `FAILED` is
+- `PENDING` has not failed yet — it waits for its first attempt, or is
+  in it —, `RETRYING` has failed at least once and will be tried again
+  (its next attempt is listed), `FAILED` is
   parked, `DELIVERED` is delivered and not yet deleted by the retention.
   `LAST ERROR` is the first line of the error, cut at 80 characters;
   `gosei events status --wide` shows it whole, and the log
@@ -587,7 +588,7 @@ subscriptions of the code, so the series are few:
 
 | Metric | Type | |
 |---|---|---|
-| `events_deliveries{subscriber,state}` | gauge | deliveries `pending`, `retrying`, `parked` (failed, waiting for `events retry` or `events discard`) |
+| `events_deliveries{subscriber,state}` | gauge | deliveries `pending` (no attempt failed yet: waiting for the first, or in it), `retrying` (a failed attempt recorded: waiting for the next, or in it), `parked` (failed, waiting for `events retry` or `events discard`) |
 | `events_deliveries_oldest_seconds{subscriber}` | gauge | age of the event of the oldest delivery pending or retrying; 0 for none |
 | `events_outcomes_total{subscriber,outcome}` | counter | outcomes this instance recorded: `delivered`, `retried`, `parked` |
 
