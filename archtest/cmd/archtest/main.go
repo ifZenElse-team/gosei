@@ -83,7 +83,10 @@ func writeDescription(w io.Writer, dir string, p *archtest.Project) {
 		if _, err := os.Stat(filepath.Join(dir, "internal", m.Name, "api.go")); err == nil {
 			shape = "contract in api.go, the rest closed in internal/"
 		}
-		if m.Shape == archtest.Flat {
+		switch m.Shape {
+		case archtest.Single:
+			shape = "one package, its contract in api.go"
+		case archtest.Flat:
 			shape = "flat: everything it exports is reachable"
 		}
 		fmt.Fprintf(w, "%s  (%s)\n", m.Name, shape)

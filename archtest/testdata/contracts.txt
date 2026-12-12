@@ -1,0 +1,163 @@
+Modules of one package with a contract (api.go), used from other modules,
+their tests and main.go: what api.go and module.go declare passes, the rest
+does not, however it is reached. A flat module without api.go has no
+contract to keep. The project uses the standard library only, so that it
+builds.
+
+-- go.mod --
+module example.com/shop
+
+go 1.24
+-- main.go --
+package main
+
+import (
+	"example.com/shop/internal/orders"
+	"example.com/shop/internal/users"
+)
+
+func main() {
+	people := users.New()
+	_ = orders.New(people)
+	_ = users.Service{}
+}
+-- internal/users/module.go --
+package users
+
+// Module is the users module.
+type Module struct{ service *Service }
+
+// New creates the module.
+func New() *Module { return &Module{service: &Service{}} }
+
+func (m *Module) Name() string { return "users" }
+-- internal/users/api.go --
+package users
+
+import "errors"
+
+// User is a user as other modules see it.
+type User struct {
+	ID, Name string
+}
+
+// Account embeds the service: its methods are promoted, and not the
+// contract.
+type Account struct {
+	*Service
+}
+
+var ErrNotFound = errors.New("users: not found")
+
+func (m *Module) User(id string) (User, error) { return User{ID: id}, nil }
+
+func (m *Module) Account() Account { return Account{m.service} }
+-- internal/users/service.go --
+package users
+
+// Service is exported, but not the contract.
+type Service struct{}
+
+func (s *Service) Rename(id, name string) error { return nil }
+
+// Lookup is a method of Module, but not of the contract.
+func (m *Module) Lookup(id string) string { return id }
+
+func Peek() *Service { return nil }
+-- internal/users/dto.go --
+package users
+
+type UserResponse struct {
+	ID string `json:"id"`
+}
+-- internal/users/users_test.go --
+package users_test
+
+import (
+	"testing"
+
+	"example.com/shop/internal/users"
+)
+
+func TestOwn(t *testing.T) {
+	_ = users.UserResponse{}
+	_ = users.Peek()
+}
+-- internal/catalog/module.go --
+package catalog
+
+type Module struct{}
+
+func (m *Module) Name() string { return "catalog" }
+
+func Price(id string) int { return 0 }
+-- internal/orders/module.go --
+package orders
+
+import "example.com/shop/internal/users"
+
+type Module struct{ users Users }
+
+// The users module is what main.go passes as Users.
+var _ Users = (*users.Module)(nil)
+
+func New(users Users) *Module { return &Module{users: users} }
+
+func (m *Module) Name() string { return "orders" }
+-- internal/orders/api.go --
+package orders
+-- internal/orders/users.go --
+package orders
+
+import (
+	u "example.com/shop/internal/users"
+)
+
+// Users is what orders needs of users.
+type Users interface {
+	User(id string) (u.User, error)
+}
+
+// Finder is satisfied by a method of users that is not its contract.
+type Finder interface {
+	Lookup(id string) string
+}
+
+var _ Finder = (*u.Module)(nil)
+-- internal/orders/peek.go --
+package orders
+
+import (
+	"errors"
+
+	"example.com/shop/internal/catalog"
+	"example.com/shop/internal/users"
+)
+
+func peek(m *users.Module) error {
+	user, err := m.User("1")
+	if errors.Is(err, users.ErrNotFound) {
+		return err
+	}
+	_ = user.Name
+	_ = users.UserResponse{ID: user.ID}
+	_ = users.Peek()
+	_ = m.Account().Rename("1", "x")
+	_ = m.Lookup("1")
+	// archtest:allow a deliberate exception, for the test
+	_ = users.Peek()
+	_ = catalog.Price("1")
+	return nil
+}
+-- internal/orders/orders_test.go --
+package orders_test
+
+import (
+	"testing"
+
+	"example.com/shop/internal/users"
+)
+
+func TestPeek(t *testing.T) {
+	_ = users.UserResponse{}
+}

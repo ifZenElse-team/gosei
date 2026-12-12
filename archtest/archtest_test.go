@@ -146,6 +146,20 @@ func TestViolations(t *testing.T) {
 			"import internal/orders/internal/core/core.go:3",
 			"import internal/orders/module.go:7",
 		}},
+		// What api.go and module.go declare passes, from another module,
+		// its tests and main.go; a type of dto.go, a function and a method
+		// of service.go, a method promoted through a field of the contract
+		// and a method that satisfies an interface do not; the tests of
+		// users itself, a directive and a flat module pass.
+		{"contracts", []string{
+			"contract internal/orders/orders_test.go:10",
+			"contract internal/orders/peek.go:16",
+			"contract internal/orders/peek.go:17",
+			"contract internal/orders/peek.go:18",
+			"contract internal/orders/peek.go:19",
+			"contract internal/orders/users.go:17",
+			"contract main.go:11",
+		}},
 		{"cannot_tell", []string{
 			"cannot-tell migrations/00001_init.sql:3",
 			"cannot-tell migrations/00001_init.sql:9",
@@ -215,6 +229,15 @@ func TestDescription(t *testing.T) {
 		if m.Name == "users" && len(m.DependsOn) != 0 {
 			t.Errorf("a test import made users depend on %v", m.DependsOn)
 		}
+	}
+
+	// A module of one package is single with api.go, flat without.
+	shapes = map[string]archtest.Shape{}
+	for _, m := range describe(t, "contracts").Modules {
+		shapes[m.Name] = m.Shape
+	}
+	if shapes["users"] != archtest.Single || shapes["orders"] != archtest.Single || shapes["catalog"] != archtest.Flat {
+		t.Errorf("shapes: %v", shapes)
 	}
 
 	// The tables a module carries the migrations of are its own, whatever
@@ -290,7 +313,7 @@ func TestAliasedEvents(t *testing.T) {
 // The messages say where, which modules, which rule and what to do.
 func TestMessages(t *testing.T) {
 	messages := map[archtest.Rule]string{}
-	for _, name := range []string{"ownership", "module_names", "foreign_keys", "direction", "queries", "imports", "cannot_tell"} {
+	for _, name := range []string{"ownership", "module_names", "foreign_keys", "direction", "queries", "imports", "cannot_tell", "contracts"} {
 		for _, v := range describe(t, name).Violations {
 			if _, ok := messages[v.Rule]; !ok {
 				messages[v.Rule] = v.String()
@@ -301,11 +324,13 @@ func TestMessages(t *testing.T) {
 		archtest.RuleModuleName:          {"internal/Billing2/module.go:5:", `module "Billing2"`, "lower-case letters and digits", "Rename internal/Billing2 (to billing2, say)"},
 		archtest.RuleTableOwner:          {"migrations/00001_init.sql:6:", `table "orders" belongs to no module`, "the modules are order, orderlines", "RENAME TO"},
 		archtest.RuleForeignKeyAction:    {"migrations/00002_orders.sql:6:", "orders(seller_id) → users has ON DELETE CASCADE", "RESTRICT or NO ACTION", "Write ON DELETE RESTRICT"},
-		archtest.RuleForeignKeyDirection: {"migrations/00001_init.sql:2:", "users(last_order_id) → orders: users does not depend on orders", "take the contract of orders", "var _ core.Orders = (*orders.Module)(nil) in internal/users/module.go", "plain column"},
+		archtest.RuleForeignKeyDirection: {"migrations/00001_init.sql:2:", "users(last_order_id) → orders: users does not depend on orders", "take the contract of orders", "var _ Orders = (*orders.Module)(nil) in internal/users/module.go", "plain column"},
 		archtest.RuleForeignTable:        {"orders names the table \"users\" (after JOIN), which belongs to users", "internal/users/api.go", "archtest:allow"},
 		archtest.RuleImport:              {"orders imports example.com/shop/internal/users/internal/core, which is not the root package of users", "api.go"},
 		archtest.RuleCannotTell:          {"cannot tell", "DO block", "-- archtest:allow <reason>"},
 		archtest.RuleDirective:           {"without a reason"},
+		archtest.RuleContract: {"internal/orders/orders_test.go:10:", "orders uses users.UserResponse (internal/users/dto.go:3)",
+			"not in the contract of users", "only what internal/users/api.go declares", "Declare what is needed in internal/users/api.go", "or stop using it"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(messages[rule], want) {
