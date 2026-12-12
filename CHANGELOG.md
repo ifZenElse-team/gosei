@@ -625,6 +625,10 @@ minor version may change the API.
   look into; the JSON has them as `packages`. The guide said
   `internal/access` was the only such package; `internal/frontend` is one
   too, and a project may have its own ([Modules](docs/modules.md)).
+- The guide says that `/metrics`, `/healthz` and `/readyz` answer without
+  authentication on the application's port, and that the proxy in front
+  must not route them from the internet: `/metrics` tells the volume of
+  the business ([Deployment](docs/deployment.md#probes)).
 - **An idle instance stops without an error whatever the deadline.** With
   the deadline of the shutdown already over (`APP__SHUTDOWN_TIMEOUT=1ms`),
   the outbox and the queue of jobs reported handlers "cut and 0

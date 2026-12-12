@@ -1007,7 +1007,9 @@ In this order:
 | `/metrics` | Prometheus metrics, including Go runtime and process collectors; the caches ([Cache](cache.md)), the outbox ([Events](events.md#metrics)) and the queue of jobs ([Jobs](jobs.md#metrics)) of the application |
 
 They are registered ahead of application middleware — the orchestrator and
-the scraper come without credentials — and are left out of the access log
+the scraper come without credentials, so none of the three asks for any:
+keep them, `/metrics` above all, from the internet at the proxy
+([Deployment](deployment.md#probes)) — and are left out of the access log
 and of the HTTP metrics. What is ahead of the middleware is the routes:
 `GET` and `HEAD`. Another method on those paths (`POST /healthz`) matches no
 route and goes through `web.WithMiddleware` like any other request, to the
