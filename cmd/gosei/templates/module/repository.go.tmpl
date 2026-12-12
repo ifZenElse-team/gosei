@@ -1,4 +1,4 @@
-package core
+package <%.Name%>
 <% if eq .DB "pgx" %>
 import (
 	"context"
@@ -10,29 +10,28 @@ import (
 	"github.com/ifzenelse-team/gosei/data"
 )
 
-// Repository stores the <%.EntityWords%>s in PostgreSQL. db.Conn(ctx) is the
+// repository stores the <%.EntityWords%>s in PostgreSQL. db.Conn(ctx) is the
 // transaction the context carries (db.Tx), or the pool. A deleted row is
 // kept with deleted_at set, and every query leaves it out.
-type Repository struct {
+type repository struct {
 	db *data.DB
 }
 
-// NewRepository returns the storage of the module.
-func NewRepository(db *data.DB) *Repository {
-	return &Repository{db: db}
+func newRepository(db *data.DB) *repository {
+	return &repository{db: db}
 }
 
-// columns are the columns of <%.Entity%>, in the order of its fields.
+// columns are the columns of <%.Model%>, in the order of its fields.
 const columns = "id, name, created_at, updated_at"
 
-func (r *Repository) List(ctx context.Context, limit, offset int) ([]*<%.Entity%>, int64, error) {
+func (r *repository) list(ctx context.Context, limit, offset int) ([]*<%.Model%>, int64, error) {
 	rows, err := r.db.Conn(ctx).Query(ctx,
 		"SELECT "+columns+" FROM <%.Name%> WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2",
 		limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
-	items, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByPos[<%.Entity%>])
+	items, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByPos[<%.Model%>])
 	if err != nil {
 		return nil, 0, err
 	}
@@ -44,7 +43,7 @@ func (r *Repository) List(ctx context.Context, limit, offset int) ([]*<%.Entity%
 	return items, total, nil
 }
 
-func (r *Repository) Get(ctx context.Context, id uuid.UUID) (*<%.Entity%>, error) {
+func (r *repository) get(ctx context.Context, id uuid.UUID) (*<%.Model%>, error) {
 	rows, err := r.db.Conn(ctx).Query(ctx,
 		"SELECT "+columns+" FROM <%.Name%> WHERE id = $1 AND deleted_at IS NULL", id)
 	if err != nil {
@@ -53,42 +52,42 @@ func (r *Repository) Get(ctx context.Context, id uuid.UUID) (*<%.Entity%>, error
 	return one(rows)
 }
 
-func (r *Repository) Create(ctx context.Context, item *<%.Entity%>) error {
+func (r *repository) create(ctx context.Context, item *<%.Model%>) error {
 	return r.db.Conn(ctx).
 		QueryRow(ctx, "INSERT INTO <%.Name%> (name) VALUES ($1) RETURNING id, created_at, updated_at", item.Name).
 		Scan(&item.ID, &item.CreatedAt, &item.UpdatedAt)
 }
 
-func (r *Repository) Update(ctx context.Context, id uuid.UUID, changes Changes) (*<%.Entity%>, error) {
+func (r *repository) update(ctx context.Context, id uuid.UUID, ch changes) (*<%.Model%>, error) {
 	// coalesce keeps the column of a member the changes leave out (nil).
 	rows, err := r.db.Conn(ctx).Query(ctx,
 		"UPDATE <%.Name%> SET name = coalesce($2, name), updated_at = now() "+
 			"WHERE id = $1 AND deleted_at IS NULL RETURNING "+columns,
-		id, changes.Name)
+		id, ch.Name)
 	if err != nil {
 		return nil, err
 	}
 	return one(rows)
 }
 
-func (r *Repository) Delete(ctx context.Context, id uuid.UUID) error {
+func (r *repository) delete(ctx context.Context, id uuid.UUID) error {
 	tag, err := r.db.Conn(ctx).Exec(ctx,
 		"UPDATE <%.Name%> SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL", id)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+		return errNotFound
 	}
 	return nil
 }
 
-// one reads the one <%.Entity%> a query returns, or ErrNotFound when it returns
+// one reads the one <%.Model%> a query returns, or errNotFound when it returns
 // none.
-func one(rows pgx.Rows) (*<%.Entity%>, error) {
-	item, err := pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByPos[<%.Entity%>])
+func one(rows pgx.Rows) (*<%.Model%>, error) {
+	item, err := pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByPos[<%.Model%>])
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return nil, errNotFound
 	}
 	return item, err
 }
@@ -104,16 +103,15 @@ import (
 	"github.com/ifzenelse-team/gosei/data/gormdb"
 )
 
-// Repository stores the <%.EntityWords%>s in PostgreSQL through GORM.
+// repository stores the <%.EntityWords%>s in PostgreSQL through GORM.
 // orm.Conn(ctx) is the transaction the context carries (orm.Tx), or a
 // session. A write returns the stored row (clause.Returning{}).
-type Repository struct {
+type repository struct {
 	orm *gormdb.DB
 }
 
-// NewRepository returns the storage of the module.
-func NewRepository(orm *gormdb.DB) *Repository {
-	return &Repository{orm: orm}
+func newRepository(orm *gormdb.DB) *repository {
+	return &repository{orm: orm}
 }
 
 // row is how a <%.EntityWords%> is stored; the migrations create its table.
@@ -125,11 +123,11 @@ type row struct {
 
 func (row) TableName() string { return "<%.Name%>" }
 
-func (r row) toDomain() *<%.Entity%> {
-	return &<%.Entity%>{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+func (r row) toDomain() *<%.Model%> {
+	return &<%.Model%>{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
-func (r *Repository) List(ctx context.Context, limit, offset int) ([]*<%.Entity%>, int64, error) {
+func (r *repository) list(ctx context.Context, limit, offset int) ([]*<%.Model%>, int64, error) {
 	var rows []row
 	err := r.orm.Conn(ctx).Order("created_at DESC, id DESC").Limit(limit).Offset(offset).Find(&rows).Error
 	if err != nil {
@@ -139,18 +137,18 @@ func (r *Repository) List(ctx context.Context, limit, offset int) ([]*<%.Entity%
 	if err := r.orm.Conn(ctx).Model(&row{}).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	items := make([]*<%.Entity%>, len(rows))
+	items := make([]*<%.Model%>, len(rows))
 	for i, rw := range rows {
 		items[i] = rw.toDomain()
 	}
 	return items, total, nil
 }
 
-func (r *Repository) Get(ctx context.Context, id uuid.UUID) (*<%.Entity%>, error) {
+func (r *repository) get(ctx context.Context, id uuid.UUID) (*<%.Model%>, error) {
 	var rw row
 	err := r.orm.Conn(ctx).Where("id = ?", id).First(&rw).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrNotFound
+		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, err
@@ -158,7 +156,7 @@ func (r *Repository) Get(ctx context.Context, id uuid.UUID) (*<%.Entity%>, error
 	return rw.toDomain(), nil
 }
 
-func (r *Repository) Create(ctx context.Context, item *<%.Entity%>) error {
+func (r *repository) create(ctx context.Context, item *<%.Model%>) error {
 	rw := row{Name: item.Name}
 	if err := r.orm.Conn(ctx).Clauses(clause.Returning{}).Create(&rw).Error; err != nil {
 		return err
@@ -167,10 +165,10 @@ func (r *Repository) Create(ctx context.Context, item *<%.Entity%>) error {
 	return nil
 }
 
-func (r *Repository) Update(ctx context.Context, id uuid.UUID, changes Changes) (*<%.Entity%>, error) {
+func (r *repository) update(ctx context.Context, id uuid.UUID, ch changes) (*<%.Model%>, error) {
 	set := map[string]any{}
-	if changes.Name != nil {
-		set["name"] = *changes.Name
+	if ch.Name != nil {
+		set["name"] = *ch.Name
 	}
 	var rw row
 	res := r.orm.Conn(ctx).Model(&rw).Clauses(clause.Returning{}).Where("id = ?", id).Updates(set)
@@ -178,18 +176,18 @@ func (r *Repository) Update(ctx context.Context, id uuid.UUID, changes Changes) 
 		return nil, res.Error
 	}
 	if res.RowsAffected == 0 {
-		return nil, ErrNotFound
+		return nil, errNotFound
 	}
 	return rw.toDomain(), nil
 }
 
-func (r *Repository) Delete(ctx context.Context, id uuid.UUID) error {
+func (r *repository) delete(ctx context.Context, id uuid.UUID) error {
 	res := r.orm.Conn(ctx).Where("id = ?", id).Delete(&row{})
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return ErrNotFound
+		return errNotFound
 	}
 	return nil
 }
@@ -204,38 +202,37 @@ import (
 	"github.com/google/uuid"
 )
 
-// Repository keeps the module's data in memory, lost on restart. It
+// repository keeps the module's data in memory, lost on restart. It
 // behaves as a database would: deleted items are kept and left out, the
 // list is newest first with the ID breaking ties as PostgreSQL compares
 // UUIDs, and it hands out copies.
-type Repository struct {
+type repository struct {
 	mu    sync.RWMutex
 	items map[uuid.UUID]*stored
 }
 
 // stored is an item and the time it was deleted, zero while it is live.
 type stored struct {
-	item      <%.Entity%>
+	item      <%.Model%>
 	deletedAt time.Time
 }
 
-// NewRepository returns the storage of the module.
-func NewRepository() *Repository {
-	return &Repository{items: map[uuid.UUID]*stored{}}
+func newRepository() *repository {
+	return &repository{items: map[uuid.UUID]*stored{}}
 }
 
-func (r *Repository) List(_ context.Context, limit, offset int) ([]*<%.Entity%>, int64, error) {
+func (r *repository) list(_ context.Context, limit, offset int) ([]*<%.Model%>, int64, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	var live []*<%.Entity%>
+	var live []*<%.Model%>
 	for _, s := range r.items {
 		if s.deletedAt.IsZero() {
 			item := s.item
 			live = append(live, &item)
 		}
 	}
-	slices.SortFunc(live, func(a, b *<%.Entity%>) int {
+	slices.SortFunc(live, func(a, b *<%.Model%>) int {
 		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
 			return c
 		}
@@ -243,24 +240,24 @@ func (r *Repository) List(_ context.Context, limit, offset int) ([]*<%.Entity%>,
 	})
 	total := int64(len(live))
 	if offset >= len(live) {
-		return []*<%.Entity%>{}, total, nil
+		return []*<%.Model%>{}, total, nil
 	}
 	return live[offset:min(offset+limit, len(live))], total, nil
 }
 
-func (r *Repository) Get(_ context.Context, id uuid.UUID) (*<%.Entity%>, error) {
+func (r *repository) get(_ context.Context, id uuid.UUID) (*<%.Model%>, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
 	s, ok := r.items[id]
 	if !ok || !s.deletedAt.IsZero() {
-		return nil, ErrNotFound
+		return nil, errNotFound
 	}
 	item := s.item
 	return &item, nil
 }
 
-func (r *Repository) Create(_ context.Context, item *<%.Entity%>) error {
+func (r *repository) create(_ context.Context, item *<%.Model%>) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -270,29 +267,29 @@ func (r *Repository) Create(_ context.Context, item *<%.Entity%>) error {
 	return nil
 }
 
-func (r *Repository) Update(_ context.Context, id uuid.UUID, changes Changes) (*<%.Entity%>, error) {
+func (r *repository) update(_ context.Context, id uuid.UUID, ch changes) (*<%.Model%>, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	s, ok := r.items[id]
 	if !ok || !s.deletedAt.IsZero() {
-		return nil, ErrNotFound
+		return nil, errNotFound
 	}
-	if changes.Name != nil {
-		s.item.Name = *changes.Name
+	if ch.Name != nil {
+		s.item.Name = *ch.Name
 	}
 	s.item.UpdatedAt = time.Now().UTC()
 	item := s.item
 	return &item, nil
 }
 
-func (r *Repository) Delete(_ context.Context, id uuid.UUID) error {
+func (r *repository) delete(_ context.Context, id uuid.UUID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	s, ok := r.items[id]
 	if !ok || !s.deletedAt.IsZero() {
-		return ErrNotFound
+		return errNotFound
 	}
 	s.deletedAt = time.Now().UTC()
 	return nil

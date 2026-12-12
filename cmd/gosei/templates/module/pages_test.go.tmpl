@@ -1,4 +1,4 @@
-package core_test
+package <%.Name%>_test
 
 import (
 	"net/http"
@@ -11,7 +11,7 @@ import (
 	"github.com/ifzenelse-team/gosei/web/view"
 	"github.com/ifzenelse-team/gosei/web/webtest"
 
-	"<%.Module%>/internal/<%.Name%>/internal/core"
+	"<%.Module%>/internal/<%.Name%>"
 	"<%.Module%>/internal/site"
 )
 
@@ -68,7 +68,7 @@ func TestPageRefusesABlankName(t *testing.T) {
 	}
 
 	// Nothing was stored.
-	var list web.Page[core.<%.Entity%>Response]
+	var list web.Page[<%.Name%>.<%.Entity%>Response]
 	c.Get("/v1/<%.Name%>").RequireStatus(http.StatusOK).JSON(&list)
 	if list.Total != 0 {
 		t.Fatalf("a refused form stored %+v", list.Items)

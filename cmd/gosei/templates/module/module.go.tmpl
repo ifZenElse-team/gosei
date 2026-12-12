@@ -1,5 +1,5 @@
 // Package <%.Name%> is the <%.Name%> module: module.go assembles it, api.go is
-// what other modules may use, internal/core is closed to them.
+// what other modules may use — the architecture test keeps them to it.
 package <%.Name%>
 
 import (
@@ -20,8 +20,6 @@ import (
 <%- if .Pages %>
 	"github.com/ifzenelse-team/gosei/web/view"
 <%- end %>
-
-	"<%.Module%>/internal/<%.Name%>/internal/core"
 )
 <% if .OwnMigrations %>
 //go:embed migrations/*.sql
@@ -33,21 +31,21 @@ var templates embed.FS
 <% end %>
 // Module is the <%.Name%> module.
 type Module struct {
-	handler *core.Handler
+	handler *handler
 }
 
 // New creates the module.
 <%- if eq .DB "pgx" %>
 func New(db *data.DB) *Module {
-	service := core.NewService(core.NewRepository(db))
+	service := newService(newRepository(db))
 <%- else if eq .DB "gorm" %>
 func New(orm *gormdb.DB) *Module {
-	service := core.NewService(core.NewRepository(orm))
+	service := newService(newRepository(orm))
 <%- else %>
 func New() *Module {
-	service := core.NewService(core.NewRepository())
+	service := newService(newRepository())
 <%- end %>
-	return &Module{handler: core.NewHandler(service)}
+	return &Module{handler: newHandler(service)}
 }
 
 // Name implements gosei.Module.
@@ -61,27 +59,27 @@ func (m *Module) Routes(r *web.Router) {
 	// Every operation and page here is for signed-in users: web.Public()
 	// opens one to everybody, web.Role(access.Admin) limits it to a role.
 <%- end %>
-	huma.Get(api, "", m.handler.List, func(op *huma.Operation) {
+	huma.Get(api, "", m.handler.list, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-list", "List"
 	}<% if .HasAuth %>, web.SignedIn()<% end %>)
-	huma.Get(api, "/{id}", m.handler.Get, func(op *huma.Operation) {
+	huma.Get(api, "/{id}", m.handler.get, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-get", "Get one by ID"
-	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(core.ErrNotFound))
-	huma.Post(api, "", m.handler.Create, func(op *huma.Operation) {
+	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(errNotFound))
+	huma.Post(api, "", m.handler.create, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-create", "Create"
 		op.DefaultStatus = http.StatusCreated
-	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(core.ErrBlankName))
-	huma.Patch(api, "/{id}", m.handler.Update, func(op *huma.Operation) {
+	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(errBlankName))
+	huma.Patch(api, "/{id}", m.handler.update, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-update", "Update"
-	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(core.ErrBlankName, core.ErrNotFound, core.ErrNoChanges))
-	huma.Delete(api, "/{id}", m.handler.Delete, func(op *huma.Operation) {
+	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(errBlankName, errNotFound, errNoChanges))
+	huma.Delete(api, "/{id}", m.handler.delete, func(op *huma.Operation) {
 		op.OperationID, op.Summary = "<%.Name%>-delete", "Delete"
 		op.DefaultStatus = http.StatusNoContent
-	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(core.ErrNotFound))
+	}, <% if .HasAuth %>web.SignedIn(), <% end %>web.Errors(errNotFound))
 <%- if .Pages %>
 
-	r.Fiber().Get("/<%.Name%>", <% if .HasAuth %>web.SignedIn(), <% end %>m.handler.Page)
-	r.Fiber().Post("/<%.Name%>", <% if .HasAuth %>web.SignedIn(), <% end %>m.handler.Submit)
+	r.Fiber().Get("/<%.Name%>", <% if .HasAuth %>web.SignedIn(), <% end %>m.handler.page)
+	r.Fiber().Post("/<%.Name%>", <% if .HasAuth %>web.SignedIn(), <% end %>m.handler.submit)
 <%- end %>
 }
 <%- if .Pages %>

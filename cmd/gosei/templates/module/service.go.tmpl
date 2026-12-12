@@ -1,0 +1,102 @@
+package <%.Name%>
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/ifzenelse-team/gosei/problem"
+)
+
+// The errors of the service carry their answer: a status and a code clients
+// branch on (never rename one). module.go declares them per operation.
+var (
+	errNotFound  = problem.NotFound("<%.EntitySnake%>_not_found", "no such <%.EntityWords%>")
+	errNoChanges = problem.Conflict("no_changes", "the update changes nothing: give at least one member to change")
+	// errBlankName is a rule the tags of the API cannot express, answered
+	// like a failed tag.
+	errBlankName = problem.Invalid(problem.FieldError("body.name", "must not be blank", nil).WithCode("blank"))
+)
+
+// <%.Model%> is the domain model of the module. Other modules see what the
+// contract (api.go) maps from it, never the model itself.
+type <%.Model%> struct {
+	ID        uuid.UUID
+	Name      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// changes are the changes of an update: a nil member is left as it is.
+type changes struct {
+	Name *string
+}
+
+// empty reports whether the changes change nothing.
+func (c changes) empty() bool { return c.Name == nil }
+
+// service holds the logic of the module.
+type service struct {
+	repo *repository
+}
+
+func newService(repo *repository) *service {
+	return &service{repo: repo}
+}
+
+// list returns one page, newest first, and the total number of items.
+func (s *service) list(ctx context.Context, limit, offset int) ([]*<%.Model%>, int64, error) {
+	return s.repo.list(ctx, limit, offset)
+}
+
+// get returns the <%.EntityWords%> with the given id, or errNotFound.
+func (s *service) get(ctx context.Context, id uuid.UUID) (*<%.Model%>, error) {
+	return s.repo.get(ctx, id)
+}
+
+// create stores a new <%.EntityWords%>. The name is stored without the spaces
+// around it; errBlankName when nothing else is left.
+func (s *service) create(ctx context.Context, name string) (*<%.Model%>, error) {
+	name, err := cleanName(name)
+	if err != nil {
+		return nil, err
+	}
+	item := &<%.Model%>{Name: name}
+	if err := s.repo.create(ctx, item); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+// update changes the <%.EntityWords%> with the given id: errNoChanges when the
+// changes give nothing to change, errNotFound when there is no such <%.EntityWords%>.
+func (s *service) update(ctx context.Context, id uuid.UUID, ch changes) (*<%.Model%>, error) {
+	if ch.empty() {
+		return nil, errNoChanges
+	}
+	if ch.Name != nil {
+		name, err := cleanName(*ch.Name)
+		if err != nil {
+			return nil, err
+		}
+		ch.Name = &name
+	}
+	return s.repo.update(ctx, id, ch)
+}
+
+// cleanName returns the name without the spaces around it, or errBlankName
+// when nothing else is left.
+func cleanName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", errBlankName
+	}
+	return name, nil
+}
+
+// delete deletes the <%.EntityWords%> with the given id, or returns errNotFound.
+func (s *service) delete(ctx context.Context, id uuid.UUID) error {
+	return s.repo.delete(ctx, id)
+}

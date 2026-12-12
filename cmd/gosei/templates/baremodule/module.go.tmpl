@@ -1,21 +1,17 @@
 // Package <%.Name%> is the <%.Name%> module: module.go assembles it, api.go is
-// what other modules may use, internal/core is closed to them.
+// what other modules may use — the architecture test keeps them to it.
 package <%.Name%>
-
-import (
-	"<%.Module%>/internal/<%.Name%>/internal/core"
-)
 
 // Module is the <%.Name%> module.
 type Module struct {
-	service *core.Service
+	service *service
 }
 
 // New creates the module. What it needs — the contract of another module,
 // an events.Publisher, a jobs.Enqueuer, a client — comes in here, from
 // main.go.
 func New() *Module {
-	return &Module{service: core.NewService()}
+	return &Module{service: newService()}
 }
 
 // Name implements gosei.Module.

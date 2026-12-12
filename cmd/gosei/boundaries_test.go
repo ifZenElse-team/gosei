@@ -26,11 +26,11 @@ func moduleTree(t *testing.T, dir string) []string {
 	return files
 }
 
-// A generated module is its assembly and contract in the root package and
-// everything else in internal/core, for every storage, with and without
-// pages; the templates of the pages stay next to module.go.
+// A generated module is one package — its assembly, its contract and the
+// rest next to them — for every storage, with and without pages; what only
+// the module uses is unexported.
 func TestGeneratedModuleShape(t *testing.T) {
-	closed := []string{"internal/core/dto.go", "internal/core/handler.go", "internal/core/handler_test.go", "internal/core/repository.go", "internal/core/service.go"}
+	rest := []string{"dto.go", "handler.go", "handler_test.go", "repository.go", "service.go"}
 	for _, db := range []string{dbNone, dbPgx, dbGorm} {
 		for _, frontend := range []string{feNone, feTemplates} {
 			t.Run(db+"-"+frontend, func(t *testing.T) {
@@ -40,9 +40,9 @@ func TestGeneratedModuleShape(t *testing.T) {
 					t.Fatalf("%v\n%s", err, out)
 				}
 				root := filepath.Join(dir, "shop")
-				want := append([]string{"api.go"}, closed...)
+				want := append([]string{"api.go"}, rest...)
 				if frontend == feTemplates {
-					want = append(want, "internal/core/pages.go", "internal/core/pages_test.go", "templates/index.html")
+					want = append(want, "pages.go", "pages_test.go", "templates/index.html")
 				}
 				want = append(want, "module.go")
 				slices.Sort(want)
@@ -50,15 +50,21 @@ func TestGeneratedModuleShape(t *testing.T) {
 					t.Errorf("internal/orders:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 				}
 				has(t, root, "architecture_test.go", "archtest.Verify(t, \".\")", `"github.com/ifzenelse-team/gosei/archtest"`)
-				has(t, root, "internal/orders/module.go", `"shop/internal/orders/internal/core"`, "m.handler.Create")
-				has(t, root, "AGENTS.md", "`modules.md`", "gosei modules --check", "internal/<name>/internal/core/", "architecture_test.go")
+				has(t, root, "internal/orders/module.go", "handler *handler", "newService(newRepository(", "m.handler.create", "web.Errors(errNotFound)")
+				has(t, root, "internal/orders/service.go", "package orders", "type service struct", "errNotFound  = problem.NotFound(")
+				has(t, root, "internal/orders/repository.go", "type repository struct", "func newRepository(")
+				has(t, root, "internal/orders/handler_test.go", "package orders_test", "orders.CreateOrderRequest")
+				agents := has(t, root, "AGENTS.md", "`modules.md`", "gosei modules --check", "a module: one package", "only what its `api.go`", "architecture_test.go")
+				if strings.Contains(agents, "internal/core") {
+					t.Error("AGENTS.md of a new project describes a closed part it does not have")
+				}
 				has(t, root, "README.md", "the boundaries between the modules included")
 				if db != dbNone {
 					has(t, root, "AGENTS.md", "A table belongs to the module it is named after", "never cascades")
 				}
 				if frontend == feTemplates {
 					has(t, root, "internal/orders/module.go", "//go:embed templates/*.html", "func (m *Module) Templates() fs.FS { return templates }")
-					has(t, root, "AGENTS.md", "and `templates/`")
+					has(t, root, "AGENTS.md", "  templates/       its pages")
 				}
 			})
 		}
@@ -75,7 +81,8 @@ func legacyModule(t *testing.T, root, name string) {
 }
 
 // A project whose modules are flat gets new modules of the current shape,
-// and the commands that look into modules find files in both.
+// which keep their files in the same places, and the commands that look
+// into modules find files in both.
 func TestFlatModulesNextToNewOnes(t *testing.T) {
 	ctx := context.Background()
 	root, r := plainProject(t, "--first-module", "")
@@ -88,7 +95,7 @@ func TestFlatModulesNextToNewOnes(t *testing.T) {
 	if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	has(t, root, "internal/orders/internal/core/service.go", "package core")
+	has(t, root, "internal/orders/service.go", "package orders")
 	has(t, root, "internal/orders/api.go", "package orders")
 	if after := moduleTree(t, filepath.Join(root, "internal", "legacy")); !slices.Equal(before, after) {
 		t.Errorf("the flat module was touched: %v", after)
@@ -128,14 +135,14 @@ func TestFlatModulesNextToNewOnes(t *testing.T) {
 		t.Errorf("add db must find both in-memory modules:\n%s", out)
 	}
 	has(t, root, "internal/legacy/repository.go", "keeps the module's data in memory")
-	has(t, root, "internal/orders/internal/core/repository.go", "keeps the module's data in memory")
+	has(t, root, "internal/orders/repository.go", "keeps the module's data in memory")
 
 	// A module created now uses the database, in the current shape.
 	e, out = r.env(root)
 	if err := run(ctx, []string{"gen", "module", "--resource", "invoices"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	has(t, root, "internal/invoices/internal/core/repository.go", "r.db.Conn(ctx)")
+	has(t, root, "internal/invoices/repository.go", "r.db.Conn(ctx)")
 	has(t, root, "migrations/00001_create_invoices.sql", "CREATE TABLE invoices")
 }
 
@@ -249,6 +256,69 @@ func TestDocumentsWithoutEventsAreUpdated(t *testing.T) {
 	if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
 		t.Errorf("the documents must be recognised:\n%s", out)
 	}
-	has(t, root, "AGENTS.md", "frontend/", "modules.md", "internal/core", "| `events.md` |", "<!-- gosei:generated format=2 kind=app ")
+	has(t, root, "AGENTS.md", "frontend/", "modules.md", "a module: one package", "| `events.md` |", "<!-- gosei:generated format=2 kind=app ")
 	has(t, root, "README.md", "the boundaries between the modules included", "<!-- gosei:generated format=2 kind=app ")
+}
+
+// closedModule writes a module of the shape gosei v0.5.0 to v0.8.0
+// generated: module.go and api.go in internal/<name>, the rest in its
+// closed part internal/<name>/internal/core.
+func closedModule(t *testing.T, root, module, name string) {
+	t.Helper()
+	write(t, filepath.Join(root, "internal", name, "module.go"), "package "+name+"\n\nimport \""+module+"/internal/"+name+"/internal/core\"\n\n"+
+		"type Module struct{ service *core.Service }\n\nfunc New() *Module { return &Module{service: core.NewService()} }\n\nfunc (m *Module) Name() string { return \""+name+"\" }\n")
+	write(t, filepath.Join(root, "internal", name, "api.go"), "package "+name+"\n\n// Ping is the contract.\nfunc (m *Module) Ping() string { return m.service.Ping() }\n")
+	write(t, filepath.Join(root, "internal", name, "internal", "core", "service.go"), "package core\n\ntype Service struct{}\n\n"+
+		"func NewService() *Service { return &Service{} }\n\nfunc (s *Service) Ping() string { return \"pong\" }\n")
+	write(t, filepath.Join(root, "internal", name, "internal", "core", "repository.go"), "package core\n\n// Repository keeps the module's data in memory, lost on restart.\ntype Repository struct{}\n")
+}
+
+// A project generated by gosei v0.5.0 to v0.8.0 keeps its modules with a
+// closed part: new ones are of one package next to them, the commands that
+// look into modules find files in both, and the documents describe both
+// shapes — and only the current one once no module has a closed part.
+func TestClosedModulesNextToNewOnes(t *testing.T) {
+	ctx := context.Background()
+	root, r := plainProject(t, "--first-module", "")
+	closedModule(t, root, "shop", "legacy")
+	main := read(t, filepath.Join(root, "main.go"))
+	write(t, filepath.Join(root, "main.go"), strings.Replace(main, "\t// gosei:modules", "\t\tlegacy.New(),\n\t// gosei:modules", 1))
+	before := moduleTree(t, filepath.Join(root, "internal", "legacy"))
+	if state, err := inspectProject(root); err != nil || !state.data().ClosedModules {
+		t.Fatalf("the closed part is not seen: %v", err)
+	}
+
+	e, out := r.env(root)
+	if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	has(t, root, "internal/orders/service.go", "package orders")
+	if exists(filepath.Join(root, "internal", "orders", "internal")) {
+		t.Error("a new module got a closed part")
+	}
+	if after := moduleTree(t, filepath.Join(root, "internal", "legacy")); !slices.Equal(before, after) {
+		t.Errorf("the closed module was touched: %v", after)
+	}
+	e, out = r.env(root)
+	if err := run(ctx, []string{"docs"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	has(t, root, "AGENTS.md", "a module: one package", "internal/core/   in the modules generated by gosei v0.5.0 to v0.8.0",
+		"A module with\n  `internal/<name>/internal/core/` keeps that shape")
+	if got := modulesInMemory(root); !slices.Equal(got, []string{"legacy", "orders"}) {
+		t.Errorf("the modules in memory: %v", got)
+	}
+
+	// Without a closed part left, the documents describe the one shape.
+	if err := os.RemoveAll(filepath.Join(root, "internal", "legacy")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "main.go"), strings.Replace(read(t, filepath.Join(root, "main.go")), "legacy.New(),", "", 1))
+	e, out = r.env(root)
+	if err := run(ctx, []string{"docs"}, e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if agents := read(t, filepath.Join(root, "AGENTS.md")); strings.Contains(agents, "internal/core") {
+		t.Errorf("AGENTS.md describes a closed part the project no longer has:\n%s", agents)
+	}
 }

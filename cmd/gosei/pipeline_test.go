@@ -43,7 +43,7 @@ func TestGenPipelineModuleWithoutAQueue(t *testing.T) {
 			if err := run(ctx, []string{"gen", "module", "delivery", "--pipeline"}, project); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			files := "internal/delivery/api.go internal/delivery/internal/core/repository.go internal/delivery/internal/core/service.go internal/delivery/internal/core/service_test.go internal/delivery/module.go"
+			files := "internal/delivery/api.go internal/delivery/module.go internal/delivery/repository.go internal/delivery/service.go internal/delivery/service_test.go"
 			if got := strings.Join(pipelineFiles(t, root, "delivery"), " "); got != files {
 				t.Errorf("files: %s", got)
 			}

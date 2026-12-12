@@ -1,4 +1,4 @@
-package core_test
+package <%.Name%>_test
 
 import (
 	"fmt"
@@ -26,7 +26,6 @@ import (
 	"github.com/ifzenelse-team/gosei/web/webtest"
 
 	"<%.Module%>/internal/<%.Name%>"
-	"<%.Module%>/internal/<%.Name%>/internal/core"
 <%- if .ProjectMigrations %>
 	"<%.Module%>/migrations"
 <%- end %>
@@ -91,28 +90,28 @@ const testUser = "0b0e5d2e-0000-4000-8000-000000000001"
 func TestSignedInOnly(t *testing.T) {
 	c := client(t).Anonymous()
 	c.Get("/v1/<%.Name%>").RequireUnauthenticated()
-	c.Post("/v1/<%.Name%>", core.Create<%.Entity%>Request{Name: "x"}).RequireUnauthenticated()
+	c.Post("/v1/<%.Name%>", <%.Name%>.Create<%.Entity%>Request{Name: "x"}).RequireUnauthenticated()
 }
 <%- end %>
 
 // same reports whether two responses describe the same <%.EntityWords%> in the same
 // state.
-func same(a, b core.<%.Entity%>Response) bool {
+func same(a, b <%.Name%>.<%.Entity%>Response) bool {
 	return a.ID == b.ID && a.Name == b.Name && a.CreatedAt.Equal(b.CreatedAt) && a.UpdatedAt.Equal(b.UpdatedAt)
 }
 
 func TestCreateGetAndList(t *testing.T) {
 	c := client(t)
 
-	var created core.<%.Entity%>Response
-	c.Post("/v1/<%.Name%>", core.Create<%.Entity%>Request{Name: "first"}).
+	var created <%.Name%>.<%.Entity%>Response
+	c.Post("/v1/<%.Name%>", <%.Name%>.Create<%.Entity%>Request{Name: "first"}).
 		RequireStatus(http.StatusCreated).
 		JSON(&created)
 	if created.ID == uuid.Nil || created.Name != "first" || created.CreatedAt.IsZero() || !created.UpdatedAt.Equal(created.CreatedAt) {
 		t.Fatalf("created: %+v", created)
 	}
 
-	var got core.<%.Entity%>Response
+	var got <%.Name%>.<%.Entity%>Response
 	c.Get("/v1/<%.Name%>/" + created.ID.String()).RequireStatus(http.StatusOK).JSON(&got)
 	if !same(got, created) {
 		t.Fatalf("got %+v, want %+v", got, created)
@@ -122,33 +121,33 @@ func TestCreateGetAndList(t *testing.T) {
 	c.Post("/v1/<%.Name%>", map[string]any{"name": "third"}).RequireStatus(http.StatusCreated)
 
 	// Newest first, page by page, each item once.
-	var names []string
+	var listed []string
 	for page := 1; page <= 3; page++ {
-		var p web.Page[core.<%.Entity%>Response]
+		var p web.Page[<%.Name%>.<%.Entity%>Response]
 		c.Get(fmt.Sprintf("/v1/<%.Name%>?pageSize=1&page=%d", page)).RequireStatus(http.StatusOK).JSON(&p)
 		if p.Total != 3 || len(p.Items) != 1 {
 			t.Fatalf("page %d: %+v", page, p)
 		}
-		names = append(names, p.Items[0].Name)
+		listed = append(listed, p.Items[0].Name)
 	}
-	if strings.Join(names, " ") != "third second first" {
-		t.Fatalf("the list must be newest first: %v", names)
+	if strings.Join(listed, " ") != "third second first" {
+		t.Fatalf("the list must be newest first: %v", listed)
 	}
 }
 
 func TestUpdate(t *testing.T) {
 	c := client(t)
 
-	var created core.<%.Entity%>Response
+	var created <%.Name%>.<%.Entity%>Response
 	c.Post("/v1/<%.Name%>", map[string]any{"name": "before"}).RequireStatus(http.StatusCreated).JSON(&created)
 	path := "/v1/<%.Name%>/" + created.ID.String()
 
-	var updated core.<%.Entity%>Response
+	var updated <%.Name%>.<%.Entity%>Response
 	c.Patch(path, map[string]any{"name": "after"}).RequireStatus(http.StatusOK).JSON(&updated)
 	if updated.ID != created.ID || updated.Name != "after" || !updated.CreatedAt.Equal(created.CreatedAt) || !updated.UpdatedAt.After(created.UpdatedAt) {
 		t.Fatalf("updated: %+v, created: %+v", updated, created)
 	}
-	var got core.<%.Entity%>Response
+	var got <%.Name%>.<%.Entity%>Response
 	c.Get(path).RequireStatus(http.StatusOK).JSON(&got)
 	if !same(got, updated) {
 		t.Fatalf("got %+v, want %+v", got, updated)
@@ -184,7 +183,7 @@ func TestUpdate(t *testing.T) {
 func TestDeleteIsSoft(t *testing.T) {
 	c := client(t)
 
-	var kept, deleted core.<%.Entity%>Response
+	var kept, deleted <%.Name%>.<%.Entity%>Response
 	c.Post("/v1/<%.Name%>", map[string]any{"name": "kept"}).RequireStatus(http.StatusCreated).JSON(&kept)
 	c.Post("/v1/<%.Name%>", map[string]any{"name": "deleted"}).RequireStatus(http.StatusCreated).JSON(&deleted)
 	path := "/v1/<%.Name%>/" + deleted.ID.String()
@@ -200,14 +199,14 @@ func TestDeleteIsSoft(t *testing.T) {
 	} {
 		res.RequireProblem(http.StatusNotFound, "<%.EntitySnake%>_not_found")
 	}
-	var page web.Page[core.<%.Entity%>Response]
+	var page web.Page[<%.Name%>.<%.Entity%>Response]
 	c.Get("/v1/<%.Name%>").RequireStatus(http.StatusOK).JSON(&page)
 	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != kept.ID {
 		t.Fatalf("the list must hold the live item only: %+v", page)
 	}
 
 	// The same name can be created again: a new item, with a new ID.
-	var again core.<%.Entity%>Response
+	var again <%.Name%>.<%.Entity%>Response
 	c.Post("/v1/<%.Name%>", map[string]any{"name": "deleted"}).RequireStatus(http.StatusCreated).JSON(&again)
 	if again.ID == deleted.ID {
 		t.Fatalf("created again with the ID of the deleted one: %+v", again)
@@ -242,7 +241,7 @@ func TestErrors(t *testing.T) {
 	if len(p.Errors) != 1 || p.Errors[0].Location != "body.name" || p.Errors[0].Code != "blank" {
 		t.Fatalf("a blank name: %+v", p)
 	}
-	var created core.<%.Entity%>Response
+	var created <%.Name%>.<%.Entity%>Response
 	c.Post("/v1/<%.Name%>", map[string]any{"name": "  spaced  "}).RequireStatus(http.StatusCreated).JSON(&created)
 	if created.Name != "spaced" {
 		t.Fatalf("name = %q, want it without the spaces around it", created.Name)

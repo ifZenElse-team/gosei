@@ -38,17 +38,17 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	// The pages of the module, next to its API.
 	has(t, root, "internal/orders/module.go",
 		"//go:embed templates/*.html", "func (m *Module) Templates() fs.FS", "func (m *Module) Nav() []view.Link",
-		`r.Fiber().Get("/orders", m.handler.Page)`, `r.Fiber().Post("/orders", m.handler.Submit)`,
-		`huma.Get(api, "", m.handler.List,`) // the API is still there
+		`r.Fiber().Get("/orders", m.handler.page)`, `r.Fiber().Post("/orders", m.handler.submit)`,
+		`huma.Get(api, "", m.handler.list,`) // the API is still there
 	has(t, root, "migrations/00001_create_orders.sql", "CREATE TABLE orders")
-	has(t, root, "internal/orders/internal/core/pages.go", `view.Fragment(c, "orders/index", "panel")`, "view.Submit(c, func(in *CreateInput)", "web.Bind(c, &in)", "h.service.Create")
+	has(t, root, "internal/orders/pages.go", `view.Fragment(c, "orders/index", "panel")`, "view.Submit(c, func(in *createInput)", "web.Bind(c, &in)", "h.service.create")
 	page := has(t, root, "internal/orders/templates/index.html", `{{define "panel"}}`, `hx-post="/orders"`, `method="post" action="/orders"`, `hx-target="#orders-panel"`,
 		`{{.Form.Value "name"}}`, `{{range .Form.Errors "name"}}`, `{{link "page" .}}`)
 	if strings.Contains(page, "Try it") || strings.Contains(page, "<%") {
 		t.Errorf("the page of a module:\n%s", page)
 	}
-	has(t, root, "internal/orders/internal/core/pages_test.go", "site.Views(view.Config{})", "web.WithViews(engine)")
-	has(t, root, "internal/orders/internal/core/handler_test.go", "datatest.DB(t, migrations.Files())", `"shop/migrations"`)
+	has(t, root, "internal/orders/pages_test.go", "site.Views(view.Config{})", "web.WithViews(engine)")
+	has(t, root, "internal/orders/handler_test.go", "datatest.DB(t, migrations.Files())", `"shop/migrations"`)
 	has(t, root, "internal/site/templates/layout.html", "{{range nav}}", `<meta name="htmx-config"`, `"409|422"`)
 
 	// The wiring.
@@ -85,19 +85,19 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	has(t, root, "internal/notes/templates/index.html", `hx-post="/notes"`)
-	has(t, root, "internal/notes/internal/core/pages.go", `"notes/index"`)
+	has(t, root, "internal/notes/pages.go", `"notes/index"`)
 	has(t, root, "main.go", "notes.New(),")
 
 	// --no-page leaves the pages out on the server too.
 	if err := run(ctx, []string{"gen", "module", "--resource", "audits", "--no-page", "--db", "none"}, project); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{"internal/audits/internal/core/pages.go", "internal/audits/internal/core/pages_test.go", "internal/audits/templates"} {
+	for _, file := range []string{"internal/audits/pages.go", "internal/audits/pages_test.go", "internal/audits/templates"} {
 		if exists(filepath.Join(root, file)) {
 			t.Errorf("--no-page wrote %s", file)
 		}
 	}
-	if module := read(t, filepath.Join(root, "internal/audits/module.go")); strings.Contains(module, "Templates()") || strings.Contains(module, "m.handler.Page") {
+	if module := read(t, filepath.Join(root, "internal/audits/module.go")); strings.Contains(module, "Templates()") || strings.Contains(module, "m.handler.page") {
 		t.Errorf("module.go of --no-page:\n%s", module)
 	}
 
@@ -108,7 +108,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	if err := run(ctx, []string{"gen", "module", "--resource", "tags", "--db", "none"}, project); err != nil {
 		t.Fatal(err)
 	}
-	has(t, root, "internal/tags/internal/core/pages_test.go", "view.New(view.Config{}, site.Files())")
+	has(t, root, "internal/tags/pages_test.go", "view.New(view.Config{}, site.Files())")
 
 	// A first module is bare unless --resource: no storage, no pages.
 	e, _ = r.env(dir)
@@ -117,7 +117,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	}
 	has(t, dir, "bare/internal/issues/module.go", "func New() *Module")
 	has(t, dir, "bare/main.go", "issues.New(),")
-	for _, file := range []string{"bare/internal/issues/templates", "bare/internal/issues/internal/core/repository.go", "bare/internal/issues/internal/core/module_test.go", "bare/migrations/00001_create_issues.sql"} {
+	for _, file := range []string{"bare/internal/issues/templates", "bare/internal/issues/repository.go", "bare/internal/issues/module_test.go", "bare/migrations/00001_create_issues.sql"} {
 		if exists(filepath.Join(dir, file)) {
 			t.Errorf("a bare first module has %s", file)
 		}
@@ -128,7 +128,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 	if err := run(ctx, []string{"new", "--first-module", "hello", "--resource", "api", "--no-tidy", "--git=false"}, e); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{"internal/site", "internal/hello/internal/core/pages.go", "internal/hello/internal/core/pages_test.go", "internal/hello/templates"} {
+	for _, file := range []string{"internal/site", "internal/hello/pages.go", "internal/hello/pages_test.go", "internal/hello/templates"} {
 		if _, err := os.Stat(filepath.Join(dir, "api", file)); err == nil {
 			t.Errorf("%s must not exist in a project without pages", file)
 		}
@@ -176,8 +176,8 @@ func TestAddServerRenderedPages(t *testing.T) {
 	if err := run(ctx, []string{"gen", "module", "--resource", "orders"}, e); err != nil {
 		t.Fatal(err)
 	}
-	has(t, root, "internal/orders/internal/core/pages.go", `"orders/index"`)
-	if exists(filepath.Join(root, "internal/hello/pages.go")) || exists(filepath.Join(root, "internal/hello/internal/core/pages.go")) {
+	has(t, root, "internal/orders/pages.go", `"orders/index"`)
+	if exists(filepath.Join(root, "internal/hello/pages.go")) || exists(filepath.Join(root, "internal/hello/pages.go")) {
 		t.Error("an existing module must not be rewritten")
 	}
 

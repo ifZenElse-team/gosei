@@ -1,0 +1,65 @@
+package <%.Name%>
+
+import (
+	"context"
+
+	"github.com/ifzenelse-team/gosei/web"
+)
+
+// handler serves the module over HTTP<% if .Pages %>: its API, and its pages (pages.go)<% end %>.
+// It translates between the API types (dto.go) and the service.
+type handler struct {
+	service *service
+}
+
+func newHandler(service *service) *handler {
+	return &handler{service: service}
+}
+
+// list returns one page of <%.EntityWords%>s, newest first.
+func (h *handler) list(ctx context.Context, in *listInput) (*listOutput, error) {
+	items, total, err := h.service.list(ctx, in.Limit(), in.Offset())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]<%.Entity%>Response, len(items))
+	for i, item := range items {
+		out[i] = toResponse(item)
+	}
+	return &listOutput{Body: web.NewPage(out, total, in.PageQuery)}, nil
+}
+
+// get returns one <%.EntityWords%>.
+func (h *handler) get(ctx context.Context, in *getInput) (*itemOutput, error) {
+	item, err := h.service.get(ctx, in.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &itemOutput{Body: toResponse(item)}, nil
+}
+
+// create creates a <%.EntityWords%>.
+func (h *handler) create(ctx context.Context, in *createInput) (*itemOutput, error) {
+	item, err := h.service.create(ctx, in.Body.Name)
+	if err != nil {
+		return nil, err
+	}
+	return &itemOutput{Body: toResponse(item)}, nil
+}
+
+// update changes a <%.EntityWords%>: the members the request gives.
+func (h *handler) update(ctx context.Context, in *updateInput) (*itemOutput, error) {
+	item, err := h.service.update(ctx, in.ID, in.Body.toChanges())
+	if err != nil {
+		return nil, err
+	}
+	return &itemOutput{Body: toResponse(item)}, nil
+}
+
+// delete deletes a <%.EntityWords%>. The answer has no body: 204 No Content.
+func (h *handler) delete(ctx context.Context, in *deleteInput) (*struct{}, error) {
+	if err := h.service.delete(ctx, in.ID); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}

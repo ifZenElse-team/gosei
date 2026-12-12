@@ -37,8 +37,8 @@ func TestNewWithAuthentication(t *testing.T) {
 		has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/auth/gateway"`, "app.Use(gateway.New(cfg.Gateway))")
 		has(t, root, "config.go", "Gateway gateway.Config")
 		has(t, root, ".env", "GATEWAY__TRUSTED_NETWORKS=127.0.0.1/32,::1/128")
-		has(t, root, "internal/hello/module.go", "}, web.SignedIn())", "web.SignedIn(), web.Errors(core.ErrNotFound)", "Every operation and page here is for signed-in users", "web.Role(access.Admin)")
-		has(t, root, "internal/hello/internal/core/handler_test.go", "modules := append(first, webtest.Auth(), hello.New())", ".As(testUser)", "func TestSignedInOnly")
+		has(t, root, "internal/hello/module.go", "}, web.SignedIn())", "web.SignedIn(), web.Errors(errNotFound)", "Every operation and page here is for signed-in users", "web.Role(access.Admin)")
+		has(t, root, "internal/hello/handler_test.go", "modules := append(first, webtest.Auth(), hello.New())", ".As(testUser)", "func TestSignedInOnly")
 		has(t, root, "internal/access/access.go", "package access", `const Admin = "admin"`, "GATEWAY__ROLE_MAP")
 		has(t, root, ".env.example", "# GATEWAY__ROLE_MAP=")
 		has(t, root, "AGENTS.md", "internal/access", "| `auth.md` |", "gateway headers (`auth/gateway`)")
@@ -63,9 +63,9 @@ func TestNewWithAuthentication(t *testing.T) {
 		has(t, root, "internal/site/templates/sign-in.html", `action="/sign-in"`, `name="next"`)
 		has(t, root, "internal/site/templates/layout.html", `action="/sign-out"`, "{{with user}}", `{{if can "POST /sign-out"}}`)
 		has(t, root, "internal/site/site.go", `r.Fiber().Get("/", web.Public(), m.home)`)
-		has(t, root, "internal/hello/module.go", `r.Fiber().Get("/hello", web.SignedIn(), m.handler.Page)`)
-		has(t, root, "internal/hello/internal/core/pages_test.go", "start(t, []gosei.Module{engine}, web.WithViews(engine))")
-		has(t, root, "internal/hello/internal/core/handler_test.go", "session.New(db, session.Config{})", ".As(sessiontest.User(t, c.App).ID)")
+		has(t, root, "internal/hello/module.go", `r.Fiber().Get("/hello", web.SignedIn(), m.handler.page)`)
+		has(t, root, "internal/hello/pages_test.go", "start(t, []gosei.Module{engine}, web.WithViews(engine))")
+		has(t, root, "internal/hello/handler_test.go", "session.New(db, session.Config{})", ".As(sessiontest.User(t, c.App).ID)")
 		has(t, root, "AGENTS.md", "gosei users create", "**Forms carry no token**")
 		has(t, root, "main_test.go", "app.Use(webtest.Auth())", `c.Get("/sign-in").RequireStatus(http.StatusOK)`)
 		if !strings.Contains(out, "gosei users create you@example.com --role admin") {
@@ -147,7 +147,7 @@ func TestAddAuthentication(t *testing.T) {
 			t.Fatal(err)
 		}
 		has(t, root, "internal/orders/module.go", "web.SignedIn()")
-		has(t, root, "internal/orders/internal/core/handler_test.go", "webtest.Auth()")
+		has(t, root, "internal/orders/handler_test.go", "webtest.Auth()")
 	})
 
 	t.Run("session needs a database", func(t *testing.T) {
