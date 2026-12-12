@@ -354,6 +354,11 @@ type registration struct {
 	module string
 	file   string
 	line   int
+	// arg is the argument of Use as the source spells it, shortened:
+	// orders.New(), orders.New(…), or a variable.
+	arg string
+	// variable: arg is a variable assigned the module.
+	variable bool
 }
 
 func (a *analysis) rel(file string) string {
@@ -802,12 +807,18 @@ func (a *analysis) readRegistrations() error {
 					return true
 				}
 				for _, arg := range n.Args {
-					m := built(arg)
-					if id, ok := arg.(*ast.Ident); ok && m == "" {
-						m = vars[id.Name]
+					r := registration{module: built(arg), file: rel, line: fset.Position(arg.Pos()).Line}
+					if r.module != "" {
+						call := arg.(*ast.CallExpr)
+						r.arg = call.Fun.(*ast.SelectorExpr).X.(*ast.Ident).Name + ".New()"
+						if len(call.Args) > 0 {
+							r.arg = strings.TrimSuffix(r.arg, ")") + "…)"
+						}
+					} else if id, ok := arg.(*ast.Ident); ok {
+						r.module, r.arg, r.variable = vars[id.Name], id.Name, true
 					}
-					if m != "" {
-						a.registered = append(a.registered, registration{module: m, file: rel, line: fset.Position(arg.Pos()).Line})
+					if r.module != "" {
+						a.registered = append(a.registered, r)
 					}
 				}
 			}
@@ -815,6 +826,22 @@ func (a *analysis) readRegistrations() error {
 		})
 	}
 	return nil
+}
+
+// spelled names the argument of Use that registers r, as the message of a
+// violation quotes it: the module of a variable, and the place when asked.
+func spelled(r registration, place bool) string {
+	var about []string
+	if r.variable {
+		about = append(about, r.module)
+	}
+	if place {
+		about = append(about, fmt.Sprintf("%s:%d", r.file, r.line))
+	}
+	if len(about) == 0 {
+		return r.arg
+	}
+	return fmt.Sprintf("%s (%s)", r.arg, strings.Join(about, ", "))
 }
 
 // directive records an archtest:allow directive found in a comment.
@@ -1169,13 +1196,23 @@ func (a *analysis) result() *Project {
 		}
 		slices.Sort(deps)
 		for _, d := range deps {
-			if at, ok := position[d]; !ok || at < i {
+			at, ok := position[d]
+			if !ok || at < i {
 				continue
+			}
+			other := a.registered[at]
+			sameLine := other.file == r.file && other.line == r.line
+			how := fmt.Sprintf("pass %s to Use before %s", spelled(other, !sameLine), spelled(r, !sameLine))
+			if sameLine {
+				how = fmt.Sprintf("at %s:%d, %s", r.file, r.line, how)
+			}
+			if r.variable || other.variable {
+				how += " — the order of the arguments of Use counts, not where New is called"
 			}
 			a.violate(Violation{Rule: RuleRegistrationOrder, File: r.file, Line: r.line, Module: r.module, Other: d,
 				Message: fmt.Sprintf("%s is registered before %s, which it depends on: modules start in the order of registration and stop in the reverse, "+
-					"so %s would start before what it uses and stop after it. Register %s first: move %s.New above %s.New in %s.",
-					r.module, d, r.module, d, d, r.module, r.file)})
+					"so %s would start before what it uses and stop after it. Register %s first: %s.",
+					r.module, d, r.module, d, how)})
 		}
 	}
 

@@ -109,6 +109,8 @@ func TestViolations(t *testing.T) {
 			"registration-order main.go:16",
 			"migration-order migrations/00001_create_issues.sql:4",
 		}},
+		// The modules built in order, passed to Use the other way round.
+		{"order_variables", []string{"registration-order main.go:12"}},
 		// The reference to a user passes, with or without the column and
 		// with RESTRICT; CASCADE, another table, another column, another
 		// table of the framework and a query of one do not.
@@ -309,6 +311,32 @@ func TestMessages(t *testing.T) {
 			if !strings.Contains(messages[rule], want) {
 				t.Errorf("%s: %q lacks %q", rule, messages[rule], want)
 			}
+		}
+	}
+}
+
+// The message of registration-order names what is out of order at the
+// line it reports: the arguments of Use, calls of New or variables.
+func TestTheRegistrationOrderNamesTheArgumentsOfUse(t *testing.T) {
+	for project, wants := range map[string][]string{
+		"order": {"main.go:16:", "issues is registered before projects, which it depends on",
+			"Register projects first: pass projects.New() (main.go:17) to Use before issues.New() (main.go:16)."},
+		"order_variables": {"main.go:12:", "issues is registered before projects, which it depends on",
+			"Register projects first: at main.go:12, pass p (projects) to Use before i (issues) — the order of the arguments of Use counts, not where New is called."},
+	} {
+		var message string
+		for _, v := range describe(t, project).Violations {
+			if v.Rule == archtest.RuleRegistrationOrder {
+				message = v.String()
+			}
+		}
+		for _, want := range wants {
+			if !strings.Contains(message, want) {
+				t.Errorf("%s: %q lacks %q", project, message, want)
+			}
+		}
+		if strings.Contains(message, "move") {
+			t.Errorf("%s: %q tells to move the calls of New", project, message)
 		}
 	}
 }
