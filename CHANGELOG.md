@@ -273,7 +273,9 @@ minor version may change the API.
 - **`events discard <event ID|subscriber|module>`** deletes failed (parked)
   deliveries for good — one that can never succeed was removed with SQL
   only. It lists what it is about to delete and asks; without a terminal
-  it needs `--yes`. Pending and retrying deliveries are left alone.
+  it needs `--yes`. Pending and retrying deliveries are left alone, but
+  for those of a subscriber the application no longer has, which
+  `events status` now points to it instead of a `DELETE` by hand.
   A parked job is dropped with `jobs cancel <id>`, which the guide now says.
 - `events status --wide` and `jobs status --wide` show every error whole;
   without it the error is still cut at 80 characters, and the command says

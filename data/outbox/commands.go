@@ -43,7 +43,8 @@ Actions:
                         "broker" for the events relayed to the broker
   discard <event ID>    delete the failed (parked) deliveries of one event, for good:
                         lists them and asks; --yes without a terminal
-  discard <subscriber>  the same for every failed delivery of one subscriber or module
+  discard <subscriber>  the same for every failed delivery of one subscriber or module,
+                        and every delivery to a subscriber not in this application
   contract              print the contract of the public events (WithBroker in main.go):
                         the JSON Schema of their data, which consumers check against
   contract --write      write it to events.json, refusing a change that breaks a consumer
@@ -140,7 +141,7 @@ func (o *Outbox) status(ctx context.Context, out io.Writer, wide bool) error {
 	if len(unknown) > 0 {
 		fmt.Fprintln(out, "\nDeliveries to a subscriber that is not in this application are left alone: an instance of\n"+
 			"another version may still handle them. If the subscription was removed, delete them with\n"+
-			"DELETE FROM gosei_outbox_deliveries WHERE subscriber = '<subscriber>'.")
+			"events discard <subscriber>.")
 	}
 	if err := o.unheardStatus(ctx, out); err != nil {
 		return err
@@ -394,7 +395,9 @@ func (o *Outbox) known(ctx context.Context, who string) bool {
 var eventID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // discard deletes failed deliveries for good — of one event, or of one
-// subscriber or module —, after saying which and asking.
+// subscriber or module —, after saying which and asking. The deliveries to
+// a subscriber this application does not have are deleted whatever their
+// state: nothing here delivers them.
 func (o *Outbox) discard(ctx context.Context, out io.Writer, args []string) error {
 	var who string
 	yes := false
@@ -411,6 +414,7 @@ func (o *Outbox) discard(ctx context.Context, out io.Writer, args []string) erro
 	if who == "" {
 		return errors.New("events discard: name the event ID or the subscriber of the failed deliveries; \"events status\" lists them")
 	}
+	subscribed := append(append([]string{}, o.names...), o.toBroker...)
 	byEvent := eventID.MatchString(who)
 	if byEvent {
 		who = strings.ToLower(who)
@@ -419,8 +423,9 @@ func (o *Outbox) discard(ctx context.Context, out io.Writer, args []string) erro
 	}
 	rows, err := o.db.Pool().Query(ctx, `SELECT d.id, e.id::text, e.name, d.subscriber, d.attempts, coalesce(d.last_error, '')
 		FROM gosei_outbox_deliveries d JOIN gosei_outbox_events e ON e.id = d.event_id
-		WHERE d.state = 'failed' AND (CASE WHEN $2 THEN e.id::text = $1 ELSE d.subscriber = $1 OR split_part(d.subscriber, ':', 1) = $1 END)
-		ORDER BY d.id`, who, byEvent)
+		WHERE (d.state = 'failed' OR d.state = 'pending' AND NOT d.subscriber = ANY($3))
+		AND (CASE WHEN $2 THEN e.id::text = $1 ELSE d.subscriber = $1 OR split_part(d.subscriber, ':', 1) = $1 END)
+		ORDER BY d.id`, who, byEvent, subscribed)
 	if err != nil {
 		return wrap("read the failed deliveries", err)
 	}
@@ -444,6 +449,12 @@ func (o *Outbox) discard(ctx context.Context, out io.Writer, args []string) erro
 	noun := "failed deliveries"
 	if len(list) == 1 {
 		noun = "failed delivery"
+	}
+	for _, f := range list {
+		if !slices.Contains(subscribed, f.sub) {
+			noun = strings.Replace(noun, "failed ", "", 1) + " (failed, or to a subscriber not in this application)"
+			break
+		}
 	}
 	fmt.Fprintf(out, "Discarding deletes %d %s of %s for good: they are never delivered again.\n", len(list), noun, who)
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
@@ -474,9 +485,10 @@ func (o *Outbox) discard(ctx context.Context, out io.Writer, args []string) erro
 	for i, f := range list {
 		ids[i] = f.id
 	}
-	// Only what was listed, and only while it is still failed: a delivery
-	// retried meanwhile is left alone.
-	tag, err := o.db.Pool().Exec(ctx, `DELETE FROM gosei_outbox_deliveries WHERE id = ANY($1) AND state = 'failed'`, ids)
+	// Only what was listed, and only while it is still failed (or not
+	// this application's): a delivery retried meanwhile is left alone.
+	tag, err := o.db.Pool().Exec(ctx, `DELETE FROM gosei_outbox_deliveries
+		WHERE id = ANY($1) AND (state = 'failed' OR state = 'pending' AND NOT subscriber = ANY($2))`, ids, subscribed)
 	if err != nil {
 		return wrap("delete the failed deliveries", err)
 	}

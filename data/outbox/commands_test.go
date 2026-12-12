@@ -119,4 +119,25 @@ func TestDiscardDeletesTheFailedDeliveriesItNamesAfterAsking(t *testing.T) {
 	if _, err := execute(t, cfg, nil, "discard"); err == nil {
 		t.Fatal("discard of nothing named")
 	}
+
+	// A subscriber the application no longer has: its pending deliveries,
+	// which nothing here delivers, are discarded too; "events status"
+	// says so.
+	if _, err := db.Pool().Exec(context.Background(), `WITH e AS (INSERT INTO gosei_outbox_events (id, name, payload)
+		VALUES (gen_random_uuid(), 'orders.created', '{}') RETURNING id)
+		INSERT INTO gosei_outbox_deliveries (event_id, subscriber) SELECT id, 'gone:orders.created' FROM e`); err != nil {
+		t.Fatal(err)
+	}
+	out, err = execute(t, cfg, nil, "status")
+	if err != nil || !strings.Contains(out, "events discard <subscriber>") || strings.Contains(out, "DELETE FROM") {
+		t.Fatalf("status of a removed subscriber: %v\n%s", err, out)
+	}
+	out, err = execute(t, cfg, nil, "discard", "--yes", "gone")
+	if err != nil || !strings.Contains(out, "Discarding deletes 1 delivery (failed, or to a subscriber not in this application) of gone") ||
+		!strings.Contains(out, "deleted 1 of them") {
+		t.Fatalf("a removed subscriber: %v\n%s", err, out)
+	}
+	if n := count(t, db, "SELECT count(*) FROM gosei_outbox_deliveries WHERE subscriber = 'gone:orders.created'"); n != 0 {
+		t.Errorf("%d deliveries of the removed subscriber left", n)
+	}
 }

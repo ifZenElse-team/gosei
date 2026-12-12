@@ -469,7 +469,7 @@ func TestDeliveriesToAnUnknownSubscriberDoNotWedgeTheRelay(t *testing.T) {
 	}
 	out, err := command(t, box, "status")
 	if err != nil || !strings.Contains(out, "audit:orders.created (not subscribed in this application)  1") ||
-		!strings.Contains(out, "DELETE FROM gosei_outbox_deliveries WHERE subscriber = '<subscriber>'") {
+		!strings.Contains(out, "delete them with\nevents discard <subscriber>.") {
 		t.Errorf("status: %v\n%s", err, out)
 	}
 }

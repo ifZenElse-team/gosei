@@ -565,12 +565,15 @@ re-queued 1 failed delivery of notifications
   those of one module, `… notifications:orders.created` of one
   subscription. It lists what it is about to delete and asks; without a
   terminal it deletes nothing unless given `--yes`. Only failed deliveries
-  are deleted: those pending or retrying are left alone. A discarded
+  are deleted: those pending or retrying are left alone, but for those
+  of a subscriber the application no longer has (below). A discarded
   delivery is never delivered; its event goes with the retention.
 - A delivery to a subscriber the application no longer has is listed as
   `(not subscribed in this application)`. If the subscription was removed
-  for good, delete its deliveries:
-  `DELETE FROM gosei_outbox_deliveries WHERE subscriber = 'audit:orders.created'`.
+  for good, delete its deliveries — pending ones included, which nothing
+  in the application delivers — with
+  `gosei events discard audit:orders.created` (or `… discard audit`, the
+  module), which lists them and asks like any discard.
 
 The command, like `migrate`, connects to the database itself; it works
 while the application runs.
