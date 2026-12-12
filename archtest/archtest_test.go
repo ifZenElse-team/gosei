@@ -239,6 +239,15 @@ func TestDescription(t *testing.T) {
 	if shapes["users"] != archtest.Single || shapes["orders"] != archtest.Single || shapes["catalog"] != archtest.Flat {
 		t.Errorf("shapes: %v", shapes)
 	}
+	// Its events are those of api.go.
+	for _, m := range describe(t, "contracts").Modules {
+		if m.Name == "users" && !slices.Equal(m.Publishes, []string{"users.renamed"}) {
+			t.Errorf("users publishes %v", m.Publishes)
+		}
+		if m.Name == "orders" && !slices.Equal(m.Subscribes, []string{"users.renamed"}) {
+			t.Errorf("orders subscribes to %v", m.Subscribes)
+		}
+	}
 
 	// The tables a module carries the migrations of are its own, whatever
 	// their names.

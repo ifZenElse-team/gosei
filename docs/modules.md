@@ -8,14 +8,14 @@ other across it, the rules for their data, and the check that keeps them.
 
 ## The shape of a module
 
+A module is one directory of `internal/` and one Go package.
 `gosei gen module orders` writes a bare module:
 
 ```
-internal/orders/
-  module.go            package orders: New, Name — the assembly
-  api.go               package orders: the contract, what other modules may use (empty)
-  internal/core/       package core: everything else
-    service.go         the logic: an empty Service
+internal/orders/       package orders
+  module.go            New, Name — the assembly
+  api.go               the contract: what other modules may use (empty)
+  service.go           the logic: an empty service
 ```
 
 — for the operations, the handlers of events and the jobs you write. It
@@ -27,72 +27,78 @@ a name — list, get, create, a partial update, a soft delete — which shows
 every part of a module at work:
 
 ```
-internal/orders/
-  module.go            package orders: New, Name, Routes — the assembly
-  api.go               package orders: the contract, what other modules may use
+internal/orders/       package orders
+  module.go            New, Name, Routes — the assembly
+  api.go               the contract: what other modules may use
+  dto.go               the HTTP API: request and response types
+  handler.go           the HTTP handlers
+  pages.go             the page handlers (server-rendered projects only)
+  service.go           the logic, its errors, and what it needs of other modules
+  repository.go        the storage: pgx, GORM or memory, as the project's
+  handler_test.go      tests through the HTTP API (package orders_test)
   templates/           the templates of its pages (server-rendered projects only)
-  internal/core/       package core: everything else
-    dto.go             the HTTP API: request and response types
-    handler.go         the HTTP handlers
-    pages.go           the page handlers (server-rendered projects only)
-    service.go         the logic, its errors, and what it needs of other modules
-    repository.go      the storage: pgx, GORM or memory, as the project's
-    handler_test.go    tests through the HTTP API
 ```
 
 `gosei new` writes the first module the same way: bare, or a resource
-with `--resource`.
+with `--resource`. A module that publishes events declares them in
+`api.go`, and keeps its subscriptions — `Subscribe` and the handlers of
+other modules' events — in `events.go`; its jobs go into `jobs.go`. None
+of that is generated: the [example below](#reacting-to-another-module-events)
+writes them.
 
-The root package, `internal/orders`, is the face of the module: the module
-value that `main.go` registers, and its contract. The rest lives in
-`internal/orders/internal/core`, and the Go compiler enforces the
-boundary: a package under `internal/orders/internal/` can be imported only
-by packages under `internal/orders/`. Another module that tries — here
-`orders` importing the closed part of `users` — does not build:
+**The boundary is `api.go`.** Other modules, `main.go` and every other
+package of the project use only what `api.go` declares — and, to assemble
+the module, what `module.go` declares: `New`, `Module`. Nothing else of the
+package is theirs, exported or not. Everything only the module uses is
+unexported, so the compiler refuses it to them: the service
+(`service`, `newService`), the repository, the handlers, the errors
+(`errNotFound`), the domain model (`order`). What has to be exported for
+another reason — the types of `dto.go`, whose names are the names of the
+schemas in the OpenAPI document (`OrdersCreateOrderRequest`) and which the
+module's own tests decode the answers into — is still not the contract:
+the [architecture check](#the-architecture-check) reports every use of a
+name of the package that `api.go` (or `module.go`) does not declare, with
+the file and the line, the name, and the fix:
 
 ```
-package example.com/shop/internal/orders/internal/core
-	internal/orders/internal/core/peek.go:3:8: use of internal package example.com/shop/internal/users/internal/core not allowed
+internal/orders/peek.go:5: orders uses users.UserResponse (internal/users/dto.go:18), which is not in the
+contract of users: outside internal/users, only what internal/users/api.go declares may be used, and what
+internal/users/module.go declares to assemble the module (New, Module). Declare what is needed in
+internal/users/api.go — a type of the contract, a method of Module mapped from the service — or stop using it.
 ```
 
-— no linter, no convention to remember.
+(one line in the output). It runs with `go test ./...`, so a use past
+the contract fails the tests like a compile error would.
 
-The direction of imports inside a module is fixed: the root package
-imports `core`, never the other way round (that would be a cycle).
-`module.go` builds the parts — `core.NewService(core.NewRepository(db))`,
-`core.NewHandler(service)` — and registers the handler's methods as routes.
+The tests of a module are its own: `handler_test.go` is package
+`orders_test`, builds the module by `orders.New` as `main.go` does, and
+decodes the answers into `orders.OrderResponse`. A test of the logic
+alone, with a stub, is package `orders` and builds what it needs —
+`newService(nil, stubUsers{})` ([below](#using-another-module)).
 
-The templates of the pages stay next to `module.go`, in `templates/`, and
-`module.go` embeds them: templates are edited all the time, and they are
-in the same place in every module and in `internal/site`. The closed part
-holds Go code; the page handlers in `core` render the templates by name
-(`orders/index`) through the view engine and never need the files.
-
-The OpenAPI document names the schemas of `core` after the module —
-`OrdersCreateOrderRequest`, as when the types were in `package orders` —
-so that every module may call its closed part `core`.
+The templates of the pages stay in `templates/` next to `module.go`,
+which embeds them: they are edited all the time, and they are in the same
+place in every module and in `internal/site`.
 
 ### A module with both transports
 
 A module of a project that serves gRPC (`gosei gen module orders --resource --grpc`)
-has three more files, and one at the root of the project:
+has two more files, and one at the root of the project:
 
 ```
 internal/orders/
-  grpc.go              package orders: Services — registers the gRPC handler
-  internal/core/
-    grpc.go            the gRPC handler and the mapping between messages and the model
-    grpc_test.go       tests through the gRPC API
+  grpc.go              Services, and the gRPC handler: the mapping between messages and the model
+  grpc_test.go         tests through the gRPC API
 proto/orders/v1/
   orders.proto         the gRPC contract, with its generated code next to it
 ```
 
 The contract has the five operations of the HTTP API — list, get, create,
 a partial update and a soft delete — with string UUID IDs. Both handlers
-are thin: `handler.go` and `grpc.go` in `core` call the same
-`Service` and return the same errors, which carry their answer, so a rule
-lives once, in the service. The gRPC contract sits in `proto/` at the root,
-not in `internal/`, because the clients in other applications import its
+are thin: `handler.go` and `grpc.go` call the same service and return the
+same errors, which carry their answer, so a rule lives once, in the
+service. The gRPC contract sits in `proto/` at the root, not in
+`internal/`, because the clients in other applications import its
 generated code; it is a contract with other *services*, like the HTTP API,
 not with other modules — those still use `api.go`. See [gRPC](grpc.md).
 
@@ -105,13 +111,11 @@ that shape instead:
 
 ```
 internal/delivery/
-  module.go            package delivery: New, Name, Jobs — the handler of its job
-  api.go               the contract: Item, Submit, Item, and the job Process named from core
-  internal/core/
-    service.go         the job Process ("delivery.process"), Submit (the item and its job,
-                       in one transaction) and the handler of the job
-    repository.go      the storage of the items: pgx, GORM or memory, as the project's
-    service_test.go    through the queue and its Wait, and through jobstest
+  module.go            New, Name, Jobs — the handler of its job
+  api.go               the contract: the job Process ("delivery.process"), Item, Submit, Item
+  service.go           Submit (the item and its job, in one transaction) and the handler of the job
+  repository.go        the storage of the items: pgx, GORM or memory, as the project's
+  service_test.go      through the queue and its Wait, and through jobstest
 migrations/
   00002_create_delivery.sql   the table delivery: id, state (pending, done), times
 ```
@@ -120,7 +124,7 @@ migrations/
 `queue` of `main.go`), so a pipeline goes into a project that has one —
 see [Jobs](jobs.md#wiring). The handler is idempotent the simple way: it
 locks the item and leaves a done one as it is. The work itself is one
-comment in `Process`; routes, events and more columns are added when the
+comment in `process`; routes, events and more columns are added when the
 pipeline needs them.
 
 ### The name of a module
@@ -136,6 +140,13 @@ table `order_lines` could belong to either. `gosei gen module` refuses such
 a name, and the architecture check reports a module whose directory has
 one (`module-name`).
 
+The domain model of a resource is its entity unexported — `order` in
+`orders` — so that `api.go` is free to declare the `Order` other modules
+see. Where that name is taken in the package — a keyword or a predeclared
+identifier of Go, or a name the module declares or imports — it is
+`<entity>Model`: the module `errors` has `errorModel`, `services` has
+`serviceModel`.
+
 ### The logger of a module
 
 A module logs through the logger of the application, which it takes in
@@ -148,30 +159,28 @@ and the jobs are collected.
 import (
 	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/data"
-
-	"example.com/shop/internal/billing/internal/core"
 )
 
 type Module struct {
 	db      *data.DB
-	handler *core.Handler
+	handler *handler
 }
 
 func New(db *data.DB) *Module { return &Module{db: db} }
 
 func (m *Module) Init(app *gosei.App) error {
-	service := core.NewService(core.NewRepository(m.db), app.Logger())
-	m.handler = core.NewHandler(service)
+	service := newService(newRepository(m.db), app.Logger())
+	m.handler = newHandler(service)
 	return nil
 }
 ```
 
 ```go
-// internal/billing/internal/core/service.go
+// internal/billing/service.go
 import "log/slog"
 
-func NewService(repo *Repository, log *slog.Logger) *Service {
-	return &Service{repo: repo, log: log}
+func newService(repo *repository, log *slog.Logger) *service {
+	return &service{repo: repo, log: log}
 }
 
 	s.log.InfoContext(ctx, "billing.stale.released", "count", n)
@@ -212,8 +221,6 @@ import (
 	"context"
 
 	"github.com/google/uuid"
-
-	"example.com/shop/internal/users/internal/core"
 )
 
 // User is a user as other modules see it.
@@ -223,11 +230,11 @@ type User struct {
 }
 
 // ErrNotFound is returned when there is no user with the ID.
-var ErrNotFound = core.ErrNotFound
+var ErrNotFound = errNotFound
 
 // User returns the user with the ID, or ErrNotFound.
 func (m *Module) User(ctx context.Context, id uuid.UUID) (User, error) {
-	item, err := m.service.Get(ctx, id)
+	item, err := m.service.get(ctx, id)
 	if err != nil {
 		return User{}, err
 	}
@@ -240,26 +247,26 @@ The adapter needs the service, so the module keeps it:
 <!-- excerpt: internal/users/module.go -->
 ```go
 type Module struct {
-	service *core.Service
-	handler *core.Handler
+	service *service
+	handler *handler
 }
 
 // New creates the module.
 func New(db *data.DB) *Module {
-	service := core.NewService(core.NewRepository(db))
-	return &Module{service: service, handler: core.NewHandler(service)}
+	service := newService(newRepository(db))
+	return &Module{service: service, handler: newHandler(service)}
 }
 ```
 
-Why not a type alias (`type User = core.User`)? An alias exposes the whole
-internal type — every field and method, and every change to them — to
-every module that uses it; the contract would be the internal model under
-another name. Mapping costs a few lines and keeps the two apart. An error
-value is different: `var ErrNotFound = core.ErrNotFound` exposes one value,
-so `errors.Is(err, users.ErrNotFound)` works across the boundary. So is an
-event, a message declared for others to read
-([below](#reacting-to-another-module-events)): the contract names it by an
-alias.
+Why not hand out the domain model — export `user` and return it? It would
+expose the whole internal type — every field and method, and every change
+to them — to every module that uses it; the contract would be the internal
+model under another name. Mapping costs a few lines and keeps the two
+apart. An error value is different: `var ErrNotFound = errNotFound`
+exposes one value, so `errors.Is(err, users.ErrNotFound)` works across the
+boundary. So is an event, a message declared for others to read
+([below](#reacting-to-another-module-events)): it is declared in `api.go`
+itself.
 
 ## Using another module
 
@@ -271,12 +278,12 @@ The consumer takes the contract in its constructor. Two forms work:
   It documents exactly what crosses the boundary, and a test passes a
   stub.
 
-`orders` declares what it needs from `users` in its closed part, next to
-its other needs (`Repository`):
+`orders` declares what it needs from `users` next to the code that uses
+it:
 
-<!-- file: internal/orders/internal/core/users.go -->
+<!-- file: internal/orders/users.go -->
 ```go
-package core
+package orders
 
 import (
 	"context"
@@ -294,14 +301,14 @@ type Users interface {
 	User(ctx context.Context, id uuid.UUID) (users.User, error)
 }
 
-// ErrNoSuchUser is returned for an order of a user that does not exist.
-var ErrNoSuchUser = errors.New("orders: no such user")
+// errNoSuchUser is returned for an order of a user that does not exist.
+var errNoSuchUser = errors.New("orders: no such user")
 
-// Buyer returns the user an order is placed for.
-func (s *Service) Buyer(ctx context.Context, userID uuid.UUID) (users.User, error) {
+// buyer returns the user an order is placed for.
+func (s *service) buyer(ctx context.Context, userID uuid.UUID) (users.User, error) {
 	user, err := s.users.User(ctx, userID)
 	if errors.Is(err, users.ErrNotFound) {
-		return users.User{}, ErrNoSuchUser
+		return users.User{}, errNoSuchUser
 	}
 	if err != nil {
 		return users.User{}, fmt.Errorf("orders: user %s: %w", userID, err)
@@ -310,44 +317,46 @@ func (s *Service) Buyer(ctx context.Context, userID uuid.UUID) (users.User, erro
 }
 ```
 
-The interface names the contract's types, so `orders` imports the root
-package of `users` — and that import is what makes the dependency visible
-(see below). The service keeps it, and `New` passes it on:
+The interface names the contract's types, so `orders` imports the package
+of `users` — and that import is what makes the dependency visible (see
+below). `Users` is exported because `New` takes it. The service keeps it,
+and `New` passes it on:
 
-<!-- excerpt: internal/orders/internal/core/service.go -->
+<!-- excerpt: internal/orders/service.go -->
 ```go
-type Service struct {
-	repo  *Repository
+type service struct {
+	repo  *repository
 	users Users
 }
 
-// NewService creates the service.
-func NewService(repo *Repository, users Users) *Service {
-	return &Service{repo: repo, users: users}
+func newService(repo *repository, users Users) *service {
+	return &service{repo: repo, users: users}
 }
 ```
 
 <!-- excerpt: internal/orders/module.go -->
 ```go
-// The users module is what main.go passes as core.Users.
-var _ core.Users = (*users.Module)(nil)
+// The users module is what main.go passes as Users.
+var _ Users = (*users.Module)(nil)
 
 // New creates the module.
-func New(db *data.DB, users core.Users) *Module {
-	service := core.NewService(core.NewRepository(db), users)
-	return &Module{handler: core.NewHandler(service)}
+func New(db *data.DB, users Users) *Module {
+	service := newService(newRepository(db), users)
+	return &Module{handler: newHandler(service)}
 }
 ```
 
 The assertion above `New` is the last step of the recipe. It checks, where
 the interface is declared, that the provider still satisfies it — not only
-in `main.go`, far from both — and it imports the root package of `users`,
+in `main.go`, far from both — and it imports the package of `users`,
 which is what declares the dependency (below). Here the interface names
 `users.User` and imports it anyway; an interface whose methods take and
 return plain types only — `Exists(ctx, id uuid.UUID) (bool, error)` — needs
 no import of `users` at all, and without the assertion the dependency would
 be invisible: the architecture check would refuse a foreign key that
-follows it.
+follows it. The architecture check also follows the conversion: the
+methods of `*users.Module` that satisfy `Users` must be declared in
+`users/api.go`.
 
 `main.go` wires them, the provider first:
 
@@ -361,11 +370,13 @@ follows it.
 	)
 ```
 
-A test of `orders` passes a stub — no `users` module, no database:
+A test of the logic of `orders` passes a stub — no `users` module, no
+database. It is in the package (`package orders`), where it can build the
+service:
 
-<!-- file: internal/orders/internal/core/users_test.go -->
+<!-- file: internal/orders/users_test.go -->
 ```go
-package core_test
+package orders
 
 import (
 	"context"
@@ -374,7 +385,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"example.com/shop/internal/orders/internal/core"
 	"example.com/shop/internal/users"
 )
 
@@ -391,12 +401,12 @@ func (stubUsers) User(_ context.Context, id uuid.UUID) (users.User, error) {
 }
 
 func TestBuyer(t *testing.T) {
-	s := core.NewService(nil, stubUsers{})
-	if user, err := s.Buyer(context.Background(), ada); err != nil || user.Name != "Ada" {
-		t.Fatalf("Buyer(ada) = %+v, %v", user, err)
+	s := newService(nil, stubUsers{})
+	if user, err := s.buyer(context.Background(), ada); err != nil || user.Name != "Ada" {
+		t.Fatalf("buyer(ada) = %+v, %v", user, err)
 	}
-	if _, err := s.Buyer(context.Background(), uuid.New()); !errors.Is(err, core.ErrNoSuchUser) {
-		t.Fatalf("Buyer of somebody else: %v", err)
+	if _, err := s.buyer(context.Background(), uuid.New()); !errors.Is(err, errNoSuchUser) {
+		t.Fatalf("buyer of somebody else: %v", err)
 	}
 }
 ```
@@ -405,7 +415,7 @@ The HTTP test of `orders` builds the module as `main.go` does, now with
 `orders.New(db, users.New(db))`.
 
 **The imports are the dependency graph.** A module depends on another
-when one of its packages imports the other's root package; nothing else
+when one of its packages imports the other's package; nothing else
 declares it, so nothing can fall out of sync. Go refuses import cycles, so
 two modules cannot depend on each other: when both seem to need each
 other, one of them has a part that belongs to the other, or a third module
@@ -508,13 +518,13 @@ order:
 2. **the module's own change**, in its own transaction.
 
 ```go
-// Pause stops the sending of a campaign.
-func (s *Service) Pause(ctx context.Context, id uuid.UUID) error {
+// pause stops the sending of a campaign.
+func (s *service) pause(ctx context.Context, id uuid.UUID) error {
 	if err := s.delivery.Pause(ctx, id); err != nil { // idempotent, delivery's own transaction
 		return fmt.Errorf("campaigns: pause the delivery of %s: %w", id, err)
 	}
 	return s.tx.Tx(ctx, func(ctx context.Context) error {
-		return s.repo.SetStatus(ctx, id, StatusPaused) // campaigns' own change
+		return s.repo.setStatus(ctx, id, statusPaused) // campaigns' own change
 	})
 }
 ```
@@ -536,9 +546,9 @@ id.String())`, and the queue steers a group in the caller's transaction
 its jobs is then one change, committed or rolled back together:
 
 ```go
-func (s *Service) Pause(ctx context.Context, id uuid.UUID) error {
+func (s *service) pause(ctx context.Context, id uuid.UUID) error {
 	return s.tx.Tx(ctx, func(ctx context.Context) error {
-		if err := s.repo.SetStatus(ctx, id, StatusPaused); err != nil {
+		if err := s.repo.setStatus(ctx, id, statusPaused); err != nil {
 			return err
 		}
 		return s.queue.PauseGroup(ctx, "campaigns.mailing", id.String())
@@ -564,8 +574,8 @@ be a cycle. Two shapes, by who serves the page:
   // internal/subscribers/api.go
   func (m *Module) Subscribers(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]Subscriber, error)
 
-  // internal/lists/internal/core/service.go
-  members, total, err := s.repo.Members(ctx, listID, limit, offset) // lists_members, newest first
+  // internal/lists/service.go
+  members, total, err := s.repo.members(ctx, listID, limit, offset) // lists_members, newest first
   people, err := s.subscribers.Subscribers(ctx, memberIDs(members))  // one call for the page
   ```
 
@@ -598,6 +608,7 @@ reports it.
 
 ## Reacting to another module: events
 
+
 A call through the contract is for when a module needs an answer now. When
 something happens in a module and others react to it — a placed order
 becomes a notification, a line in a report, an e-mail — the module
@@ -607,22 +618,19 @@ adds a third module to the example.
 
 <!-- example: events -->
 
-`orders` publishes the event when an order is placed. Its service
-publishes it, so the event is declared in the closed part, next to the
-service:
+`orders` publishes the event when an order is placed. An event is a
+message for other modules to read — every field of it is meant to be
+seen — so it is part of the contract, and declared in `api.go`, apart from
+the domain model (`order`), which stays the module's own:
 
-<!-- file: internal/orders/internal/core/events.go -->
+<!-- file: internal/orders/api.go -->
 ```go
-package core
+package orders
 
-import (
-	"context"
-
-	"github.com/google/uuid"
-)
+import "github.com/google/uuid"
 
 // Created is published when an order is placed, in the transaction that
-// stores it. The contract names it (api.go): it only ever gains fields.
+// stores it. It only ever gains fields.
 type Created struct {
 	ID   uuid.UUID `json:"id"`
 	Name string    `json:"name"`
@@ -631,63 +639,48 @@ type Created struct {
 // EventName implements events.Event. The name is stored with the event:
 // never change it.
 func (Created) EventName() string { return "orders.created" }
-
-// Transactor runs a function in a transaction.
-type Transactor interface {
-	Tx(ctx context.Context, fn func(ctx context.Context) error) error
-}
 ```
 
-and the contract names it — which is all another module may import:
-
-<!-- file: internal/orders/api.go -->
-```go
-package orders
-
-import "example.com/shop/internal/orders/internal/core"
-
-// Created is published when an order is placed, in the transaction that
-// stores it.
-type Created = core.Created
-```
-
-An event is the one kind of type the contract names by an alias: it is a
-message, every field of it is meant to be seen, and it is declared apart
-from the domain model (`Order`), which stays closed. `gosei modules` lists
-it as published by `orders`, under the name `orders.Created`.
+`gosei modules` lists it as published by `orders`, under the name
+`orders.Created`.
 
 The service takes what opens a transaction — `*data.DB` satisfies
-`Transactor` — and the publisher:
+`transactor` — and the publisher:
 
-<!-- excerpt: internal/orders/internal/core/service.go -->
+<!-- excerpt: internal/orders/service.go -->
 ```go
-type Service struct {
-	repo   *Repository
+// transactor runs a function in a transaction.
+type transactor interface {
+	Tx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// service holds the logic of the module.
+type service struct {
+	repo   *repository
 	users  Users
-	tx     Transactor
+	tx     transactor
 	events events.Publisher
 }
 
-// NewService creates the service.
-func NewService(repo *Repository, users Users, tx Transactor, publisher events.Publisher) *Service {
-	return &Service{repo: repo, users: users, tx: tx, events: publisher}
+func newService(repo *repository, users Users, tx transactor, publisher events.Publisher) *service {
+	return &service{repo: repo, users: users, tx: tx, events: publisher}
 }
 ```
 
 and stores the order and publishes the event in one transaction: with the
 outbox, the event is committed with the order or not at all.
 
-<!-- excerpt: internal/orders/internal/core/service.go -->
+<!-- excerpt: internal/orders/service.go -->
 ```go
-// Create stores a new order and announces it, in one transaction.
-func (s *Service) Create(ctx context.Context, name string) (*Order, error) {
+// create stores a new order and announces it, in one transaction.
+func (s *service) create(ctx context.Context, name string) (*order, error) {
 	name, err := cleanName(name)
 	if err != nil {
 		return nil, err
 	}
-	item := &Order{Name: name}
+	item := &order{Name: name}
 	err = s.tx.Tx(ctx, func(ctx context.Context) error {
-		if err := s.repo.Create(ctx, item); err != nil {
+		if err := s.repo.create(ctx, item); err != nil {
 			return err
 		}
 		return s.events.Publish(ctx, Created{ID: item.ID, Name: item.Name})
@@ -703,9 +696,9 @@ func (s *Service) Create(ctx context.Context, name string) (*Order, error) {
 
 <!-- excerpt: internal/orders/module.go -->
 ```go
-func New(db *data.DB, users core.Users, publisher events.Publisher) *Module {
-	service := core.NewService(core.NewRepository(db), users, db, publisher)
-	return &Module{handler: core.NewHandler(service)}
+func New(db *data.DB, users Users, publisher events.Publisher) *Module {
+	service := newService(newRepository(db), users, db, publisher)
+	return &Module{handler: newHandler(service)}
 }
 ```
 
@@ -731,9 +724,12 @@ ALTER TABLE notifications ADD COLUMN event_id uuid UNIQUE;
 ALTER TABLE notifications DROP COLUMN event_id;
 ```
 
-<!-- file: internal/notifications/internal/core/orders.go -->
+The subscriptions of a module — `Subscribe` and its handlers of other
+modules' events — go into `events.go`:
+
+<!-- file: internal/notifications/events.go -->
 ```go
-package core
+package notifications
 
 import (
 	"context"
@@ -745,68 +741,83 @@ import (
 	"example.com/shop/internal/orders"
 )
 
-// OrderCreated asks for a notification of a placed order, in the
+// Subscribe implements events.Subscriber: the handlers of the events of
+// other modules.
+func (m *Module) Subscribe(s *events.Subscriptions) {
+	events.On(s, m.service.orderCreated)
+}
+
+// orderCreated asks for a notification of a placed order, in the
 // transaction of the handler: whatever else it writes there is committed
 // with the job. It may run more than once for one order: the ID of the
 // event, as the uniqueness key of the job, makes it ask once.
-func (s *Service) OrderCreated(ctx context.Context, e orders.Created) error {
+func (s *service) orderCreated(ctx context.Context, e orders.Created) error {
 	d, _ := events.DeliveryFrom(ctx)
 	return s.tx.Tx(ctx, func(ctx context.Context) error {
-		job := Notify{EventID: d.ID, Text: fmt.Sprintf("order %s placed: %s", e.ID, e.Name)}
+		job := notify{EventID: d.ID, Text: fmt.Sprintf("order %s placed: %s", e.ID, e.Name)}
 		return s.queue.Enqueue(ctx, job, jobs.Unique(d.ID))
 	})
 }
 ```
 
-The job is declared by the module that executes it. No other module
-enqueues it, so it stays in the closed part:
+The job is declared by the module that executes it, in `jobs.go`. No
+other module enqueues it, so it is unexported:
 
-<!-- file: internal/notifications/internal/core/jobs.go -->
+<!-- file: internal/notifications/jobs.go -->
 ```go
-package core
+package notifications
 
-import "context"
+import (
+	"context"
 
-// Notify records one notification. The name of the job is stored with it:
+	"github.com/ifzenelse-team/gosei/jobs"
+)
+
+// notify records one notification. The name of the job is stored with it:
 // never change it.
-type Notify struct {
+type notify struct {
 	EventID string `json:"event_id"`
 	Text    string `json:"text"`
 }
 
 // JobName implements jobs.Job.
-func (Notify) JobName() string { return "notifications.notify" }
+func (notify) JobName() string { return "notifications.notify" }
 
-// Transactor runs a function in a transaction.
-type Transactor interface {
+// Jobs implements jobs.Worker: the jobs the module executes.
+func (m *Module) Jobs(r *jobs.Registry) {
+	jobs.On(r, m.service.send)
+}
+
+// transactor runs a function in a transaction.
+type transactor interface {
 	Tx(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
-// Notify runs the job. It may run more than once for one job: the ID of
-// the event makes it record one notification.
-func (s *Service) Notify(ctx context.Context, j Notify) error {
-	return s.repo.CreateOnce(ctx, j.EventID, j.Text)
+// send runs the job notify. It may run more than once for one job: the ID
+// of the event makes it record one notification.
+func (s *service) send(ctx context.Context, j notify) error {
+	return s.repo.createOnce(ctx, j.EventID, j.Text)
 }
 ```
 
 The service keeps what it needs to open a transaction and to enqueue:
 
-<!-- excerpt: internal/notifications/internal/core/service.go -->
+<!-- excerpt: internal/notifications/service.go -->
 ```go
-type Service struct {
-	repo  *Repository
-	tx    Transactor
+type service struct {
+	repo  *repository
+	tx    transactor
 	queue jobs.Enqueuer
 }
 ```
 
 and the repository a method:
 
-<!-- excerpt: internal/notifications/internal/core/repository.go -->
+<!-- excerpt: internal/notifications/repository.go -->
 ```go
-// CreateOnce stores a notification of an event, once: a second call with
+// createOnce stores a notification of an event, once: a second call with
 // the same event ID does nothing.
-func (r *Repository) CreateOnce(ctx context.Context, eventID, name string) error {
+func (r *repository) createOnce(ctx context.Context, eventID, name string) error {
 	_, err := r.db.Conn(ctx).Exec(ctx,
 		"INSERT INTO notifications (name, event_id) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING",
 		name, eventID)
@@ -814,33 +825,18 @@ func (r *Repository) CreateOnce(ctx context.Context, eventID, name string) error
 }
 ```
 
-The module takes the queue, subscribes to the event and handles the job
-— it keeps its service, as `users` does:
+The module takes the queue and keeps its service, as `users` does:
 
 <!-- excerpt: internal/notifications/module.go -->
 ```go
 func New(db *data.DB, queue jobs.Enqueuer) *Module {
-	service := core.NewService(core.NewRepository(db), db, queue)
-```
-
-<!-- excerpt: internal/notifications/module.go -->
-```go
-// Subscribe implements events.Subscriber: the handlers of the events of
-// other modules.
-func (m *Module) Subscribe(s *events.Subscriptions) {
-	events.On(s, m.service.OrderCreated)
-}
-
-// Jobs implements jobs.Worker: the jobs the module executes.
-func (m *Module) Jobs(r *jobs.Registry) {
-	jobs.On(r, m.service.Notify)
-}
+	service := newService(newRepository(db), db, queue)
 ```
 
 Its HTTP test passes a `jobstest.Recorder`, which records what is
 enqueued and runs nothing: `notifications.New(db, &jobstest.Recorder{})`.
 
-The handler names `orders.Created`, so `notifications` imports the root
+The handler names `orders.Created`, so `notifications` imports the
 package of `orders`: the dependency goes from the subscriber to the
 publisher, and `orders` knows nothing of `notifications`. The other way
 round — `orders` importing `notifications` — is an import cycle, and does
@@ -849,9 +845,7 @@ not build:
 ```
 package example.com/shop
 	imports example.com/shop/internal/notifications from main.go
-	imports example.com/shop/internal/notifications/internal/core from module.go
-	imports example.com/shop/internal/orders from orders.go
-	imports example.com/shop/internal/orders/internal/core from api.go
+	imports example.com/shop/internal/orders from events.go
 	imports example.com/shop/internal/notifications from peek.go: import cycle not allowed
 ```
 
@@ -892,9 +886,9 @@ an order whose transaction rolls back does not. It runs the real outbox
 and the real queue, and waits with their `Wait` until every event is
 delivered and every job done:
 
-<!-- file: internal/orders/internal/core/events_test.go -->
+<!-- file: internal/orders/events_test.go -->
 ```go
-package core_test
+package orders_test
 
 import (
 	"context"
@@ -912,7 +906,6 @@ import (
 
 	"example.com/shop/internal/notifications"
 	"example.com/shop/internal/orders"
-	"example.com/shop/internal/orders/internal/core"
 	"example.com/shop/internal/users"
 	"example.com/shop/migrations"
 )
@@ -962,7 +955,7 @@ func notified(t *testing.T, s shop) []string {
 
 func TestAPlacedOrderIsNotified(t *testing.T) {
 	s := run(t)
-	var order core.OrderResponse
+	var order orders.OrderResponse
 	s.c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated).JSON(&order)
 	if got := notified(t, s); len(got) != 1 || got[0] != "order "+order.ID.String()+" placed: Lamp" {
 		t.Fatalf("notifications: %q", got)
@@ -976,7 +969,7 @@ func TestARolledBackOrderIsNotNotified(t *testing.T) {
 	datatest.FailNextCommit(t, s.db, "orders")
 	s.c.Post("/v1/orders", map[string]any{"name": "Chair"}).RequireStatus(http.StatusInternalServerError)
 
-	var lamp core.OrderResponse
+	var lamp orders.OrderResponse
 	s.c.Post("/v1/orders", map[string]any{"name": "Lamp"}).RequireStatus(http.StatusCreated).JSON(&lamp)
 	if got := notified(t, s); len(got) != 1 || got[0] != "order "+lamp.ID.String()+" placed: Lamp" {
 		t.Fatalf("notifications: %q; want only the committed order", got)
@@ -984,7 +977,9 @@ func TestARolledBackOrderIsNotNotified(t *testing.T) {
 }
 ```
 
-The second test runs the module as `main.go` assembles it, its real
+It is a test of `orders` itself, so it decodes the answers into
+`orders.OrderResponse`, which no other module may use. The second test
+runs the module as `main.go` assembles it, its real
 publisher included: `datatest.FailNextCommit` makes the database
 refuse the commit of the next transaction that writes to `orders`, after
 the order and its event were written in it, so the request fails with 500
@@ -1002,25 +997,23 @@ deliveries of the running application and `gosei jobs status` its jobs; see
 When the event comes from **another service** — the orders service
 publishes `orders.created`, a billing module of this application reacts —
 the module cannot import the package that declares it. It declares the
-event in its closed part, with the stable name and the fields it reads,
-and subscribes with `events.OnExternal` instead of `events.On`:
+event itself, unexported, with the stable name and the fields it reads,
+next to its other subscriptions in `events.go`, and subscribes with
+`events.OnExternal` instead of `events.On`:
 
 ```go
-// internal/billing/internal/core/foreign.go
+// internal/billing/events.go
 
-// OrderCreated is published by the orders service.
-type OrderCreated struct {
+// orderCreated is published by the orders service.
+type orderCreated struct {
 	ID   uuid.UUID `json:"id"`
 	Name string    `json:"name"`
 }
 
-func (OrderCreated) EventName() string { return "orders.created" }
-```
+func (orderCreated) EventName() string { return "orders.created" }
 
-```go
-// internal/billing/module.go
 func (m *Module) Subscribe(s *events.Subscriptions) {
-	events.OnExternal(s, m.service.OrderCreated)
+	events.OnExternal(s, m.service.onOrderCreated)
 }
 ```
 
@@ -1058,13 +1051,14 @@ and let orders handle it in its own code.
 
 | Rule | Violation |
 |------|-----------|
+| `contract` | code outside a module uses a name of its package that its `api.go` (or, to assemble it, its `module.go`) does not declare |
 | `module-name` | a module whose name is not lower-case letters and digits |
 | `table-owner` | a table that belongs to no module |
 | `foreign-key-direction` | a foreign key from module A to module B where A does not depend on B |
 | `foreign-key-action` | a foreign key between modules with `CASCADE`, `SET NULL` or `SET DEFAULT` |
-| `import` | an import of a package of another module other than its root package |
+| `import` | an import of a package of another module other than its own package (`internal/<name>`) |
 | `foreign-table` | a module's query naming another module's table |
-| `cannot-tell` | a migration statement the check cannot read (below) |
+| `cannot-tell` | a migration statement the check cannot read (below), or a project the go command cannot list |
 | `directive` | an `archtest:allow` without a reason |
 | `registration-order` | `main.go` registers a module before a module it depends on (read from the arguments of `app.Use`: calls of `New`, and variables assigned one) |
 | `migration-order` | a foreign key of a migration in `migrations/` refers to a table a later migration creates — or a statement further down the same one —, which fails on an empty database |
@@ -1078,14 +1072,15 @@ theirs and run `gosei db reset`; once they are applied elsewhere, add the
 key in a new migration instead.
 
 A package of `internal/` without a `Name` method is not a module: the check
-does not count it, does not look into it, and any module may import it.
+does not count it and does not look into it, and any module may import it.
 gosei generates two: `internal/access` — the names of the roles of the
 application ([Authentication](auth.md#the-model)), constants only — and,
 with a JavaScript frontend, `internal/frontend`, its embedded build. A
 project may add its own (a kit of its tests, helpers of its pages); keep
 them free of tables and of calls into modules — the check cannot see a
 dependency between modules that goes through such a package, and shared
-code there is a way around the contracts. `gosei modules` lists them
+code there is a way around the contracts. Its uses of a module's package
+are held to the contract like anybody's. `gosei modules` lists them
 ("Packages of internal/ that are not modules").
 
 `gosei modules` prints what the check sees — each module, its shape, what
@@ -1095,18 +1090,18 @@ receives each), subscribes to and the jobs it executes — and
 
 ```
 $ gosei modules
-notifications  (contract in api.go, the rest closed in internal/)
+notifications  (one package, its contract in api.go)
   depends on  orders
   tables      notifications
   subscribes  orders.created (from orders)
   jobs        notifications.notify
 
-orders  (contract in api.go, the rest closed in internal/)
+orders  (one package, its contract in api.go)
   depends on  users
   tables      orders
   publishes   orders.created → notifications
 
-users  (contract in api.go, the rest closed in internal/)
+users  (one package, its contract in api.go)
   depends on  —
   tables      users
 
@@ -1128,9 +1123,26 @@ version of gosei the project requires.
 
 - **Modules**: the directories of `internal/` whose package declares a
   method `Name` (the `gosei.Module`). Other packages there (`internal/frontend`)
-  are not modules. A module is *closed* when it has packages under its
-  `internal/`, *flat* otherwise. `internal/site`, the shell of a
+  are not modules. A module is *single* — one package with its contract
+  in `api.go`, what gosei generates —, *closed* when it has packages under
+  its `internal/` (gosei v0.5.0 to v0.8.0), and *flat* when it has
+  neither (gosei v0.4.0 and before). `internal/site`, the shell of a
   server-rendered site, is a flat module without tables.
+- **Uses of the contracts**: every Go file of the project outside the
+  directory of a module with an `api.go` — another module and its tests,
+  `main.go` and its tests, any other package — read with `go/types`: the
+  packages of the project from their sources, what they import from the
+  export data the go command builds (`go list -export`, cached by the
+  build). A name of the module's package counts however it is reached:
+  by name (`users.UserResponse`, through any alias of the import), a
+  method or a field selected on a value of the module
+  (`m.Lookup(…)`), one promoted through an embedded field, and the methods
+  that satisfy an interface a value of the module is converted to — as
+  an argument, in an assignment, a result, a composite literal or a
+  conversion (`var _ Users = (*users.Module)(nil)`). It is allowed when it
+  is declared in the module's `api.go` or `module.go`. The module's own
+  tests, in its directory, use what they like. The check needs no go
+  command when no file outside a module imports one with an `api.go`.
 - **Dependencies**: the imports of every package of a module, tests left
   out. A test that builds another module for its setup is no dependency.
 - **Tables and foreign keys**: the migrations in `migrations/` and in
@@ -1173,8 +1185,22 @@ is worse than a miss. It does **not** detect:
   first, and the key is judged once the table is named after its module;
 - transactions that span modules;
 - whether a flat module's exports are used as a contract: an import of a
-  flat module is reported as a note, not a violation, because it has no
-  closed part to protect.
+  flat module (no `api.go`) is reported as a note, not a violation, because
+  it has no contract to keep;
+- a use of a contract that does not resolve: in code that does not
+  compile, or behind build constraints of another platform, a name is not
+  judged — the compiler reports the first;
+- what reflection reaches (`reflect`, `encoding/json` of a value's
+  unexported structure) and what an interface of the framework calls
+  (`Routes`, `Subscribe` and the like are called by gosei, not by another
+  module);
+- a value of a module converted to an interface outside the forms above
+  (a channel receive, a type switch back to the module's type), and the
+  methods of an `any` passed around;
+- what a type of `api.go` exposes by its shape rather than by name: a
+  method of `api.go` that returns the domain model hands it out, and the
+  check judges the uses of its fields and methods, not the declaration —
+  declare a type of the contract and map to it.
 
 What it cannot follow in a migration it reports as `cannot-tell` rather
 than guess: a function body or `DO` block that creates, alters or drops
@@ -1196,42 +1222,74 @@ For a `cannot-tell` statement, put the directive above the statement once
 you have checked it by hand. There is no configuration file: the
 exception stands where the code is, and a reviewer sees it.
 
-## Moving a flat module
 
-Projects generated before this layout have flat modules: `module.go`,
-`dto.go`, `handler.go`, `service.go`, `repository.go` and the tests all in
-`internal/<name>`. They keep working — they are just Go, and the
-architecture test reports imports of them as notes. `gosei gen module`
-creates new modules in the current shape next to them. To move one, say
-`orders` (a person or an agent can follow these steps as they are):
+## Modules of earlier shapes
 
-1. Create `internal/orders/internal/core/` and move `dto.go`, `handler.go`,
-   `service.go`, `repository.go`, `pages.go` and the `_test.go` files into
-   it: `git mv internal/orders/dto.go internal/orders/internal/core/`.
-   Keep `module.go`, `templates/` and `migrations/` (if the module carries
-   its own) where they are.
-2. In the moved files, change `package orders` to `package core` and
-   `package orders_test` to `package core_test`.
-3. Make what `module.go` uses exported: the handler methods become methods
-   of a `Handler` type in `core` (`type Handler struct{ service *Service }`,
-   `func NewHandler(s *Service) *Handler`, `List`, `Get`, `Create`, `Page`,
-   `Submit`), the input and output types of the operations are exported
-   (`ListInput`, …), and the repository gets a constructor
-   (`func NewRepository(db *data.DB) *Repository`). Compare with a module
-   generated by `gosei gen module --resource` in a scratch project.
-4. In `module.go`, import `<module path>/internal/orders/internal/core`,
-   keep only `New`, `Name`, `Routes` (registering `m.handler.List` and the
-   others) and the methods that need the embedded files (`Templates`,
-   `Migrations`), and build the parts in `New`.
-5. In the tests, import both the module (`internal/orders`, for `New`) and
-   `core` (for the types), and use `core.OrderResponse` and the like.
-6. Add `api.go`. Every other module that used `orders` — its service, its
-   types — now gets a compile error: give `api.go` a contract type and a
-   method for what each of them used, and change them to use it.
-7. Run `go vet ./...`, `go test ./...` and `gosei modules --check`. The
-   OpenAPI document does not change: the schemas of `core` keep the name of
-   the module.
+A project keeps the shape its modules were generated in; gosei never
+converts a module. `gosei gen module` writes new modules of one package
+next to the old ones, the commands that look into modules find their
+files in either shape, and the project's `README.md` and `AGENTS.md`
+describe the shapes the project has.
+
+### A module without a contract
+
+gosei v0.4.0 and before generated flat modules: `module.go`, `dto.go`,
+`handler.go`, `service.go`, `repository.go` and the tests in
+`internal/<name>`, without `api.go`. They keep working — they are just Go,
+and the architecture check reports imports of them as notes: with no
+`api.go`, everything they export is theirs to use. Giving one a contract is
+adding its `api.go`:
+
+1. Write `internal/orders/api.go` with what other modules use of `orders`
+   — a type of the contract and a method of `Module` for each, mapped from
+   the service — and change them to use it.
+2. Run `gosei modules --check`: every remaining use of the package past
+   `api.go` is listed with its file and line. Declare it in `api.go`, or
+   stop using it.
+3. Unexport what only the module uses, so that the compiler keeps it in
+   too (`Service` → `service`).
 
 A project without `architecture_test.go` gets it by copying the one from
 a new project (`gosei new` in a scratch directory) — it needs a version of
 gosei with the package `archtest`.
+
+### A module with a closed part
+
+gosei v0.5.0 to v0.8.0 generated modules of two packages: `module.go`
+and `api.go` in `internal/<name>`, everything else in its closed part
+`internal/<name>/internal/core`, which the compiler closes to other
+modules; the contract named the closed part's events and errors by
+aliases (`type Created = core.Created`). They keep working, and the
+architecture check holds the code outside them to their root package —
+`api.go`, `module.go` — like any contract. To move one to one package, say
+`orders` (a person or an agent can follow these steps as they are):
+
+1. Move the files of the closed part next to `module.go`:
+   `git mv internal/orders/internal/core/*.go internal/orders/`. A file of
+   the same name at both places — `grpc.go` in a module with gRPC — is
+   moved under another name first
+   (`git mv internal/orders/internal/core/grpc.go internal/orders/grpchandler.go`).
+2. In the moved files, change `package core` to `package orders` and
+   `package core_test` to `package orders_test`.
+3. Everywhere in `internal/orders`, drop the import of
+   `<module path>/internal/orders/internal/core`; in the files of
+   `package orders`, drop the qualifier `core.` (`core.NewService(…)` →
+   `NewService(…)`); in the tests of `package orders_test`, write
+   `orders.` for it (`core.OrderResponse` → `orders.OrderResponse`) and
+   drop a second import of `orders` if the test had one.
+4. In `api.go`, delete the aliases of the closed part
+   (`type Created = core.Created`, `var ErrNotFound = core.ErrNotFound`):
+   the names are now declared twice. Move what they named into `api.go`
+   instead — the declaration of the event (type and `EventName`), of the
+   error — so that it stays the contract.
+5. Run `go build ./...`. A type of the contract and a type of the closed
+   part with the same name (`User` in `api.go` and the domain model
+   `User`) are now declared twice: rename the domain model (`user`).
+6. Run `go vet ./...`, `go test ./...` and `gosei modules --check`; what
+   another module used past `api.go` is listed — declare it there, or
+   stop using it. The OpenAPI document does not change: `web` names the
+   schemas of either package after the module (`OrdersCreateOrderRequest`),
+   which `gosei gen api --check` confirms.
+7. Optionally unexport what only the module uses — `Service`, `Handler`,
+   `Repository`, `NewService`, the errors — so that the compiler keeps it
+   in, as in a module gosei generates now.

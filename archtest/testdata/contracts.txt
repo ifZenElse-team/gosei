@@ -52,6 +52,11 @@ var ErrNotFound = errors.New("users: not found")
 func (m *Module) User(id string) (User, error) { return User{ID: id}, nil }
 
 func (m *Module) Account() Account { return Account{m.service} }
+
+// Renamed is an event of the contract.
+type Renamed struct{ ID string }
+
+func (Renamed) EventName() string { return "users.renamed" }
 -- internal/users/service.go --
 package users
 
@@ -64,6 +69,12 @@ func (s *Service) Rename(id, name string) error { return nil }
 func (m *Module) Lookup(id string) string { return id }
 
 func Peek() *Service { return nil }
+
+// audited has an EventName but is not in api.go: not an event of the
+// contract.
+type audited struct{}
+
+func (audited) EventName() string { return "users.audited" }
 -- internal/users/dto.go --
 package users
 
@@ -94,7 +105,11 @@ func Price(id string) int { return 0 }
 -- internal/orders/module.go --
 package orders
 
-import "example.com/shop/internal/users"
+import (
+	"context"
+
+	"example.com/shop/internal/users"
+)
 
 type Module struct{ users Users }
 
@@ -104,6 +119,10 @@ var _ Users = (*users.Module)(nil)
 func New(users Users) *Module { return &Module{users: users} }
 
 func (m *Module) Name() string { return "orders" }
+
+func (m *Module) Subscribe(s any) {}
+
+func (m *Module) renamed(ctx context.Context, e users.Renamed) error { return nil }
 -- internal/orders/api.go --
 package orders
 -- internal/orders/users.go --

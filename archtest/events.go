@@ -13,10 +13,11 @@ import (
 )
 
 // Event is an event of the project: a type with a method EventName
-// declared in the root package of a module — its contract —, which is
-// where the module that publishes an event declares it; or declared in the
-// closed part of the module, where its service publishes it, and named in
-// the contract by a type alias (type Created = core.Created).
+// declared in the contract of a module, which is where the module that
+// publishes an event declares it — the api.go of a module of one package,
+// the root package of one with a closed part —; or declared in the closed
+// part of the module, where its service publishes it, and named in the
+// contract by a type alias (type Created = core.Created).
 //
 // Who publishes, subscribes and handles is read from the sources by
 // convention, not by running the application: an event in the contract of
@@ -71,6 +72,8 @@ type eventFacts struct {
 	handlers   []handlerRef
 	subscriber map[string]bool // modules with a method Subscribe
 	public     map[[2]string]bool
+	// typeFile is the file that declares a type, by package and name.
+	typeFile map[[2]string]string
 }
 
 // packagePath is the import path of the package in the absolute dir.
@@ -106,6 +109,10 @@ func (a *analysis) readEventFacts(m *moduleInfo, file string, fset *token.FileSe
 		var fn *ast.FuncType
 		switch x := n.(type) {
 		case *ast.TypeSpec:
+			if a.facts.typeFile == nil {
+				a.facts.typeFile = map[[2]string]string{}
+			}
+			a.facts.typeFile[[2]string{pkg, x.Name.Name}] = filepath.Base(file)
 			// The contract names a type of the module's closed part.
 			if sel, ok := x.Type.(*ast.SelectorExpr); ok && x.Assign.IsValid() && dir == m.dir {
 				if id, ok := sel.X.(*ast.Ident); ok && strings.HasPrefix(imports[id.Name], pkg+"/") {
@@ -239,6 +246,13 @@ func (a *analysis) events() []Event {
 		if al, ok := aliased[key{d.pkg, d.typ}]; ok {
 			d.pkg, d.typ, d.root = al.pkg, al.typ, true
 			a.facts.events[i] = d
+		}
+	}
+	// In a module of one package, the contract is api.go: an event
+	// declared elsewhere in the package is the module's own.
+	for i, d := range a.facts.events {
+		if d.root && a.modules[d.module].shape == Single && a.facts.typeFile[[2]string{d.pkg, d.typ}] != "api.go" {
+			a.facts.events[i].root = false
 		}
 	}
 	declared := map[key]named{}
