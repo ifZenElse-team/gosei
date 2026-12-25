@@ -711,17 +711,9 @@ func (m *Module) checkFlows() error {
 		return nil
 	}
 	var missing []string
-	// A site of the earlier layout has its sign-in at the top of its
-	// templates, and is told where its own are.
-	earlier := !m.views.Has(templateDir+SignInTemplate) && m.views.Has(SignInTemplate)
 	for _, p := range m.flowPages() {
-		if m.has(p.template) {
-			continue
-		}
-		if earlier {
-			missing = append(missing, "internal/site/templates/"+p.template+".html")
-		} else {
-			missing = append(missing, "templates/"+templateDir+p.template+".html")
+		if !m.views.Has(p.template) {
+			missing = append(missing, "templates/"+p.template+".html")
 		}
 	}
 	if len(missing) > 0 {

@@ -33,8 +33,7 @@ import (
 // format number:
 //
 //   - format=1: the hash covers the text above the marker. The files of
-//     shipping and the framework's files of a frontend are written in it, and the documents were until the
-//     project's region came; a reader still recognises both.
+//     shipping and the framework's files of a frontend are written in it.
 //   - format=2, the documents: the same, with the lines of the project's
 //     region left out — everything between the line that opens it
 //     (<!-- gosei:project … -->) and the line that closes it
@@ -212,9 +211,8 @@ func readStamp(content []byte) docStamp {
 }
 
 // projectKind tells what the project at dir is, app or service, by the
-// marker of its AGENTS.md or README.md. A project generated before the
-// marker existed, or whose markers are gone, is an app: what every project
-// was before the kind existed.
+// marker of its AGENTS.md or README.md. A project whose markers are gone is
+// an app.
 func projectKind(dir string) string {
 	for _, name := range []string{"AGENTS.md", "README.md"} {
 		content, err := os.ReadFile(filepath.Join(dir, name))

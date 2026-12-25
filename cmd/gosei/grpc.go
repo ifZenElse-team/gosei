@@ -280,7 +280,7 @@ func addGRPCTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 		}
 	}
 
-	refreshDocs(e.dir, u, before, after)
+	refreshDocs(e.dir, u, after)
 	remember(e, e.dir)
 
 	facts := [][2]string{

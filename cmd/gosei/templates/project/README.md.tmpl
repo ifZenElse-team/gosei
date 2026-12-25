@@ -53,14 +53,12 @@ curl -H 'X-User-ID: 0b0e5d2e-0000-4000-8000-000000000001' -H 'X-User-Roles: admi
 ```sh
 gosei gen module orders   # a module in internal/orders, registered in main.go; --resource: a full resource
 <%- if ne .DB "none" %>
-<%- if .ProjectMigrations %>
 gosei gen migration add_status_to_orders   # the next SQL migration in migrations/
-<%- end %>
 <%- end %>
 <%- if or (eq .DB "none") (eq .Frontend "none") %>
 gosei add                 # add<% if eq .DB "none" %> a database<% end %><% if and (eq .DB "none") (eq .Frontend "none") %> or<% end %><% if eq .Frontend "none" %> a frontend<% end %>
 <%- end %>
-go test ./...             # the tests<% if .ModuleContracts %>, the boundaries between the modules included<% end %>
+go test ./...             # the tests, the boundaries between the modules included
 ```
 <%- if ne .DB "none" %>
 

@@ -15,13 +15,9 @@
 // # What a module is
 //
 // A module is a directory internal/<name> whose package declares a method
-// Name — the gosei.Module. Its shape is "single" when it is one package
-// with an api.go: what gosei generates. It is "closed" when it has Go
-// packages in internal/<name>/internal/ (gosei v0.5.0 to v0.8.0): its root
-// package is then its contract, and the Go compiler keeps every other
-// module out of the rest. A module of one package without api.go is
-// "flat" (gosei v0.4.0 and before): it has no contract, and everything it
-// exports is reachable.
+// Name — the gosei.Module. Its shape is "single" when it has an api.go,
+// its contract: what gosei generates. A module without api.go is "flat":
+// it has no contract, and everything it exports is reachable.
 //
 // # The rules
 //
@@ -34,9 +30,8 @@
 //   - A module depends on another when one of its packages (tests left
 //     out) imports the other's root package. Those imports are the whole
 //     dependency graph.
-//   - A module imports nothing of another module but its root package. For
-//     a closed module the compiler enforces it for internal/; the check also
-//     reports other packages of it. Imports of a flat module are reported as
+//   - A module imports nothing of another module but its root package.
+//     Imports of a flat module are reported as
 //     notes: it has no contract to protect.
 //   - A module renders only its own pages — those of its directory of
 //     templates, templates/<module>/ — and those of the shell: a string
@@ -59,8 +54,8 @@
 //     underscore. (A module whose name breaks the rule above owns the
 //     tables it is the longest fitting name of, so that they are not
 //     reported a second time.) A table created by migrations a module carries itself
-//     (internal/<name>/migrations, the layout of gosei v0.4.0) belongs to
-//     that module. A table that belongs to no module is a violation.
+//     (internal/<name>/migrations, data.Migrator) belongs to that module.
+//     A table that belongs to no module is a violation.
 //   - A foreign key from a table of module A to a table of module B is
 //     allowed only when A depends on B, and only with ON DELETE and ON
 //     UPDATE RESTRICT or NO ACTION (the default). Foreign keys inside a
@@ -103,9 +98,9 @@
 // Describe also lists who publishes, subscribes to and executes what
 // (Event, Module.Publishes, Subscribes, External, Jobs), read from the
 // sources by the conventions of docs/events.md: an event — a type with a
-// method EventName returning a constant — declared in the root package of
-// a module, or in its closed part and named in the root package by a type
-// alias (type Created = core.Created), is published by that module; a module with a method Subscribe
+// method EventName returning a constant — declared in the api.go of
+// a module, or in the root package of a flat one, is published by that
+// module; a module with a method Subscribe
 // subscribes to the events its functions take the way a handler does,
 // func(ctx, E) error, and an event it declares and handles itself is one
 // of another service; main.go makes an event public by listing a value of
@@ -150,13 +145,8 @@ const (
 	// the assembly) may be used, which the check enforces (rule contract).
 	// It is what gosei generates.
 	Single Shape = "single"
-	// Closed is a module whose root package is its contract and whose
-	// other packages are in internal/, closed to other modules by the
-	// compiler: what gosei v0.5.0 to v0.8.0 generated.
-	Closed Shape = "closed"
 	// Flat is a module of one package without api.go: it has no contract,
-	// and everything it exports is reachable by other modules — what gosei
-	// v0.4.0 and before generated.
+	// and everything it exports is reachable by other modules.
 	Flat Shape = "flat"
 )
 
@@ -447,16 +437,13 @@ func (a *analysis) findModules() error {
 			}
 			if hasGoFiles(p) {
 				m.packages = append(m.packages, p)
-				if strings.HasPrefix(p, filepath.Join(dir, "internal")+string(filepath.Separator)) || p == filepath.Join(dir, "internal") {
-					m.shape = Closed
-				}
 			}
 			return nil
 		})
 		if err != nil {
 			return err
 		}
-		if m.shape == Flat && fileExists(filepath.Join(dir, "api.go")) {
+		if fileExists(filepath.Join(dir, "api.go")) {
 			m.shape = Single
 		}
 		a.modules[m.name] = m
@@ -1226,10 +1213,10 @@ func (a *analysis) result() *Project {
 				Message: fmt.Sprintf("foreign key %s(%s) → %s: %s does not depend on %s. A foreign key between modules may only point at a module "+
 					"the table's module depends on (imports its root package), so that the database holds no dependency the code does not show. "+
 					"If %s already takes %s in its constructor through an interface of its own whose methods name no type of %s, it never imports %s: "+
-					"assert it with var _ %s%s = (*%s.Module)(nil) in internal/%s/module.go, which declares the dependency. "+
+					"assert it with var _ %s = (*%s.Module)(nil) in internal/%s/module.go, which declares the dependency. "+
 					"Make %s take the contract of %s in its constructor if it really depends on it; otherwise drop the key and keep the ID as a plain column.",
 					k.from, strings.Join(k.columns, ", "), k.to, from, to,
-					from, to, to, to, qualifier(a.modules[from].shape), exported(to), to, from,
+					from, to, to, to, exported(to), to, from,
 					from, to)})
 		}
 		for _, act := range []struct{ event, action string }{{"DELETE", k.onDelete}, {"UPDATE", k.onUpdate}} {
@@ -1384,15 +1371,6 @@ const frameworkUsers = "gosei_auth_users"
 // frameworkTable reports whether a table is named like a table of the
 // framework.
 func frameworkTable(table string) bool { return strings.HasPrefix(table, "gosei_") }
-
-// qualifier is how module.go names a type of the rest of a module of the
-// shape: core. in a closed part, nothing in one package.
-func qualifier(s Shape) string {
-	if s == Closed {
-		return "core."
-	}
-	return ""
-}
 
 // exported is a module name as the start of an exported Go identifier:
 // orders is Orders.

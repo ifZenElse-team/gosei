@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -77,16 +76,8 @@ func writeDescription(w io.Writer, dir string, p *archtest.Project) {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		// The contract is the root package; the generated modules keep it
-		// in api.go, which is named only where it exists.
-		shape := "contract in the root package, the rest closed in internal/"
-		if _, err := os.Stat(filepath.Join(dir, "internal", m.Name, "api.go")); err == nil {
-			shape = "contract in api.go, the rest closed in internal/"
-		}
-		switch m.Shape {
-		case archtest.Single:
-			shape = "one package, its contract in api.go"
-		case archtest.Flat:
+		shape := "one package, its contract in api.go"
+		if m.Shape == archtest.Flat {
 			shape = "flat: everything it exports is reachable"
 		}
 		fmt.Fprintf(w, "%s  (%s)\n", m.Name, shape)

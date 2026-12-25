@@ -3,7 +3,6 @@ package view_test
 import (
 	"fmt"
 	"html/template"
-	"io/fs"
 	"net/http"
 	"strings"
 	"sync"
@@ -22,20 +21,17 @@ import (
 // admins; its layout shows who is signed in and the navigation they may
 // follow.
 var officeShell = fstest.MapFS{
-	"templates/layout.html": file(`<html lang="{{lang}}"><nav>{{range nav}}<a href="{{.Path}}"{{if eq .Path path}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}</nav>` +
+	"layout.html": file(`<html lang="{{lang}}"><nav>{{range nav}}<a href="{{.Path}}"{{if eq .Path path}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}</nav>` +
 		`{{with user}}<p id="me">{{.UserID}}</p>{{else}}<p id="me">nobody</p>{{end}}{{block "content" .}}{{end}}</html>`),
-	"templates/home.html":  file(`{{define "content"}}<h1>Home</h1>{{if can "POST /people"}}<button>Invite</button>{{end}}{{end}}`),
-	"templates/error.html": file(`{{define "content"}}<h1>{{.Status}}</h1>{{end}}`),
+	"home.html":  file(`{{define "content"}}<h1>Home</h1>{{if can "POST /people"}}<button>Invite</button>{{end}}{{end}}`),
+	"error.html": file(`{{define "content"}}<h1>{{.Status}}</h1>{{end}}`),
+	"office/list.html": file(`{{define "content"}}<h1>List</h1>{{template "rows" .}}{{end}}
+{{define "rows"}}<div id="rows">{{range .Items}}<i>{{.}}</i>{{end}}<a id="next" href="{{link "page" .Next}}">next</a><a id="sort" href="{{link "sort" "name" "page" ""}}">by name</a><a id="csv" href="{{link "/issues.csv" "page" ""}}">csv</a> {{when "now"}}</div>{{end}}`),
 }
 
 type office struct{}
 
 func (office) Name() string { return "office" }
-
-func (office) Templates() fs.FS {
-	return fstest.MapFS{"list.html": file(`{{define "content"}}<h1>List</h1>{{template "rows" .}}{{end}}
-{{define "rows"}}<div id="rows">{{range .Items}}<i>{{.}}</i>{{end}}<a id="next" href="{{link "page" .Next}}">next</a><a id="sort" href="{{link "sort" "name" "page" ""}}">by name</a><a id="csv" href="{{link "/issues.csv" "page" ""}}">csv</a> {{when "now"}}</div>{{end}}`)}
-}
 
 func (office) Nav() []view.Link {
 	return []view.Link{{Title: "Issues", Path: "/issues"}, {Title: "People", Path: "/people"}, {Title: "Help", Path: "/"}}
@@ -151,7 +147,7 @@ func TestRequestsRenderedAtOnceKeepTheirOwnUser(t *testing.T) {
 
 // A function of the application keeps a name the engine also has.
 func TestAFunctionOfTheApplicationKeepsItsName(t *testing.T) {
-	shell := fstest.MapFS{"templates/layout.html": file(`{{path}}|{{user}}`), "templates/home.html": file(``)}
+	shell := fstest.MapFS{"layout.html": file(`{{path}}|{{user}}`), "home.html": file(``)}
 	pages := view.New(view.Config{}, shell, view.WithFuncs(template.FuncMap{"path": func() string { return "mine" }}))
 	c := webtest.New(t, []gosei.Module{pages, homeOnly{}}, web.WithViews(pages))
 	if got := string(c.Get("/").RequireStatus(http.StatusOK).Body); got != "mine|&lt;nil&gt;" {
@@ -177,7 +173,7 @@ func (anyPath) Routes(r *web.Router) {
 
 // A link is to this site, whatever the path of the request.
 func TestALinkStaysOnTheSite(t *testing.T) {
-	shell := fstest.MapFS{"templates/layout.html": file(`{{link "page" 2}}`), "templates/home.html": file(``)}
+	shell := fstest.MapFS{"layout.html": file(`{{link "page" 2}}`), "home.html": file(``)}
 	pages := view.New(view.Config{}, shell)
 	c := webtest.New(t, []gosei.Module{pages, anyPath{}}, web.WithViews(pages))
 	if got := string(c.Get("/orders?q=a").RequireStatus(http.StatusOK).Body); got != "/orders?page=2&amp;q=a" {

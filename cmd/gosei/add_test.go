@@ -436,8 +436,9 @@ func main() {
 	got, err = addCallArgument([]byte(empty), "web", "New", "web.WithFrontend(x)")
 	check("argument of a call without arguments", got, err, "web.New(web.WithFrontend(x))")
 
-	got, err = addAfterAssignment([]byte(src), "gosei", "New", "\tdb := data.New(cfg.Database)\n\tapp.Use(db)\n")
-	check("statements after an assignment", got, err, "app := gosei.New(cfg.App)\n\tdb := data.New(cfg.Database)\n\tapp.Use(db)\n")
+	assembling := src + "\nfunc assemble(app *gosei.App, cfg Config) {\n\tapp.Use(web.New(cfg.Web))\n}\n"
+	got, err = addToAssembly([]byte(assembling), "\n\tdb := data.New(cfg.Database)\n\tapp.Use(db)")
+	check("statements at the start of the assembly", got, err, "func assemble(app *gosei.App, cfg Config) {\n\tdb := data.New(cfg.Database)\n\tapp.Use(db)\n\tapp.Use(web.New(cfg.Web))\n}\n")
 
 	got, err = addStructField([]byte(src), "Config", "\tDatabase data.Config")
 	check("struct field", got, err, "\tApp      gosei.Config\n\tDatabase data.Config\n}")
@@ -446,8 +447,8 @@ func main() {
 	if _, err := addCallArgument([]byte(src), "http", "ListenAndServe", "x"); err == nil {
 		t.Error("a missing call must be an error")
 	}
-	if _, err := addAfterAssignment([]byte(src), "fx", "New", "x"); err == nil {
-		t.Error("a missing assignment must be an error")
+	if _, err := addToAssembly([]byte(src), "x"); err == nil {
+		t.Error("a missing func assemble must be an error")
 	}
 	if _, err := addStructField([]byte(src), "Settings", "x"); err == nil {
 		t.Error("a missing struct must be an error")

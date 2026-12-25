@@ -2,42 +2,11 @@ package main
 
 import (
 	"context"
-	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
-
-// projectBeforeTheSkeleton copies a project whose frontend was generated
-// before the skeleton into a temporary directory and returns its root. The
-// fixtures in testdata/frontend-before-skeleton were written by the gosei of
-// main at 3ab08bc, the last commit before the skeleton:
-//
-//	gosei new shop --frontend react --db pgx --auth session --first-module orders --no-install --no-tidy --git=false --yes
-//	gosei new shop --frontend vue --fsd --first-module orders --no-install --no-tidy --git=false --yes
-//
-// (.env, the .gitignore files and the CLAUDE.md and GEMINI.md symlinks left
-// out). Their README.md and AGENTS.md carry the marker of that version.
-func projectBeforeTheSkeleton(t *testing.T, name string) string {
-	t.Helper()
-	src := filepath.Join("testdata", "frontend-before-skeleton", name)
-	root := filepath.Join(t.TempDir(), "shop")
-	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, _ := filepath.Rel(src, p)
-		content, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return writeFile(filepath.Join(root, rel), content)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return root
-}
 
 // TestAServiceWithAFrontendHasTheSkeleton: the kind of project is a preset
 // over the same templates — a service asks no frontend, and one given by
@@ -58,56 +27,36 @@ func TestAServiceWithAFrontendHasTheSkeleton(t *testing.T) {
 	has(t, root, "README.md", "- **Kind:** service", "- **Frontend:** Vue, laid out by Feature-Sliced Design", "<!-- gosei:generated format=2 kind=service sha256=")
 }
 
-// TestDocumentsOfAFrontendBeforeTheSkeleton: the documents of a project whose
-// frontend has no skeleton are still recognised, refreshed by gosei add, and
-// describe the frontend the project has — its start page and the calls of
-// its modules, not a router it does not have. gen module keeps writing the
-// calls such a frontend has.
-func TestDocumentsOfAFrontendBeforeTheSkeleton(t *testing.T) {
-	ctx := context.Background()
-	for _, tc := range []struct {
-		fixture, add string
-		// What the documents say of the frontend the project has.
-		has   []string
-		calls string
-	}{
-		{"react-session", "add grpc --no-tidy",
-			[]string{"frontend/        React, Vite, TypeScript\n  src/api/         the client of the API", "gRPC"},
-			"frontend/src/api/items.ts"},
-		{"vue-fsd", "add db pgx --no-tidy",
-			[]string{"frontend/        Vue, Vite, TypeScript, laid out by Feature-Sliced Design\n  src/shared/api/  the client of the API", "PostgreSQL"},
-			"frontend/src/entities/item/api/items.ts"},
-	} {
-		t.Run(tc.fixture, func(t *testing.T) {
-			root := projectBeforeTheSkeleton(t, tc.fixture)
-			readme := read(t, filepath.Join(root, "README.md"))
-			e, out := testEnv(root)
-			if err := run(ctx, strings.Fields(tc.add), e); err != nil {
-				t.Fatalf("%v\n%s", err, out)
-			}
-			if !strings.Contains(out.String(), "✔ Updated README.md and AGENTS.md") {
-				t.Errorf("the documents of the project are not recognised:\n%s", out)
-			}
-			if read(t, filepath.Join(root, "README.md")) == readme {
-				t.Error("README.md was not refreshed")
-			}
-			agents := has(t, root, "AGENTS.md", tc.has...)
-			for _, unwanted := range []string{"routes.ts", "queryOptions", "formErrors", "npm test", "// gosei:pages"} {
-				if strings.Contains(agents, unwanted) {
-					t.Errorf("AGENTS.md of a frontend without the skeleton describes %q", unwanted)
-				}
-			}
-			has(t, root, "AGENTS.md", "<!-- gosei:generated format=2")
+// ownFrontend gives the project at root a React frontend gosei did not
+// write.
+func ownFrontend(t *testing.T, root string) {
+	t.Helper()
+	write(t, filepath.Join(root, frontendDir, "package.json"), `{"dependencies": {"react": "^19.0.0"}}`)
+	write(t, filepath.Join(root, frontendDir, "src/main.tsx"), "export {}\n")
+}
 
-			// A module added later gets the calls this frontend has.
-			e, out = testEnv(root)
-			if err := run(ctx, []string{"gen", "module", "--resource", "items", "--db", "none"}, e); err != nil {
-				t.Fatalf("%v\n%s", err, out)
-			}
-			has(t, root, tc.calls, "export async function latestItems", "export function createItem")
-			if !strings.Contains(out.String(), `"Adopting the skeleton"`) {
-				t.Errorf("got:\n%s", out)
-			}
-		})
+// TestAFrontendOfTheProjectIsLeftAlone: a frontend gosei did not write has
+// no framework's files; the commands neither write into it nor describe a
+// router it does not have.
+func TestAFrontendOfTheProjectIsLeftAlone(t *testing.T) {
+	root, r := plainProject(t, "--db", "pgx")
+	ownFrontend(t, root)
+	for _, args := range [][]string{{"docs"}, {"gen", "module", "--resource", "items"}, {"add", "auth", "session", "--no-tidy"}, {"docs", "--offer"}} {
+		e, out := r.env(root)
+		if err := run(context.Background(), args, e); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		if args[0] == "add" && !strings.Contains(out.String(), "call /v1/auth from it by hand") {
+			t.Errorf("gosei add auth does not say what is left to do:\n%s", out)
+		}
+	}
+	if files := moduleTree(t, filepath.Join(root, frontendDir)); !slices.Equal(files, []string{"package.json", "src/main.tsx"}) {
+		t.Errorf("the frontend of the project was written into: %v", files)
+	}
+	agents := has(t, root, "AGENTS.md", "| Frontend | React, flat layout |")
+	for _, unwanted := range []string{"routes.ts", "queryOptions", "npm test"} {
+		if strings.Contains(agents, unwanted) {
+			t.Errorf("AGENTS.md of a frontend without the skeleton describes %q", unwanted)
+		}
 	}
 }

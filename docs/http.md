@@ -935,11 +935,7 @@ package name capitalised (or all upper-case, like an acronym), followed by
 an upper-case letter or nothing — `OrdersListResponse` and `APIKey` in
 packages `orders` and `api` stay, while `OrderSummaryResponse`, which
 starts with "Orders" only letter by letter, becomes
-`OrdersOrderSummaryResponse`. A package in the
-closed part of a module of gosei v0.5.0 to v0.8.0 —
-`…/internal/orders/internal/core` — is named after the module, `orders`:
-`core.CreateRequest` there is `OrdersCreateRequest` too, so moving the
-module to one package changes no schema.
+`OrdersOrderSummaryResponse`.
 
 A `uuid.UUID` (of `github.com/google/uuid`) is a string of format `uuid` in
 the document — a member, an item of a list, a path or query parameter. A

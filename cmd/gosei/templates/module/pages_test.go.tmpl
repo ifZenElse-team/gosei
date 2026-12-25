@@ -18,11 +18,7 @@ import (
 // pages runs the module with the view engine of the site, as main.go does.
 func pages(t *testing.T) *webtest.Client {
 	t.Helper()
-<%- if .SiteViews %>
 	engine := site.Views(view.Config{})
-<%- else %>
-	engine := view.New(view.Config{}, site.Files())
-<%- end %>
 	return start(t, []gosei.Module{engine}, web.WithViews(engine))
 }
 

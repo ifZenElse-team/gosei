@@ -14,10 +14,8 @@ import (
 
 // Event is an event of the project: a type with a method EventName
 // declared in the contract of a module, which is where the module that
-// publishes an event declares it — the api.go of a module of one package,
-// the root package of one with a closed part —; or declared in the closed
-// part of the module, where its service publishes it, and named in the
-// contract by a type alias (type Created = core.Created).
+// publishes an event declares it: its api.go, or the root package of a
+// module without one.
 //
 // Who publishes, subscribes and handles is read from the sources by
 // convention, not by running the application: an event in the contract of
@@ -57,17 +55,9 @@ type handlerRef struct {
 	typ    string
 }
 
-// alias is a type alias in the root package of a module of a type of one
-// of its own packages: type Created = core.Created.
-type alias struct {
-	pkg, typ             string // the root package and the name of the alias
-	targetPkg, targetTyp string // the aliased type
-}
-
 // eventFacts is what readGoFile collects for the events and the jobs.
 type eventFacts struct {
 	events     []named
-	aliases    []alias
 	jobs       []named
 	handlers   []handlerRef
 	subscriber map[string]bool // modules with a method Subscribe
@@ -113,12 +103,6 @@ func (a *analysis) readEventFacts(m *moduleInfo, file string, fset *token.FileSe
 				a.facts.typeFile = map[[2]string]string{}
 			}
 			a.facts.typeFile[[2]string{pkg, x.Name.Name}] = filepath.Base(file)
-			// The contract names a type of the module's closed part.
-			if sel, ok := x.Type.(*ast.SelectorExpr); ok && x.Assign.IsValid() && dir == m.dir {
-				if id, ok := sel.X.(*ast.Ident); ok && strings.HasPrefix(imports[id.Name], pkg+"/") {
-					a.facts.aliases = append(a.facts.aliases, alias{pkg: pkg, typ: x.Name.Name, targetPkg: imports[id.Name], targetTyp: sel.Sel.Name})
-				}
-			}
 		case *ast.FuncDecl:
 			fn = x.Type
 			if x.Recv != nil && len(x.Recv.List) == 1 {
@@ -236,20 +220,8 @@ func receiverType(e ast.Expr) string {
 // no subscriber, and not public, is a note.
 func (a *analysis) events() []Event {
 	type key struct{ pkg, typ string }
-	// An event of a closed part named in the contract by an alias is an
-	// event of the contract, under the name of the alias.
-	aliased := map[key]alias{}
-	for _, al := range a.facts.aliases {
-		aliased[key{al.targetPkg, al.targetTyp}] = al
-	}
-	for i, d := range a.facts.events {
-		if al, ok := aliased[key{d.pkg, d.typ}]; ok {
-			d.pkg, d.typ, d.root = al.pkg, al.typ, true
-			a.facts.events[i] = d
-		}
-	}
-	// In a module of one package, the contract is api.go: an event
-	// declared elsewhere in the package is the module's own.
+	// The contract of a module is its api.go: an event declared elsewhere
+	// in the package is the module's own.
 	for i, d := range a.facts.events {
 		if d.root && a.modules[d.module].shape == Single && a.facts.typeFile[[2]string{d.pkg, d.typ}] != "api.go" {
 			a.facts.events[i].root = false

@@ -354,13 +354,10 @@ const createChecksums = `CREATE TABLE IF NOT EXISTS ` + checksumTable + ` (
 	migrations text NOT NULL,
 	version bigint NOT NULL,
 	sha256 text NOT NULL,
+	content text NOT NULL,
 	recorded_at timestamptz NOT NULL DEFAULT now(),
 	PRIMARY KEY (migrations, version)
 )`
-
-// addContent gives a table created by an earlier gosei the text of the
-// files; its rows have none until they are seen with their file unchanged.
-const addContent = `ALTER TABLE ` + checksumTable + ` ADD COLUMN IF NOT EXISTS content text`
 
 // changedMigration is an applied migration whose file is not the one
 // applied.
@@ -406,9 +403,6 @@ func (db *DB) syncChecksums(ctx context.Context, p *goose.Provider, ms migration
 		if _, err := tx.Exec(ctx, createChecksums); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, addContent); err != nil {
-			return err
-		}
 		recorded, err := readChecksums(ctx, tx, ms.table)
 		if err != nil {
 			return err
@@ -431,13 +425,8 @@ func (db *DB) syncChecksums(ctx context.Context, p *goose.Provider, ms migration
 					ms.table, s.Source.Version, sum, text); err != nil {
 					return err
 				}
-			case old.sum != sum:
+			case old != sum:
 				changed = append(changed, changedMigration{s.Source.Version, s.Source.Path})
-			case !old.hasContent:
-				if _, err := tx.Exec(ctx, `UPDATE `+checksumTable+` SET content = $3 WHERE migrations = $1 AND version = $2 AND content IS NULL`,
-					ms.table, s.Source.Version, text); err != nil {
-					return err
-				}
 			}
 		}
 		return nil
@@ -448,53 +437,46 @@ func (db *DB) syncChecksums(ctx context.Context, p *goose.Provider, ms migration
 	return changed, nil
 }
 
-// recordedFile is what the checksums record of an applied migration.
-type recordedFile struct {
-	sum        string
-	hasContent bool
-}
-
 // readChecksums returns the checksums recorded for a set, by version; none
 // when the table does not exist yet.
-func readChecksums(ctx context.Context, q Querier, table string) (map[int64]recordedFile, error) {
+func readChecksums(ctx context.Context, q Querier, table string) (map[int64]string, error) {
 	var exists bool
 	if err := q.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, checksumTable).Scan(&exists); err != nil {
 		return nil, err
 	}
-	out := map[int64]recordedFile{}
+	out := map[int64]string{}
 	if !exists {
 		return out, nil
 	}
-	rows, err := q.Query(ctx, `SELECT version, sha256, to_jsonb(c) ? 'content' AND to_jsonb(c)->>'content' IS NOT NULL FROM `+checksumTable+` c WHERE migrations = $1`, table)
+	rows, err := q.Query(ctx, `SELECT version, sha256 FROM `+checksumTable+` WHERE migrations = $1`, table)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var v int64
-		var r recordedFile
-		if err := rows.Scan(&v, &r.sum, &r.hasContent); err != nil {
+		var sum string
+		if err := rows.Scan(&v, &sum); err != nil {
 			return nil, err
 		}
-		out[v] = r
+		out[v] = sum
 	}
 	return out, rows.Err()
 }
 
 // appliedText returns the text of the file applied as the version of the
-// set, as recorded; "" when none is recorded (applied by an earlier gosei,
-// and never seen unchanged since).
+// set, as recorded; "" when none is recorded.
 func appliedText(ctx context.Context, q Querier, table string, version int64) (string, error) {
 	var exists bool
 	if err := q.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, checksumTable).Scan(&exists); err != nil || !exists {
 		return "", err
 	}
-	var text *string
-	err := q.QueryRow(ctx, `SELECT to_jsonb(c)->>'content' FROM `+checksumTable+` c WHERE migrations = $1 AND version = $2`, table, version).Scan(&text)
-	if errors.Is(err, pgx.ErrNoRows) || text == nil {
+	var text string
+	err := q.QueryRow(ctx, `SELECT content FROM `+checksumTable+` WHERE migrations = $1 AND version = $2`, table, version).Scan(&text)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
-	return *text, err
+	return text, err
 }
 
 // asApplied returns the set with the file of the version replaced by the
@@ -644,7 +626,7 @@ func (db *DB) migrateStatus(ctx context.Context, out io.Writer) error {
 			if s.State == goose.StateApplied {
 				state = "applied " + s.AppliedAt.UTC().Format("2006-01-02 15:04:05") + " UTC"
 				if old, ok := recorded[s.Source.Version]; ok {
-					if sum := ms.sum(s.Source.Path); sum != "" && sum != old.sum {
+					if sum := ms.sum(s.Source.Path); sum != "" && sum != old {
 						state += ", file changed since"
 						changed++
 					}

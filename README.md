@@ -450,7 +450,7 @@ See [docs/data.md](docs/data.md).
 - [x] `web`: HTTP on Fiber v3 with typed operations, OpenAPI 3.1 and RFC 9457 errors
 - [x] `gosei` CLI: project and module scaffolding, dev mode
 - [x] `data`: PostgreSQL with a choice of GORM or sqlc/pgx, migrations, transactions
-- [x] Module boundaries: a contract and a closed part per module, an architecture check
+- [x] Module boundaries: a contract per module, an architecture check
 - [x] Events between modules: an in-process bus and a transactional outbox
 - [x] Calls to other services: an HTTP client that forwards the request and trace IDs
 - [x] gRPC next to the HTTP API: a server for the services of modules, a client, buf generation

@@ -17,8 +17,8 @@ import "example.com/shop/internal/users"
 type Module struct{ users *users.Module }
 
 func (m *Module) Name() string { return "orders" }
--- internal/orders/internal/core/repository.go --
-package core
+-- internal/orders/repository.go --
+package orders
 
 import (
 	"errors"
@@ -65,17 +65,17 @@ func log(l *slog.Logger) error {
 	_ = fmt.Errorf("select from users: %w", errors.New("delete from users failed"))
 	return errors.New("SELECT * FROM users")
 }
--- internal/orders/internal/core/repository_test.go --
-package core
+-- internal/orders/repository_test.go --
+package orders
 
 const fixture = "INSERT INTO users (name) VALUES ('test')"
--- internal/orders/internal/core/row.go --
-package core
+-- internal/orders/row.go --
+package orders
 
 type userRow struct{}
 
 func (userRow) TableName() string { return "users" }
--- internal/orders/internal/core/queries/orders.sql --
+-- internal/orders/queries/orders.sql --
 -- name: ListOrders :many
 SELECT * FROM orders;
 

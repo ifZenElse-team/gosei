@@ -1130,10 +1130,9 @@ version of gosei the project requires.
 - **Modules**: the directories of `internal/` whose package declares a
   method `Name` (the `gosei.Module`). Other packages there (`internal/frontend`)
   are not modules. A module is *single* — one package with its contract
-  in `api.go`, what gosei generates —, *closed* when it has packages under
-  its `internal/` (gosei v0.5.0 to v0.8.0), and *flat* when it has
-  neither (gosei v0.4.0 and before). `internal/site`, the shell of a
-  server-rendered site, is a flat module without tables.
+  in `api.go`, what gosei generates —, and *flat* when it has no `api.go`.
+  `internal/site`, the shell of a server-rendered site, is a flat module
+  without tables.
 - **Uses of the contracts**: every Go file of the project outside the
   directory of a module with an `api.go` — another module and its tests,
   `main.go` and its tests, any other package — read with `go/types`: the
@@ -1229,22 +1228,11 @@ you have checked it by hand. There is no configuration file: the
 exception stands where the code is, and a reviewer sees it.
 
 
-## Modules of earlier shapes
+## A module without a contract
 
-A project keeps the shape its modules were generated in; gosei never
-converts a module. `gosei gen module` writes new modules of one package
-next to the old ones, the commands that look into modules find their
-files in either shape, and the project's `README.md` and `AGENTS.md`
-describe the shapes the project has.
-
-### A module without a contract
-
-gosei v0.4.0 and before generated flat modules: `module.go`, `dto.go`,
-`handler.go`, `service.go`, `repository.go` and the tests in
-`internal/<name>`, without `api.go`. They keep working — they are just Go,
-and the architecture check reports imports of them as notes: with no
-`api.go`, everything they export is theirs to use. Giving one a contract is
-adding its `api.go`:
+A module without `api.go` works — it is just Go — and the architecture
+check reports imports of it as notes: with no `api.go`, everything it
+exports is there to use. Giving it a contract is adding its `api.go`:
 
 1. Write `internal/orders/api.go` with what other modules use of `orders`
    — a type of the contract and a method of `Module` for each, mapped from
@@ -1256,55 +1244,4 @@ adding its `api.go`:
    too (`Service` → `service`).
 
 A project without `architecture_test.go` gets it by copying the one from
-a new project (`gosei new` in a scratch directory) — it needs a version of
-gosei with the package `archtest`.
-
-### A module with a closed part
-
-gosei v0.5.0 to v0.8.0 generated modules of two packages: `module.go`
-and `api.go` in `internal/<name>`, everything else in its closed part
-`internal/<name>/internal/core`, which the compiler closes to other
-modules; the contract named the closed part's events and errors by
-aliases (`type Created = core.Created`). They keep working, and the
-architecture check holds the code outside them to their root package —
-`api.go`, `module.go` — like any contract. To move one to one package, say
-`orders` (a person or an agent can follow these steps as they are):
-
-1. Find the names both packages declare: after the move they are
-   declared twice. The usual ones are the domain model and the type of
-   the contract (`User` in `core` and `User` in `api.go`), the errors and
-   events the contract re-exports (`var ErrNotFound = core.ErrNotFound`,
-   `type Created = core.Created`), and an interface both declare (the
-   `Queue` the module and its service take). While the module still
-   builds, rename the closed part's model to a name of its own with your
-   editor or `gopls rename -w internal/orders/internal/core/service.go:#<offset of User> UserRecord`
-   — it renames every use, in the root package too.
-2. Move the files of the closed part next to `module.go`:
-   `git mv internal/orders/internal/core/*.go internal/orders/`. A file of
-   the same name at both places — `grpc.go` in a module with gRPC — is
-   moved under another name first
-   (`git mv internal/orders/internal/core/grpc.go internal/orders/grpchandler.go`).
-3. In the moved files, change `package core` to `package orders` and
-   `package core_test` to `package orders_test`.
-4. Everywhere in `internal/orders`, drop the import of
-   `<module path>/internal/orders/internal/core`; in the files of
-   `package orders`, drop the qualifier `core.` (`core.NewService(…)` →
-   `NewService(…)`); in the tests of `package orders_test`, write
-   `orders.` for it (`core.OrderResponse` → `orders.OrderResponse`).
-5. Run `go build ./...`: it lists each name declared twice. A line of
-   `api.go` that named the closed part is now `var ErrNotFound =
-   ErrNotFound` or `type Created = Created`: replace it with the
-   declaration itself, moved from the closed part's file into `api.go`,
-   so that it stays the contract. Of two declarations of the same thing —
-   the interface `Queue` — keep one. Then, now that it builds, give the
-   renamed model its final, unexported name (`gopls rename`, `userRecord`
-   → `user`).
-6. Run `go vet ./...`, `go test ./...` and `gosei modules --check`; what
-   another module used past `api.go` is listed — declare it there, or
-   stop using it. The OpenAPI document does not change: `web` names the
-   schemas of either package after the module (`OrdersCreateOrderRequest`):
-   `go run . openapi` gives the same bytes before and after, and
-   `gosei gen api --check` passes.
-7. Optionally unexport what only the module uses — `Service`, `Handler`,
-   `Repository`, `NewService`, the errors no other module needs — so that
-   the compiler keeps it in, as in a module gosei generates now.
+a new project (`gosei new` in a scratch directory).

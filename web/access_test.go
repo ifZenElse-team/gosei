@@ -312,10 +312,9 @@ func TestTwoAuthenticatorsWithOneSchemeAreRefused(t *testing.T) {
 
 func TestPagesSendABrowserToSignIn(t *testing.T) {
 	engine := view.New(view.Config{}, fstest.MapFS{
-		"templates/layout.html": file(`{{block "content" .}}{{end}}`),
-		"templates/error.html":  file(`{{define "content"}}error {{.Status}} {{.Code}}{{end}}`),
-		"static/app.css":        file("body{}"),
-	})
+		"layout.html": file(`{{block "content" .}}{{end}}`),
+		"error.html":  file(`{{define "content"}}error {{.Status}} {{.Code}}{{end}}`),
+	}, view.WithStatic(fstest.MapFS{"app.css": file("body{}")}))
 	c := webtest.New(t, []gosei.Module{webtest.Auth(), engine, guarded{}}, web.WithViews(engine), web.WithSignInPage("/sign-in"))
 	browser := c.WithoutRedirects().With("Accept", "text/html")
 

@@ -2,13 +2,11 @@ package view_test
 
 import (
 	"context"
-	"io/fs"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"testing"
-	"testing/fstest"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/gofiber/fiber/v3"
@@ -47,19 +45,6 @@ type books struct {
 }
 
 func (*books) Name() string { return "books" }
-
-func (*books) Templates() fs.FS {
-	return fstest.MapFS{"index.html": file(`{{define "content"}}<h1>Books</h1>{{template "panel" .}}{{end}}
-{{define "panel"}}<section id="panel">
-<form method="post" action="/books">
-<input name="title" value="{{.Form.Value "title"}}">{{with .Form.Error "title"}}<p class="error" data-for="title">{{.}}</p>{{end}}
-<input name="year" value="{{.Form.Value "year"}}">{{with .Form.Error "year"}}<p class="error" data-for="year">{{.}}</p>{{end}}
-{{range .Form.Errors "title"}}<li class="all">{{.}}</li>{{end}}
-<input type="checkbox" name="genres" value="poetry"{{if .Form.Has "genres" "poetry"}} checked{{end}}>
-{{with .Form.Message}}<p class="error">{{.}}</p>{{end}}
-</form>
-<ul>{{range .Shelf}}<li>{{.}}</li>{{end}}</ul></section>{{end}}`)}
-}
 
 type booksPage struct {
 	Shelf []string
@@ -118,7 +103,7 @@ func (b *books) Routes(r *web.Router) {
 
 func library(t *testing.T) *webtest.Client {
 	t.Helper()
-	pages := view.New(view.Config{}, shell, view.WithFuncs(map[string]any{"shout": strings.ToUpper}))
+	pages := view.New(view.Config{}, shell, view.WithStatic(static), view.WithFuncs(map[string]any{"shout": strings.ToUpper}))
 	return webtest.New(t, []gosei.Module{pages, &books{}}, web.WithViews(pages))
 }
 

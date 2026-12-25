@@ -115,7 +115,7 @@ func TestViolations(t *testing.T) {
 		// with RESTRICT; CASCADE, another table, another column, another
 		// table of the framework and a query of one do not.
 		{"framework_tables", []string{
-			"framework-table internal/campaigns/internal/core/repository.go:5",
+			"framework-table internal/campaigns/repository.go:5",
 			"framework-table migrations/00001_campaigns.sql:6",
 			"framework-table migrations/00001_campaigns.sql:7",
 			"framework-table migrations/00001_campaigns.sql:8",
@@ -125,25 +125,25 @@ func TestViolations(t *testing.T) {
 		// Only the key renamed and then dropped by its old name is left.
 		{"history", []string{"foreign-key-action migrations/00003_rename_constraint.sql:2"}},
 		{"queries", []string{
-			"foreign-table internal/orders/internal/core/queries/orders.sql:6",
-			"foreign-table internal/orders/internal/core/repository.go:13",
-			"foreign-table internal/orders/internal/core/repository.go:16",
-			"foreign-table internal/orders/internal/core/repository.go:17",
-			"foreign-table internal/orders/internal/core/repository.go:18",
-			"foreign-table internal/orders/internal/core/repository.go:19",
-			"foreign-table internal/orders/internal/core/repository.go:20",
-			"foreign-table internal/orders/internal/core/repository.go:21",
-			"foreign-table internal/orders/internal/core/repository.go:23",
-			"directive internal/orders/internal/core/repository.go:38",
-			"foreign-table internal/orders/internal/core/repository.go:38",
-			"foreign-table internal/orders/internal/core/row.go:5",
+			"foreign-table internal/orders/queries/orders.sql:6",
+			"foreign-table internal/orders/repository.go:13",
+			"foreign-table internal/orders/repository.go:16",
+			"foreign-table internal/orders/repository.go:17",
+			"foreign-table internal/orders/repository.go:18",
+			"foreign-table internal/orders/repository.go:19",
+			"foreign-table internal/orders/repository.go:20",
+			"foreign-table internal/orders/repository.go:21",
+			"foreign-table internal/orders/repository.go:23",
+			"directive internal/orders/repository.go:38",
+			"foreign-table internal/orders/repository.go:38",
+			"foreign-table internal/orders/row.go:5",
 		}},
-		{"old_layout", []string{
+		{"own_migrations", []string{
 			"foreign-key-direction internal/orders/migrations/00001_create_orders.sql:2",
 			"foreign-table internal/orders/repository.go:3",
 		}},
 		{"imports", []string{
-			"import internal/orders/internal/core/core.go:3",
+			"import internal/orders/client/client.go:3",
 			"import internal/orders/module.go:7",
 		}},
 		// What api.go and module.go declare passes, from another module,
@@ -216,7 +216,7 @@ func TestDescription(t *testing.T) {
 			t.Errorf("orders depends on %v", m.DependsOn)
 		}
 	}
-	if shapes["users"] != archtest.Closed || shapes["orders"] != archtest.Closed || shapes["catalog"] != archtest.Flat {
+	if shapes["users"] != archtest.Single || shapes["orders"] != archtest.Single || shapes["catalog"] != archtest.Flat {
 		t.Errorf("shapes: %v", shapes)
 	}
 	if len(p.Tables) != 0 {
@@ -238,7 +238,7 @@ func TestDescription(t *testing.T) {
 		}
 	}
 
-	// A module of one package is single with api.go, flat without.
+	// A module is single with api.go, flat without.
 	shapes = map[string]archtest.Shape{}
 	for _, m := range describe(t, "contracts").Modules {
 		shapes[m.Name] = m.Shape
@@ -258,7 +258,7 @@ func TestDescription(t *testing.T) {
 
 	// The tables a module carries the migrations of are its own, whatever
 	// their names.
-	for _, m := range describe(t, "old_layout").Modules {
+	for _, m := range describe(t, "own_migrations").Modules {
 		if m.Name == "users" && !slices.Equal(m.Tables, []string{"accounts", "users"}) {
 			t.Errorf("users owns %v", m.Tables)
 		}
@@ -301,31 +301,6 @@ func TestEvents(t *testing.T) {
 	}
 }
 
-// An event of a closed part named in the contract by an alias is an
-// event of the contract, published by its module, under the name other
-// modules use.
-func TestAliasedEvents(t *testing.T) {
-	p := describe(t, "aliased_events")
-	if got := found(p); len(got) != 0 {
-		t.Errorf("violations: %v", got)
-	}
-	want := []archtest.Event{
-		{Name: "orders.created", Type: "orders.Created", Publisher: "orders", Subscribers: []string{"notifications"}, File: "internal/orders/internal/core/events.go", Line: 5},
-		{Name: "orders.shipped", Type: "orders.Shipped", Publisher: "orders", Subscribers: []string{}, Public: true, File: "internal/orders/internal/core/events.go", Line: 9},
-	}
-	if !reflect.DeepEqual(p.Events, want) {
-		t.Errorf("events:\n%+v\nwant:\n%+v", p.Events, want)
-	}
-	for _, m := range p.Modules {
-		if m.Name == "orders" && (!reflect.DeepEqual(m.Publishes, []string{"orders.created", "orders.shipped"}) || !reflect.DeepEqual(m.External, []string{"payments.paid"})) {
-			t.Errorf("orders publishes %v, handles %v of other services", m.Publishes, m.External)
-		}
-	}
-	if len(p.Notes) != 0 {
-		t.Errorf("notes: %v", p.Notes)
-	}
-}
-
 // The messages say where, which modules, which rule and what to do.
 func TestMessages(t *testing.T) {
 	messages := map[archtest.Rule]string{}
@@ -342,7 +317,7 @@ func TestMessages(t *testing.T) {
 		archtest.RuleForeignKeyAction:    {"migrations/00002_orders.sql:6:", "orders(seller_id) → users has ON DELETE CASCADE", "RESTRICT or NO ACTION", "Write ON DELETE RESTRICT"},
 		archtest.RuleForeignKeyDirection: {"migrations/00001_init.sql:2:", "users(last_order_id) → orders: users does not depend on orders", "take the contract of orders", "var _ Orders = (*orders.Module)(nil) in internal/users/module.go", "plain column"},
 		archtest.RuleForeignTable:        {"orders names the table \"users\" (after JOIN), which belongs to users", "internal/users/api.go", "archtest:allow"},
-		archtest.RuleImport:              {"orders imports example.com/shop/internal/users/internal/core, which is not the root package of users", "api.go"},
+		archtest.RuleImport:              {"orders imports example.com/shop/internal/users/events, which is not the root package of users", "api.go"},
 		archtest.RuleCannotTell:          {"cannot tell", "DO block", "-- archtest:allow <reason>"},
 		archtest.RuleDirective:           {"without a reason"},
 		archtest.RuleForeignTemplate:     {"internal/invoices/module.go:14:", `invoices renders "orders/index", a page of orders`, "templates/orders/ belongs to orders", "templates/partials/"},

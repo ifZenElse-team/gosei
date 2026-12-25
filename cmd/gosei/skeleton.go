@@ -13,10 +13,9 @@ import (
 // The skeleton of a single-page frontend (React, Vue, Svelte): a router
 // whose pages are listed in routes.ts, the shell around them, the query
 // layer over the typed client (src/api/query.ts, queryClient.ts), the
-// helpers of errors and pages, and a page per module. Frontends generated
-// before it have one start page and plain calls per module; the CLI tells
-// the two apart by the query layer (frontendSkeleton) and never converts one
-// into the other.
+// helpers of errors and pages, and a page per module. A frontend of one of
+// these frameworks without the query layer (frontendSkeleton) is not one
+// gosei wrote: the CLI leaves it alone.
 
 const (
 	// apiQueryName is the query layer of the skeleton, next to the client.
@@ -33,20 +32,8 @@ func frontendSkeleton(dir string, fsd bool) bool {
 }
 
 // Skeleton tells the templates that the frontend is a single-page
-// application with the skeleton: a new one, or one generated with it.
+// application with the skeleton.
 func (d templateData) Skeleton() bool { return d.Vite() && !d.NoSkeleton }
-
-// startPage is the file of the start page of the frontend of the project at
-// dir, relative to frontend/: frontendEntry, or src/App.* of a flat frontend
-// generated before the skeleton.
-func startPage(dir, frontend string, fsd bool) string {
-	if usesVite(frontend) && !fsd {
-		if old := "src/App." + componentExt(frontend); exists(filepath.Join(dir, frontendDir, filepath.FromSlash(old))) {
-			return old
-		}
-	}
-	return frontendEntry(frontend, fsd)
-}
 
 // routesFile is the file that lists the pages of a frontend with the
 // skeleton, relative to frontend/.
@@ -278,9 +265,8 @@ func sessionInSkeleton(dir string, u *ui, before, after templateData) ([][2]stri
 		case err == nil && bytes.Equal(current, fresh[rel]):
 			continue
 		case err == nil && bytes.Equal(current, old[rel]):
-		case err == nil && isFrameworkFile(rel, after.FSD) && generatedFrameworkFile(rel, current):
-			// A framework's file is the generator's by its marker, or by
-			// the text a release wrote before the marker.
+		case err == nil && isFrameworkFile(rel, after.FSD) && readStamp(current).intact:
+			// A framework's file is the generator's by its marker.
 		default:
 			kept = append(kept, frontendDir+"/"+rel)
 			continue
@@ -306,11 +292,15 @@ func sessionInSkeleton(dir string, u *ui, before, after templateData) ([][2]stri
 // moduleFrontend writes a new module into the frontend of the project at
 // e.dir, laid out as fsd says. With the skeleton: the module of the API
 // (type, queries, mutations) and, when page is true, its page with its
-// route. Without (an Astro site, a frontend generated before the
-// skeleton): the plain calls of the module, as such frontends have them.
+// route. In an Astro site: the plain calls of the module. A single-page
+// frontend without the skeleton is left alone.
 func moduleFrontend(e env, u *ui, name, entity string, fsd, page bool) {
 	frontend := projectFrontend(e.dir)
 	skeleton := usesVite(frontend) && frontendSkeleton(e.dir, fsd)
+	if usesVite(frontend) && !skeleton {
+		u.skipped("Frontend", "it has no "+apiDir(fsd)+"/"+apiQueryName+", the query layer the module of the API is written for; write the calls of "+name+" by hand")
+		return
+	}
 	data := templateData{Name: name, FSD: fsd, Frontend: frontend, Auth: projectAuth(e.dir)}.withDemo("", entity)
 	data.ModulePage = skeleton && page
 	written, err := writeModuleAPI(e.dir, data, skeleton)
@@ -319,9 +309,6 @@ func moduleFrontend(e env, u *ui, name, entity string, fsd, page bool) {
 		return
 	}
 	u.done("Wrote the module of the API for the frontend · " + written)
-	if usesVite(frontend) && !skeleton {
-		u.note(`The frontend has no router and query layer, so the module got its calls and no page; "Adopting the skeleton" in the frontend guide (docs/frontend.md) says what a project gains by them.`)
-	}
 	if !data.ModulePage {
 		return
 	}

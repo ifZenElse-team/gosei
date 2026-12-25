@@ -20,8 +20,7 @@ import (
 // gets its stage in the Dockerfile, a new gosei moves the base images.
 // Whether a project has them is never stored: projectState reads it from
 // the files. Pipelines and manifests of a deployment are the work of
-// whoever operates the service; gosei writes none, and those an earlier
-// gosei wrote are the project's own files, which the CLI does not read.
+// whoever operates the service; gosei writes none.
 
 // The images the Dockerfile names. They are pinned and move with the
 // CLI: to update them, take the current tags (Docker Hub for golang and
@@ -114,10 +113,6 @@ func outputName(rel string) string {
 	}
 	return path.Join(segments...)
 }
-
-// noPipelines answers --ci, --deploy, "gosei add ci" and "gosei add
-// deploy", which v0.6.0 had.
-const noPipelines = "gosei no longer generates pipelines or manifests of a deployment: they are the work of whoever operates the service; deployment.md of the gosei guide says what the image needs"
 
 // dockerfile is the file that tells a project has its image.
 const dockerfile = "Dockerfile"
@@ -337,7 +332,7 @@ func addShipTo(e env, u *ui, state projectState, o addOptions) error {
 	}
 	u.done("Wrote the Dockerfile and .dockerignore")
 	// The documents follow: they describe the image now.
-	refreshDocs(e.dir, u, before, after)
+	refreshDocs(e.dir, u, after)
 	remember(e, e.dir)
 
 	var facts [][2]string
