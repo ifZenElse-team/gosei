@@ -587,6 +587,10 @@ func (r guardedRegister) RouteChain(path string) fiber.Register {
 	return guardedRegister{reg: r.reg.RouteChain(path), g: r.g, path: path}
 }
 
+func (r guardedRegister) Name(name string) fiber.Register {
+	return guardedRegister{reg: r.reg.Name(name), g: r.g, path: r.path}
+}
+
 // --- operations ---------------------------------------------------------------
 
 // operationGuard checks the rate limits and then the access of an
