@@ -14,9 +14,6 @@ import (
 	"github.com/ifzenelse-team/gosei/auth/session"
 	"github.com/ifzenelse-team/gosei/auth/session/sessiontest"
 <%- end %>
-<%- if .OwnMigrations %>
-	"github.com/ifzenelse-team/gosei/data"
-<%- end %>
 <%- if ne .DB "none" %>
 	"github.com/ifzenelse-team/gosei/data/datatest"
 <%- end %>
@@ -27,7 +24,7 @@ import (
 	"github.com/ifzenelse-team/gosei/rpc/rpctest"
 
 	"<%.Module%>/internal/<%.Name%>"
-<%- if .ProjectMigrations %>
+<%- if ne .DB "none" %>
 	"<%.Module%>/migrations"
 <%- end %>
 	<%.Name%>v1 "<%.Module%>/proto/<%.Name%>/v1"
@@ -56,18 +53,10 @@ func grpcServer(t *testing.T) *rpctest.Client {
 	t.Helper()
 <%- end %>
 <%- if eq .DB "pgx" %>
-<%- if .ProjectMigrations %>
 	db := datatest.DB(t, migrations.Files())
-<%- else %>
-	db := data.New(datatest.Config(t))
-<%- end %>
 	c := rpctest.New(t, []gosei.Module{<% if .HasAuth %>rpctest.Auth(), <% end %>db, <% if .AuthSession %>session.New(db, session.Config{}), <% end %><%.Name%>.New(db)})
 <%- else if eq .DB "gorm" %>
-<%- if .ProjectMigrations %>
 	db := datatest.DB(t, migrations.Files())
-<%- else %>
-	db := data.New(datatest.Config(t))
-<%- end %>
 	orm := gormdb.New(db)
 	c := rpctest.New(t, []gosei.Module{<% if .HasAuth %>rpctest.Auth(), <% end %>db, <% if .AuthSession %>session.New(db, session.Config{}), <% end %>orm, <%.Name%>.New(orm)})
 <%- else %>

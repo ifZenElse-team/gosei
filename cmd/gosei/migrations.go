@@ -18,36 +18,23 @@ import (
 // migrationsDir is the directory of the project's migrations, at its root.
 const migrationsDir = "migrations"
 
-// movingGuide is where the data guide tells how to move a project whose
-// modules carry their own migrations to one migrations directory.
-const movingGuide = `"Moving to one migrations directory" in the data guide (docs/data.md)`
-
-// projectMigrations tells where the migrations of the project at dir live:
-// true for migrations/ at the root, handed to the database in main.go;
-// false for the layout in which every module with a database ships its own
-// (projects generated before the migrations directory existed). A project
-// without a database yet gets the directory. A project that has one half
-// of the layout and not the other is an error: the CLI never mixes them.
-func projectMigrations(dir, module string) (bool, error) {
+// migrationsReady tells why a migration cannot be added to the project at
+// dir, or returns nil when it can: the migrations of a project are in
+// migrations/ at its root, handed to the database in main.go. A project
+// without a database yet has nothing to be wrong.
+func migrationsReady(dir, module string) error {
 	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
 	if err != nil {
-		// No main.go: nothing to tell from; the layout of new projects.
-		return true, nil
+		return nil // no main.go: nothing to tell from
 	}
-	wired := importsPackage(main, module+"/"+migrationsDir)
-	hasDir := exists(filepath.Join(dir, migrationsDir))
-	switch {
-	case wired && hasDir:
-		return true, nil
-	case wired:
-		return false, fmt.Errorf("main.go imports %s/%s, but the project has no %s/ directory: restore it, with the Go file that embeds the migrations", module, migrationsDir, migrationsDir)
-	case hasDir && projectDB(dir) != dbNone:
-		return false, fmt.Errorf("the project has a %s/ directory, but main.go does not hand it to the database; "+
-			"add data.WithMigrations(migrations.Files()) to data.New in main.go, as described in %s", migrationsDir, movingGuide)
-	case projectDB(dir) != dbNone:
-		return false, nil
+	switch wired := importsPackage(main, module+"/"+migrationsDir); {
+	case wired && !exists(filepath.Join(dir, migrationsDir)):
+		return fmt.Errorf("main.go imports %s/%s, but the project has no %s/ directory: restore it, with the Go file that embeds the migrations", module, migrationsDir, migrationsDir)
+	case !wired && projectDB(dir) != dbNone:
+		return fmt.Errorf("main.go does not hand the migrations of the project to the database: "+
+			"add data.WithMigrations(migrations.Files()) to data.New in main.go, with the package %s/ that embeds them (\"Migrations\" in the data guide, docs/data.md)", migrationsDir)
 	}
-	return true, nil
+	return nil
 }
 
 // importsPackage reports whether the Go source imports the package.
@@ -101,14 +88,11 @@ func writeMigrationsPackage(dir string, data templateData) error {
 }
 
 // writeModuleMigration writes the first migration of a module — the table
-// of its entity, or of the items of a pipeline, from the module templates
-// in templateDir — into migrations/ of the project, numbered after the last
+// of its entity (template module.sql), or of the items of a pipeline
+// (pipeline.sql) — into migrations/ of the project, numbered after the last
 // one there, and returns its path relative to the project.
-func writeModuleMigration(dir, templateDir string, data templateData) (string, error) {
-	own := data
-	own.ProjectMigrations = false
-	own.IntoProjectMigrations = true
-	content, err := renderFile(templateDir, "migrations/00001_create_"+data.Name+".sql", own)
+func writeModuleMigration(dir, template string, data templateData) (string, error) {
+	content, err := renderFile("templates/migration", template, data)
 	if err != nil {
 		return "", err
 	}
@@ -182,14 +166,8 @@ func generateMigration(dir, name string) (string, error) {
 	if projectDB(dir) == dbNone {
 		return "", errors.New(`the project has no database: add one with "gosei add db pgx" (or gorm), then add migrations`)
 	}
-	project, err := projectMigrations(dir, module)
-	if err != nil {
+	if err := migrationsReady(dir, module); err != nil {
 		return "", err
-	}
-	if !project {
-		return "", fmt.Errorf("the modules of this project carry their own migrations (internal/<name>/migrations/), "+
-			"so there is no one sequence to add to: add the file to the module that owns the table, numbered after its last one, "+
-			"or move the project to one migrations directory, as described in %s", movingGuide)
 	}
 	file, err := nextMigration(filepath.Join(dir, migrationsDir), name)
 	if err != nil {

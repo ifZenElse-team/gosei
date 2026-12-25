@@ -38,22 +38,18 @@ func generatePipelineModule(e env, u *ui, name, db string) error {
 		return fmt.Errorf("internal/%s already exists", name)
 	}
 	if db != dbNone {
-		project, err := projectMigrations(e.dir, modulePath)
-		if err != nil {
+		if err := migrationsReady(e.dir, modulePath); err != nil {
 			return err
-		}
-		if !project {
-			return fmt.Errorf("--pipeline writes the migration of its table into %s/ of the project, and the modules of this project carry their own; move them first, as described in %s", migrationsDir, movingGuide)
 		}
 	}
 
-	data := templateData{App: path.Base(modulePath), Module: modulePath, Name: name, DB: db, Frontend: feNone, ProjectMigrations: true}
+	data := templateData{App: path.Base(modulePath), Module: modulePath, Name: name, DB: db, Frontend: feNone}
 	if err := render(pipelineTemplates, target, data); err != nil {
 		return err
 	}
 	u.done("Created internal/" + name + ", a pipeline: the job " + name + ".process, its handler, the storage of its items, tests")
 	if db != dbNone {
-		migration, err := writeModuleMigration(e.dir, pipelineTemplates, data)
+		migration, err := writeModuleMigration(e.dir, "pipeline.sql", data)
 		if err != nil {
 			return err
 		}

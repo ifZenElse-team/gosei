@@ -14,41 +14,20 @@ import (
 
 // The paths of the sign-in and the sign-out, and the templates of the pages
 // of WithPages: the templates of the site, in its directory auth/
-// (templates/auth/sign-in.html is "auth/sign-in"), or at the top of the
-// templates of a site generated before that layout
-// (internal/site/templates/sign-in.html is "sign-in"). The paths of the
+// (templates/auth/sign-in.html is "auth/sign-in"). The paths of the
 // pages of the flows are those of the links (SignUpPath, …).
 const (
 	SignInPath  = "/sign-in"
 	SignOutPath = "/sign-out"
 
-	SignInTemplate         = "sign-in"
-	SignUpTemplate         = "sign-up"
-	VerifyTemplate         = "verify"
-	InvitationTemplate     = "invitation"
-	ForgotPasswordTemplate = "forgot-password"
-	ResetPasswordTemplate  = "reset-password"
-	AccountTemplate        = "account"
+	SignInTemplate         = "auth/sign-in"
+	SignUpTemplate         = "auth/sign-up"
+	VerifyTemplate         = "auth/verify"
+	InvitationTemplate     = "auth/invitation"
+	ForgotPasswordTemplate = "auth/forgot-password"
+	ResetPasswordTemplate  = "auth/reset-password"
+	AccountTemplate        = "auth/account"
 )
-
-// templateDir is the directory of the templates of the pages of WithPages
-// among the templates of the site.
-const templateDir = "auth/"
-
-// template is the name the site gives the template of a page of WithPages:
-// auth/<name>, or <name> in a site of the earlier layout, which has it at
-// the top of its templates.
-func (m *Module) template(name string) string {
-	if m.views != nil && !m.views.Has(templateDir+name) && m.views.Has(name) {
-		return name
-	}
-	return templateDir + name
-}
-
-// has reports whether the site has the template of a page, in either place.
-func (m *Module) has(name string) bool {
-	return m.views.Has(templateDir+name) || m.views.Has(name)
-}
 
 // pageRoutes registers the pages of WithPages: the sign-in and the
 // sign-out, the account page when the site has its template, and the pages
@@ -57,9 +36,8 @@ func (m *Module) pageRoutes(f fiber.Router) {
 	f.Get(SignInPath, web.Public(), m.signInPage)
 	f.Post(SignInPath, web.Public(), signInLimit, web.OnRefusal(m.refusedSignIn), m.signInForm)
 	f.Post(SignOutPath, web.Public(), m.signOutForm)
-	// The account page of a site of v0.7.0, which has no template for it,
-	// is not served, rather than failing.
-	if m.views != nil && m.has(AccountTemplate) {
+	// A site without the template of the account page does not serve it.
+	if m.views != nil && m.views.Has(AccountTemplate) {
 		f.Get(AccountPath, web.SignedIn(), m.accountPage)
 		f.Post(AccountPath, web.SignedIn(), m.accountNameForm)
 		f.Post(AccountPath+"/password", web.SignedIn(), m.accountPasswordForm)
@@ -117,7 +95,7 @@ func (m *Module) signInPage(c fiber.Ctx) error {
 		return c.Redirect().Status(fiber.StatusSeeOther).To(next)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.Render(m.template(SignInTemplate), SignInPage{Next: next})
+	return c.Render(SignInTemplate, SignInPage{Next: next})
 }
 
 func (m *Module) signInForm(c fiber.Ctx) error {
@@ -132,7 +110,7 @@ func (m *Module) signInForm(c fiber.Ctx) error {
 		return err
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.Status(p.Status).Render(m.template(SignInTemplate), SignInPage{Email: email, Error: p.Detail, Next: next})
+	return c.Status(p.Status).Render(SignInTemplate, SignInPage{Email: email, Error: p.Detail, Next: next})
 }
 
 // refusedSignIn is the sign-in page again for a sign-in refused before the
@@ -145,7 +123,7 @@ func (m *Module) refusedSignIn(c fiber.Ctx, p *web.Problem) error {
 		page.Error = "Too many sign-ins from this address. Try again in " + waitWords(page.RetryAfter) + "."
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.Status(p.Status).Render(m.template(SignInTemplate), page)
+	return c.Status(p.Status).Render(SignInTemplate, page)
 }
 
 // waitWords says a wait of seconds as a person reads it: "1 second", "45
@@ -298,7 +276,7 @@ func (m *Module) signUpPage(c fiber.Ctx) error {
 		return c.Redirect().Status(fiber.StatusSeeOther).To("/")
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.Render(m.template(SignUpTemplate), SignUpPage{Sent: c.Query("sent") != "", MinPasswordLength: m.cfg.MinPasswordLength})
+	return c.Render(SignUpTemplate, SignUpPage{Sent: c.Query("sent") != "", MinPasswordLength: m.cfg.MinPasswordLength})
 }
 
 func (m *Module) signUpForm(c fiber.Ctx) error {
@@ -307,13 +285,13 @@ func (m *Module) signUpForm(c fiber.Ctx) error {
 		return SignUpPath + "?sent=1", fieldErrors(err, map[string]string{"email": "body.email", "name": "body.name", "password": "body.password"})
 	}, func(form view.Form) error {
 		c.Set(fiber.HeaderCacheControl, "no-store")
-		return c.Render(m.template(SignUpTemplate), SignUpPage{Form: form, MinPasswordLength: m.cfg.MinPasswordLength})
+		return c.Render(SignUpTemplate, SignUpPage{Form: form, MinPasswordLength: m.cfg.MinPasswordLength})
 	})
 }
 
 func (m *Module) verifyPage(c fiber.Ctx) error {
 	linkPage(c)
-	return c.Render(m.template(VerifyTemplate), VerifyPage{Form: view.FormOf(TokenRequest{Token: c.Query("token")}), Done: c.Query("done") != ""})
+	return c.Render(VerifyTemplate, VerifyPage{Form: view.FormOf(TokenRequest{Token: c.Query("token")}), Done: c.Query("done") != ""})
 }
 
 func (m *Module) verifyForm(c fiber.Ctx) error {
@@ -322,7 +300,7 @@ func (m *Module) verifyForm(c fiber.Ctx) error {
 		return VerifyPath + "?done=1", tokenField(err)
 	}, func(form view.Form) error {
 		linkPage(c)
-		return c.Render(m.template(VerifyTemplate), VerifyPage{Form: form})
+		return c.Render(VerifyTemplate, VerifyPage{Form: form})
 	})
 }
 
@@ -338,7 +316,7 @@ func (m *Module) invitationPage(c fiber.Ctx) error {
 		return err
 	}
 	page.Form = view.FormOf(AcceptInvitationRequest{Token: token, Name: in.Name})
-	return c.Render(m.template(InvitationTemplate), page)
+	return c.Render(InvitationTemplate, page)
 }
 
 func (m *Module) invitationForm(c fiber.Ctx) error {
@@ -351,13 +329,13 @@ func (m *Module) invitationForm(c fiber.Ctx) error {
 		if in, err := m.invitationByToken(c.Context(), form.Value("token")); err == nil {
 			page.Email = in.Email
 		}
-		return c.Render(m.template(InvitationTemplate), page)
+		return c.Render(InvitationTemplate, page)
 	})
 }
 
 func (m *Module) forgotPasswordPage(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.Render(m.template(ForgotPasswordTemplate), ForgotPasswordPage{Sent: c.Query("sent") != ""})
+	return c.Render(ForgotPasswordTemplate, ForgotPasswordPage{Sent: c.Query("sent") != ""})
 }
 
 func (m *Module) forgotPasswordForm(c fiber.Ctx) error {
@@ -365,13 +343,13 @@ func (m *Module) forgotPasswordForm(c fiber.Ctx) error {
 		return ForgotPasswordPath + "?sent=1", m.RequestPasswordReset(c.Context(), in.Body.Email)
 	}, func(form view.Form) error {
 		c.Set(fiber.HeaderCacheControl, "no-store")
-		return c.Render(m.template(ForgotPasswordTemplate), ForgotPasswordPage{Form: form})
+		return c.Render(ForgotPasswordTemplate, ForgotPasswordPage{Form: form})
 	})
 }
 
 func (m *Module) resetPasswordPage(c fiber.Ctx) error {
 	linkPage(c)
-	return c.Render(m.template(ResetPasswordTemplate), ResetPasswordPage{Form: view.FormOf(ResetPasswordRequest{Token: c.Query("token")}), MinPasswordLength: m.cfg.MinPasswordLength})
+	return c.Render(ResetPasswordTemplate, ResetPasswordPage{Form: view.FormOf(ResetPasswordRequest{Token: c.Query("token")}), MinPasswordLength: m.cfg.MinPasswordLength})
 }
 
 func (m *Module) resetPasswordForm(c fiber.Ctx) error {
@@ -380,7 +358,7 @@ func (m *Module) resetPasswordForm(c fiber.Ctx) error {
 		return "/", tokenField(fieldErrors(err, map[string]string{"password": "body.password"}))
 	}, func(form view.Form) error {
 		linkPage(c)
-		return c.Render(m.template(ResetPasswordTemplate), ResetPasswordPage{Form: form, MinPasswordLength: m.cfg.MinPasswordLength})
+		return c.Render(ResetPasswordTemplate, ResetPasswordPage{Form: form, MinPasswordLength: m.cfg.MinPasswordLength})
 	})
 }
 
@@ -408,7 +386,7 @@ func (m *Module) account(c fiber.Ctx, name, password view.Form) error {
 		}
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.Render(m.template(AccountTemplate), page)
+	return c.Render(AccountTemplate, page)
 }
 
 func (m *Module) accountPage(c fiber.Ctx) error { return m.account(c, view.Form{}, view.Form{}) }

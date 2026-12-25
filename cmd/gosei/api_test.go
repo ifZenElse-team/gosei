@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -367,10 +368,9 @@ func TestGenModuleInAProjectWithAFrontend(t *testing.T) {
 	}
 }
 
-// TestGenModuleInAFrontendWithoutTheSkeleton: a frontend generated before
-// the router and the query layer gets the calls of a new module as it got
-// them then, and no page; the command says what adopting the skeleton
-// brings. The project is the only record of which kind it is.
+// TestGenModuleInAFrontendWithoutTheSkeleton: a frontend whose query layer
+// the project removed gets nothing of a new module but the API types, and
+// the command says so.
 func TestGenModuleInAFrontendWithoutTheSkeleton(t *testing.T) {
 	ctx := context.Background()
 	for _, fsd := range []bool{false, true} {
@@ -381,30 +381,22 @@ func TestGenModuleInAFrontendWithoutTheSkeleton(t *testing.T) {
 		} else {
 			root, r, _ = frontendProject(t, false)
 		}
-		// What a frontend of v0.6.0 has in place of the skeleton.
 		if err := os.Remove(filepath.Join(root, frontendDir, apiDir(fsd), apiQueryName)); err != nil {
 			t.Fatal(err)
 		}
+		before := moduleTree(t, filepath.Join(root, frontendDir, "src"))
 		routes := read(t, filepath.Join(root, frontendDir, routesFile(fsd)))
 		e, out := r.env(root)
 		if err := run(ctx, []string{"gen", "module", "--resource", "payments"}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		calls := "frontend/src/api/payments.ts"
-		if fsd {
-			calls = "frontend/src/entities/payment/api/payments.ts"
-			has(t, root, "frontend/src/entities/payment/index.ts", "export { createPayment, latestPayments } from './api/payments'")
-		}
-		has(t, root, calls, "export async function latestPayments", "export function createPayment", "client.GET('/v1/payments'")
-		for _, page := range []string{"frontend/src/pages/PaymentsPage.tsx", "frontend/src/pages/payments"} {
-			if _, err := os.Stat(filepath.Join(root, page)); err == nil {
-				t.Errorf("fsd=%v: %s must not be written without the skeleton", fsd, page)
-			}
+		if after := moduleTree(t, filepath.Join(root, frontendDir, "src")); !slices.Equal(after, before) {
+			t.Errorf("fsd=%v: the frontend was written into: %v", fsd, after)
 		}
 		if read(t, filepath.Join(root, frontendDir, routesFile(fsd))) != routes {
 			t.Errorf("fsd=%v: the routes must be left alone", fsd)
 		}
-		if !strings.Contains(out.String(), `"Adopting the skeleton" in the frontend guide`) {
+		if !strings.Contains(out.String(), "write the calls of payments by hand") {
 			t.Errorf("fsd=%v: got:\n%s", fsd, out)
 		}
 	}

@@ -28,8 +28,7 @@ deployment — is the project's: it is neither read nor reported.
 
 A file is refreshed only while its marker (the last line,
 <!-- gosei:generated … --> or the same in a # or // comment) says it is
-still what gosei wrote; a framework's file of a frontend generated before
-the marker is recognised by its text. The text between the two
+still what gosei wrote. The text between the two
 gosei:project lines above the marker of a document is the project's own
 section: it is not covered by the marker and is carried over as it is.
 A file edited elsewhere, or one without its marker, is the project's and
@@ -76,7 +75,7 @@ func refreshProjectDocs(e env, u *ui, check, offer bool) error {
 	u.intro("docs of " + state.app)
 	var behind []string
 	for _, name := range keptFiles(e.dir, data) {
-		d := examineDoc(e.dir, name, data, data)
+		d := examineDoc(e.dir, name, data)
 		switch d.state {
 		case docMissing:
 			u.skipped(name, "not in the project")
@@ -168,7 +167,7 @@ func docsBehind(dir string) []string {
 	data := state.data()
 	var behind []string
 	for _, name := range keptFiles(dir, data) {
-		if examineDoc(dir, name, data, data).state == docBehind {
+		if examineDoc(dir, name, data).state == docBehind {
 			behind = append(behind, name)
 		}
 	}

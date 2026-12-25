@@ -112,20 +112,8 @@ type projectState struct {
 	grpcPort int
 	kind     string // app or service, as the marker of its documents records
 	broker   string // none or nats
-	// contracts tells that the modules of the project have a contract,
-	// and its architecture test checks them.
-	contracts bool
-	// closed tells that modules of the project have a closed part
-	// (internal/<name>/internal/), the shape of gosei v0.5.0 to v0.8.0.
-	closed bool
-	// migrations tells that the project keeps its migrations in
-	// migrations/ at the root rather than in its modules.
-	migrations bool
 	// It has the Dockerfile of its image (ship.go).
 	docker bool
-	// main.go assembles the application in a function the tests of
-	// main_test.go run too (assembled).
-	assembled bool
 }
 
 func inspectProject(dir string) (projectState, error) {
@@ -146,39 +134,22 @@ func inspectProject(dir string) (projectState, error) {
 		}
 		return fallback
 	}
-	// A project whose layout is half moved is described as the old one: its
-	// README.md and AGENTS.md are then left as they are.
-	migrations, _ := projectMigrations(dir, module)
 	return projectState{
-		migrations: migrations,
-		dir:        dir,
-		module:     module,
-		app:        path.Base(module),
-		db:         projectDB(dir),
-		frontend:   projectFrontend(dir),
-		fsd:        projectFSD(dir),
-		auth:       projectAuth(dir),
-		port:       number("WEB__PORT", 8080),
-		dbPort:     number("DATABASE__PORT", 5432),
-		grpc:       projectGRPC(dir),
-		grpcPort:   number("GRPC__PORT", defaultGRPCPort),
-		kind:       projectKind(dir),
-		broker:     projectBroker(dir),
-		// architecture_test.go is written only into projects whose modules
-		// have a contract.
-		contracts: exists(filepath.Join(dir, "architecture_test.go")),
-		closed:    closedModules(dir),
-		docker:    exists(filepath.Join(dir, dockerfile)),
-		assembled: assembled(dir),
+		dir:      dir,
+		module:   module,
+		app:      path.Base(module),
+		db:       projectDB(dir),
+		frontend: projectFrontend(dir),
+		fsd:      projectFSD(dir),
+		auth:     projectAuth(dir),
+		port:     number("WEB__PORT", 8080),
+		dbPort:   number("DATABASE__PORT", 5432),
+		grpc:     projectGRPC(dir),
+		grpcPort: number("GRPC__PORT", defaultGRPCPort),
+		kind:     projectKind(dir),
+		broker:   projectBroker(dir),
+		docker:   exists(filepath.Join(dir, dockerfile)),
 	}, nil
-}
-
-// assembled reports whether main.go of the project assembles the
-// application in func assemble and main_test.go runs it: the shape of a
-// project generated since that function came. It is read, never stored.
-func assembled(dir string) bool {
-	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
-	return err == nil && bytes.Contains(main, []byte("\nfunc assemble(")) && exists(filepath.Join(dir, "main_test.go"))
 }
 
 // projectFrontend tells which frontend framework the project uses, by the
@@ -212,31 +183,17 @@ func (p projectState) data() templateData {
 		App: p.app, Module: p.module, Port: p.port,
 		DB: p.db, DBPort: p.dbPort, DBName: databaseName(p.app),
 		Frontend: frontend, FrontendName: frontendLabel(frontend), FSD: p.fsd && usesVite(frontend),
-		Auth:              p.auth,
-		ProjectMigrations: p.db != dbNone && p.migrations,
-		GRPC:              p.grpc, GRPCPort: p.grpcPort,
+		Auth: p.auth,
+		GRPC: p.grpc, GRPCPort: p.grpcPort,
 		Kind: p.kind, Broker: p.broker,
-		// The shape of the frontend, read from the project like the shape
-		// of the modules: one generated before the skeleton keeps it.
-		NoSkeleton:      usesVite(frontend) && !frontendSkeleton(p.dir, p.fsd),
-		ModuleContracts: p.contracts,
-		RootTemplates:   rootTemplates(p.dir),
-		ClosedModules:   p.contracts && p.closed,
-		// Events is the shape of documents before the marker; refreshDocs
-		// tells which ones a project without the marker has.
-		Events:     true,
+		NoSkeleton: usesVite(frontend) && !frontendSkeleton(p.dir, p.fsd),
 		Docker:     p.docker,
-		Assembled:  p.assembled,
 		GoVersion:  goDirective(p.dir),
 		ProjectDir: p.dir,
 	}
 }
 
 func add(ctx context.Context, e env, u *ui, o addOptions) error {
-	if o.Kind == "ci" || o.Kind == "deploy" {
-		// Commands of v0.6.0; said plainly for those who still ask for them.
-		return errors.New(noPipelines)
-	}
 	state, err := inspectProject(e.dir)
 	if err != nil {
 		return err
@@ -537,7 +494,7 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		)
 	}
 
-	refreshDocs(e.dir, u, before, after)
+	refreshDocs(e.dir, u, after)
 
 	frontend := e
 	frontend.dir = filepath.Join(e.dir, frontendDir)
@@ -587,9 +544,8 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 
 var (
 	createRequest = regexp.MustCompile(`type Create(\w+)Request struct \{\s*Name\s+string`)
-	// uuidResponse is the ID of the response of a module generated with
-	// UUID keys; a module generated before has an int64 one, and a list
-	// oldest first, which the calls of the start page do not fit.
+	// uuidResponse is the ID of the response of a generated module; the
+	// calls of the start page do not fit a module with another one.
 	uuidResponse = regexp.MustCompile(`\bID\s+uuid\.UUID\s+` + "`" + `json:"id"` + "`")
 )
 
@@ -674,7 +630,7 @@ func addPagesTo(e env, u *ui, state projectState, o addOptions) error {
 		)
 	}
 
-	refreshDocs(e.dir, u, before, after)
+	refreshDocs(e.dir, u, after)
 	remember(e, e.dir)
 
 	facts := [][2]string{
@@ -763,7 +719,6 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 	before := state.data()
 	after := before
 	after.DB, after.DBPort, after.ComposeName = o.Variant, o.DBPort, newComposeProject(state.app)
-	after.ProjectMigrations = true
 	if exists(filepath.Join(e.dir, migrationsDir)) && !exists(filepath.Join(e.dir, migrationsDir, "migrations.go")) {
 		return fmt.Errorf("%s/ already exists and is not the migrations package of gosei; move it away or remove it first", migrationsDir)
 	}
@@ -834,7 +789,7 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		}
 	}
 
-	refreshDocs(e.dir, u, before, after)
+	refreshDocs(e.dir, u, after)
 
 	arg := constructorArg(o.Variant)
 	facts := [][2]string{
@@ -979,7 +934,7 @@ func inMemory(dir, module string) bool {
 
 // addAuthTo makes the project sign users in: the way of signing in in
 // main.go and config.go, its settings in .env, and — for own accounts — the
-// sign-in page of a site or the account block of a frontend. Existing
+// sign-in page of a site or of a frontend. Existing
 // modules are not rewritten: their operations, which declare no access, now
 // require a signed-in user.
 func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptions) error {
@@ -1058,7 +1013,7 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 		}
 	}
 
-	refreshDocs(e.dir, u, before, after)
+	refreshDocs(e.dir, u, after)
 	remember(e, e.dir)
 
 	facts := authFacts(o.Variant)
@@ -1075,20 +1030,20 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 }
 
 // writeSessionPieces writes what own accounts bring besides the wiring:
-// the sign-in page of a site, or the session calls and the account block of
-// a frontend. Files that exist are left alone. It returns lines for the
+// the pages of a site; the sign-in page and the guards of a single-page
+// frontend; the session calls and the account block of an Astro site. Files
+// that exist are left alone. It returns lines for the
 // summary.
 func writeSessionPieces(e env, u *ui, state projectState, data templateData) ([][2]string, error) {
 	var facts [][2]string
 	switch {
 	case state.frontend == feTemplates && exists(filepath.Join(e.dir, "internal", "site")):
-		if signIn := sessionPagePath(e.dir, sessionPages[0]); exists(filepath.Join(e.dir, filepath.FromSlash(signIn))) {
+		if signIn := sessionPages[0]; exists(filepath.Join(e.dir, filepath.FromSlash(signIn))) {
 			return nil, fmt.Errorf("%s already exists; move it away or remove it first", signIn)
 		}
 		var written []string
 		for _, rel := range sessionPages {
-			to := sessionPagePath(e.dir, rel)
-			page := filepath.Join(e.dir, filepath.FromSlash(to))
+			page := filepath.Join(e.dir, filepath.FromSlash(rel))
 			if exists(page) {
 				continue
 			}
@@ -1099,13 +1054,17 @@ func writeSessionPieces(e env, u *ui, state projectState, data templateData) ([]
 			if err := writeFile(page, content); err != nil {
 				return nil, err
 			}
-			written = append(written, to)
+			written = append(written, rel)
 		}
 		u.done("Wrote the pages of the accounts · " + strings.Join(written, ", "))
 		facts = append(facts, [2]string{"Layout", "internal/site is not rewritten: its layout shows who is signed in and the sign-out form when it asks user and can (\"The layout and the request\" in the pages guide)"})
-	case usesVite(state.frontend) && frontendSkeleton(e.dir, state.fsd):
+	case usesVite(state.frontend):
+		if !frontendSkeleton(e.dir, state.fsd) {
+			u.skipped("Frontend", "it has no "+apiDir(state.fsd)+"/"+apiQueryName+", the query layer the sign-in page is written for; call /v1/auth from it by hand (\"Frontend\" in the auth guide)")
+			return nil, nil
+		}
 		return sessionInSkeleton(e.dir, u, state.data(), data)
-	case isJSFrontend(state.frontend):
+	case state.frontend == feAstro:
 		var written []string
 		err := renderAccountFiles(e.dir, data, func(rel string) { written = append(written, rel) })
 		if err != nil {
@@ -1119,33 +1078,15 @@ func writeSessionPieces(e env, u *ui, state projectState, data templateData) ([]
 	return facts, nil
 }
 
-// renderAccountFiles writes the files of the frontend that own accounts
+// renderAccountFiles writes the files of an Astro site that own accounts
 // bring — the session calls of the API client and the account block — that
 // do not exist yet, reporting each.
 func renderAccountFiles(target string, data templateData, wrote func(rel string)) error {
 	dir := filepath.Join(target, frontendDir)
-	// An Astro site has its block in its own templates; a single-page
-	// frontend without the skeleton gets the block it was generated with.
-	sets := []string{"templates/frontend/common", "templates/frontend/" + data.Frontend}
-	if usesVite(data.Frontend) {
-		sets[1] = "templates/frontend/legacy/" + data.Frontend
-	}
-	if data.FSD {
-		sets = append(sets, "templates/frontend/legacy/fsd/"+data.Frontend)
-	}
-	for _, set := range sets {
+	for _, set := range []string{"templates/frontend/common", "templates/frontend/" + feAstro} {
 		err := renderEach(set, data, func(rel string, content []byte) error {
-			if !isSessionFile(rel) {
-				return nil
-			}
-			if data.FSD && !strings.HasPrefix(set, "templates/frontend/fsd/") {
-				var keep bool
-				if rel, keep = fsdPath(rel); !keep {
-					return nil
-				}
-			}
 			out := filepath.Join(dir, filepath.FromSlash(rel))
-			if exists(out) {
+			if !isSessionFile(rel) || exists(out) {
 				return nil
 			}
 			wrote(frontendDir + "/" + rel)
@@ -1155,18 +1096,7 @@ func renderAccountFiles(target string, data templateData, wrote func(rel string)
 			return err
 		}
 	}
-	if !data.FSD {
-		return nil
-	}
-	// The public API of the api segment exports the session calls.
-	index := filepath.Join(dir, apiDirFSD, "index.ts")
-	current, err := os.ReadFile(index)
-	if err != nil || bytes.Contains(current, []byte("'./session'")) {
-		return nil
-	}
-	current = append(bytes.TrimRight(current, "\n"), "\nexport { me, signIn, signOut } from './session'\nexport type { Me } from './session'\n"...)
-	wrote(frontendDir + "/" + apiDirFSD + "/index.ts")
-	return os.WriteFile(index, current, 0o644)
+	return nil
 }
 
 // wireAuth adds the way of signing in to config.go and main.go. Both files
@@ -1342,7 +1272,7 @@ func addBrokerTo(ctx context.Context, e env, u *ui, state projectState, o addOpt
 		}
 	}
 
-	refreshDocs(e.dir, u, before, after)
+	refreshDocs(e.dir, u, after)
 	remember(e, e.dir)
 	u.outro("The broker is added", []string{
 		"docker run --rm -p 127.0.0.1:4222:4222 nats:2 -js  # NATS for local development",
@@ -1456,36 +1386,9 @@ func brokerManual(db string) []string {
 
 // --- shared -----------------------------------------------------------------
 
-// coreDir is where a module generated by gosei v0.5.0 to v0.8.0 keeps
-// everything but its contract and its assembly, relative to the module.
-// The CLI reads it and never writes it.
-const coreDir = "internal/core"
-
-// moduleFile is the path of a file of a module of the project: in its
-// closed part (internal/<module>/internal/core) when it is there, otherwise
-// in the module directory itself — a module of one package, as gosei
-// generates them, or a flat module of v0.4.0, which keep their files in the
-// same places. The shape is never stored; it is read from each module.
+// moduleFile is the path of a file of a module of the project.
 func moduleFile(dir, module, name string) string {
-	closed := filepath.Join(dir, "internal", module, filepath.FromSlash(coreDir), name)
-	if exists(closed) {
-		return closed
-	}
 	return filepath.Join(dir, "internal", module, name)
-}
-
-// closedModules reports whether a module of the project has a closed part,
-// internal/<module>/internal/<package>, as gosei v0.5.0 to v0.8.0
-// generated them.
-func closedModules(dir string) bool {
-	found, _ := filepath.Glob(filepath.Join(dir, "internal", "*", "internal", "*", "*.go"))
-	for _, f := range found {
-		module := filepath.Dir(filepath.Dir(filepath.Dir(f)))
-		if exists(filepath.Join(module, "module.go")) {
-			return true
-		}
-	}
-	return false
 }
 
 // editFile applies an edit to a Go file and writes the result, formatted.
@@ -1563,16 +1466,13 @@ func appendSection(dir, name, present, from string, data templateData) error {
 // new shape — but only a file that is still exactly what the generator
 // wrote. A file somebody edited is theirs, and is left alone with a note.
 //
-// A document written since the marker exists is recognised by it
-// (stamp.go). One written before has no marker and is recognised by
-// rendering what earlier versions wrote — the frozen templates of
-// templates/legacy, with the flags that reproduce each rendering — from the
-// state of the project before the change. Either way it is written anew
-// from the current templates, with a marker.
-func refreshDocs(dir string, u *ui, before, after templateData) {
+// The marker at its end tells (stamp.go): a document is written anew from
+// the current templates, with a marker, while its text is the one its
+// marker records.
+func refreshDocs(dir string, u *ui, data templateData) {
 	var updated, updatedShip, updatedFrontend, kept, keptShip, keptFrontend []string
-	for _, name := range keptFiles(dir, after) {
-		d := examineDoc(dir, name, before, after)
+	for _, name := range keptFiles(dir, data) {
+		d := examineDoc(dir, name, data)
 		switch d.state {
 		case docMissing, docCurrent:
 			continue
@@ -1602,7 +1502,7 @@ func refreshDocs(dir string, u *ui, before, after templateData) {
 	}
 	if len(updatedFrontend) > 0 {
 		u.done("Updated the framework's files of the frontend · " + strings.Join(updatedFrontend, ", "))
-		if behind := librariesBehind(dir, after); len(behind) > 0 {
+		if behind := librariesBehind(dir, data); len(behind) > 0 {
 			u.note(librariesNote(behind))
 		}
 	}
@@ -1662,44 +1562,27 @@ type doc struct {
 	fresh []byte // the rendering for the project now, with its marker
 }
 
-// examineDoc tells what the document name of the project at dir is — the
-// project as before describes it, for the renderings of earlier versions —
-// and renders it as gosei writes it now for the project as after describes
-// it. A document whose marker matches its text, or that is one of the
-// renderings before the marker, is the generator's; any other is the
-// user's.
-func examineDoc(dir, name string, before, after templateData) doc {
+// examineDoc tells what the document name of the project at dir is, and
+// renders it as gosei writes it now for the project data describes. A
+// document whose marker matches its text is the generator's; any other is
+// the user's.
+func examineDoc(dir, name string, data templateData) doc {
 	if isFrameworkFileName(name) {
-		return examineFrameworkFile(dir, name, after)
+		return examineFrameworkFile(dir, name, data)
 	}
 	current, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 	if err != nil {
 		return doc{state: docMissing}
 	}
-	fresh := after
-	generated := false
 	templateDir := "templates/project"
 	if ship := shipFiles()[name]; ship != "" {
-		// A file of shipping has had its marker from the start.
 		templateDir = ship
-		s := readStamp(current)
-		generated = s.intact
-		if s.found {
-			fresh.Kind = s.kind
-		}
-	} else if s := readStamp(current); s.found {
-		generated = s.intact
-		fresh.Kind = s.kind
-	} else {
-		var contracts bool
-		generated, contracts = legacyDocument(name, current, before)
-		// A project generated before modules had a contract keeps
-		// documents of flat modules.
-		if generated {
-			fresh.ModuleContracts = contracts
-		}
 	}
-	content, err := renderFile(templateDir, name, fresh)
+	s := readStamp(current)
+	if s.found {
+		data.Kind = s.kind
+	}
+	content, err := renderFile(templateDir, name, data)
 	if err != nil {
 		return doc{state: docEdited}
 	}
@@ -1709,33 +1592,10 @@ func examineDoc(dir, name string, before, after templateData) doc {
 		content = carryRegion(content, current)
 	}
 	switch {
-	case !generated:
+	case !s.intact:
 		return doc{state: docEdited, fresh: content}
 	case bytes.Equal(current, content):
 		return doc{state: docCurrent, fresh: content}
 	}
 	return doc{state: docBehind, fresh: content}
-}
-
-// legacyDocument reports whether a document without a marker is one of the
-// renderings of earlier versions for the project described by before, and
-// whether that rendering describes modules with a contract. The renderings,
-// newest first: modules with a contract and events; with a contract and
-// without events; flat modules (v0.4.0 and before). Each of them as the
-// current main wrote it before the marker, as v0.5.0 wrote it (without the
-// error codes and what came after), and as v0.4.0 wrote it (a bare
-// "gofmt -l ."). Those templates are frozen: new text goes into
-// templates/project only.
-func legacyDocument(name string, current []byte, before templateData) (generated, contracts bool) {
-	for _, shape := range []struct{ contracts, events bool }{{true, true}, {true, false}, {false, false}} {
-		for _, earlier := range []struct{ gofmtList, preErrorCodes bool }{{false, false}, {false, true}, {true, true}} {
-			b := before
-			b.ModuleContracts, b.Events = shape.contracts, shape.events
-			b.GofmtList, b.PreErrorCodes = earlier.gofmtList, earlier.preErrorCodes
-			if original, err := renderFile("templates/legacy", name, b); err == nil && bytes.Equal(current, original) {
-				return true, shape.contracts
-			}
-		}
-	}
-	return false, false
 }

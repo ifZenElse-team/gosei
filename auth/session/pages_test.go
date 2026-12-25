@@ -37,9 +37,9 @@ func (orders) Routes(r *web.Router) {
 
 func TestSignInPages(t *testing.T) {
 	shell := fstest.MapFS{
-		"templates/layout.html":  file(`{{block "content" .}}{{end}}`),
-		"templates/error.html":   file(`{{define "content"}}error {{.Status}}{{end}}`),
-		"templates/sign-in.html": file(`{{define "content"}}sign in|{{.Email}}|{{.Error}}|{{.Next}}{{end}}`),
+		"layout.html":       file(`{{block "content" .}}{{end}}`),
+		"error.html":        file(`{{define "content"}}error {{.Status}}{{end}}`),
+		"auth/sign-in.html": file(`{{define "content"}}sign in|{{.Email}}|{{.Error}}|{{.Next}}{{end}}`),
 	}
 	engine := view.New(view.Config{}, shell)
 	db := data.New(datatest.Config(t))
@@ -96,9 +96,9 @@ func TestSignInPages(t *testing.T) {
 // a problem.
 func TestARateLimitedSignInFormIsTheSignInPage(t *testing.T) {
 	shell := fstest.MapFS{
-		"templates/layout.html":  file(`{{block "content" .}}{{end}}`),
-		"templates/error.html":   file(`{{define "content"}}error {{.Status}}{{end}}`),
-		"templates/sign-in.html": file(`{{define "content"}}sign in|{{.Email}}|{{.Error}}|{{.Next}}|{{.RetryAfter}}{{end}}`),
+		"layout.html":       file(`{{block "content" .}}{{end}}`),
+		"error.html":        file(`{{define "content"}}error {{.Status}}{{end}}`),
+		"auth/sign-in.html": file(`{{define "content"}}sign in|{{.Email}}|{{.Error}}|{{.Next}}|{{.RetryAfter}}{{end}}`),
 	}
 	engine := view.New(view.Config{}, shell)
 	db := data.New(datatest.Config(t))
@@ -127,18 +127,18 @@ func TestARateLimitedSignInFormIsTheSignInPage(t *testing.T) {
 // showing what it is given.
 func site(without ...string) fstest.MapFS {
 	shell := fstest.MapFS{
-		"templates/layout.html":          file(`{{with user}}[{{.Name}}]{{end}}{{block "content" .}}{{end}}`),
-		"templates/error.html":           file(`{{define "content"}}error {{.Status}}{{end}}`),
-		"templates/sign-in.html":         file(`{{define "content"}}sign in|{{.Email}}|{{.Error}}{{end}}`),
-		"templates/sign-up.html":         file(`{{define "content"}}sign up|{{.Sent}}|{{.Form.Value "email"}}|{{.Form.Error "password"}}|{{.MinPasswordLength}}{{end}}`),
-		"templates/verify.html":          file(`{{define "content"}}verify|{{.Form.Value "token"}}|{{.Form.Error "token"}}|{{.Done}}{{end}}`),
-		"templates/invitation.html":      file(`{{define "content"}}invitation|{{.Email}}|{{.Form.Value "name"}}|{{.Form.Error "token"}}|{{.Form.Error "password"}}{{end}}`),
-		"templates/forgot-password.html": file(`{{define "content"}}forgot|{{.Sent}}|{{.Form.Error "email"}}{{end}}`),
-		"templates/reset-password.html":  file(`{{define "content"}}reset|{{.Form.Value "token"}}|{{.Form.Error "token"}}|{{.Form.Error "password"}}{{end}}`),
-		"templates/account.html":         file(`{{define "content"}}account|{{.User.Email}}|{{.Name.Value "name"}}|{{.Name.Error "name"}}|{{.Password.Error "currentPassword"}}|{{.Password.Error "newPassword"}}|{{.Saved}}{{end}}`),
+		"layout.html":               file(`{{with user}}[{{.Name}}]{{end}}{{block "content" .}}{{end}}`),
+		"error.html":                file(`{{define "content"}}error {{.Status}}{{end}}`),
+		"auth/sign-in.html":         file(`{{define "content"}}sign in|{{.Email}}|{{.Error}}{{end}}`),
+		"auth/sign-up.html":         file(`{{define "content"}}sign up|{{.Sent}}|{{.Form.Value "email"}}|{{.Form.Error "password"}}|{{.MinPasswordLength}}{{end}}`),
+		"auth/verify.html":          file(`{{define "content"}}verify|{{.Form.Value "token"}}|{{.Form.Error "token"}}|{{.Done}}{{end}}`),
+		"auth/invitation.html":      file(`{{define "content"}}invitation|{{.Email}}|{{.Form.Value "name"}}|{{.Form.Error "token"}}|{{.Form.Error "password"}}{{end}}`),
+		"auth/forgot-password.html": file(`{{define "content"}}forgot|{{.Sent}}|{{.Form.Error "email"}}{{end}}`),
+		"auth/reset-password.html":  file(`{{define "content"}}reset|{{.Form.Value "token"}}|{{.Form.Error "token"}}|{{.Form.Error "password"}}{{end}}`),
+		"auth/account.html":         file(`{{define "content"}}account|{{.User.Email}}|{{.Name.Value "name"}}|{{.Name.Error "name"}}|{{.Password.Error "currentPassword"}}|{{.Password.Error "newPassword"}}|{{.Saved}}{{end}}`),
 	}
 	for _, name := range without {
-		delete(shell, "templates/"+name+".html")
+		delete(shell, "auth/"+name+".html")
 	}
 	return shell
 }
@@ -262,8 +262,8 @@ func TestTheInvitationPage(t *testing.T) {
 }
 
 // TestPagesOfASiteWithoutTheirTemplates: a flow switched on refuses to
-// start without the templates of its pages; the account page of a site of
-// an earlier version, which has no template for it, is not served.
+// start without the templates of its pages; the account page of a site that
+// has no template for it is not served.
 func TestPagesOfASiteWithoutTheirTemplates(t *testing.T) {
 	engine := view.New(view.Config{}, site("invitation"))
 	db := data.New(datatest.Config(t))
@@ -271,46 +271,11 @@ func TestPagesOfASiteWithoutTheirTemplates(t *testing.T) {
 	app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(logger.Discard()))
 	app.Use(db, accounts, engine, web.New(web.Config{}, web.WithViews(engine)))
 	err := app.Run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "templates/invitation.html") {
+	if err == nil || !strings.Contains(err.Error(), "add templates/auth/invitation.html") {
 		t.Errorf("err = %v", err)
 	}
 
 	c, _, _ := pagesOf(t, session.Config{}, site("account"))
 	c.Get("/sign-in").RequireStatus(http.StatusOK)
 	c.Get("/account").RequireStatus(http.StatusNotFound)
-}
-
-// rootSite is site in the layout of one directory of templates: the
-// shell at its top, the pages of the accounts in auth/.
-func rootSite(without ...string) fstest.MapFS {
-	out := fstest.MapFS{}
-	for name, f := range site(without...) {
-		name = strings.TrimPrefix(name, "templates/")
-		if name != "layout.html" && name != "error.html" {
-			name = "auth/" + name
-		}
-		out[name] = f
-	}
-	return out
-}
-
-// The pages of a site whose templates are one directory are its auth/
-// templates; a missing one is named there.
-func TestThePagesInTheDirectoryAuth(t *testing.T) {
-	c, _, _ := pagesOf(t, session.Config{PasswordReset: true}, rootSite())
-	if got := body(c.Get("/sign-in").RequireStatus(http.StatusOK)); got != "sign in||" {
-		t.Errorf("sign-in: %q", got)
-	}
-	if got := body(c.Get("/forgot-password").RequireStatus(http.StatusOK)); got != "forgot|false|" {
-		t.Errorf("forgot-password: %q", got)
-	}
-
-	engine := view.New(view.Config{}, rootSite("invitation"))
-	db := data.New(datatest.Config(t))
-	accounts := session.New(db, session.Config{SignUp: session.SignUpInvitation, BaseURL: baseURL, LogLinks: true}, session.WithPages())
-	app := gosei.New(gosei.Config{Name: "test"}, gosei.WithLogger(logger.Discard()))
-	app.Use(db, accounts, engine, web.New(web.Config{}, web.WithViews(engine)))
-	if err := app.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "add templates/auth/invitation.html") {
-		t.Errorf("err = %v", err)
-	}
 }

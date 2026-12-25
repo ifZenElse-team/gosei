@@ -23,14 +23,14 @@ import (
 	"github.com/ifzenelse-team/gosei/rpc"
 <%- end %>
 	"github.com/ifzenelse-team/gosei/web"
-<%- if or .ProjectMigrations (ne .Frontend "none") %>
+<%- if or (ne .DB "none") (ne .Frontend "none") %>
 <% end %>
 <%- if eq .Frontend "templates" %>
 	"<%.Module%>/internal/site"
 <%- else if ne .Frontend "none" %>
 	"<%.Module%>/internal/frontend"
 <%- end %>
-<%- if .ProjectMigrations %>
+<%- if ne .DB "none" %>
 	"<%.Module%>/migrations"
 <%- end %>
 )
@@ -63,14 +63,9 @@ func assemble(app *gosei.App, cfg Config) {
 <%- if .AuthGateway %>
 <% end %>
 	// The database goes first: it is started before the modules that use
-<%- if .ProjectMigrations %>
 	// it and closed after them. Starting, it applies the migrations of the
 	// project, in migrations/.
 	db := data.New(cfg.Database, data.WithMigrations(migrations.Files()))
-<%- else %>
-	// it and closed after them.
-	db := data.New(cfg.Database)
-<%- end %>
 	app.Use(db)
 <% end -%>
 <% if eq .DB "gorm" %>

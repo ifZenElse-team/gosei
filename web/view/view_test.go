@@ -21,17 +21,35 @@ import (
 
 func file(body string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(body)} }
 
-// shell is the part of a site that belongs to no module.
+// shell is the templates of a site: the layout, the partials, the pages of
+// no module, and a directory of pages per module.
 var shell = fstest.MapFS{
-	"templates/layout.html": file(`<!doctype html><title>{{block "title" .}}{{appName}}{{end}}</title>
+	"layout.html": file(`<!doctype html><title>{{block "title" .}}{{appName}}{{end}}</title>
 <link rel="stylesheet" href="{{asset "app.css"}}">
 <nav>{{range nav}}<a href="{{.Path}}">{{.Title}}</a>{{end}}</nav>
 <main>{{block "content" .}}{{end}}</main>{{template "footer" .}}{{liveReload}}`),
-	"templates/partials/footer.html": file(`{{define "footer"}}<footer>{{shout "made with gosei"}}</footer>{{end}}`),
-	"templates/home.html":            file(`{{define "content"}}<h1>Welcome</h1>{{end}}`),
-	"templates/error.html":           file(`{{define "title"}}{{.Status}}{{end}}{{define "content"}}<h1>{{.Title}}</h1><p>{{.Detail}}</p><code>{{.Code}}</code>{{end}}`),
-	"static/app.css":                 file(`body{margin:0}`),
-	"static/img/logo.svg":            file(`<svg/>`),
+	"partials/footer.html": file(`{{define "footer"}}<footer>{{shout "made with gosei"}}</footer>{{end}}`),
+	"home.html":            file(`{{define "content"}}<h1>Welcome</h1>{{end}}`),
+	"error.html":           file(`{{define "title"}}{{.Status}}{{end}}{{define "content"}}<h1>{{.Title}}</h1><p>{{.Detail}}</p><code>{{.Code}}</code>{{end}}`),
+	"orders/index.html": file(`{{define "title"}}Orders{{end}}
+{{define "content"}}<h1>Orders</h1>{{template "list" .}}{{end}}
+{{define "list"}}<ul id="list">{{range .}}<li>{{.Name}}</li>{{end}}</ul>{{end}}`),
+	"books/index.html": file(`{{define "content"}}<h1>Books</h1>{{template "panel" .}}{{end}}
+{{define "panel"}}<section id="panel">
+<form method="post" action="/books">
+<input name="title" value="{{.Form.Value "title"}}">{{with .Form.Error "title"}}<p class="error" data-for="title">{{.}}</p>{{end}}
+<input name="year" value="{{.Form.Value "year"}}">{{with .Form.Error "year"}}<p class="error" data-for="year">{{.}}</p>{{end}}
+{{range .Form.Errors "title"}}<li class="all">{{.}}</li>{{end}}
+<input type="checkbox" name="genres" value="poetry"{{if .Form.Has "genres" "poetry"}} checked{{end}}>
+{{with .Form.Message}}<p class="error">{{.}}</p>{{end}}
+</form>
+<ul>{{range .Shelf}}<li>{{.}}</li>{{end}}</ul></section>{{end}}`),
+	"templates.go": file("package templates"), // what embeds them, ignored
+}
+
+var static = fstest.MapFS{
+	"static/app.css":      file(`body{margin:0}`),
+	"static/img/logo.svg": file(`<svg/>`),
 }
 
 type order struct{ Name string }
@@ -40,12 +58,6 @@ type order struct{ Name string }
 type orders struct{}
 
 func (orders) Name() string { return "orders" }
-
-func (orders) Templates() fs.FS {
-	return fstest.MapFS{"index.html": file(`{{define "title"}}Orders{{end}}
-{{define "content"}}<h1>Orders</h1>{{template "list" .}}{{end}}
-{{define "list"}}<ul id="list">{{range .}}<li>{{.Name}}</li>{{end}}</ul>{{end}}`)}
-}
 
 func (orders) Nav() []view.Link { return []view.Link{{Title: "Orders", Path: "/orders"}} }
 
@@ -70,7 +82,7 @@ func (orders) Routes(r *web.Router) {
 
 func site(t *testing.T, cfg view.Config) *webtest.Client {
 	t.Helper()
-	pages := view.New(cfg, shell, view.WithFuncs(template.FuncMap{"shout": strings.ToUpper}))
+	pages := view.New(cfg, shell, view.WithStatic(static), view.WithFuncs(template.FuncMap{"shout": strings.ToUpper}))
 	return webtest.New(t, []gosei.Module{pages, orders{}}, web.WithViews(pages))
 }
 
@@ -102,27 +114,6 @@ func TestPagesOfTheShellAndOfModulesShareTheLayout(t *testing.T) {
 	// Values are escaped for the place they are put in.
 	if strings.Contains(page, "<script>alert") || !strings.Contains(page, "&lt;script&gt;") {
 		t.Errorf("values must be escaped:\n%s", page)
-	}
-}
-
-// invoices hands over its templates/ directory as it is embedded.
-type invoices struct{}
-
-func (invoices) Name() string { return "invoices" }
-
-func (invoices) Templates() fs.FS {
-	return fstest.MapFS{"templates/index.html": file(`{{define "content"}}<h1>Invoices</h1>{{end}}`)}
-}
-
-func (invoices) Routes(r *web.Router) {
-	r.Fiber().Get("/invoices", func(c fiber.Ctx) error { return c.Render("invoices/index", nil) })
-}
-
-func TestAModuleMayHandOverItsTemplatesDirectory(t *testing.T) {
-	pages := view.New(view.Config{}, shell, view.WithFuncs(template.FuncMap{"shout": strings.ToUpper}))
-	c := webtest.New(t, []gosei.Module{pages, invoices{}}, web.WithViews(pages))
-	if page := string(c.Get("/invoices").RequireStatus(http.StatusOK).Body); !strings.Contains(page, "<h1>Invoices</h1>") {
-		t.Fatalf("the page of the module:\n%s", page)
 	}
 }
 
@@ -250,9 +241,9 @@ func TestBrokenTemplatesFailTheStartup(t *testing.T) {
 		shell fs.FS
 		want  string
 	}{
-		"no layout":    {fstest.MapFS{"templates/home.html": file("x")}, "need templates/layout.html"},
-		"syntax error": {fstest.MapFS{"templates/layout.html": file(layout), "templates/home.html": file("{{if}}")}, `page "home"`},
-		"unknown func": {fstest.MapFS{"templates/layout.html": file(layout), "templates/home.html": file("{{nope}}")}, `function "nope" not defined`},
+		"no layout":    {fstest.MapFS{"home.html": file("x")}, "need templates/layout.html"},
+		"syntax error": {fstest.MapFS{"layout.html": file(layout), "home.html": file("{{if}}")}, `page "home"`},
+		"unknown func": {fstest.MapFS{"layout.html": file(layout), "home.html": file("{{nope}}")}, `function "nope" not defined`},
 	} {
 		// A broken template must stop the application at startup, not
 		// surprise the first visitor of the page.
@@ -267,48 +258,12 @@ func TestBrokenTemplatesFailTheStartup(t *testing.T) {
 	}
 }
 
-// The templates of one directory — the layout, the shell's pages, the
-// partials and a directory per module — with the static files given apart:
-// the pages are named after their paths, and a module needs no Templates.
-func TestOneDirectoryOfTemplates(t *testing.T) {
-	templates := fstest.MapFS{}
-	for name, f := range shell {
-		if rest, ok := strings.CutPrefix(name, "templates/"); ok {
-			templates[rest] = f
-		}
-	}
-	templates["templates.go"] = file("package templates") // what embeds them, ignored
-	templates["orders/index.html"] = file(`{{define "content"}}<h1>Orders</h1>{{template "list" .}}{{end}}
-{{define "list"}}<ul id="list">{{range .}}<li>{{.Name}}</li>{{end}}</ul>{{end}}`)
-	templates["auth/sign-in.html"] = file(`{{define "content"}}<h1>Sign in</h1>{{end}}`)
-	static := fstest.MapFS{"static/app.css": shell["static/app.css"], "static/img/logo.svg": shell["static/img/logo.svg"]}
-
-	pages := view.New(view.Config{}, templates, view.WithStatic(static), view.WithFuncs(template.FuncMap{"shout": strings.ToUpper}))
-	routes := routesOnly{}
-	c := webtest.New(t, []gosei.Module{pages, routes}, web.WithViews(pages))
-	if got := strings.Join(pages.Pages(), " "); got != "auth/sign-in error home orders/index" {
+// The pages are named after their paths; the layout, the partials and what
+// is no template are not pages.
+func TestPagesAreNamedAfterTheirPaths(t *testing.T) {
+	pages := view.New(view.Config{}, shell, view.WithFuncs(template.FuncMap{"shout": strings.ToUpper}), view.WithStatic(static))
+	webtest.New(t, []gosei.Module{pages}, web.WithViews(pages))
+	if got := strings.Join(pages.Pages(), " "); got != "books/index error home orders/index" {
 		t.Fatalf("pages: %s", got)
 	}
-	home := string(c.Get("/").RequireStatus(http.StatusOK).Body)
-	if !strings.Contains(home, "<h1>Welcome</h1>") || !strings.Contains(home, "MADE WITH GOSEI") || !strings.Contains(home, "/static/app.css?v=") {
-		t.Errorf("the start page:\n%s", home)
-	}
-	list := string(c.With("HX-Request", "true").Get("/orders").RequireStatus(http.StatusOK).Body)
-	if !strings.HasPrefix(list, `<ul id="list">`) {
-		t.Errorf("the fragment:\n%s", list)
-	}
-	c.Get("/static/img/logo.svg").RequireStatus(http.StatusOK)
-}
-
-// routesOnly is a module with pages in the directory of the templates: it
-// has routes and no Templates.
-type routesOnly struct{}
-
-func (routesOnly) Name() string { return "orders" }
-
-func (routesOnly) Routes(r *web.Router) {
-	r.Fiber().Get("/", func(c fiber.Ctx) error { return c.Render("home", nil) })
-	r.Fiber().Get("/orders", func(c fiber.Ctx) error {
-		return c.Render(view.Fragment(c, "orders/index", "list"), []order{{"first"}})
-	})
 }

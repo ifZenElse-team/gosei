@@ -26,10 +26,8 @@ import (
 // module's directory, a name of its root package — a package-level
 // identifier, a method, a field — may be used only when it is declared in
 // one of those two files. The rule applies to every module with an
-// api.go: the modules of one package, where the compiler protects nothing
-// exported, and the root packages of the modules with a closed part. A
-// module without api.go (flat, gosei v0.4.0 and before) has no contract to
-// keep.
+// api.go, where the compiler protects nothing exported. A module without
+// api.go (flat) has no contract to keep.
 //
 // The check reads the code with go/types: the packages of the project from
 // their sources, what they import from the export data the go command

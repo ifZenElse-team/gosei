@@ -12,8 +12,8 @@ package campaigns
 type Module struct{}
 
 func (m *Module) Name() string { return "campaigns" }
--- internal/campaigns/internal/core/repository.go --
-package core
+-- internal/campaigns/repository.go --
+package campaigns
 
 const list = `SELECT c.id, c.owner_id FROM campaigns c WHERE c.owner_id = $1`
 

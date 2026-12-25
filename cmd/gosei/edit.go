@@ -85,34 +85,8 @@ func addCallArgument(src []byte, pkg, fn, argument string) ([]byte, error) {
 	return splice(src, end, ", "+argument), nil
 }
 
-// addAfterAssignment inserts statements right after the first statement
-// that assigns the result of pkg.fn(…): after "app := gosei.New(cfg.App)".
-func addAfterAssignment(src []byte, pkg, fn, statements string) ([]byte, error) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "", src, 0)
-	if err != nil {
-		return nil, err
-	}
-	var stmt *ast.AssignStmt
-	ast.Inspect(file, func(n ast.Node) bool {
-		a, ok := n.(*ast.AssignStmt)
-		if !ok || stmt != nil || len(a.Rhs) != 1 {
-			return stmt == nil
-		}
-		if c, ok := a.Rhs[0].(*ast.CallExpr); ok && isSelector(c.Fun, pkg, fn) {
-			stmt = a
-		}
-		return stmt == nil
-	})
-	if stmt == nil {
-		return nil, fmt.Errorf("no assignment of %s.%s(…)", pkg, fn)
-	}
-	return splice(src, fset.Position(stmt.End()).Offset, "\n"+statements), nil
-}
-
 // addToAssembly inserts statements where the assembly of the application
-// starts: at the top of func assemble, in a project whose main.go has one,
-// and right after "app := gosei.New(…)" in one that assembles in main.
+// starts: at the top of func assemble of main.go.
 func addToAssembly(src []byte, statements string) ([]byte, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "", src, 0)
@@ -124,7 +98,7 @@ func addToAssembly(src []byte, statements string) ([]byte, error) {
 			return splice(src, fset.Position(fn.Body.Lbrace).Offset+1, statements), nil
 		}
 	}
-	return addAfterAssignment(src, "gosei", "New", statements)
+	return nil, errors.New("no func assemble")
 }
 
 // addBeforeAssemble inserts statements before the call of assemble in a

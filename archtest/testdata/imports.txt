@@ -7,22 +7,22 @@ package main
 
 import (
 	_ "example.com/shop/internal/orders"
-	_ "example.com/shop/internal/users/internal/core"
+	_ "example.com/shop/internal/users/events"
 )
 
 func main() {}
 -- internal/users/module.go --
 package users
 
-import "example.com/shop/internal/users/internal/core"
-
-type Module struct{ s *core.Service }
+type Module struct{ s *service }
 
 func (m *Module) Name() string { return "users" }
--- internal/users/internal/core/service.go --
-package core
+-- internal/users/api.go --
+package users
+-- internal/users/service.go --
+package users
 
-type Service struct{}
+type service struct{}
 -- internal/users/events/events.go --
 package events
 -- internal/catalog/module.go --
@@ -49,7 +49,9 @@ type Module struct {
 }
 
 func (m *Module) Name() string { return "orders" }
--- internal/orders/internal/core/core.go --
-package core
+-- internal/orders/api.go --
+package orders
+-- internal/orders/client/client.go --
+package client
 
-import _ "example.com/shop/internal/users/internal/core"
+import _ "example.com/shop/internal/users/events"

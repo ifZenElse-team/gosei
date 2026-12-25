@@ -19,20 +19,19 @@ package recipients
 
 import (
 	"example.com/shop/internal/forms"
-	"example.com/shop/internal/recipients/internal/core"
 )
 
-// The recipients use the forms through core.Forms, whose methods take and
+// The recipients use the forms through Forms, whose methods take and
 // return plain types; this line is what declares the dependency.
-var _ core.Forms = (*forms.Module)(nil)
+var _ Forms = (*forms.Module)(nil)
 
-type Module struct{ forms core.Forms }
+type Module struct{ forms Forms }
 
-func New(f core.Forms) *Module { return &Module{forms: f} }
+func New(f Forms) *Module { return &Module{forms: f} }
 
 func (m *Module) Name() string { return "recipients" }
--- internal/recipients/internal/core/service.go --
-package core
+-- internal/recipients/service.go --
+package recipients
 
 import "context"
 

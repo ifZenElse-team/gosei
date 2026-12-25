@@ -142,12 +142,6 @@ func TestDevBannerSaysWhereEverythingIs(t *testing.T) {
 		[]string{"gosei add"},
 	)
 
-	// A flat frontend generated before the skeleton: its start page is App.
-	dir = project(false)
-	write(t, filepath.Join(dir, "frontend", "src", "App.vue"), "<template></template>\n")
-	check(banner(dir, projectState{app: "shop", db: dbNone, frontend: feVue}, "http://localhost:5173", listening{api: "http://127.0.0.1:9000"}),
-		[]string{"the page is frontend/src/App.vue"}, []string{"HomePage"})
-
 	// Astro: the page to edit is the start page of the site.
 	dir = project(false)
 	write(t, filepath.Join(dir, "frontend/src/pages/index.astro"), "---\n---\n")

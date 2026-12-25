@@ -24,9 +24,7 @@ func newModulesCommand(e env) *cobra.Command {
 		Use:   "modules",
 		Short: "List the modules of the project, what each depends on, its tables and events",
 		Long: `List the modules of the project: for each, its shape — one package with
-its contract in api.go; a contract and a closed part
-(internal/<name>/internal/), as gosei v0.5.0 to v0.8.0 generated them; or
-flat, without a contract — the modules it
+its contract in api.go, or flat, without a contract — the modules it
 depends on (whose root package it imports), the tables it owns (named
 after it), and — when it has any — the events it publishes with who
 receives each (the subscribing modules, the broker, or no subscriber), the

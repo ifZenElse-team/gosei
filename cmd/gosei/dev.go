@@ -568,7 +568,7 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string, l list
 
 	var where [][3]string
 	if frontendURL != "" {
-		entry := startPage(dir, state.frontend, state.fsd)
+		entry := frontendEntry(state.frontend, state.fsd)
 		hint := "open this one in the browser"
 		// Named while it is there: an application replaces the start page
 		// of the template sooner or later.
@@ -608,10 +608,8 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string, l list
 		next = append(next, "gosei grpc-methods  # list the gRPC methods")
 	}
 	if state.db != dbNone {
-		next = append(next, "gosei migrate status  # the migrations and their state")
-		if state.migrations {
-			next = append(next, "gosei gen migration <name>  # add the next migration to migrations/")
-		}
+		next = append(next, "gosei migrate status  # the migrations and their state",
+			"gosei gen migration <name>  # add the next migration to migrations/")
 	}
 	if parts := missingParts(state); len(parts) > 0 {
 		next = append(next, "gosei add  # add "+strings.Join(parts, " or "))

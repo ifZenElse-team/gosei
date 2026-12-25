@@ -41,27 +41,24 @@ func (Shipped) EventName() string { return "orders.shipped" }
 
 // announce is the publisher's own code: not a subscription.
 func announce(ctx context.Context, e Cancelled) error { return nil }
--- internal/orders/internal/core/core.go --
-package core
 -- internal/notifications/module.go --
 package notifications
 
 import (
 	"context"
 
-	"example.com/shop/internal/notifications/internal/core"
 	"example.com/shop/internal/orders"
 )
 
-type Module struct{ s *core.Service }
+type Module struct{ s *service }
 
 func (m *Module) Name() string { return "notifications" }
 
 func (m *Module) Subscribe(s any) {
 	_ = func(ctx context.Context, e orders.Created) error { return m.s.OrderCreated(ctx, e) }
 }
--- internal/notifications/internal/core/service.go --
-package core
+-- internal/notifications/service.go --
+package notifications
 
 import (
 	"context"
@@ -69,22 +66,22 @@ import (
 	ord "example.com/shop/internal/orders"
 )
 
-type Service struct{}
+type service struct{}
 
-func (s *Service) OrderCreated(ctx context.Context, e ord.Created) error { return nil }
+func (s *service) OrderCreated(ctx context.Context, e ord.Created) error { return nil }
 
 // PaymentSettled is published by the payments service.
 type PaymentSettled struct{ ID string }
 
 func (PaymentSettled) EventName() string { return "payments.settled" }
 
-func (s *Service) Settled(ctx context.Context, e PaymentSettled) error { return nil }
+func (s *service) Settled(ctx context.Context, e PaymentSettled) error { return nil }
 
 type Notify struct{ Text string }
 
 func (Notify) JobName() string { return "notifications.notify" }
 
-func (s *Service) Notify(ctx context.Context, j Notify) error { return nil }
+func (s *service) Notify(ctx context.Context, j Notify) error { return nil }
 -- internal/reports/module.go --
 package reports
 

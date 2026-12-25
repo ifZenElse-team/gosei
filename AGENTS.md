@@ -58,17 +58,13 @@ The repository holds several Go modules, tied together by `go.work`.
   layout of a project is never stored: `frontendFSD` reads it from which
   `client.ts` exists. In file names, `SLICE` is the entity slice
   (`order-line`) and `ENTITY` the entity (`OrderLine`).
-  A frontend generated before the skeleton has none of it; the CLI tells
-  it by the missing `query.ts` (`frontendSkeleton`) and never converts it:
-  `gosei gen module` writes there the plain calls of `templates/frontend/calls`
-  (which Astro uses too) with `templates/frontend/legacy/entity`, and
-  `gosei add auth session` the account block of `templates/frontend/legacy`.
-  Never edit `templates/frontend/legacy/` or `calls/` but for such a
-  project. Its shape is a state of the project, like `.ModuleContracts`:
-  `.NoSkeleton` (read by `inspectProject`; `.Skeleton` is a Vite frontend
-  without it), and the live project documents describe such a frontend as
-  it is — a refreshed `README.md`/`AGENTS.md` never describes a router the
-  project does not have.
+  A single-page frontend gosei did not write has none of it; the CLI tells
+  it by the missing `query.ts` (`frontendSkeleton`) and leaves it alone:
+  `gosei gen module`, `gosei add auth session` and `gosei docs` write
+  nothing there and say so. It is a state of the project, `.NoSkeleton`
+  (read by `inspectProject`; `.Skeleton` is a Vite frontend without it),
+  and the project documents never describe a router the project does not
+  have. `templates/frontend/calls` is the plain calls of a module, for Astro.
   **The framework's files of a frontend** — `frameworkFiles` in
   `cmd/gosei/frontendfiles.go`, the one list: the API client, the query
   layer, errors, paging, access, session, the router with the guards,
@@ -83,18 +79,7 @@ The repository holds several Go modules, tied together by `go.work`.
   its template — every project whose file is unchanged gets it with its
   next `gosei docs` — and, when it needs a newer library, the range in the
   `package.json` templates (`librariesBehind` tells the projects; it never
-  edits their `package.json`). The files written before the marker, by
-  v0.6.0, are recognised by `released-skeleton.sha256`: the hashes of
-  every rendering of that release, written by `go test -run
-  TestReleasedSkeletonTable -args -released-cli v0.6.0=<binary of that
-  release>`. It is frozen like `templates/legacy`: a later release's files
-  carry their marker, so it never grows for one; only a file that joins
-  `frameworkFiles` adds the renderings of the releases that wrote it
-  (run the test with each). `testdata/v0.6.0-svelte-fsd` is a project
-  v0.6.0 generated (`gosei new shop --frontend svelte --fsd --db pgx --auth
-  session --first-module orders --no-install --no-tidy --git=false --yes`,
-  `.env`, `.gitignore` files and the symlinks left out): never regenerate
-  it.
+  edits their `package.json`).
   `isJSFrontend` (`.JSFrontend` in templates) gates everything a frontend
   in `frontend/` brings — embedding, `.gitignore`, `npm install`, the dev
   server, `gosei build`; `usesVite` (`.Vite`) what only Vite brings.
@@ -112,36 +97,22 @@ The repository holds several Go modules, tied together by `go.work`.
   `site.Views`, which builds the engine with
   `view.New(cfg, templates.Files(), view.WithStatic(static))` — and
   `static/`, which is served by URL, not named by a template, so it did not
-  move. The layout of v0.8.0 and before — the shell's templates in
-  `internal/site/templates` with `static/`, each module's in its own
-  `templates/` handed over by `Templates()` (`view.TemplateProvider`) — is
-  read, never converted, never written for a new site: `rootTemplates`
-  (`templates/templates.go` exists, `.RootTemplates`) tells the two
-  apart like `projectMigrations` does the migrations; in the earlier one
-  `gosei gen module` embeds the page in the module (`generateModule`
-  renames the module's `templates/` to `templates/<module>` only in the new
-  one), `gosei add auth session` writes next to the shell's templates
-  (`sessionPagePath`), and the documents describe what the project has.
-  `web/view` tells them apart by where `layout.html` is, and
-  `auth/session` finds its pages as `auth/<name>` or `<name>`
-  (`Module.template`). Its `layout.html` is
+  move. Its `layout.html` is
   the same for every project: what differs by the choices (sign-in,
   sign-out) it asks at run time with `user` and `can`, so that
   `gosei add auth session` needs no edit of it. A file named `dot_x`
   is written as `.x`: files starting with a dot are not embedded.
-  A project with a database has two layouts of migrations. The current one
-  (`.ProjectMigrations`) keeps them in `migrations/` at the root, one
-  sequence, embedded by `templates/project/migrations/migrations.go` and
-  handed to `data.WithMigrations` in `main.go`. The one of v0.4.0 and
-  before (`.OwnMigrations`) has every module carry its own
-  `migrations/` and implement `data.Migrator`. The layout is never stored:
-  `projectMigrations` (`cmd/gosei/migrations.go`) reads it from `main.go`
-  and the directory, and refuses a project that has half of each.
+  A project with a database keeps its migrations in `migrations/` at the
+  root, one sequence, embedded by
+  `templates/project/migrations/migrations.go` and handed to
+  `data.WithMigrations` in `main.go`; `migrationsReady`
+  (`cmd/gosei/migrations.go`) refuses a project whose `main.go` does not.
+  The migrations of the tables of new modules are `templates/migration`.
 - `cmd/gosei/templates/module` is a module of the current shape: **one
   package**, `internal/<name>` — `module.go` (the assembly), `api.go` (the
   contract, which starts as comments only), `dto.go`, `handler.go`,
-  `pages.go`, `service.go`, `repository.go`, `migrations/` in the old
-  layout of migrations, and the tests, package `<name>_test`, which build
+  `pages.go`, `service.go`, `repository.go` and the tests, package
+  `<name>_test`, which build
   the module by its `New`. What only the module uses is unexported —
   `handler`, `service`, `repository` and their constructors, the errors
   (`errNotFound`), the inputs and outputs of the operations (`listInput`),
@@ -169,43 +140,21 @@ The repository holds several Go modules, tied together by `go.work`.
   `view.Submit`, the list on `listInput` with `web.Bind` — so that it has
   no rule of its own; its test (`pages_test.go`) starts the module with
   `start` of `handler_test.go`. Its template is
-  `templates/module/templates/index.html.tmpl`, written to
+  `templates/modulepages/index.html.tmpl`, written to
   `templates/<module>/index.html` of the project (above).
-  **Earlier shapes are read, never converted, never written.** gosei
-  v0.5.0 to v0.8.0 generated modules with a closed part: `module.go` and
-  `api.go` in the root package, everything else in
-  `internal/<name>/internal/core` (exported `Handler`, `Service`,
-  `NewRepository`, tests in `core_test`), the contract naming the closed
-  part's events by an alias (`type Created = core.Created`, which
-  `archtest` reads as the module's event). v0.4.0 and before generated
-  flat modules without `api.go`. The CLI never stores the shape and reads
-  it per module — `moduleFile` in `add.go` finds `dto.go`,
-  `repository.go`, `pages.go` in `internal/core/` or at the root, where a
-  module of one package and a flat one keep them alike; `closedModules`
-  tells whether a project has a closed part, for the documents
-  (`.ClosedModules`: they describe the closed part next to the current
-  shape while one is left). `gosei gen module` writes the current shape
-  next to either.
   `templates/baremodule` is what a module starts as — `gosei gen module`
   and `gosei new --first-module` without `--resource`: `module.go`, an
   empty `api.go`, an empty `service`, no test (`TestTheApplicationStarts`
   starts it). `templates/module` is the resource of `--resource`.
   `templates/pipelinemodule` is the module of `gosei gen module
   --pipeline`: jobs, the table of their items and its migration into the
-  project's `migrations/` (`writeModuleMigration` takes the template
-  directory), a repository per storage, no routes; its contract
+  project's `migrations/` (`writeModuleMigration` takes the name of the
+  template), a repository per storage, no routes; its contract
   (`Process`, `Item`, `Submit`, the states, `ErrNotFound`) is in `api.go`.
   Its tests run in `TestPipelineModulePassesItsTests` with every storage.
-  `.ModuleContracts` in the project templates is the shape of the
-  project's `README.md` and `AGENTS.md`: every new project has it; a
-  project of flat modules does not, which `inspectProject` reads from the
-  absence of `architecture_test.go` (`TestDocumentsOfFlatModulesAreKept`,
-  and the v0.4.0 fixtures). `web` names the schemas of a package after
-  the module (`schemaName`): `internal/orders` and
-  `internal/orders/internal/core` alike give `Orders…`, so the OpenAPI
-  document, and `schema.d.ts.tmpl`, did not change when the closed part
-  came nor when it went — a change to the module templates must keep the
-  document of a generated project byte for byte (`go run . openapi`
+  `web` names the schemas of a package after it (`schemaName`):
+  `internal/orders` gives `Orders…`. A change to the module templates must
+  keep the document of a generated project byte for byte (`go run . openapi`
   before and after, and `gosei gen api --check`). The registry of schemas
   is Huma's behind `schemaRegistry` (`web/nullable.go`), which checks the
   types of an operation before Huma builds their schemas, so that a
@@ -218,12 +167,10 @@ The repository holds several Go modules, tied together by `go.work`.
   pgx, gorm — the last on `gormdb.Model`), one concrete `Repository` type
   each (a project has one storage: no interface), must behave identically: the
   generated tests run against each of them in the end-to-end tests, and
-  the in-memory one hands out copies. Modules generated by v0.5.0 and
-  before have `int64` keys, no soft delete and lists oldest first; the CLI
-  never converts them and generates the new kind next to them.
+  the in-memory one hands out copies.
   `demoModule` gives a frontend added later the API and the page of a
-  module of the new kind only (it looks for `ID uuid.UUID` in `dto.go`),
-  because they assume it.
+  module with the generated API only (it looks for `ID uuid.UUID` in
+  `dto.go`), because they assume it.
 - **What a new project carries** is what a developer keeps: no module
   unless `--first-module` names one (the default is none), that one bare
   unless `--resource` (`firstResource`: only a resource reaches the
@@ -232,19 +179,15 @@ The repository holds several Go modules, tied together by `go.work`.
   demo to delete. Comments in generated code only where the code would
   surprise: the guide teaches, not every file. The view engine of a site
   is built in `site.Views` (`templates/site`), which `main.go` and the page
-  tests of a module call; `.SiteViews` (read by `siteViews`) keeps
-  `view.New(view.Config{}, site.Files())` in the page tests of a site
-  generated before it, and `rendersPages` knows a `main.go` by either. `main.go` assembles the
+  tests of a module call. `main.go` assembles the
   application in `assemble(app, cfg)`, which `main_test.go` (`run(t)`,
   `TestTheApplicationStarts`) runs on a database of the test; the edits of
   `gosei add` put what starts the assembly at the top of `assemble`
-  (`addToAssembly`), or after `gosei.New` in a project generated before it,
-  and `gosei add db` gives `run` its database (`testDatabase`). Whether a
-  project has it is read (`assembled`: `func assemble` in `main.go` and a
-  `main_test.go`), never stored, as `.Assembled` in the templates.
+  (`addToAssembly`), and `gosei add db` gives `run` its database
+  (`testDatabase`).
 - `archtest/` (core module) is the architecture check of a project: the
   modules and their shapes (`Single`: one package with `api.go`;
-  `Closed`: a closed part; `Flat`: neither), their dependencies (imports),
+  `Flat`: without it), their dependencies (imports),
   the uses of their contracts, the tables of the migrations and
   their foreign keys, the tables named in queries, the pages of another
   module's directory of templates named in `Render`/`Fragment`
@@ -275,8 +218,7 @@ The repository holds several Go modules, tied together by `go.work`.
   `go run github.com/ifzenelse-team/gosei/archtest/cmd/archtest` in the
   project, because the CLI must not import the core module (below). The
   text it prints and the JSON of `archtest.Project` are therefore read by
-  CLIs of other versions: add to them, do not rename or remove (the shape
-  `single` was added; `closed` and `flat` keep their meaning). Generated
+  CLIs of other versions: add to them, do not rename or remove. Generated
   projects run the check in `architecture_test.go`.
   `TestTwoModules` (`cmd/gosei`) builds the example of `docs/modules.md`
   from its code blocks (`<!-- file: … -->`, `<!-- excerpt: … -->`) in two
@@ -338,15 +280,6 @@ The repository holds several Go modules, tied together by `go.work`.
   hash covers is a new format. **New text goes into
   `templates/project` directly, behind no flag**: every project whose
   document still matches gets it with its next `gosei add`.
-  Documents written before the marker are recognised by
-  `templates/legacy/` — a frozen copy of the two templates as they were
-  when the marker came, with the flags that reproduce every earlier
-  rendering (`.Events`, `.GofmtList` of v0.4.0, `.PreErrorCodes` of
-  v0.5.0, `.ModuleContracts` false for flat modules) — rendered from the
-  state of the project before the change; on a match they come out in the
-  current form with the marker. Never edit `templates/legacy`, and never
-  use those flags outside it (`.ModuleContracts`, the shape, stays in the
-  live templates).
 - `jobs/` (core) is the model of jobs, the cron parser and the in-memory
   runner; `data/jobqueue` is the durable queue, which uses the core's
   `jobs.Collect` and `Kind.Run`, so both run handlers alike. It owns its
@@ -573,10 +506,8 @@ The repository holds several Go modules, tied together by `go.work`.
   running (`TestAUserOfThePreviousVersionSignsIn`). The templates of the
   pages of `session.WithPages` are the site's, `templates/auth/<name>.html`
   (`sessionPages` in `cmd/gosei/scaffold.go`, which `gosei add auth
-  session` writes too, to `internal/site/templates/<name>.html` in a site
-  of the earlier layout); a page the module adds needs its template there, and the account page is
-  served only where the site has it, so that a site of an earlier version
-  still starts. `archtest` allows exactly that reference (rule
+  session` writes too); a page the module adds needs its template there, and
+  the account page is served only where the site has it. `archtest` allows exactly that reference (rule
   `framework-table`). In the templates, everything authentication adds is
   behind `.HasAuth`, `.AuthGateway` or `.AuthSession`, so a project
   without it renders as before; `projectAuth` reads the way of signing in
@@ -597,13 +528,7 @@ The repository holds several Go modules, tied together by `go.work`.
   versions" below). They are the same for both kinds, so `kindTemplates`
   still has nothing to render. gosei generates no pipeline of a CI and no
   manifests of a deployment — they are the work of whoever operates the
-  service — and does not take them back: the ones v0.6.0 wrote
-  (`.github/workflows/ci.yml`, `.gitlab-ci.yml`, `deploy/k8s/`) are the
-  project's own files, which the CLI never reads, refreshes or reports
-  (`TestPipelinesOfAnEarlierGoseiAreTheProjects`).
-- `cmd/gosei/testdata/v0.4.0-pgx` and `v0.4.0-gorm` are projects generated
-  by gosei v0.4.0. Never regenerate them with the current CLI: they are the
-  proof that projects of the old layout keep working.
+  service — and never reads, refreshes or reports the ones a project has.
 - `web/view` renders every template with the request: `c.Render` of a
   handler goes to `RenderRequest` (`web.RequestViews`) through the
   server's context (`serverCtx.Render`, and `Status`, which returns it so
@@ -884,12 +809,6 @@ messages, issues — is in English.
   templates, which
   `TestFrontendTemplatesTypeCheckAndBuild` runs with `npm test` in every
   single-page case; a change of a rule there changes its test.
-- **The old layout of migrations renders byte for byte what v0.4.0
-  wrote.** Everything the current layout changes in a shared template is
-  behind `.ProjectMigrations` / `.OwnMigrations`.
-  `TestProjectsWhoseModulesCarryTheirMigrations` regenerates the `README.md`
-  and `AGENTS.md` of the fixtures, and `TestReleasedProjectStillWorks`
-  builds them and runs their tests on the current framework.
 - Run the generated project's tests with every kind of storage. The
   in-memory one catches what a database hides: it was the in-memory
   repository that showed a form value changing after its request.

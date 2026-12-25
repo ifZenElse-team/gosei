@@ -217,7 +217,7 @@ func TestAddAuthentication(t *testing.T) {
 
 	t.Run("session with a frontend without the skeleton", func(t *testing.T) {
 		root, r := plainProject(t, "--db", "pgx", "--frontend", "vue", "--fsd", "--no-install")
-		// What a frontend generated before the skeleton has in its place.
+		// A frontend of the project's own: without the query layer of gosei.
 		if err := os.Remove(filepath.Join(root, "frontend/src/shared/api/query.ts")); err != nil {
 			t.Fatal(err)
 		}
@@ -225,13 +225,13 @@ func TestAddAuthentication(t *testing.T) {
 		if err := run(ctx, []string{"add", "auth", "session", "--no-tidy"}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		has(t, root, "frontend/src/shared/api/session.ts", "export async function signIn")
-		has(t, root, "frontend/src/features/sign-in/ui/Account.vue", "from '@/shared/api'")
-		if _, err := os.Stat(filepath.Join(root, "frontend/src/shared/api/access.ts")); err == nil {
-			t.Error("the skeleton's pieces are written without the skeleton")
+		for _, name := range []string{"shared/api/session.ts", "shared/api/access.ts", "features/sign-in"} {
+			if _, err := os.Stat(filepath.Join(root, "frontend/src", name)); err == nil {
+				t.Errorf("%s is written into a frontend of the project's own", name)
+			}
 		}
-		if !strings.Contains(out.String(), "Start page") {
-			t.Errorf("the output does not say the start page is not rewritten:\n%s", out)
+		if !strings.Contains(out.String(), "/v1/auth") {
+			t.Errorf("the output does not say to call the accounts by hand:\n%s", out)
 		}
 	})
 

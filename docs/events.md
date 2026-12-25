@@ -115,9 +115,8 @@ shows it. The publisher never names its subscribers.
   ```
 
   It reads the conventions of this page: an event declared in the
-  `api.go` of a module — or, in a module with a closed part of gosei
-  v0.5.0 to v0.8.0, named there by an alias (`type Created = core.Created`)
-  — is published by it; a module with `Subscribe` subscribes to the
+  `api.go` of a module is published by it; a module with `Subscribe`
+  subscribes to the
   events its functions take as a handler does (`func(ctx, E) error`); an
   event a module declares and handles itself is one of another service; an
   event listed in `outbox.WithBroker` in `main.go` goes to the broker.

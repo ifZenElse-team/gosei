@@ -10,10 +10,8 @@ whoever builds, ships and runs it.
 
 gosei writes no pipeline of a CI and no manifests of a deployment: they
 are the work of whoever operates the service, on the platform they run.
-A pipeline or manifests in a project — those an earlier gosei wrote
-included — are the project's own files: the CLI neither reads, refreshes
-nor reports them, and a marker line left in one is a comment like any
-other.
+A pipeline or manifests in a project are the project's own files: the CLI
+neither reads, refreshes nor reports them.
 
 The `Dockerfile` and `.dockerignore` are generated files, like `README.md`
 and `AGENTS.md`: each ends with a marker in a comment, and `gosei add` and

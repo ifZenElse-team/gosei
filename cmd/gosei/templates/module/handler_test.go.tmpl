@@ -13,9 +13,6 @@ import (
 	"github.com/ifzenelse-team/gosei/auth/session"
 	"github.com/ifzenelse-team/gosei/auth/session/sessiontest"
 <%- end %>
-<%- if .OwnMigrations %>
-	"github.com/ifzenelse-team/gosei/data"
-<%- end %>
 <%- if ne .DB "none" %>
 	"github.com/ifzenelse-team/gosei/data/datatest"
 <%- end %>
@@ -26,17 +23,15 @@ import (
 	"github.com/ifzenelse-team/gosei/web/webtest"
 
 	"<%.Module%>/internal/<%.Name%>"
-<%- if .ProjectMigrations %>
+<%- if ne .DB "none" %>
 	"<%.Module%>/migrations"
 <%- end %>
 )
 
 // client runs the module in a real application — assembled by its New, as
 // main.go does — and returns an HTTP client for it.
-<%- if .ProjectMigrations %> Every test gets its own empty database with the migrations
+<%- if ne .DB "none" %> Every test gets its own empty database with the migrations
 // of the project applied; without GOSEI_TEST_DATABASE_URL the test is skipped.
-<%- else if ne .DB "none" %> Every test gets its own empty database with the migrations
-// of the module applied; without GOSEI_TEST_DATABASE_URL the test is skipped.
 <%- end %>
 <%- if .AuthSession %>
 //
@@ -55,18 +50,10 @@ func client(t *testing.T) *webtest.Client {
 func start(t *testing.T, first []gosei.Module, opts ...web.Option) *webtest.Client {
 	t.Helper()
 <%- if eq .DB "pgx" %>
-<%- if .ProjectMigrations %>
 	db := datatest.DB(t, migrations.Files())
-<%- else %>
-	db := data.New(datatest.Config(t))
-<%- end %>
 	modules := append(first, <% if .HasAuth %>webtest.Auth(), <% end %>db, <% if .AuthSession %>session.New(db, session.Config{}), <% end %><%.Name%>.New(db))
 <%- else if eq .DB "gorm" %>
-<%- if .ProjectMigrations %>
 	db := datatest.DB(t, migrations.Files())
-<%- else %>
-	db := data.New(datatest.Config(t))
-<%- end %>
 	orm := gormdb.New(db)
 	modules := append(first, <% if .HasAuth %>webtest.Auth(), <% end %>db, <% if .AuthSession %>session.New(db, session.Config{}), <% end %>orm, <%.Name%>.New(orm))
 <%- else %>

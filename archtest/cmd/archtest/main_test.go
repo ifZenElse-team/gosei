@@ -35,10 +35,10 @@ func project(t *testing.T, cascade bool) string {
 		action = " ON DELETE CASCADE"
 	}
 	return writeProject(t, map[string]string{
-		"go.mod":                            "module example.com/shop\n",
-		"internal/users/module.go":          strings.ReplaceAll(module, "%s", "users"),
-		"internal/users/internal/core/x.go": "package core\n",
-		"internal/orders/module.go":         "package orders\n\nimport _ \"example.com/shop/internal/users\"\n\ntype Module struct{}\n\nfunc (m *Module) Name() string { return \"orders\" }\n",
+		"go.mod":                    "module example.com/shop\n",
+		"internal/users/module.go":  strings.ReplaceAll(module, "%s", "users"),
+		"internal/users/api.go":     "package users\n",
+		"internal/orders/module.go": "package orders\n\nimport _ \"example.com/shop/internal/users\"\n\ntype Module struct{}\n\nfunc (m *Module) Name() string { return \"orders\" }\n",
 		"migrations/00001_init.sql": "-- +goose Up\nCREATE TABLE users (id bigserial PRIMARY KEY);\n" +
 			"CREATE TABLE orders (id bigserial PRIMARY KEY, user_id bigint REFERENCES users (id)" + action + ");\n",
 	})
@@ -53,29 +53,13 @@ func TestDescribe(t *testing.T) {
   depends on  users
   tables      orders
 
-users  (contract in the root package, the rest closed in internal/)
+users  (one package, its contract in api.go)
   depends on  —
   tables      users
 
 No violations of the module boundaries.
 `
 	if out.String() != want {
-		t.Errorf("got:\n%s", out.String())
-	}
-}
-
-// A closed module names api.go as its contract only when it has one.
-func TestDescribeNamesAPIGoOnlyWhereItIs(t *testing.T) {
-	dir := project(t, false)
-	if err := os.WriteFile(filepath.Join(dir, "internal", "users", "api.go"), []byte("package users\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var out, errOut bytes.Buffer
-	if code := run([]string{dir}, &out, &errOut); code != 0 {
-		t.Fatalf("exit %d: %s", code, errOut.String())
-	}
-	if !strings.Contains(out.String(), "users  (contract in api.go, the rest closed in internal/)") ||
-		strings.Contains(out.String(), "not modules") {
 		t.Errorf("got:\n%s", out.String())
 	}
 }
@@ -180,7 +164,7 @@ func TestJSON(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &p); err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Modules) != 2 || p.Modules[0].Name != "orders" || p.Modules[1].Shape != archtest.Closed || len(p.Violations) != 1 {
+	if len(p.Modules) != 2 || p.Modules[0].Name != "orders" || p.Modules[1].Shape != archtest.Single || len(p.Violations) != 1 {
 		t.Errorf("got %+v", p)
 	}
 }

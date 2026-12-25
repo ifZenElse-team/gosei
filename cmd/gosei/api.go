@@ -318,8 +318,7 @@ var reservedAPIFiles = map[string]bool{
 // writeModuleAPI writes the module of the API for the frontend of the
 // project at dir, typed by schema.d.ts, and returns where, relative to the
 // project. With the skeleton it is the type, the queries and the mutations
-// of the module (templates/frontend/module); without — an Astro site, a
-// frontend generated before the skeleton — plain calls
+// of the module (templates/frontend/module); in an Astro site, plain calls
 // (templates/frontend/calls). In the flat layout it is src/api/<name>.ts.
 // In the Feature-Sliced Design layout it is the entity slice of the module:
 // entities/<entity>/api/<name>.ts and the index.ts that is its public API.
@@ -329,7 +328,7 @@ func writeModuleAPI(dir string, data templateData, skeleton bool) (string, error
 		calls = "templates/frontend/module"
 	}
 	if data.FSD {
-		return writeEntityAPI(dir, data, calls, skeleton)
+		return writeEntityAPI(dir, data)
 	}
 	if reservedAPIFiles[data.Name] {
 		return "", fmt.Errorf("a module named %q would take the place of %s/%s/%s.ts", data.Name, frontendDir, apiDirFlat, data.Name)
@@ -345,7 +344,7 @@ func writeModuleAPI(dir string, data templateData, skeleton bool) (string, error
 // by Feature-Sliced Design: the module of the API in the api segment and the
 // public API of the slice. The UI of the entity comes with the page of the
 // module (writeModulePage), if it has one.
-func writeEntityAPI(dir string, data templateData, calls string, skeleton bool) (string, error) {
+func writeEntityAPI(dir string, data templateData) (string, error) {
 	slice := "src/entities/" + data.EntitySlice()
 	if exists(filepath.Join(dir, frontendDir, filepath.FromSlash(slice))) {
 		return "", fmt.Errorf("%s/%s already exists", frontendDir, slice)
@@ -356,14 +355,10 @@ func writeEntityAPI(dir string, data templateData, calls string, skeleton bool) 
 		return "", fmt.Errorf("an entity slice %s would be named like the segment %s/%s", slice, frontendDir, shared)
 	}
 	target := filepath.Join(dir, frontendDir, filepath.FromSlash(slice))
-	if err := render(calls, filepath.Join(target, "api"), data); err != nil {
+	if err := render("templates/frontend/module", filepath.Join(target, "api"), data); err != nil {
 		return "", err
 	}
-	index := "templates/frontend/legacy/entity"
-	if skeleton {
-		index = "templates/frontend/fsd/module/src/entities/SLICE"
-	}
-	if err := render(index, target, data); err != nil {
+	if err := render("templates/frontend/fsd/module/src/entities/SLICE", target, data); err != nil {
 		return "", err
 	}
 	return frontendDir + "/" + slice + "/", nil

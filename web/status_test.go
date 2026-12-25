@@ -142,9 +142,9 @@ func (failing) Routes(r *web.Router) {
 func TestResponseLogAndMetricsAgreeOnTheStatus(t *testing.T) {
 	logs := &records{}
 	pages := view.New(view.Config{}, fstest.MapFS{
-		"templates/layout.html": &fstest.MapFile{Data: []byte(`{{block "content" .}}{{end}}`)},
-		"templates/home.html":   &fstest.MapFile{Data: []byte(`{{define "content"}}home{{end}}`)},
-		"templates/error.html":  &fstest.MapFile{Data: []byte(`{{define "content"}}{{.Status}} {{.Code}}{{end}}`)},
+		"layout.html": &fstest.MapFile{Data: []byte(`{{block "content" .}}{{end}}`)},
+		"home.html":   &fstest.MapFile{Data: []byte(`{{define "content"}}home{{end}}`)},
+		"error.html":  &fstest.MapFile{Data: []byte(`{{define "content"}}{{.Status}} {{.Code}}{{end}}`)},
 	})
 	server := web.New(web.Config{Host: "127.0.0.1"}, web.WithViews(pages))
 	app := gosei.New(gosei.Config{Name: "test", Env: "test", ShutdownTimeout: 5 * time.Second},
@@ -572,8 +572,8 @@ func (importing) Routes(r *web.Router) {
 // program gets the same problem as JSON.
 func TestTheErrorPageGetsTheFieldErrors(t *testing.T) {
 	pages := view.New(view.Config{}, fstest.MapFS{
-		"templates/layout.html": &fstest.MapFile{Data: []byte(`{{block "content" .}}{{end}}`)},
-		"templates/error.html": &fstest.MapFile{Data: []byte(
+		"layout.html": &fstest.MapFile{Data: []byte(`{{block "content" .}}{{end}}`)},
+		"error.html": &fstest.MapFile{Data: []byte(
 			`{{define "content"}}{{.Detail}}{{range .Errors}}|{{.Location}}: {{.Message}}{{end}}{{end}}`)},
 	})
 	server := web.New(web.Config{Host: "127.0.0.1"}, web.WithViews(pages))

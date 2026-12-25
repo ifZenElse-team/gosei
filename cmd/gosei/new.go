@@ -156,13 +156,6 @@ then run gosei new with --explicit and a flag for every choice.`,
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
 	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
 	f.BoolVarP(&o.Yes, "yes", "y", false, "ask nothing, use the flags and defaults")
-	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
-		// --ci and --deploy were flags of v0.6.0.
-		if msg := err.Error(); msg == "unknown flag: --ci" || msg == "unknown flag: --deploy" {
-			return fmt.Errorf("%w: %s", err, noPipelines)
-		}
-		return err
-	})
 	return cmd
 }
 
@@ -624,12 +617,8 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 		Frontend: o.Frontend, FrontendName: frontendLabel(o.Frontend), FSD: o.FSD, FirstModule: firstResource(o),
 		Auth: o.Auth, GRPC: o.GRPC, GRPCPort: o.GRPCPort,
 		Kind: o.Kind, Broker: o.Broker,
-		ProjectMigrations: o.DB != dbNone,
-		ModuleContracts:   true,
-		RootTemplates:     true,
 		// Every project gets the Dockerfile.
 		Docker:    true,
-		Assembled: true,
 		GoVersion: defaultGoVersion, ProjectDir: target,
 	}
 	if err := render("templates/project", target, data); err != nil {

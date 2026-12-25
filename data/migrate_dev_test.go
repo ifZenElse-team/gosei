@@ -158,19 +158,8 @@ func TestRedoAppliesAnEditedMigrationAgain(t *testing.T) {
 		t.Error("down did not run the Down of the file as it was applied")
 	}
 
-	// A table of checksums of an earlier gosei has no text: the rows get it
-	// while their file is unchanged.
-	if _, err := db.Pool().Exec(ctx, "ALTER TABLE gosei_migration_checksums DROP COLUMN content"); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := migrate(t, cfg, project, "status"); err != nil || strings.Contains(out, "changed") {
-		t.Errorf("status with the table of an earlier gosei: %v\n%s", err, out)
-	}
 	if out, err := migrate(t, cfg, project, "up"); err != nil || strings.Contains(out, "pending") {
 		t.Fatalf("up: %v\n%s", err, out)
-	}
-	if out, err := migrate(t, cfg, edited, "redo"); err != nil || !strings.Contains(out, "(as it was applied)") {
-		t.Errorf("redo after the upgrade: %v\n%s", err, out)
 	}
 
 	// Redo of a migration that is empty now rolls it back only.
