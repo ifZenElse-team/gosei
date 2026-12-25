@@ -160,7 +160,6 @@ func newRoot(e env) *cobra.Command {
 		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module], redo [module], reset)"),
 		passThrough(e, "events", "Inspect the deliveries of events and retry the failed ones (status, retry [subscriber]); the contract of the public events (contract [--write|--check])"),
 		passThrough(e, "jobs", "Inspect the queue of jobs, retry failed jobs, cancel waiting ones, steer groups (status, retry [kind|id], cancel <id>|--group <group>, pause|resume --group <group>)"),
-		passThrough(e, "users", "Administer the users of own accounts (create, list, disable, enable, set-password, set-roles)"),
 	)
 	return root
 }
@@ -177,10 +176,6 @@ func passThrough(e env, name, short string) *cobra.Command {
 				return err
 			}
 			c := command{dir: e.dir, name: "go", args: append([]string{"run", ".", name}, args...), stdout: e.stdout, stderr: e.stderr}
-			if name == "users" {
-				// "gosei users create … --password-stdin" reads the password from it.
-				c.stdin = e.stdin
-			}
 			return e.exec(cmd.Context(), c)
 		},
 	}

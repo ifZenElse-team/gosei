@@ -20,7 +20,7 @@ func TestNewWithAuthentication(t *testing.T) {
 		return filepath.Join(dir, "shop"), out.String(), err
 	}
 
-	// Own accounts need a database: the flags cannot ask for the
+	// Own users need a database: the flags cannot ask for the
 	// impossible.
 	if _, _, err := newProject(t, "--auth", "session"); err == nil || !strings.Contains(err.Error(), "add --db pgx or --db gorm") {
 		t.Errorf("session without a database: %v", err)
@@ -43,8 +43,8 @@ func TestNewWithAuthentication(t *testing.T) {
 		has(t, root, ".env.example", "# GATEWAY__ROLE_MAP=")
 		has(t, root, "AGENTS.md", "internal/access", "| `auth.md` |", "gateway headers (`auth/gateway`)")
 		has(t, root, "README.md", "X-User-ID", "GATEWAY__TRUSTED_NETWORKS")
-		if strings.Contains(read(t, filepath.Join(root, "AGENTS.md")), "gosei users") {
-			t.Error("AGENTS.md of a gateway project mentions own accounts")
+		if strings.Contains(read(t, filepath.Join(root, "AGENTS.md")), "internal/users") {
+			t.Error("AGENTS.md of a gateway project mentions own users")
 		}
 		if !strings.Contains(out, "Sign-in") {
 			t.Errorf("the summary does not say how users sign in:\n%s", out)
@@ -57,19 +57,21 @@ func TestNewWithAuthentication(t *testing.T) {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/auth/session"`,
-			"userAccounts := session.New(db, cfg.Auth, session.WithPages())", "app.Use(userAccounts)", "web.WithSignInPage(session.SignInPath)")
-		has(t, root, "config.go", "Auth     session.Config")
-		has(t, root, ".env", "AUTH__LOCAL_HTTP=true")
-		has(t, root, "templates/auth/sign-in.html", `action="/sign-in"`, `name="next"`)
+			"sessions := session.New(db, cfg.Session)", "app.Use(sessions, users.New(db, sessions))", `web.WithSignInPage("/sign-in")`)
+		has(t, root, "config.go", "Session  session.Config")
+		has(t, root, ".env", "SESSION__LOCAL_HTTP=true")
+		has(t, root, "templates/users/sign-in.html", "internal/users", ".Next")
+		has(t, root, "internal/users/module.go", "var _ session.Users = (*Module)(nil)", `Get("/sign-in", web.Public(), m.handler.signInPage)`)
+		has(t, root, "migrations/00001_create_users.sql", "CREATE TABLE users (")
 		has(t, root, "templates/layout.html", `action="/sign-out"`, "{{with user}}", `{{if can "POST /sign-out"}}`)
 		has(t, root, "internal/site/site.go", `r.Fiber().Get("/", web.Public(), m.home)`)
 		has(t, root, "internal/hello/module.go", `r.Fiber().Get("/hello", web.SignedIn(), m.handler.page)`)
 		has(t, root, "internal/hello/pages_test.go", "start(t, []gosei.Module{engine}, web.WithViews(engine))")
-		has(t, root, "internal/hello/handler_test.go", "session.New(db, session.Config{})", ".As(sessiontest.User(t, c.App).ID)")
-		has(t, root, "AGENTS.md", "gosei users create", "**Forms carry no token**")
+		has(t, root, "internal/hello/handler_test.go", "webtest.Auth()", ".As(testUser)")
+		has(t, root, "AGENTS.md", "internal/users   the users", "**Forms carry no token**")
 		has(t, root, "main_test.go", "app.Use(webtest.Auth())", `c.Get("/sign-in").RequireStatus(http.StatusOK)`)
-		if !strings.Contains(out, "gosei users create you@example.com --role admin") {
-			t.Errorf("the summary does not say how to create the first administrator:\n%s", out)
+		if !strings.Contains(out, "own users, in internal/users: write how they sign in there") {
+			t.Errorf("the summary does not say where signing in is written:\n%s", out)
 		}
 	})
 
@@ -78,24 +80,24 @@ func TestNewWithAuthentication(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		has(t, root, "frontend/src/api/session.ts", "client.POST('/v1/auth/sign-in'")
+		has(t, root, "frontend/src/api/session.ts", "client.POST('/v1/auth/sign-out'")
 		has(t, root, "frontend/src/api/access.ts", "export const meQuery", "export function safeNext", "export function redirectFor")
 		has(t, root, "frontend/src/api/access.test.ts", "never leads to another site")
-		has(t, root, "frontend/src/pages/SignInPage.tsx", "signInMutation", "safeNext(params.get('next'))", "formErrors(")
+		has(t, root, "frontend/src/pages/SignInPage.tsx", "meQuery", "safeNext(params.get('next'))", "internal/users")
 		has(t, root, "frontend/src/router.tsx", "signInRoute", "whenTheSessionEnds", "redirectFor(")
 		has(t, root, "frontend/src/routes.ts", "access: { signedIn: true }")
 		has(t, root, "frontend/src/components/Shell.tsx", "signOutMutation", "Sign in")
 		has(t, root, "frontend/src/api/queryClient.ts", "whenTheSessionEnds", "'unauthenticated'")
-		has(t, root, "frontend/src/api/schema.d.ts", `"/v1/auth/sign-in"`, `errorCode: "cross_site_request"`)
+		has(t, root, "frontend/src/api/schema.d.ts", `"/v1/auth/sign-out"`, `errorCode: "cross_site_request"`)
 
 		root, out, err = newProject(t, "--auth", "session", "--db", "pgx", "--frontend", "svelte", "--fsd")
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		has(t, root, "frontend/src/shared/api/session.ts", "export async function me()")
-		has(t, root, "frontend/src/shared/api/index.ts", "export { me, signIn, signOut } from './session'")
+		has(t, root, "frontend/src/shared/api/index.ts", "export { me, signOut } from './session'")
 		has(t, root, "frontend/src/pages/sign-in/index.ts", "SignInPage")
-		has(t, root, "frontend/src/shared/api/index.ts", "meQuery", "signInMutation", "whenTheSessionEnds")
+		has(t, root, "frontend/src/shared/api/index.ts", "meQuery", "signOutMutation", "whenTheSessionEnds")
 		for _, file := range []string{"frontend/src/Account.svelte", "frontend/src/features/sign-in"} {
 			if _, err := os.Stat(filepath.Join(root, file)); err == nil {
 				t.Errorf("%s in a frontend with the skeleton", file)
@@ -110,7 +112,7 @@ func TestNewWithAuthentication(t *testing.T) {
 		}
 		for _, file := range []string{"frontend/src/api/session.ts", "frontend/src/api/access.ts", "frontend/src/pages/SignInPage.tsx", "frontend/src/Account.tsx"} {
 			if _, err := os.Stat(filepath.Join(root, file)); err == nil {
-				t.Errorf("%s in a project without accounts", file)
+				t.Errorf("%s in a project without users", file)
 			}
 		}
 		if strings.Contains(read(t, filepath.Join(root, "internal/hello/module.go")), "web.SignedIn") {
@@ -161,6 +163,41 @@ func TestAddAuthentication(t *testing.T) {
 		}
 	})
 
+	// The names internal/users and the module of the sessions take: nothing
+	// is written into a project that has them already, and no module gets
+	// one afterwards.
+	t.Run("the names own users take", func(t *testing.T) {
+		for _, name := range namesOfAuth {
+			root, r := plainProject(t, "--db", "pgx")
+			e, _ := r.env(root)
+			if err := run(ctx, []string{"gen", "module", name}, e); err != nil {
+				t.Fatal(err)
+			}
+			before := read(t, filepath.Join(root, ".env"))
+			err := run(ctx, []string{"add", "auth", "session", "--no-tidy"}, e)
+			if err == nil || !strings.Contains(err.Error(), "internal/"+name+" already exists") {
+				t.Errorf("%s: got %v", name, err)
+			}
+			if read(t, filepath.Join(root, ".env")) != before || strings.Contains(read(t, filepath.Join(root, "main.go")), "auth/session") {
+				t.Errorf("%s: the project changed", name)
+			}
+		}
+		root := newProject(t, "--auth", "session", "--db", "pgx", "--first-module", "")
+		for _, name := range namesOfAuth {
+			for _, args := range [][]string{{name}, {name, "--resource"}, {name, "--pipeline"}} {
+				e, _ := testEnv(root)
+				if err := run(ctx, append([]string{"gen", "module"}, args...), e); err == nil || !strings.Contains(err.Error(), "is taken in a project with own users") {
+					t.Errorf("gen module %v: got %v", args, err)
+				}
+			}
+			e, _ := testEnv(t.TempDir())
+			err := run(ctx, []string{"new", "shop", "--auth", "session", "--db", "pgx", "--first-module", name, "--no-tidy", "--git=false"}, e)
+			if err == nil || !strings.Contains(err.Error(), "is taken in a project with own users") {
+				t.Errorf("a first module named %s: got %v", name, err)
+			}
+		}
+	})
+
 	t.Run("session with pages", func(t *testing.T) {
 		root, r := plainProject(t, "--db", "gorm", "--frontend", "templates")
 		e, out := r.env(root)
@@ -168,15 +205,17 @@ func TestAddAuthentication(t *testing.T) {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		main := has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/auth/session"`,
-			"app.Use(orm)\n\n\t// Users sign in", "userAccounts := session.New(db, cfg.Auth, session.WithPages())", "web.WithSignInPage(session.SignInPath)")
-		if strings.Index(main, "app.Use(userAccounts)") < strings.Index(main, "app.Use(orm)") {
-			t.Errorf("the accounts are registered before the database:\n%s", main)
+			"app.Use(orm)\n\n\t// A session cookie", "sessions := session.New(db, cfg.Session)", `web.WithSignInPage("/sign-in")`)
+		if strings.Index(main, "app.Use(sessions, ") < strings.Index(main, "app.Use(orm)") {
+			t.Errorf("the sessions are registered before the database:\n%s", main)
 		}
-		has(t, root, "config.go", "Auth     session.Config")
-		has(t, root, ".env", "AUTH__LOCAL_HTTP=true")
-		has(t, root, "templates/auth/sign-in.html", `action="/sign-in"`)
-		has(t, root, "AGENTS.md", "gosei users create")
-		// The dependencies are resolved with the module of the accounts.
+		has(t, root, "config.go", "Session  session.Config")
+		has(t, root, ".env", "SESSION__LOCAL_HTTP=true")
+		has(t, root, "templates/users/sign-in.html", "internal/users")
+		has(t, root, "internal/users/pages.go", "signInPage")
+		has(t, root, "migrations/00002_create_users.sql", "CREATE TABLE users (")
+		has(t, root, "AGENTS.md", "internal/users   the users")
+		// The dependencies are resolved with the module of the sessions.
 		joined := strings.Join(r.calls, "\n")
 		if !strings.Contains(joined, "-replace=github.com/ifzenelse-team/gosei/auth/session=/gosei/auth/session") || !strings.Contains(joined, "go mod tidy") {
 			t.Errorf("ran:\n%s", joined)
@@ -189,14 +228,14 @@ func TestAddAuthentication(t *testing.T) {
 		if err := run(ctx, []string{"add", "auth", "session", "--no-tidy"}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		has(t, root, "frontend/src/shared/api/session.ts", "export async function signIn")
-		has(t, root, "frontend/src/shared/api/index.ts", "export { me, signIn, signOut } from './session'")
-		// The pieces of own accounts, and the files of the skeleton that change
+		has(t, root, "frontend/src/shared/api/session.ts", "export async function signOut")
+		has(t, root, "frontend/src/shared/api/index.ts", "export { me, signOut } from './session'")
+		// The pieces of own users, and the files of the skeleton that change
 		// with them while they are what the generator wrote.
 		has(t, root, "frontend/src/shared/api/access.ts", "export const meQuery")
 		has(t, root, "frontend/src/pages/sign-in/index.ts", "SignInPage")
-		has(t, root, "frontend/src/pages/sign-in/ui/SignInPage.vue", "signInMutation")
-		has(t, root, "frontend/src/shared/api/index.ts", "export { me, signIn, signOut } from './session'", "meQuery")
+		has(t, root, "frontend/src/pages/sign-in/ui/SignInPage.vue", "meQuery")
+		has(t, root, "frontend/src/shared/api/index.ts", "export { me, signOut } from './session'", "meQuery")
 		has(t, root, "frontend/src/app/router.ts", "router.beforeEach", "whenTheSessionEnds")
 		has(t, root, "frontend/src/widgets/shell/ui/Shell.vue", "signOutMutation")
 		has(t, root, "frontend/src/shared/api/queryClient.ts", "whenTheSessionEnds")
@@ -231,7 +270,7 @@ func TestAddAuthentication(t *testing.T) {
 			}
 		}
 		if !strings.Contains(out.String(), "/v1/auth") {
-			t.Errorf("the output does not say to call the accounts by hand:\n%s", out)
+			t.Errorf("the output does not say to call /v1/auth by hand:\n%s", out)
 		}
 	})
 
@@ -312,7 +351,7 @@ func TestAuthProjectsPassTheirTests(t *testing.T) {
 				strings.Count(result, "--- PASS") < 2*tc.tests || tc.pages && strings.Count(result, "--- PASS: TestPage") < 4 {
 				t.Errorf("the tests of the generated project did not all run:\n%s", result)
 			}
-			// The operations of the accounts are in the document, with the
+			// The operations of the users are in the document, with the
 			// security of every operation.
 			doc := goCmd("run", ".", "openapi")
 			for _, want := range []string{"securitySchemes", "/v1/orders"} {
@@ -320,8 +359,8 @@ func TestAuthProjectsPassTheirTests(t *testing.T) {
 					t.Errorf("the OpenAPI document lacks %q", want)
 				}
 			}
-			if strings.HasPrefix(tc.name, "session") && !strings.Contains(doc, "/v1/auth/sign-in") {
-				t.Error("the OpenAPI document lacks the operations of the accounts")
+			if strings.HasPrefix(tc.name, "session") && !strings.Contains(doc, "/v1/auth/sign-out") {
+				t.Error("the OpenAPI document lacks the operations of the users")
 			}
 			routes := goCmd("run", ".", "routes")
 			if !strings.Contains(routes, "signed-in") {

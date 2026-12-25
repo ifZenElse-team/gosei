@@ -223,14 +223,14 @@ func TestFrontendFollowsTheOtherChoices(t *testing.T) {
 	if schema := read(t, filepath.Join(dir, "bare", "frontend/src/api/schema.d.ts")); !strings.Contains(schema, "export type paths = Record<string, never>;") || !strings.Contains(schema, "Problem: {") {
 		t.Errorf("schema.d.ts of a project without a module:\n%s", schema)
 	}
-	// The client and the skeleton's layer over it; no module, no accounts.
+	// The client and the skeleton's layer over it; no module, no users.
 	var names []string
 	entries, _ := os.ReadDir(filepath.Join(dir, "bare", "frontend/src/api"))
 	for _, entry := range entries {
 		names = append(names, entry.Name())
 	}
 	if got := strings.Join(names, " "); got != "client.ts errors.test.ts errors.ts paging.test.ts paging.ts query.test.ts query.ts queryClient.ts schema.d.ts" {
-		t.Errorf("src/api of a project without a module and accounts: %s", got)
+		t.Errorf("src/api of a project without a module and users: %s", got)
 	}
 	if routes := read(t, filepath.Join(dir, "bare", "frontend/src/routes.ts")); strings.Contains(routes, "/v1/") || !strings.Contains(routes, "// gosei:pages") {
 		t.Errorf("routes.ts without a module:\n%s", routes)
@@ -346,7 +346,7 @@ func TestFrontendTemplatesTypeCheckAndBuild(t *testing.T) {
 		fsd                  bool
 		auth                 string
 	}{
-		// Own accounts: the account block on the start page, the session
+		// Own users: the account block on the start page, the session
 		// calls, the operations of /v1/auth in the types; and the gateway,
 		// whose operations only gain their refusals.
 		{feReact, dbPgx, "orders", false, authSession},

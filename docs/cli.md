@@ -25,7 +25,6 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei openapi` | print the OpenAPI document |
 | `gosei env [--write\|--check [.env]]` | the configuration variables; write or check `.env.example` from them, check `.env` |
 | `gosei migrate …` | apply or inspect database migrations |
-| `gosei users …` | administer the users of own accounts |
 | `gosei completion <shell>` | print a shell completion script |
 
 `gosei <command> --help` shows the flags of a command.
@@ -69,7 +68,7 @@ the answers so far lead to: a database adds its port, gRPC its port.
 | 3 | Go module path | `--module` | | the directory name | the directory name | always |
 | 4 | database | `--db` | `none`; `pgx` (PostgreSQL, plain SQL); `gorm` (PostgreSQL with GORM) | `none` | `none` | always |
 | 5 | PostgreSQL port | `--db-port` | | `5432` | `5432` | with a database |
-| 6 | authentication | `--auth` | `none`; `gateway` (a gateway in front signs users in); `session` (own accounts, only with a database) — see [Authentication](auth.md) | `none` | `gateway` | always |
+| 6 | authentication | `--auth` | `none`; `gateway` (a gateway in front signs users in); `session` (own users, only with a database) — see [Authentication](auth.md) | `none` | `gateway` | always |
 | 7 | frontend | `--frontend` | `none`; `react`, `vue`, `svelte`; `astro`; `templates` (Go templates with htmx) | `none` | `none` | for an app |
 | 8 | frontend layout | `--fsd` | flat (one App component) or Feature-Sliced Design — see [Frontend](frontend.md#two-layouts) | flat | flat | with `react`, `vue` or `svelte` |
 | 9 | serve gRPC | `--grpc` | no, or a gRPC server next to the HTTP API, for other services to call — see [gRPC](grpc.md); needs buf. A service that only *calls* another's gRPC answers no: it needs no server and nothing generated ("A service that only calls" in [gRPC](grpc.md#a-service-that-only-calls)) | no | no | always |
@@ -88,7 +87,7 @@ manifests of a deployment. `gosei new --choices` prints this list from the
 CLI itself, so it is always the list of the installed version (below).
 
 **The defaults of an application** are what `gosei new` did before there
-were kinds: no sign-in, no frontend, no gRPC. Own accounts are not the
+were kinds: no sign-in, no frontend, no gRPC. Own users are not the
 default even with a database: an authenticator makes every operation that
 declares no access require a signed-in user, which a default must not do
 unasked. **A service** is asked no frontend and gets none, and its
@@ -99,7 +98,7 @@ gateway.
 and suggested: `gosei new api --kind service --frontend react` creates a
 service with a React frontend, and an application may have a broker
 (`--broker nats`). A flag the kind does not ask about is kept as given.
-What cannot work is refused with the reason — own accounts or a broker
+What cannot work is refused with the reason — own users or a broker
 without a database (the broker is fed by the transactional outbox, which
 lives in PostgreSQL), a layout without a single-page frontend — and the
 wizard does not offer it.
@@ -224,7 +223,7 @@ questions, the flags and the checks, so it cannot drift from them:
       "values": [
         {"value": "none", "meaning": "no sign-in: every operation is public"},
         {"value": "gateway", "meaning": "a gateway in front signs users in and passes them in X-User-ID and X-User-Roles"},
-        {"value": "session", "meaning": "accounts of the application: e-mail and password, a session cookie; kept in PostgreSQL", "when": "only with a database"}
+        {"value": "session", "meaning": "users of the application itself, kept in PostgreSQL with their sessions; how they sign in is yours to write", "when": "only with a database"}
       ],
       "defaultByKind": {"app": "none", "service": "gateway"},
       "defaultText": "none for an app, gateway for a service",
@@ -299,7 +298,7 @@ later yourself. The image builds with the latest 1.27 (`golang:1.27-…`).
 A new project holds nothing to delete before the first feature: no
 example module unless `--first-module` names one — and that one bare unless
 `--resource` asks for the full resource —, and a start page with the name
-of the application (with own accounts, who is signed in) — the page to
+of the application (with own users, who is signed in) — the page to
 replace with the application's own.
 
 `main.go` assembles the application in a function, `assemble(app, cfg)`,
@@ -788,15 +787,16 @@ gosei add frontend           # ask which framework
 gosei add frontend svelte    # react, vue, svelte, astro or templates
 gosei add frontend react --fsd   # laid out by Feature-Sliced Design
 gosei add db pgx             # pgx or gorm
-gosei add auth gateway       # gateway headers, or session (own accounts; needs a database)
+gosei add auth gateway       # gateway headers, or session (own users; needs a database)
 gosei add grpc               # a gRPC server next to the HTTP API
 gosei add broker nats        # events between services through NATS; needs a database
 gosei add docker             # the Dockerfile and .dockerignore of the image
 ```
 
 `gosei add auth` wires the way of signing in into `main.go` and
-`config.go` and its settings into `.env`; for own accounts it also writes
-the sign-in page of a site; in a React, Vue or Svelte frontend the session
+`config.go` and its settings into `.env`; for own users it also writes
+their module, `internal/users`, with the migration of its table and, in a
+site, the sign-in page; in a React, Vue or Svelte frontend the session
 calls, who may open a page (`access.ts`) and the sign-in page, and it
 rewrites the router, the shell and the query client for them — each only
 while it is what the generator wrote; a file changed since is named, to be
@@ -1238,7 +1238,7 @@ older one the command says to update `data`.
 ## Commands of the application
 
 `gosei routes`, `gosei openapi`, `gosei env`, `gosei grpc-methods`,
-`gosei migrate`, `gosei events`, `gosei jobs` and `gosei users` run the
+`gosei migrate`, `gosei events` and `gosei jobs` run the
 corresponding command of the application binary in the project directory —
 `gosei routes` is `go run . routes`. They run with a configuration that
 misses required variables, after a warning naming them; only serving needs
@@ -1248,12 +1248,11 @@ when `.env.example` is not what `gosei env --write` writes from the
 `gosei env --check .env` checks the local configuration — a misspelt
 variable, a required one not set, a refused value, a value
 `.env.example` sets and `.env` does not ([Configuration](configuration.md#envexample)). See [HTTP](http.md#openapi), [Data](data.md#migrations),
-[Events](events.md#failures-and-the-events-command),
-[Jobs](jobs.md#the-jobs-command) and
-[Authentication](auth.md#users-and-the-first-administrator). `gosei events`
+[Events](events.md#failures-and-the-events-command) and
+[Jobs](jobs.md#the-jobs-command). `gosei events`
 works in an application that registers the outbox of events
 (`outbox.New`), `gosei jobs` in one that registers the queue of jobs
-(`jobqueue.New`), `gosei users` in one with own accounts (`session.New`);
+(`jobqueue.New`);
 without them the binary has no such command. With a broker, `gosei events
 status` also shows what the application publishes to it and receives from
 it (see [Events between services](broker.md#operations)).
@@ -1290,12 +1289,6 @@ gosei jobs run weekly         # enqueue one run of a schedule now, as its tick w
 gosei jobs pause --group campaigns.mailing:42   # keep the waiting jobs of a group from starting
 gosei jobs resume --group campaigns.mailing:42  # … let them start again
 gosei jobs cancel --group campaigns.mailing:42  # cancel the waiting jobs of a group for good
-gosei users create you@example.com --role admin   # own accounts: the password is printed once
-echo "$PASSWORD" | gosei users set-password ann@example.com --password-stdin
-gosei users invite ann@example.com --role editor  # prints the link of the invitation (AUTH__SIGN_UP=invitation)
-gosei users reset-link ann@example.com            # prints a link that sets a new password (AUTH__PASSWORD_RESET)
 ```
 
-`gosei users` works in an application with own accounts
-(`session.New`); its standard input is passed through for
-`--password-stdin`. `gosei routes` shows the access of every operation.
+`gosei routes` shows the access of every operation.

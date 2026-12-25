@@ -1,7 +1,8 @@
-// Who may see a page, for the application's own accounts. The current user
+// Who may see a page, for the application's own users. The current user
 // is a query like any other (meQuery), asked once and shared by every part
-// of the application; signing in and out are mutations of /v1/auth, so
-// meQuery refetches after either by itself (see query.ts).
+// of the application; signing out is a mutation of /v1/auth, so meQuery
+// refetches after it by itself (see query.ts). So it does after signing in,
+// when that is an operation of /v1/auth too.
 import { me } from './session'
 import { mutationOptions } from './query'
 
@@ -17,9 +18,6 @@ export const meQuery = {
   queryFn: me,
   staleTime: 60_000,
 }
-
-/** Signs in: { body: { email, password } }. The backend sets the session cookie. */
-export const signInMutation = mutationOptions('post', '/v1/auth/sign-in')
 
 /** Signs out: the backend ends the session and removes the cookie. */
 export const signOutMutation = mutationOptions('post', '/v1/auth/sign-out')

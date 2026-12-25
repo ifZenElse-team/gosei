@@ -197,7 +197,7 @@ So the sections of the framework check:
 | `httpclient.Config` | `BASE_URL`, when set, is an absolute http(s) URL | — (empty is "not configured"; a request without a host fails) |
 | `rpc.ClientConfig` | not both `INSECURE` and `CA_FILE` | the CA file reads (empty `TARGET` is "not configured"; a call fails) |
 | `gateway.Config` (`GATEWAY__`) | networks, a secret of 16 characters or more, distinct headers, the role map | `TRUSTED_NETWORKS` or `SECRET` is set |
-| `session.Config` (`AUTH__`) | `ADMIN_ROLE` is a role | — |
+| `session.Config` (`SESSION__`) | — | one module of the application knows its users (`session.Users`) |
 | `redis.Config` (`CACHE__`) | `ADDRESS` is `host:port`, `PREFIX` has no `:`, `DB` ≥ 0 | — (a server that does not answer is logged, not fatal) |
 | `events.BrokerConfig`, `nats.Settings` (`BROKER__`) | the prefix, the URLs, the stream name, one way of authenticating, … | the stream exists or can be created; with a broker, `APP__NAME` is set (outbox) |
 

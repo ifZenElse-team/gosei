@@ -10,7 +10,7 @@ A gosei project can carry a frontend written in TypeScript:
   generated as the skeleton of an application: a router with the pages in
   one list, the shell around them, a query layer over the typed client of
   the API, the errors of the backend under the fields of a form, pages of
-  a list in the URL, and — with own accounts — the sign-in page and the
+  a list in the URL, and — with own users — the sign-in page and the
   guards. The first module of the project is a page of it.
 - **Astro** — a static site with a page per route, built by Astro (see
   [Astro](#astro)).
@@ -61,7 +61,7 @@ frontend/                 the sources of the application
   src/pages/                a component per page
     HomePage.*                the start page: whether the backend answers
     NotFoundPage.*            any path no page has
-    SignInPage.*              own accounts: the sign-in form
+    SignInPage.*              own users: the sign-in page
     OrdersPage.*              the page of the module orders
   src/components/           the parts of pages
     Shell.*                   the bar with the navigation around every page
@@ -74,7 +74,7 @@ frontend/                 the sources of the application
     queryClient.ts            the one query client of the application
     errors.ts                 formErrors, userMessage, waitInWords, errorCode, ErrorCode, FieldCode
     paging.ts                 pageOf, withPage, pageInfo
-    session.ts, access.ts     own accounts: who is signed in, the guards
+    session.ts, access.ts     own users: who is signed in, the guards
     orders.ts                 the module orders: its type, queries, mutations
     *.test.ts                 the tests of the above (Vitest)
   src/style.css
@@ -85,7 +85,7 @@ internal/frontend/
   dist/                     the built frontend; only .gitkeep is tracked
 ```
 
-Without a first module there is no page of one; without own accounts no
+Without a first module there is no page of one; without own users no
 `session.ts`, `access.ts` or sign-in page. The files of `src/api/` but
 `schema.d.ts` and those of the modules, and the router, are
 [the framework's](#the-frameworks-files): gosei keeps them current, and the
@@ -125,7 +125,7 @@ frontend/src/
   pages/                    a slice per page
     home/                     the start page: whether the backend answers
     not-found/                any path no page has
-    sign-in/                  own accounts: the sign-in form
+    sign-in/                  own users: the sign-in page
     orders/                   the page of the module orders
   features/                 a slice per user action, grouped by entity
     order/                    the group of the order: a folder, not a slice
@@ -217,7 +217,7 @@ export const pages: Page[] = [
 - `path` — `/orders`; `/orders/:id` takes a parameter.
 - `label` — the entry in the navigation of the shell; a page without one
   is reached by links.
-- `access` — with own accounts: who may open the page (see
+- `access` — with own users: who may open the page (see
   [Signing in](#signing-in)); anybody when it is not given.
 - `load` — the component, loaded the first time the page is opened: every
   page is its own chunk of the build.
@@ -226,7 +226,7 @@ export const pages: Page[] = [
 
 The router (`router.ts|tsx`) makes the routes of the framework of that
 list: every page inside the shell but those with `shell: false`, the
-sign-in page with own accounts, and `NotFoundPage` for any other path. A new page is a component in
+sign-in page with own users, and `NotFoundPage` for any other path. A new page is a component in
 `src/pages/` (a slice `src/pages/<page>/` with `ui/` and `index.ts`) and a
 line in the list. `gosei gen module` adds the page of a new module above
 the line `// gosei:pages`; keep the line where the next page should go.
@@ -424,7 +424,7 @@ shown stays while the next one loads), and puts `Pager` under the list.
 
 ## Signing in
 
-In a project with own accounts ([Authentication](auth.md#frontend)):
+In a project with own users ([Authentication](auth.md#frontend)):
 
 - `meQuery` is who is signed in, asked once and shared: the shell shows
   the user and a button that signs out, or a link to sign in;
@@ -439,8 +439,9 @@ In a project with own accounts ([Authentication](auth.md#frontend)):
   or was ended on the server — ends the session in the browser and goes to
   the sign-in page, once, and back afterwards; the sign-in page asks
   nothing that could be refused, so there is no loop;
-- signing in or out refetches `meQuery` (both are mutations of `/v1/auth`),
-  and drops what was asked as somebody else;
+- the sign-in page has no form: how people sign in is the application's
+  ([Authentication](auth.md#signing-people-in)). Signing out refetches
+  `meQuery` (it is a mutation of `/v1/auth`), and drops what was asked as somebody else;
 - `mayDo(user, access)` says whether the user may use a button or a link
   that needs the access ([buttons for some roles](#buttons-for-some-roles)).
 
@@ -502,7 +503,7 @@ its releases. These files end with a marker, a comment line:
 | `src/api/client.ts` | the client, `ApiError`, `unwrap`, `describeError`, `readiness()` |
 | `src/api/query.ts`, `queryClient.ts` | the query layer and the one query client |
 | `src/api/errors.ts`, `paging.ts` | the errors of a form, the page of a list |
-| `src/api/session.ts`, `access.ts` | own accounts: the session calls, who may open a page |
+| `src/api/session.ts`, `access.ts` | own users: the session calls, who may open a page |
 | `src/router.ts`/`.tsx` | the router made of `routes.ts`, the guards |
 | their `*.test.ts` | their tests |
 | `src/shared/api/index.ts` | Feature-Sliced Design: the public API of the files above |
@@ -950,7 +951,7 @@ about HTTP, and nothing else:
 - `query.ts`, `queryClient.ts` — [the query layer](#the-query-layer);
   `errors.ts` — [errors and forms](#errors-and-forms); `paging.ts` —
   [pages of a list](#pages-of-a-list).
-- `session.ts`, `access.ts` — in a project with own accounts:
+- `session.ts`, `access.ts` — in a project with own users:
   [signing in](#signing-in).
 - `<module>.ts` — the module of the API of one module of the backend: its
   type, queries and mutations. In the Feature-Sliced Design layout it is
@@ -1059,7 +1060,7 @@ The template's tests cover the rule of locations (`errors.test.ts`), the
 page in the URL (`paging.test.ts`), the keys of queries and the modules of
 paths (`query.test.ts`), in Svelte the page of an address
 (`routes.test.ts`, for the pages outside the shell) and, with own
-accounts, `safeNext`, `signInPath`, the guards and `mayDo`
+users, `safeNext`, `signInPath`, the guards and `mayDo`
 (`access.test.ts`). They run in Node, without a browser.
 Write the tests of your own logic the same way; a test of a component
 needs a DOM (`npm install -D jsdom` and `environment: 'jsdom'` in
@@ -1076,18 +1077,16 @@ npx playwright install chromium
 ```
 
 ```js
-// e2e/smoke.mjs — node smoke.mjs http://localhost:5173 you@example.com <password>
+// e2e/smoke.mjs — node smoke.mjs http://localhost:5173
 import { chromium } from 'playwright'
 
-const [base, email, password] = process.argv.slice(2)
+const [base] = process.argv.slice(2)
 const browser = await chromium.launch()
 const page = await browser.newPage()
 page.on('pageerror', (e) => { console.error(e); process.exitCode = 1 })
 
-await page.goto(base + '/orders')                        // a guarded page…
-await page.getByLabel('E-mail').fill(email)              // …sends to sign-in
-await page.getByLabel('Password').fill(password)
-await page.getByRole('button', { name: 'Sign in' }).click()
+await page.goto(base + '/orders')                        // guarded with own users:
+                                                         // fill in your sign-in form here
 await page.getByRole('heading', { name: 'Orders' }).waitFor()
 
 await page.getByRole('button', { name: 'Add' }).click()  // an empty name:

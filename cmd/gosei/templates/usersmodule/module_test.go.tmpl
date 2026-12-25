@@ -1,0 +1,129 @@
+package users_test
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/auth/session"
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/data/datatest"
+	"github.com/ifzenelse-team/gosei/web"
+<%- if .Pages %>
+	"github.com/ifzenelse-team/gosei/web/view"
+<%- end %>
+	"github.com/ifzenelse-team/gosei/web/webtest"
+
+	"<%.Module%>/internal/access"
+<%- if .Pages %>
+	"<%.Module%>/internal/site"
+<%- end %>
+	"<%.Module%>/internal/users"
+	"<%.Module%>/migrations"
+)
+
+// door signs in whoever names a user ID: a way of signing in for the tests
+// alone.
+type door struct{ sessions *session.Module }
+
+func (door) Name() string { return "door" }
+
+func (d door) Routes(r *web.Router) {
+	r.Fiber().Post("/test/sign-in/:id", web.Public(), func(c fiber.Ctx) error {
+		return d.sessions.Start(c.Context(), c.Params("id"))
+	})
+	r.Fiber().Get("/test/admin", web.Role(access.Admin), func(c fiber.Ctx) error { return c.SendString("admin") })
+}
+
+// start runs the users with the sessions on an empty database; without
+// GOSEI_TEST_DATABASE_URL the test is skipped.
+func start(t *testing.T) (*webtest.Client, *users.Module, *data.DB) {
+	t.Helper()
+	db := datatest.DB(t, migrations.Files())
+	sessions := session.New(db, session.Config{LocalHTTP: true})
+	module := users.New(db, sessions)
+<%- if .Pages %>
+	engine := site.Views(view.Config{})
+	return webtest.New(t, []gosei.Module{engine, db, sessions, module, door{sessions}}, web.WithViews(engine)), module, db
+<%- else %>
+	return webtest.New(t, []gosei.Module{db, sessions, module, door{sessions}}), module, db
+<%- end %>
+}
+
+func me(c *webtest.Client) *users.Me {
+	var out users.MeResponse
+	c.Get("/v1/auth/me").RequireStatus(http.StatusOK).JSON(&out)
+	return out.User
+}
+
+func TestSigningInAndOut(t *testing.T) {
+	c, module, _ := start(t)
+	if user := me(c); user != nil {
+		t.Fatalf("signed in before signing in: %+v", user)
+	}
+
+	ann, err := module.Create(t.Context(), "Ann", access.Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Post("/test/sign-in/"+ann.ID.String(), nil).RequireStatus(http.StatusOK)
+	if user := me(c); user == nil || user.ID != ann.ID.String() || user.Name != "Ann" || len(user.Roles) != 1 {
+		t.Fatalf("signed in as %+v", user)
+	}
+
+	c.Post("/v1/auth/sign-out", nil).RequireStatus(http.StatusNoContent)
+	if user := me(c); user != nil {
+		t.Fatalf("still signed in: %+v", user)
+	}
+}
+
+// A role taken away, and a user who is gone, count from the next request.
+func TestTheUserIsReadAtEveryRequest(t *testing.T) {
+	c, module, db := start(t)
+	ann, err := module.Create(t.Context(), "Ann", access.Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Post("/test/sign-in/"+ann.ID.String(), nil).RequireStatus(http.StatusOK)
+	c.Get("/test/admin").RequireStatus(http.StatusOK)
+
+	for _, change := range []struct{ sql, name string }{
+		{"UPDATE users SET roles = '{}'", "Ann"},
+		{"DELETE FROM users", ""},
+	} {
+		if _, err := db.Conn(t.Context()).Exec(t.Context(), change.sql); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Get("/test/admin").Status; got == http.StatusOK {
+			t.Errorf("after %q the user is still an administrator", change.sql)
+		}
+		if user := me(c); (user != nil) != (change.name != "") {
+			t.Errorf("after %q: %+v", change.sql, user)
+		}
+	}
+}
+<%- if .Pages %>
+
+func TestPages(t *testing.T) {
+	c, module, _ := start(t)
+	c.Get("/sign-in?next=/orders").RequireStatus(http.StatusOK)
+
+	ann, err := module.Create(t.Context(), "Ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Post("/test/sign-in/"+ann.ID.String(), nil).RequireStatus(http.StatusOK)
+	// Signed in already: on to the page, never to another site.
+	for next, want := range map[string]string{"/orders": "/orders", "https://evil.example": "/"} {
+		if got := c.WithoutRedirects().Get("/sign-in?next=" + next).RequireStatus(http.StatusSeeOther).Header.Get("Location"); got != want {
+			t.Errorf("next=%s goes to %q, want %q", next, got, want)
+		}
+	}
+	c.WithoutRedirects().PostForm("/sign-out", nil).RequireStatus(http.StatusSeeOther)
+	if user := me(c); user != nil {
+		t.Fatalf("still signed in: %+v", user)
+	}
+}
+<%- end %>

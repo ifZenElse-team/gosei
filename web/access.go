@@ -199,9 +199,18 @@ const codeCrossSite = "cross_site_request"
 func (s *Server) identify() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		ctx := context.WithValue(c.Context(), clientIPKey{}, s.clientIP(c))
+		request := &Request{c: c}
+		ctx = context.WithValue(ctx, requestKey{}, request)
+		failed := true // unless a handler returns without an error
+		defer func() { request.answered(failed) }()
+		next := func() error {
+			err := c.Next()
+			failed = err != nil
+			return err
+		}
 		if len(s.authenticators) == 0 {
 			c.SetContext(ctx)
-			return c.Next()
+			return next()
 		}
 		id, scheme, err := auth.Resolve(ctx, s.authenticators, fiberRequest{c})
 		if err != nil {
@@ -221,7 +230,7 @@ func (s *Server) identify() fiber.Handler {
 				return err
 			}
 		}
-		return c.Next()
+		return next()
 	}
 }
 

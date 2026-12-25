@@ -41,10 +41,11 @@ import (
 type Identity struct {
 	// UserID is the stable ID of the user: what the application stores to
 	// refer to them. Applications built with gosei use UUIDs: the gateway
-	// (auth/gateway) and own accounts (auth/session) give one in its
-	// canonical form, lower case with dashes, which uuid.Parse takes. It
-	// is a string because the core module has no UUID type, and because an
-	// authenticator of the application's own may know users otherwise.
+	// (auth/gateway) gives one in its canonical form, lower case with
+	// dashes, which uuid.Parse takes, and so do the generated users of an
+	// application (auth/session). It is a string because the core module
+	// has no UUID type, and because an application may know its users
+	// otherwise.
 	UserID string
 	// Roles are the roles of the user: plain strings the application
 	// defines ("admin", "editor"), sorted, without duplicates.

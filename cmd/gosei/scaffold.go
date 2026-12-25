@@ -56,7 +56,7 @@ const (
 	feTemplates = "templates"
 
 	// Authentication choices of a project: none, the headers of a trusted
-	// gateway, or own accounts with sessions (which need a database).
+	// gateway, or the project's own users with sessions (which need a database).
 	authNone    = "none"
 	authGateway = "gateway"
 	authSession = "session"
@@ -154,7 +154,7 @@ func (d templateData) AuthName() string {
 	case authGateway:
 		return "gateway headers (`auth/gateway`)"
 	case authSession:
-		return "own accounts with sessions (`auth/session`)"
+		return "own users with sessions (`auth/session`, `internal/users`)"
 	}
 	return "none"
 }
@@ -191,8 +191,8 @@ func (d templateData) HasAuth() bool { return d.Auth == authGateway || d.Auth ==
 // of a trusted gateway.
 func (d templateData) AuthGateway() bool { return d.Auth == authGateway }
 
-// AuthSession tells the templates that users sign in to accounts of the
-// application, with a session cookie.
+// AuthSession tells the templates that the application has users of its own
+// (internal/users), kept signed in with a session cookie.
 func (d templateData) AuthSession() bool { return d.Auth == authSession }
 
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
@@ -365,7 +365,7 @@ func validateAuth(auth, db string) error {
 		return nil
 	case authSession:
 		if db == dbNone {
-			return errors.New("own accounts (--auth session) keep their users and sessions in PostgreSQL: add --db pgx or --db gorm, or choose --auth gateway")
+			return errors.New("own users (--auth session) are kept, with their sessions, in PostgreSQL: add --db pgx or --db gorm, or choose --auth gateway")
 		}
 		return nil
 	}
@@ -378,7 +378,7 @@ func authLabel(auth string) string {
 	case authGateway:
 		return "Gateway headers"
 	case authSession:
-		return "Own accounts · sessions"
+		return "Own users · sessions"
 	}
 	return "None"
 }
@@ -603,21 +603,8 @@ func fsdPath(rel string) (to string, keep bool) {
 	return rel, true
 }
 
-// sessionPages are the templates of the site that own accounts bring: the
-// pages session.WithPages serves.
-var sessionPages = []string{
-	"templates/auth/sign-in.html",
-	"templates/auth/account.html",
-	"templates/auth/sign-up.html",
-	"templates/auth/verify.html",
-	"templates/auth/invitation.html",
-	"templates/auth/forgot-password.html",
-	"templates/auth/reset-password.html",
-}
-
 // isSessionFile reports whether a file of a frontend template is there for
-// own accounts only: the session calls of the API client, who may open a
-// page and the sign-in page — or, in an Astro site, the account block.
+// own users only: the session calls of the API client, who may open a page and the sign-in page — or, in an Astro site, the account block.
 func isSessionFile(rel string) bool {
 	base := path.Base(rel)
 	return rel == "src/api/session.ts" || rel == "src/api/access.ts" || rel == "src/api/access.test.ts" ||
@@ -693,6 +680,36 @@ func constructorArg(db string) string {
 	return ""
 }
 
+// namesOfAuth are the names a project with own users has no other use for:
+// its module users, which serves /v1/auth, and the module of the sessions.
+var namesOfAuth = []string{"users", "auth", "session"}
+
+// nameOfAuth tells why a module cannot have a name that own users take, or
+// returns nil.
+func nameOfAuth(name, auth string) error {
+	if auth != authSession || !slices.Contains(namesOfAuth, name) {
+		return nil
+	}
+	return fmt.Errorf("the name %q is taken in a project with own users: internal/users has them and serves /v1/auth, and the module of auth/session is named \"session\"; choose another name", name)
+}
+
+// generateUsersModule writes internal/users, the module of the users of a
+// project that has its own, with its page in a project that renders pages
+// and the migration of its table, whose path it returns. main.go is
+// not changed.
+func generateUsersModule(dir string, data templateData) (string, error) {
+	data.Name, data.Entity = "users", "User"
+	if err := render("templates/usersmodule", filepath.Join(dir, "internal", data.Name), data); err != nil {
+		return "", err
+	}
+	if data.Pages() {
+		if err := render("templates/userspages", filepath.Join(dir, "templates", data.Name), data); err != nil {
+			return "", err
+		}
+	}
+	return writeModuleMigration(dir, "users.sql", data)
+}
+
 // generateBareModule writes a module without storage and routes and
 // registers it in main.go.
 func generateBareModule(e env, name string) error {
@@ -703,8 +720,8 @@ func generateBareModule(e env, name string) error {
 	if err != nil {
 		return err
 	}
-	if name == "auth" && projectAuth(e.dir) == authSession {
-		return errors.New(`the module of own accounts is named "auth"; choose another name`)
+	if err := nameOfAuth(name, projectAuth(e.dir)); err != nil {
+		return err
 	}
 	target := filepath.Join(e.dir, "internal", name)
 	if _, err := os.Stat(target); err == nil {
@@ -742,8 +759,8 @@ func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (stri
 	if err != nil {
 		return "", err
 	}
-	if name == "auth" && projectAuth(e.dir) == authSession {
-		return "", errors.New(`the module of own accounts is named "auth" and serves /v1/auth; choose another name`)
+	if err := nameOfAuth(name, projectAuth(e.dir)); err != nil {
+		return "", err
 	}
 	target := filepath.Join(e.dir, "internal", name)
 	if _, err := os.Stat(target); err == nil {
@@ -990,9 +1007,9 @@ func renderEach(dir string, data templateData, emit func(rel string, content []b
 		if base := path.Base(rel); !data.Pages() && (base == "pages.go" || base == "pages_test.go" || strings.HasPrefix(rel, "templates/")) {
 			return nil
 		}
-		// What only own accounts bring: the sign-in page of a site, the
-		// session calls and the account block of a frontend.
-		if !data.AuthSession() && (slices.Contains(sessionPages, rel) || isSessionFile(rel)) {
+		// What only own users bring to a frontend: the session calls, the
+		// sign-in page, the account block.
+		if !data.AuthSession() && isSessionFile(rel) {
 			return nil
 		}
 		if rel == "gitignore" || rel == "env.example" {

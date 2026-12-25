@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,7 +57,7 @@ offers what it lacks. With arguments it adds one thing directly:
   gosei add frontend react --fsd   laid out by Feature-Sliced Design
   gosei add db pgx             pgx or gorm
   gosei add auth session       gateway (headers of a trusted gateway) or
-                               session (own accounts; needs a database)
+                               session (own users; needs a database)
   gosei add grpc               a gRPC server next to the HTTP API
   gosei add broker nats        events between services through NATS
                                JetStream, relayed by the outbox (needs a
@@ -242,7 +243,7 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 			labels := map[string]string{
 				addFrontend: "A frontend — React, Vue, Svelte, Astro or Go templates",
 				addDatabase: "A database — PostgreSQL",
-				addAuth:     "Authentication — gateway headers or own accounts",
+				addAuth:     "Authentication — gateway headers or own users",
 				addBroker:   "A broker — events between services through NATS",
 			}
 			options := make([]huh.Option[string], len(missing))
@@ -325,15 +326,15 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 		choices := []string{authGateway, authSession}
 		if state.db == dbNone && o.Variant == "" {
 			choices = []string{authGateway}
-			u.note("Own accounts need a database: \"gosei add db pgx\" first to have them.")
+			u.note("Own users need a database: \"gosei add db pgx\" first to have them.")
 		}
 		if err := chooseVariant(e, &o.Variant, "Authentication",
-			"Gateway headers: a gateway in front of the service signs users in.\nOwn accounts: users of the application itself, with a session cookie.",
+			"Gateway headers: a gateway in front of the service signs users in.\nOwn users: users of the application itself, with a session cookie.",
 			choices, authLabel, "gosei add auth gateway|session"); err != nil {
 			return err
 		}
 		if err := validateAuth(o.Variant, state.db); err != nil {
-			return errors.New("own accounts keep their users and sessions in PostgreSQL: run \"gosei add db pgx\" (or gorm) first")
+			return errors.New("own users are kept, with their sessions, in PostgreSQL: run \"gosei add db pgx\" (or gorm) first")
 		}
 		u.answered("Authentication", authLabel(o.Variant))
 		fmt.Fprintln(u.out)
@@ -933,8 +934,8 @@ func inMemory(dir, module string) bool {
 // --- authentication ---------------------------------------------------------
 
 // addAuthTo makes the project sign users in: the way of signing in in
-// main.go and config.go, its settings in .env, and — for own accounts — the
-// sign-in page of a site or of a frontend. Existing
+// main.go and config.go, its settings in .env, and — for own users — the
+// module internal/users and the sign-in page of a site or of a frontend. Existing
 // modules are not rewritten: their operations, which declare no access, now
 // require a signed-in user.
 func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptions) error {
@@ -942,10 +943,17 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 	after := before
 	after.Auth = o.Variant
 
+	names := modulesOf(e.dir)
+	if o.Variant == authSession {
+		if err := usersReady(e.dir, state, names); err != nil {
+			return err
+		}
+	}
+
 	err := u.step("Writing the settings", "Wrote the settings in .env", func() (string, error) {
 		present := "GATEWAY__"
 		if o.Variant == authSession {
-			present = "AUTH__"
+			present = "SESSION__"
 		}
 		for _, name := range []string{".env.example", ".env"} {
 			if !exists(filepath.Join(e.dir, name)) {
@@ -986,12 +994,12 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 		}
 	}
 
-	pages := o.Variant == authSession && state.frontend == feTemplates
+	pages := state.frontend == feTemplates
 	wired := wireAuth(e.dir, state, o.Variant, pages)
 	if wired == nil {
 		u.done("Wired it into main.go and config.go")
 	} else {
-		u.manual("main.go and config.go were not changed ("+wired.Error()+"). Add by hand:", authManual(o.Variant, pages)...)
+		u.manual("main.go and config.go were not changed ("+wired.Error()+"). Add by hand:", authManual(state.module, o.Variant, pages)...)
 	}
 
 	if o.Variant == authSession {
@@ -1017,47 +1025,51 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 	remember(e, e.dir)
 
 	facts := authFacts(o.Variant)
-	if names := modulesOf(e.dir); len(names) > 0 {
+	if len(names) > 0 {
 		facts = append(facts, [2]string{"Existing modules", strings.Join(names, ", ") + " declare no access: their operations now require a signed-in user. Declare web.Public(), web.SignedIn() or web.Role(access.Admin) on each (docs/auth.md)"})
 	}
 	facts = append(facts, extra...)
-	commands := []string{"gosei dev"}
-	if o.Variant == authSession {
-		commands = append(commands, "gosei users create you@example.com --role admin  # the first administrator")
-	}
-	u.outro("Authentication is added", commands, facts)
+	u.outro("Authentication is added", []string{"gosei dev"}, facts)
 	return nil
 }
 
-// writeSessionPieces writes what own accounts bring besides the wiring:
-// the pages of a site; the sign-in page and the guards of a single-page
-// frontend; the session calls and the account block of an Astro site. Files
-// that exist are left alone. It returns lines for the
-// summary.
+// usersReady tells why own users cannot be added to the project, whose
+// modules are names, before anything is written: something of the project is
+// where their module goes.
+func usersReady(dir string, state projectState, names []string) error {
+	for _, name := range namesOfAuth {
+		if slices.Contains(names, name) {
+			return fmt.Errorf("internal/%s already exists, and own users need the name: internal/users has them and serves /v1/auth, and the module of auth/session is named \"session\"; see \"Own users\" in the auth guide for adding the sessions to a module of yours", name)
+		}
+	}
+	taken := []string{"internal/users"}
+	if state.frontend == feTemplates {
+		taken = append(taken, "templates/users")
+	}
+	for _, rel := range taken {
+		if exists(filepath.Join(dir, filepath.FromSlash(rel))) {
+			return fmt.Errorf("%s already exists; move it away or remove it first", rel)
+		}
+	}
+	return migrationsReady(dir, state.module)
+}
+
+// writeSessionPieces writes what own users bring besides the wiring: the
+// module internal/users, with its page in a site; the sign-in page and the
+// guards of a single-page frontend; the session calls and the account block
+// of an Astro site. Files of a frontend that exist are left alone. It
+// returns lines for the summary.
 func writeSessionPieces(e env, u *ui, state projectState, data templateData) ([][2]string, error) {
+	migration, err := generateUsersModule(e.dir, data)
+	if err != nil {
+		return nil, err
+	}
+	u.done("Created internal/users, the users of the application, and " + migration + ", the migration of their table")
 	var facts [][2]string
 	switch {
-	case state.frontend == feTemplates && exists(filepath.Join(e.dir, "internal", "site")):
-		if signIn := sessionPages[0]; exists(filepath.Join(e.dir, filepath.FromSlash(signIn))) {
-			return nil, fmt.Errorf("%s already exists; move it away or remove it first", signIn)
-		}
-		var written []string
-		for _, rel := range sessionPages {
-			page := filepath.Join(e.dir, filepath.FromSlash(rel))
-			if exists(page) {
-				continue
-			}
-			content, err := renderFile("templates/site", rel, data)
-			if err != nil {
-				return nil, err
-			}
-			if err := writeFile(page, content); err != nil {
-				return nil, err
-			}
-			written = append(written, rel)
-		}
-		u.done("Wrote the pages of the accounts · " + strings.Join(written, ", "))
-		facts = append(facts, [2]string{"Layout", "internal/site is not rewritten: its layout shows who is signed in and the sign-out form when it asks user and can (\"The layout and the request\" in the pages guide)"})
+	case state.frontend == feTemplates:
+		facts = append(facts, [2]string{"Sign-in page", "templates/users/sign-in.html: put the form of your way of signing in there"},
+			[2]string{"Layout", "internal/site is not rewritten: its layout shows who is signed in and the sign-out form when it asks user and can (\"The layout and the request\" in the pages guide)"})
 	case usesVite(state.frontend):
 		if !frontendSkeleton(e.dir, state.fsd) {
 			u.skipped("Frontend", "it has no "+apiDir(state.fsd)+"/"+apiQueryName+", the query layer the sign-in page is written for; call /v1/auth from it by hand (\"Frontend\" in the auth guide)")
@@ -1078,7 +1090,7 @@ func writeSessionPieces(e env, u *ui, state projectState, data templateData) ([]
 	return facts, nil
 }
 
-// renderAccountFiles writes the files of an Astro site that own accounts
+// renderAccountFiles writes the files of an Astro site that own users
 // bring — the session calls of the API client and the account block — that
 // do not exist yet, reporting each.
 func renderAccountFiles(target string, data templateData, wrote func(rel string)) error {
@@ -1114,7 +1126,7 @@ func wireAuth(dir string, state projectState, variant string, pages bool) error 
 
 	importPath, field := gatewayPath, "\tGateway gateway.Config"
 	if variant == authSession {
-		importPath, field = sessionPath, "\tAuth session.Config"
+		importPath, field = sessionPath, "\tSession session.Config"
 	}
 	if main, err = addImport(main, importPath, corePath); err != nil {
 		return fmt.Errorf("main.go: %w", err)
@@ -1122,16 +1134,19 @@ func wireAuth(dir string, state projectState, variant string, pages bool) error 
 	if variant == authGateway {
 		main, err = addToAssembly(main, gatewayStatements)
 	} else {
-		if declares(main, "userAccounts") {
-			return errors.New(`main.go already declares a variable named "userAccounts"`)
+		if declares(main, "sessions") {
+			return errors.New(`main.go already declares a variable named "sessions"`)
+		}
+		if main, err = addImport(main, state.module+"/internal/users", state.module+"/"); err != nil {
+			return fmt.Errorf("main.go: %w", err)
 		}
 		after := "db"
 		if state.db == dbGorm {
 			after = "orm"
 		}
-		main, err = addAfterUse(main, after, sessionStatements(pages))
+		main, err = addAfterUse(main, after, sessionStatements)
 		if err == nil && pages {
-			main, err = addCallArgument(main, "web", "New", "web.WithSignInPage(session.SignInPath)")
+			main, err = addCallArgument(main, "web", "New", `web.WithSignInPage("/sign-in")`)
 		}
 	}
 	if err != nil {
@@ -1163,21 +1178,15 @@ const gatewayStatements = "\n\t// The gateway in front of the service signs user
 	"\t// must remove them from the requests of clients.\n" +
 	"\tapp.Use(gateway.New(cfg.Gateway))\n"
 
-// sessionStatements register the accounts, on the pool of the data module
-// — in a GORM project too: the accounts run their own SQL.
-func sessionStatements(pages bool) string {
-	args := "db, cfg.Auth"
-	if pages {
-		args += ", session.WithPages()"
-	}
-	return "\n\t// Users sign in with an e-mail address and a password; the session is\n" +
-		"\t// kept in a cookie. The first administrator:\n" +
-		"\t//   gosei users create you@example.com --role admin\n" +
-		"\tuserAccounts := session.New(" + args + ")\n\tapp.Use(userAccounts)\n"
-}
+// sessionStatements register the sessions and the users, on the pool of the
+// data module — in a GORM project too: both run their own SQL.
+const sessionStatements = "\n\t// A session cookie keeps the users signed in. Who they are, and how they\n" +
+	"\t// sign in, is internal/users.\n" +
+	"\tsessions := session.New(db, cfg.Session)\n" +
+	"\tapp.Use(sessions, users.New(db, sessions))\n"
 
 // authManual is what to add by hand when the files were not recognised.
-func authManual(variant string, pages bool) []string {
+func authManual(module, variant string, pages bool) []string {
 	if variant == authGateway {
 		return []string{
 			"// config.go, in the Config struct:",
@@ -1187,20 +1196,17 @@ func authManual(variant string, pages bool) []string {
 			"app.Use(gateway.New(cfg.Gateway))",
 		}
 	}
-	accounts := "userAccounts := session.New(db, cfg.Auth)"
-	if pages {
-		accounts = "userAccounts := session.New(db, cfg.Auth, session.WithPages())"
-	}
 	lines := []string{
 		"// config.go, in the Config struct:",
-		"Auth session.Config",
+		"Session session.Config",
 		"",
-		"// main.go, after app.Use(db) (and app.Use(orm)):",
-		accounts,
-		"app.Use(userAccounts)",
+		"// main.go, after app.Use(db) (and app.Use(orm)), with the imports",
+		"// " + sessionPath + " and " + module + "/internal/users:",
+		"sessions := session.New(db, cfg.Session)",
+		"app.Use(sessions, users.New(db, sessions))",
 	}
 	if pages {
-		lines = append(lines, "", "// main.go, in the web.New call:", "web.WithSignInPage(session.SignInPath)")
+		lines = append(lines, "", "// main.go, in the web.New call:", `web.WithSignInPage("/sign-in")`)
 	}
 	return lines
 }

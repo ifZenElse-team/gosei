@@ -24,7 +24,7 @@ project of an earlier layout is moved by hand, once, before
   one package; until then its schemas are named `Core…`.
 - **The templates of a site** go to `templates/` at the root:
   `internal/site/templates/{layout,home,error}.html` and `partials/` to
-  `templates/`, the pages of the accounts to `templates/auth/`, those of a
+  `templates/`, those of a
   module to `templates/<module>/`. Delete the `Templates()` of the modules
   with their `//go:embed`, take `templates/templates.go` and
   `internal/site/site.go` from a new project (`gosei new` in a scratch
@@ -45,6 +45,23 @@ project of an earlier layout is moved by hand, once, before
   name declared in another file of the module than `api.go` or `module.go`
   fails, with the file, the line and the fix.
 
+- **An application with own accounts** (`auth/session`, `AUTH__…`) stays at
+  v0.8.0, or moves by hand: take `internal/users` from a new project
+  (`gosei new --auth session` in a scratch directory), add to its table and
+  its code what your users sign in with, copy them from `gosei_auth_users`
+  in a migration with their IDs, wire `session.New(db, cfg.Session)` as the
+  new `main.go` does, and rename `AUTH__IDLE_TIMEOUT`, `AUTH__LIFETIME`,
+  `AUTH__RENEW_INTERVAL` and `AUTH__LOCAL_HTTP` to `SESSION__…`. Everybody
+  signs in again. The tables `gosei_auth_*` and `gosei_migrations_auth` are
+  no longer used: drop them once nothing refers to them.
+
+### Added
+
+- **web**: `RequestOf(ctx)` gives code below a handler the HTTP request its
+  context belongs to: `Header`, `Cookie`, `RemoteAddr`, `TLS` and
+  `SetCookie`, from an operation and a plain route alike. An answer with an
+  error sets no cookie (#142).
+
 ### Removed
 
 - **The support of earlier layouts.** The CLI no longer reads, describes
@@ -58,20 +75,38 @@ project of an earlier layout is moved by hand, once, before
   events named by an alias in `api.go`.
 - **web**: schemas of `internal/<name>/internal/<package>` are named after
   the package, like those of any other.
-- **auth/session**: the templates of the pages are found under `auth/` only.
+- **The accounts of `auth/session`** (#142): users with an e-mail address
+  and a password, `/v1/auth/users` and the other operations, the account
+  flows (invitations, sign-up, password reset), `session.WithPages`,
+  `WithSender`, `WithPublisher`, the single-use tokens, `sessiontest`, the
+  settings `AUTH__…`, and the command `gosei users`. The users are the
+  application's (see Changed).
+- **data**: `BaseMigrator`; **archtest**: the foreign key to
+  `gosei_auth_users`, which was allowed.
 
 ### Changed
 
+- **`auth/session` keeps sessions, and the users are the application's**
+  (#142). `session.New(db, cfg.Session)` is the cookie, the row in
+  PostgreSQL (`gosei_sessions`), the idle timeout, the lifetime and
+  revocation: `Start(ctx, userID)` and `End(ctx)` from an operation or the
+  handler of a page, `EndAll`, `EndOthers`, `List`, `EndOne`. Who the user
+  of a session is comes from the module of the application that implements
+  `session.Users`, asked at every request. `gosei new --auth session` and
+  `gosei add auth session` generate it, `internal/users`: the table
+  `users`, roles, `GET /v1/auth/me`, `POST /v1/auth/sign-out`, a sign-in
+  page without a form, and tests. How people sign in is left to be written
+  there ([Authentication](docs/auth.md#signing-people-in)). The settings
+  are `SESSION__…`. The generated tests of modules act as a fixed user
+  (`webtest.Auth`) with own users too.
 - **The templates of a site are one directory, `templates/` at the root
   of the project.** A new site (`--frontend templates`,
   `gosei add frontend templates`) has `templates/templates.go` (it embeds
-  the directory), `layout.html`, `home.html`, `error.html`, the pages of
-  the accounts in `templates/auth/`, and the page of each module in
+  the directory), `layout.html`, `home.html`, `error.html`, and the page of each module in
   `templates/<module>/` (`orders/index`); `internal/site` keeps the start
   page, `site.Views` and `static/`, and a module no longer embeds its
   templates nor implements `Templates()`. `view.New` takes the directory of
-  the templates and the new option `view.WithStatic`. The pages of
-  `session.WithPages` are `auth/sign-in`, `auth/account`, …. The new
+  the templates and the new option `view.WithStatic`. The new
   rule `foreign-template` of the architecture check reports a module rendering a page of another module's directory
   (`c.Render("orders/index")` outside `orders`), named by a string
   constant. `gosei gen module partials` is refused in a site.

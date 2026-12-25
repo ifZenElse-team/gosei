@@ -240,15 +240,15 @@ func newChoices() []*choice {
 			Description: func(o *newOptions) string {
 				d := "Who may call what: operations declare web.Public, web.SignedIn or web.Role.\nGateway headers: for a service behind a gateway that authenticates users."
 				if o.DB != dbNone {
-					return d + "\nOwn accounts: users of the application itself, kept in PostgreSQL."
+					return d + "\nOwn users: users of the application itself, kept in PostgreSQL."
 				}
-				return d + "\nOwn accounts need a database: choose PostgreSQL above to have them."
+				return d + "\nOwn users need a database: choose PostgreSQL above to have them."
 			},
 			Type: answerSelect,
 			Values: []choiceValue{
 				{Value: authNone, Label: "None — every operation is public", Meaning: "no sign-in: every operation is public"},
 				{Value: authGateway, Label: "Gateway headers — a gateway in front signs users in (X-User-ID, X-User-Roles)", Meaning: "a gateway in front signs users in and passes them in X-User-ID and X-User-Roles"},
-				{Value: authSession, Label: "Own accounts — e-mail and password, a session cookie", Meaning: "accounts of the application: e-mail and password, a session cookie; kept in PostgreSQL", WhenText: "only with a database", when: hasDB},
+				{Value: authSession, Label: "Own users — a session cookie; how they sign in is yours to write", Meaning: "users of the application itself, kept in PostgreSQL with their sessions; how they sign in is yours to write", WhenText: "only with a database", when: hasDB},
 			},
 			Kinds:  bothKinds(),
 			byKind: true,

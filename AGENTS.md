@@ -24,7 +24,7 @@ The repository holds several Go modules, tied together by `go.work`.
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
 | `cache/redis/` | `…/gosei/cache/redis` | go-redis v9 |
 | `events/nats/` | `…/gosei/events/nats` | nats.go (its `jetstream` package) |
-| `auth/session/` | `…/gosei/auth/session` | core, web, data; `golang.org/x/crypto` (argon2id) |
+| `auth/session/` | `…/gosei/auth/session` | core, web, data |
 | `integration/` | `…/gosei/integration`, tests only, never released | all of the above |
 | `cmd/gosei/` | `…/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
@@ -90,8 +90,7 @@ The repository holds several Go modules, tied together by `go.work`.
   Symfony** (the owner's decision, 2026-12-13): `templates/templates.go`
   embeds it (`//go:embed *`; Go embeds only below the embedding package,
   as `migrations/migrations.go` does), with `layout.html`, `home.html`,
-  `error.html`, `partials/`, the pages of the accounts in `auth/`
-  (`sessionPages`) and each module's in `templates/<module>/`, which
+  `error.html`, `partials/` and each module's in `templates/<module>/`, which
   belongs to it as its tables do (`archtest`, rule `foreign-template`).
   `internal/site` keeps the Go code of the shell — the start page,
   `site.Views`, which builds the engine with
@@ -400,50 +399,20 @@ The repository holds several Go modules, tied together by `go.work`.
     `Start` refuses; its commands run), and refuses identity headers from
     anywhere else; with a role map, a user has only the roles the map
     gives (`TestRoleMap`);
-  - only the SHA-256 of a session ID or a token is stored; no password,
-    hash, session ID or token reaches a response, a log record, an error or
-    an event (`TestNoSecretLeaves`); sign-in answers alike, with the same
-    work, for an unknown user, a wrong password and a disabled user;
+  - only the SHA-256 of a session ID is stored, and the ID reaches nothing
+    but its cookie (`TestTheCookie`); it changes at every sign-in and the
+    one before ends (`TestTheIDChangesAtEverySignIn`); an answer with an
+    error sets no cookie (`TestAFailedSignInLeavesNothing`);
+  - the user of a session is asked of `session.Users` at every request,
+    never kept: nobody is anonymous, a failure is a 500
+    (`TestTheUserIsAskedAtEveryRequest`);
+  - `web.Request` (`web/request.go`) knows nothing once its request is
+    answered, refused ones included: Fiber reuses what it holds
+    (`TestTheRequestOfAContext`);
   - the session cookie is `Secure` with the `__Host-` prefix except with
-    `AUTH__LOCAL_HTTP` on a plain-HTTP request to localhost
-    (`TestCookieAttributes`); unsafe cross-site requests are refused where
+    `SESSION__LOCAL_HTTP` on a plain-HTTP request to localhost
+    (`TestTheCookie`); unsafe cross-site requests are refused where
     a cookie authenticates, not where a header does;
-  - a lockout never exceeds `AUTH__MAX_LOCKOUT` (`TestTheWaitGrowsAndEnds`);
-    the sign-in has a rate limit by address before the password check
-    (`TestSignInIsRateLimited`);
-  - the account flows (`auth/session/flows.go`) are off unless the
-    configuration switches them on, and a flow that is off has no route,
-    page or line in OpenAPI (`TestTheFlowsAreOffByDefault`); one that sends
-    links does not start without `AUTH__BASE_URL` and a sender or
-    `AUTH__LOG_LINKS` (`TestAFlowThatSendsLinksNeedsAnAddressAndASender`),
-    and a link starts with `AUTH__BASE_URL`, never with the `Host` of a
-    request;
-  - the token of a link is single-use, expiring, stored only as SHA-256,
-    bound to its purpose, and dies when the password changes, the user is
-    disabled or another link of its purpose is sent (`TestPasswordReset`,
-    `TestInvitation`, `TestSignUpAndVerification`); the purposes `auth.*`
-    are refused by `IssueToken`/`RedeemToken`
-    (`TestTheFlowsOwnTheirTokenPurposes`); an account of the sign-up
-    signs in only once its address is verified, and a second sign-up
-    never changes its password (`TestSignUpAndVerification`); an
-    invitation grants any role when the administrator invites, as
-    creating a user does, and only the roles the inviter has when another
-    user is signed in in the context of `Invite`
-    (`TestTheAdministratorInvitesWithAnyRole`);
-  - the role that administers users (`AUTH__ADMIN_ROLE`) is never taken
-    from its last enabled holder, nor is that user disabled — API,
-    `gosei users` and the methods alike, decided under a lock of the rows
-    of the administrators (`TestTheLastAdministratorStays`,
-    `TestTwoAdministratorsCannotDemoteEachOtherAtOnce`);
-  - the public operations of the flows answer alike, with the same work,
-    for a new, a pending, an existing and a disabled address
-    (`TestThePublicFlowsAnswerAlikeWithTheSameWork`) and have rate limits
-    by address before the work (`TestTheNewPublicEndpointsAreRateLimited`);
-    a link goes to the sender and nowhere else — to the log only with
-    `AUTH__LOG_LINKS` (`TestNoSecretOfTheFlowsLeaves`,
-    `TestLinksAreLoggedOnlyWithLogLinks`); a page opened by a link is sent
-    with `Referrer-Policy: no-referrer` and redirects only to fixed paths
-    of the site (`TestThePagesOfTheFlows`);
   - the gRPC server (`rpc/auth.go`) resolves the identity with the same
     authenticators and the same rules, enforces the access declared per
     method (`Registrar.With`, `rpc.Method`) with the same default, and never
@@ -494,28 +463,24 @@ The repository holds several Go modules, tied together by `go.work`.
   secret never in an error, a token of `Compact` never verifying as one of
   `Of` or `Issue` nor the other way round, the tokens of earlier code still
   verifying (`TestTokensOfEarlierReleasesVerify`: never change its tokens)
-  — are in `sign/sign_test.go`. `auth/session`
-  keeps its own tokens: they are random and stored (single use,
-  revocable), which `sign` is not.
+  — are in `sign/sign_test.go`.
   `auth/authtest` (core) is the authenticator of tests behind
   `webtest.Auth` and `rpctest.Auth`.
-  The session module owns `gosei_auth_*` through its own migrations
-  (`data.BaseMigrator`: applied before the project's, so a project table may
-  refer to `gosei_auth_users (id)`); a change to them is a new migration
-  there, compatible with the instances of the previous version still
-  running (`TestAUserOfThePreviousVersionSignsIn`). The templates of the
-  pages of `session.WithPages` are the site's, `templates/auth/<name>.html`
-  (`sessionPages` in `cmd/gosei/scaffold.go`, which `gosei add auth
-  session` writes too); a page the module adds needs its template there, and
-  the account page is served only where the site has it. `archtest` allows exactly that reference (rule
-  `framework-table`). In the templates, everything authentication adds is
+  `auth/session` has the mechanism of sessions and nothing of a user: who
+  the users are and how they sign in is the application's, in the module
+  `internal/users` that the CLI generates (`templates/usersmodule`,
+  `templates/userspages`, `migration/users.sql.tmpl`;
+  `generateUsersModule`) and never touches again. A way of signing in does
+  not go into the framework before two real projects need the same one. The
+  session module owns the table `gosei_sessions`; `archtest` (rule
+  `framework-table`) reports any reference to a `gosei_*` table. In the templates, everything authentication adds is
   behind `.HasAuth`, `.AuthGateway` or `.AuthSession`, so a project
   without it renders as before; `projectAuth` reads the way of signing in
   from `main.go`, it is never stored. The `schema.d.ts.tmpl` of a project
-  with own accounts spells out the operations of `/v1/auth` (the defines
+  with own users spells out the operations of `/v1/auth` (the defines
   `authPaths`, `authOperations`), placed before or after the first module
   by the order of their paths: a change to an operation or a type of
-  `auth/session` changes that template (the end-to-end test with
+  `templates/usersmodule` changes that template (the end-to-end test with
   `auth=session` fails on any difference).
 - `cmd/gosei/templates/ship/docker` — the image of a project
   (`cmd/gosei/ship.go`, `docs/deployment.md`): the `Dockerfile` and
@@ -781,8 +746,8 @@ messages, issues — is in English.
   without it. A change to the skeleton (routes, guards, the query layer,
   the page of a module) is driven end to end in a real browser, with
   Playwright from a directory outside the repository, for React, Vue and
-  Svelte with Feature-Sliced Design and own accounts on PostgreSQL: sign in
-  through the form from a guarded deep link, a field error from the
+  Svelte with Feature-Sliced Design and own users on PostgreSQL, with a
+  sign-in form written for the run: sign in from a guarded deep link, a field error from the
   backend, paging with the URL, edit, delete, a reload on a deep link, a
   session ended on the server, sign-out; once against the binary of
   `gosei build`. `docs/frontend.md` ("Testing") has the shape of such a

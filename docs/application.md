@@ -294,8 +294,8 @@ app.Use(devdata.New(cfg.DevData, listsModule))
 - **At `Start`, after the modules it fills** (registration order), so their
   storage — the pool, GORM — is up; a command of the binary runs without
   `Start` and would find nothing connected.
-- A user to sign in as is created the same way, through the accounts
-  module (`UserByEmail`, then `CreateUser`), with a password from `.env`.
+- A user to sign in as is created the same way, through the contract of
+  the module that has the users.
 
 ## Logging
 

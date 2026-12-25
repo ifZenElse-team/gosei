@@ -448,8 +448,8 @@ The identity is established by the **same authenticators** as the HTTP
 requests (`auth.Resolve`), from the metadata of the call — a header is a
 metadata key, lower-cased — and the address of its peer: the gateway's
 `x-user-id` and `x-user-roles` arrive as metadata and are trusted under
-the same conditions as over HTTP; the session cookie of own accounts does
-not apply to gRPC, and its authenticator finds none — with own accounts
+the same conditions as over HTTP; the session cookie of own users does
+not apply to gRPC, and its authenticator finds none — with own users
 alone, a method for signed-in callers cannot be called; register the
 gateway too, or declare the method public. The handler reads the identity
 with `auth.From(ctx)`, as everywhere. A refusal is `UNAUTHENTICATED` with

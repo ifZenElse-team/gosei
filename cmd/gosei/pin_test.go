@@ -13,7 +13,7 @@ import (
 )
 
 // localGoMod is go.mod as "gosei new --local /src/gosei" writes it for a
-// project with GORM and own accounts: the modules without a release at a
+// project with GORM and own users: the modules without a release at a
 // placeholder version that only the replaces resolve.
 const localGoMod = `module example.com/shop
 

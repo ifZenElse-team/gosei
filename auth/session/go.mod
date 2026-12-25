@@ -9,7 +9,6 @@ require (
 	github.com/ifzenelse-team/gosei/data v0.8.0
 	github.com/ifzenelse-team/gosei/web v0.8.0
 	github.com/jackc/pgx/v5 v5.13.0
-	golang.org/x/crypto v0.61.0
 )
 
 require (
@@ -37,6 +36,7 @@ require (
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasthttp v1.83.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect

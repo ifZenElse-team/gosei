@@ -308,7 +308,7 @@ func run(t *testing.T) *webtest.Client {
 ```
 
 Every module, in its order, with its real dependencies — the outbox, the
-queue, the accounts —, the defaults of every setting but those of
+queue, the sessions —, the defaults of every setting but those of
 `testSettings` (the servers on free local ports), and a database of the
 test. A test of the package `main` calls it:
 

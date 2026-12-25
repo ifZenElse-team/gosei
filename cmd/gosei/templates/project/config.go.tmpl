@@ -40,7 +40,7 @@ type Config struct {
 	Gateway gateway.Config
 <%- end %>
 <%- if .AuthSession %>
-	Auth session.Config
+	Session session.Config
 <%- end %>
 <%- if .GRPC %>
 	GRPC rpc.Config

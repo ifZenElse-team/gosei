@@ -358,7 +358,7 @@ version and the directory, until the file is restored.
 goose records which versions are applied, not what their files held. gosei
 records the SHA-256 of every applied file too, in its own table
 `gosei_migration_checksums` — for every sequence: the project's, the
-reusable modules', the framework's own (outbox, jobs, accounts). A file that
+reusable modules', the framework's own (outbox, jobs, sessions). A file that
 differs from the one applied — edited, or another migration renumbered into
 its version — is reported, not refused: the application starts and logs
 `db.migration.changed` (the file, the version, what to do) at WARN, and

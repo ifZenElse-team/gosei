@@ -57,7 +57,7 @@ func TestChoicesListEveryStepAndFlag(t *testing.T) {
 	// both kinds.
 	title := regexp.MustCompile(`(?m)^(.+?)(?: \[[^\]]*\])?  \((\d+)/(\d+)\)\s*$`)
 	for kind, answers := range map[string][]string{
-		// kind, dir, module, PostgreSQL, port, own accounts, React,
+		// kind, dir, module, PostgreSQL, port, own users, React,
 		// layout, gRPC yes, port, first module, HTTP port, git, create
 		kindApp: {"1", "shop", "", "2", "", "3", "2", "", "2", "", "", "", "n", ""},
 		// kind, dir, module, PostgreSQL, port, auth, gRPC yes, port,
@@ -109,7 +109,7 @@ func TestChoicesListing(t *testing.T) {
 		"default: app", "asked: for every kind",
 		"5. db-port  --db-port", "asked: for every kind; only with a database",
 		"default: none for an app, gateway for a service",
-		"session  accounts of the application: e-mail and password, a session cookie; kept in PostgreSQL (only with a database)",
+		"session  users of the application itself, kept in PostgreSQL with their sessions; how they sign in is yours to write (only with a database)",
 		"7. frontend *  --frontend", "asked: for app\n",
 		"broker *  --broker", "asked: for service; only with a database",
 		"default: the name of the directory",

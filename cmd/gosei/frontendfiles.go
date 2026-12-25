@@ -33,7 +33,7 @@ import (
 // frameworkFiles are the framework's files of a frontend with the
 // skeleton, in the paths of the flat layout relative to frontend/
 // (fsdPath gives those of Feature-Sliced Design). A file only some
-// projects have — the guards of own accounts, the router of React — is
+// projects have — the guards of own users, the router of React — is
 // one when the rendering for the project has it.
 var frameworkFiles = []string{
 	"src/api/client.ts",

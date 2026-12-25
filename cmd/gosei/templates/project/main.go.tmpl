@@ -30,6 +30,9 @@ import (
 <%- else if ne .Frontend "none" %>
 	"<%.Module%>/internal/frontend"
 <%- end %>
+<%- if .AuthSession %>
+	"<%.Module%>/internal/users"
+<%- end %>
 <%- if ne .DB "none" %>
 	"<%.Module%>/migrations"
 <%- end %>
@@ -89,14 +92,10 @@ func assemble(app *gosei.App, cfg Config) {
 
 <% end %>
 <%- if .AuthSession %>
-	// Users sign in with an e-mail address and a password; the session is
-	// kept in a cookie. The first administrator:
-	//   gosei users create you@example.com --role admin
-	// Invitations, the open sign-up and the password reset (AUTH__SIGN_UP,
-	// AUTH__PASSWORD_RESET) send links: give session.WithSender the mail of
-	// the application ("Delivering the links" in auth.md of the guide).
-	userAccounts := session.New(db, cfg.Auth<% if eq .Frontend "templates" %>, session.WithPages()<% end %>)
-	app.Use(userAccounts)
+	// A session cookie keeps the users signed in. Who they are, and how they
+	// sign in, is internal/users.
+	sessions := session.New(db, cfg.Session)
+	app.Use(sessions, users.New(db, sessions))
 
 <% end %>
 <%- if eq .Frontend "templates" %>
@@ -135,7 +134,7 @@ func assemble(app *gosei.App, cfg Config) {
 		web.WithViews(pages),
 <%- if .AuthSession %>
 		// A browser refused a page for signed-in users is sent here.
-		web.WithSignInPage(session.SignInPath),
+		web.WithSignInPage("/sign-in"),
 <%- end %>
 	))
 <%- else if ne .Frontend "none" %>

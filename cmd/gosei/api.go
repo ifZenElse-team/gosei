@@ -390,7 +390,7 @@ func writeFile(file string, content []byte) error {
 
 // apiSchema is one schema of the document of a new project.
 type apiSchema struct {
-	Kind string // ErrorDetail, Problem, create, response, update, page, or a schema of own accounts
+	Kind string // ErrorDetail, Problem, create, response, update, page, or a schema of own users
 	Name string
 }
 
@@ -428,9 +428,8 @@ func (d templateData) APISchemas() []apiSchema {
 		)
 	}
 	if d.AuthSession() {
-		// The schemas of the operations of own accounts (/v1/auth).
-		for _, name := range []string{"PageSessionUser", "Session", "SessionChangePasswordRequest", "SessionCreateUserRequest",
-			"SessionMe", "SessionMeResponse", "SessionSetPasswordRequest", "SessionSignInRequest", "SessionUpdateMeRequest", "SessionUpdateUserRequest", "SessionUser"} {
+		// The schemas of the operations of internal/users (/v1/auth).
+		for _, name := range []string{"UsersMe", "UsersMeResponse"} {
 			schemas = append(schemas, apiSchema{name, name})
 		}
 	}

@@ -111,15 +111,12 @@ func TestViolations(t *testing.T) {
 		}},
 		// The modules built in order, passed to Use the other way round.
 		{"order_variables", []string{"registration-order main.go:12"}},
-		// The reference to a user passes, with or without the column and
-		// with RESTRICT; CASCADE, another table, another column, another
-		// table of the framework and a query of one do not.
+		// Neither a key to a table of the framework nor a query of one
+		// passes.
 		{"framework_tables", []string{
 			"framework-table internal/campaigns/repository.go:5",
+			"framework-table migrations/00001_campaigns.sql:5",
 			"framework-table migrations/00001_campaigns.sql:6",
-			"framework-table migrations/00001_campaigns.sql:7",
-			"framework-table migrations/00001_campaigns.sql:8",
-			"framework-table migrations/00001_campaigns.sql:9",
 		}},
 		{"assertion", []string{}},
 		// Only the key renamed and then dropped by its old name is left.
