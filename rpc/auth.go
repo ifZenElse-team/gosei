@@ -36,7 +36,7 @@ import (
 // The identity of a call is established by the same authenticators as the
 // HTTP requests, from the metadata of the call and the address of its peer
 // (auth.Resolve): the gateway headers arrive as metadata; the session
-// cookie of own accounts does not apply to gRPC, and its authenticator
+// cookie of auth/session does not apply to gRPC, and its authenticator
 // simply finds none. The access is checked before the handler; a refusal
 // is UNAUTHENTICATED or PERMISSION_DENIED with the errorCode
 // "unauthenticated" or "forbidden" as the reason of the ErrorInfo. The

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -30,8 +29,8 @@ func generatePipelineModule(e env, u *ui, name, db string) error {
 	if err != nil {
 		return err
 	}
-	if name == "auth" && projectAuth(e.dir) == authSession {
-		return errors.New(`the module of own accounts is named "auth"; choose another name`)
+	if err := nameOfAuth(name, projectAuth(e.dir)); err != nil {
+		return err
 	}
 	target := filepath.Join(e.dir, "internal", name)
 	if _, err := os.Stat(target); err == nil {

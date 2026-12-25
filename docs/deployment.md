@@ -119,9 +119,7 @@ What a deployment sets, beyond what the application itself asks for:
 | `WEB__DRAIN_DELAY` | `0s` | `5s` behind a load balancer | see [Shutdown](#shutdown) |
 | `DATABASE__URL` | the fields | secret | `postgres://user:pass@host:5432/db?sslmode=require` |
 | `DATABASE__SSLMODE` | `disable` | `require` or `verify-full` | |
-| `AUTH__LOCAL_HTTP` | `true` | **`false`** | own accounts: the session cookie is `Secure` and `__Host-`; this setting drops that on plain HTTP to localhost, for development only |
-| `AUTH__LOG_LINKS` | `true` | **`false`** | own accounts: the links of invitations, verifications and resets are written to the log, for development only |
-| `AUTH__BASE_URL` | — | `https://app.example.com` | own accounts, with a flow on (`AUTH__SIGN_UP`, `AUTH__PASSWORD_RESET`): the links start with it |
+| `SESSION__LOCAL_HTTP` | `true` | **`false`** | own users: the session cookie is `Secure` and `__Host-`; this setting drops that on plain HTTP to localhost, for development only |
 | `GRPC__REFLECTION` | `true` | `false` | |
 
 `gosei env --check .env` checks a file of settings before it is used.
@@ -208,7 +206,7 @@ database user of the instances that may not change the schema.
 
 | What | Across instances |
 |------|------------------|
-| the data, the sessions of own accounts | in PostgreSQL: shared |
+| the data, the sessions of own users | in PostgreSQL: shared |
 | the migrations | applied once, under a lock |
 | events through the outbox | each delivery handled by one instance; the relay to the broker one at a time, in order |
 | the durable queue of jobs (`data/jobqueue`) | each job claimed by one instance; limits across all of them; each tick of a schedule enqueued once |
@@ -230,7 +228,7 @@ several instances.
   you control appends to `X-Forwarded-For` (or sets `X-Real-Ip`), and
   `WEB__TRUSTED_PROXIES` to its networks when clients can reach the
   application around it or when several proxies are in a row; otherwise a
-  client chooses its own address in the log, in the limits of sign-in and
+  client chooses its own address in the log and
   in the rate limits (see [HTTP](http.md#client-address)).
 - **A service behind a gateway** (`auth/gateway`) trusts the identity
   headers only from `GATEWAY__TRUSTED_NETWORKS` — the network the gateway
@@ -238,8 +236,8 @@ several instances.
   `GATEWAY__SECRET` (a secret) only when they come with it. It refuses to
   start without one of them. The gateway must remove those headers from
   the requests of clients ([Authentication](auth.md#gateway-headers)).
-- **Own accounts** (`auth/session`) need HTTPS as the browser sees it: the
-  cookie is `Secure` with the `__Host-` prefix. `AUTH__LOCAL_HTTP` must be
+- **Own users** (`auth/session`) need HTTPS as the browser sees it: the
+  cookie is `Secure` with the `__Host-` prefix. `SESSION__LOCAL_HTTP` must be
   `false` (the default); the site must be served from its own host, not
   under a path of another application.
 
@@ -267,12 +265,9 @@ deploy and no CORS to configure.
       store; `gosei env` shows nothing secret in a file of the repository.
 - [ ] `APP__ENV` names the environment; `WEB__DOCS` is `false`.
 - [ ] `DATABASE__DEVELOPMENT` is not set (it allows `migrate reset` and `redo`).
-- [ ] Own accounts: served over HTTPS on a host of their own,
-      `AUTH__LOCAL_HTTP=false`, `AUTH__LOG_LINKS=false`; with a flow on,
-      `AUTH__BASE_URL` set and the links mailed (`session.WithSender`); the
-      first administrator created
-      (`<binary> users create … --role admin`, run once in a container of
-      the image).
+- [ ] Own users: served over HTTPS on a host of their own,
+      `SESSION__LOCAL_HTTP=false`; the first administrator has the role in
+      the table `users`.
 - [ ] A service behind a gateway: `GATEWAY__TRUSTED_NETWORKS` as narrow as
       the platform allows, or `GATEWAY__SECRET`; the gateway strips the
       identity headers of clients.

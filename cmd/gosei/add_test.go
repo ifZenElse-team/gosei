@@ -73,21 +73,21 @@ func TestAddOffersWhatTheProjectLacks(t *testing.T) {
 	if err := run(ctx, []string{"add", "--no-install"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if !strings.Contains(out.String(), "Authentication — gateway headers or own accounts") || strings.Contains(out.String(), "A database — PostgreSQL") || !strings.Contains(out.String(), "· Database       PostgreSQL · pgx") || !strings.Contains(out.String(), "✔ Frontend       Svelte") ||
+	if !strings.Contains(out.String(), "Authentication — gateway headers or own users") || strings.Contains(out.String(), "A database — PostgreSQL") || !strings.Contains(out.String(), "· Database       PostgreSQL · pgx") || !strings.Contains(out.String(), "✔ Frontend       Svelte") ||
 		!strings.Contains(out.String(), "Frontend layout") || !strings.Contains(out.String(), "✔ Layout         Flat") {
 		t.Errorf("got:\n%s", out)
 	}
 	has(t, root, "frontend/package.json", "svelte")
 
 	// Only authentication is missing: the first question is not asked, and
-	// own accounts are offered, as there is a database.
+	// own users are offered, as there is a database.
 	e, out = r.env(root)
 	e.interactive, e.accessible = true, true
 	e.stdin = &lines{rest: []string{"1"}} // gateway headers
 	if err := run(ctx, []string{"add", "--no-tidy"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if strings.Contains(out.String(), "What to add?") || !strings.Contains(out.String(), "2. Own accounts · sessions") || !strings.Contains(out.String(), "✔ Authentication Gateway headers") {
+	if strings.Contains(out.String(), "What to add?") || !strings.Contains(out.String(), "2. Own users · sessions") || !strings.Contains(out.String(), "✔ Authentication Gateway headers") {
 		t.Errorf("got:\n%s", out)
 	}
 

@@ -36,13 +36,15 @@ architecture_test.go  the boundaries between the modules
 <%- if .HasAuth %>
 internal/access  the names of the roles (access.Admin): not a module
 <%- end %>
+<%- if .AuthSession %>
+internal/users   the users, and how they sign in: sessions.Start once they proved who they are
+<%- end %>
 internal/<name>  a module: one package
   module.go        New, Name, Routes<% if .Pages %>, Nav<% end %>
   api.go           its contract: what other modules may use
   dto.go, handler.go, <% if .Pages %>pages.go, <% end %>service.go (its errors), repository.go, tests
 <%- if .Pages %>
-templates/       the pages: layout.html, home.html, error.html, partials/<% if .AuthSession %>, auth/ (the
-                 accounts)<% end %>, and <module>/ — a module's own; it renders no other module's
+templates/       the pages: layout.html, home.html, error.html, partials/, and <module>/ — a module's own; it renders no other module's
 internal/site    the shell's Go code: the start page, site.Views, static/
 <%- end %>
 <%- if .GRPC %>
@@ -73,9 +75,6 @@ gosei gen module <name> --resource   # list, get, create, update, delete<% if .P
 gosei gen migration <name> # the next SQL migration in migrations/; applied once it has statements
 gosei migrate redo         # the last migration again, after editing it on your machine
 gosei db psql              # psql in the development database (also: up, down, reset)
-<%- end %>
-<%- if .AuthSession %>
-gosei users create <email> --role admin   # a user; the password is printed once
 <%- end %>
 <%- if .GRPC %>
 gosei gen proto            # the Go code of the contracts in proto/ (needs buf)
@@ -188,7 +187,7 @@ go doc github.com/ifzenelse-team/gosei/web.Errors   # the API, one identifier
 | `jobs.md` | do work outside a request: jobs, limits, delays, schedules, the durable queue |
 | `configuration.md` | add or change a setting |
 | `http.md` | add an operation, a route, an error, a rate limit, an `Idempotency-Key`, a webhook, pagination, a download or a stream |
-| `auth.md` | sign users in, let another service call this one, declare who may call an operation or open a page; invitations, sign-up, password reset, display names, looking users up |
+| `auth.md` | sign users in, let another service call this one, declare who may call an operation or open a page |
 | `data.md` | write a query, a migration or a transaction; times are UTC |
 | `testing.md` | write a test, of this service or of several |
 | `sign.md` | put a link into an e-mail, a confirmation or a download |

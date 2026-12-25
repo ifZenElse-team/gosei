@@ -60,18 +60,6 @@ type Migrator interface {
 	Migrations() fs.FS
 }
 
-// BaseMigrator is a Migrator whose tables the migrations of the project
-// may refer to by foreign key — the users of the framework's own accounts
-// (gosei_auth_users), say. Its migrations are applied before the
-// project's, so that the table exists when a migration of the project
-// refers to it; then come the project's, then those of the other Migrator
-// modules. Such a module must never refer to a table of the project.
-type BaseMigrator interface {
-	Migrator
-	// MigrateBeforeProject only marks the module; it is never called.
-	MigrateBeforeProject()
-}
-
 // projectTable records the migrations given with WithMigrations.
 const projectTable = "gosei_migrations"
 
@@ -204,9 +192,8 @@ func (advisoryLock) SessionUnlock(ctx context.Context, conn *sql.Conn) error {
 	return err
 }
 
-// migrateUp applies the pending migrations: those of the BaseMigrator
-// modules first, then the project's, then those of every other Migrator
-// module, in module registration order.
+// migrateUp applies the pending migrations: the project's first, then those
+// of every Migrator module, in module registration order.
 func (db *DB) migrateUp(ctx context.Context) error {
 	sqlDB := stdlib.OpenDBFromPool(db.pool)
 	defer func() { _ = sqlDB.Close() }()

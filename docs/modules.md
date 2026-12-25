@@ -433,12 +433,10 @@ Every module owns its tables, and the rules below keep the ownership
 real in the database too.
 
 **The tables of the framework** (`gosei_*`, created by its own migrations)
-belong to no module. A module refers to a user of the framework's own
-accounts by ID — a `uuid` column, and a foreign key to
-`gosei_auth_users (id)` with RESTRICT or NO ACTION is allowed — and reads
-users through the accounts module, never with a query of a `gosei_*` table.
-The architecture check reports anything else. See
-[Authentication](auth.md#referring-to-a-user-from-a-module).
+belong to no module: they change with the version of the framework. A module
+keeps an ID of the framework in a plain column and reads what is behind it
+through the Go API; the architecture check reports a foreign key to a
+`gosei_*` table and a query that names one.
 
 **A table belongs to the module it is named after**: `orders`, or
 `orders_<anything>` (`orders_lines`, `orders_audit`): the part of its name

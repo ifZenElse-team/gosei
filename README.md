@@ -79,7 +79,7 @@ request or response type in Go shows up in the frontend's type check;
 | gormdb | `github.com/ifzenelse-team/gosei/data/gormdb` | GORM |
 | redis  | `github.com/ifzenelse-team/gosei/cache/redis` | go-redis v9 |
 | nats   | `github.com/ifzenelse-team/gosei/events/nats` | nats.go (JetStream) |
-| session | `github.com/ifzenelse-team/gosei/auth/session` | core, web, data; `golang.org/x/crypto` (argon2id) |
+| session | `github.com/ifzenelse-team/gosei/auth/session` | core, web, data |
 | CLI    | `github.com/ifzenelse-team/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
 Every module requires Go 1.27 or newer; build applications with Go
@@ -316,11 +316,10 @@ Refusals are problems (401 `unauthenticated`, 403 `forbidden`) declared in
 the OpenAPI document with the security of each operation. An operation
 that declares nothing requires a signed-in user as soon as the application
 signs anybody in. Users sign in through the headers of a trusted gateway
-(`gateway.New`) or with own accounts — e-mail and password, server-side
-sessions in a cookie, CSRF protection, a limit on failed sign-ins,
-invitations, sign-up with a verified address and password reset, each
-switched on by a setting, with the links mailed by the application
-(`session.New`, `gosei users create … --role admin`). Tests act as a user
+(`gateway.New`), or the application has its own (`session.New`): gosei
+keeps them signed in — server-side sessions in a cookie, CSRF protection —
+and a generated module, `internal/users`, has the users, their roles and,
+once it is written there, the way they sign in. Tests act as a user
 with `webtest.Auth()` and `c.As(id, roles…)`. The gRPC server takes the
 identity from the same authenticators and checks the access each method
 declares (`r.With(rpc.SignedIn(), rpc.Method("Get", rpc.Public()))`). See
@@ -456,10 +455,9 @@ See [docs/data.md](docs/data.md).
 - [x] gRPC next to the HTTP API: a server for the services of modules, a client, buf generation
 - [x] Cache: in memory or on Redis, a typed view per module, load-through
 - [x] Background jobs: delays, limits, schedules, an in-memory runner and a durable queue
-- [x] `auth`: identity, access declared at the operation, gateway headers, own accounts with sessions
+- [x] `auth`: identity, access declared at the operation, gateway headers, sessions for own users
 - [x] Rate limits, signed requests (webhooks) and signed tokens (links in e-mail)
 - [x] Events between services: a broker interface, NATS JetStream, an inbox
-- [ ] OpenID Connect sign-in
 - [x] Deployment: a Dockerfile in every project; draining on shutdown
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
 - [x] Server-rendered pages: Go templates and htmx

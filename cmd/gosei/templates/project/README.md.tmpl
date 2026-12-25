@@ -31,10 +31,13 @@ nats:2 -js`); the application relays the events once it answers.
 <%- end %>
 <%- if .AuthSession %>
 
-Users have accounts of the application. The first administrator:
+The application has users of its own, in `internal/users`, kept signed in
+by a session cookie. How they sign in is for you to write there: see
+"Signing people in" in `auth.md` of the gosei guide. The roles of a user are
+in the table `users` (`gosei db psql`):
 
-```sh
-gosei users create you@example.com --role admin   # prints the password once
+```sql
+UPDATE users SET roles = '{admin}' WHERE id = '…';
 ```
 <%- end %>
 <%- if .AuthGateway %>

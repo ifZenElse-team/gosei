@@ -1,0 +1,79 @@
+// Package users is the users of the application: who they are, their
+// roles, and how they sign in. module.go assembles it, api.go is what other
+// modules may use — the architecture test keeps them to it.
+//
+// How people sign in is yours to write: make sure who the person is — a
+// password, a code sent to them, another service —, then start the session
+// of their user, in an operation or in the handler of a page alike:
+//
+//	err := h.sessions.Start(ctx, user.ID.String())
+//
+// "Signing people in" in auth.md of the gosei guide has the steps.
+package users
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+
+	"github.com/ifzenelse-team/gosei/auth"
+	"github.com/ifzenelse-team/gosei/auth/session"
+	"github.com/ifzenelse-team/gosei/data"
+	"github.com/ifzenelse-team/gosei/web"
+)
+
+// Module is the users module.
+type Module struct {
+	handler    *handler
+	repository *repository
+}
+
+// The sessions ask this module who the user of a session is.
+var _ session.Users = (*Module)(nil)
+
+// New creates the module.
+func New(db *data.DB, sessions *session.Module) *Module {
+	return &Module{handler: &handler{sessions: sessions}, repository: &repository{db: db}}
+}
+
+// Name implements gosei.Module.
+func (m *Module) Name() string { return "users" }
+
+// Identity implements session.Users: the user as they are now, asked at
+// every request of a signed-in user. nil is nobody: return it for a user
+// who may not sign in any more.
+func (m *Module) Identity(ctx context.Context, userID string) (*auth.Identity, error) {
+	id, err := uuid.Parse(userID)
+	if err != nil {
+		return nil, nil
+	}
+	user, err := m.repository.get(ctx, id)
+	if errors.Is(err, errNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &auth.Identity{UserID: userID, Name: user.Name, Roles: user.Roles}, nil
+}
+
+// Routes implements web.RouteProvider.
+func (m *Module) Routes(r *web.Router) {
+	api := r.Group("/v1/auth")
+	// Public: that nobody is signed in is an answer, not a refusal.
+	huma.Get(api, "/me", m.handler.me, func(op *huma.Operation) {
+		op.OperationID, op.Summary = "auth-me", "Who is signed in, if anybody"
+	}, web.Public())
+	huma.Post(api, "/sign-out", m.handler.signOut, func(op *huma.Operation) {
+		op.OperationID, op.Summary = "auth-sign-out", "Sign out: end the session of this browser"
+		op.DefaultStatus = http.StatusNoContent
+	}, web.Public())
+<%- if .Pages %>
+
+	r.Fiber().Get("/sign-in", web.Public(), m.handler.signInPage)
+	r.Fiber().Post("/sign-out", web.Public(), m.handler.signOutForm)
+<%- end %>
+}

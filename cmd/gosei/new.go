@@ -111,7 +111,7 @@ then run gosei new with --explicit and a flag for every choice.`,
   gosei new shop --db pgx --yes  # with PostgreSQL through pgx
   gosei new shop --db pgx --frontend react --yes
   gosei new shop --frontend vue --fsd --yes   # Feature-Sliced Design layout
-  gosei new shop --db pgx --auth session --frontend react --yes   # own accounts
+  gosei new shop --db pgx --auth session --frontend react --yes   # own users
   gosei new shop --db pgx --grpc --yes        # gRPC next to the HTTP API
   gosei new orders --kind service --db pgx --auth gateway --grpc --broker nats --yes
   gosei init . --module example.com/acme/shop --first-module orders --yes`,
@@ -476,6 +476,9 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		if err := validateModuleName(o.FirstModule); err != nil {
 			return err
 		}
+		if err := nameOfAuth(o.FirstModule, o.Auth); err != nil {
+			return err
+		}
 		if isJSFrontend(o.Frontend) && !o.FSD && reservedAPIFiles[o.FirstModule] {
 			return fmt.Errorf("a first module named %q would take the place of %s/%s/%s.ts of the frontend; choose another name", o.FirstModule, frontendDir, apiDirFlat, o.FirstModule)
 		}
@@ -594,7 +597,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		facts = append(facts, [2]string{"gRPC", fmt.Sprintf("127.0.0.1:%d  (contracts in proto/, gosei gen proto)", o.GRPCPort)})
 		if o.Auth == authSession {
 			// The session is a cookie, and gRPC calls carry none.
-			facts = append(facts, [2]string{"gRPC sign-in", "own accounts sign in with a cookie, which gRPC calls do not carry: gRPC methods for signed-in callers need the gateway as well, or rpc.Public (docs/grpc.md)"})
+			facts = append(facts, [2]string{"gRPC sign-in", "own users sign in with a cookie, which gRPC calls do not carry: gRPC methods for signed-in callers need the gateway as well, or rpc.Public (docs/grpc.md)"})
 		}
 	}
 	if o.Broker == brokerNATS {
@@ -675,6 +678,11 @@ func writeProject(project env, target, app string, o newOptions) (string, error)
 	// simply has AGENTS.md alone.
 	for _, alias := range []string{"CLAUDE.md", "GEMINI.md"} {
 		_ = os.Symlink("AGENTS.md", filepath.Join(target, alias))
+	}
+	if data.AuthSession() {
+		if _, err := generateUsersModule(target, data); err != nil {
+			return "", err
+		}
 	}
 	switch {
 	case o.FirstModule != "" && o.Resource:
@@ -801,8 +809,7 @@ func authFacts(auth string) [][2]string {
 		return [][2]string{{"Sign-in", "the gateway's headers X-User-ID and X-User-Roles, trusted from GATEWAY__TRUSTED_NETWORKS (.env)"}}
 	case authSession:
 		return [][2]string{
-			{"Sign-in", "own accounts: POST /v1/auth/sign-in sets the session cookie"},
-			{"First admin", "gosei users create you@example.com --role admin"},
+			{"Sign-in", "own users, in internal/users: write how they sign in there, and start their session with sessions.Start (docs/auth.md)"},
 		}
 	}
 	return nil

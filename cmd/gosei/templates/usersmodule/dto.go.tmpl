@@ -1,0 +1,13 @@
+package users
+
+// Me is who is signed in.
+type Me struct {
+	ID    string   `json:"id" doc:"The ID of the user"`
+	Name  string   `json:"name" doc:"The name to show; empty when the user has none"`
+	Roles []string `json:"roles" doc:"The roles of the user, sorted"`
+}
+
+// MeResponse is who is signed in, or no user at all, {}, when nobody is.
+type MeResponse struct {
+	User *Me `json:"user,omitempty" doc:"Who is signed in; absent when nobody is"`
+}

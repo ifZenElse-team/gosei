@@ -1,0 +1,12 @@
+{{/* The sign-in page, GET /sign-in of internal/users. A page for
+     signed-in users sends a visitor here, with that page in .Next. Put the
+     form of your way of signing in here; its handler starts the session
+     and redirects to .Next. */}}
+{{define "title"}}Sign in · {{appName}}{{end}}
+
+{{define "content"}}
+<section class="card">
+  <h2>Sign in</h2>
+  <p class="hint">This application has no way of signing in yet: write it in <code>internal/users</code> and put its form in <code>templates/users/sign-in.html</code>.</p>
+</section>
+{{end}}

@@ -1,0 +1,32 @@
+package users
+
+import (
+	"net/http"
+
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/ifzenelse-team/gosei/auth"
+	"github.com/ifzenelse-team/gosei/web"
+)
+
+// signInData is what the template users/sign-in is rendered with.
+type signInData struct {
+	Next string // where to go after signing in: a path of this site
+}
+
+// signInPage is where a visitor of a page for signed-in users is sent, with
+// that page in ?next=.
+func (h *handler) signInPage(c fiber.Ctx) error {
+	next := web.LocalPath(c.Query("next"))
+	if _, ok := auth.From(c.Context()); ok {
+		return c.Redirect().Status(http.StatusSeeOther).To(next)
+	}
+	return c.Render("users/sign-in", signInData{Next: next})
+}
+
+func (h *handler) signOutForm(c fiber.Ctx) error {
+	if err := h.sessions.End(c.Context()); err != nil {
+		return err
+	}
+	return c.Redirect().Status(http.StatusSeeOther).To("/")
+}

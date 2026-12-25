@@ -1,0 +1,43 @@
+package users
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ifzenelse-team/gosei/auth"
+	"github.com/ifzenelse-team/gosei/data"
+)
+
+var errNotFound = errors.New("no such user")
+
+// repository stores the users in PostgreSQL. db.Conn(ctx) is the
+// transaction the context carries, or the pool.
+type repository struct {
+	db *data.DB
+}
+
+func (r *repository) get(ctx context.Context, id uuid.UUID) (User, error) {
+	return r.one(ctx, "SELECT id, name, roles FROM users WHERE id = $1", id)
+}
+
+func (r *repository) create(ctx context.Context, name string, roles []string) (User, error) {
+	if err := auth.CheckRoles(roles); err != nil {
+		return User{}, err
+	}
+	return r.one(ctx, "INSERT INTO users (name, roles) VALUES ($1, $2) RETURNING id, name, roles", name, auth.NormalizeRoles(roles))
+}
+
+func (r *repository) one(ctx context.Context, query string, args ...any) (User, error) {
+	rows, err := r.db.Conn(ctx).Query(ctx, query, args...)
+	if err != nil {
+		return User{}, err
+	}
+	user, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[User])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, errNotFound
+	}
+	return user, err
+}

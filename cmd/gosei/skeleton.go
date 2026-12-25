@@ -232,9 +232,9 @@ func renderFrontendFiles(data templateData) (map[string][]byte, error) {
 	return files, nil
 }
 
-// sessionInSkeleton gives own accounts to a frontend with the skeleton, the
+// sessionInSkeleton gives own users to a frontend with the skeleton, the
 // project being described by before without them and by after with them:
-// it writes the files only own accounts have (who may open a page, the
+// it writes the files only own users bring (who may open a page, the
 // sign-in page), and rewrites each file that changes with them — the
 // router, the shell, the query client, the list of pages — while it is
 // what the generator wrote; a file changed since is listed, to be changed
@@ -284,7 +284,7 @@ func sessionInSkeleton(dir string, u *ui, before, after templateData) ([][2]stri
 		u.note("Changed since they were generated, so not rewritten: " + strings.Join(kept, ", ") +
 			`. Compare them with a new project's ("gosei new --frontend ` + after.Frontend + ` --auth session"); in ` + routesFile(after.FSD) +
 			`, give Page an "access?: Access" and the pages that need a signed-in user "access: { signedIn: true }" (see "Frontend" in the auth guide).`)
-		facts = append(facts, [2]string{"Frontend", "own accounts in the files the generator still recognised; the rest by hand (see above)"})
+		facts = append(facts, [2]string{"Frontend", "own users in the files the generator still recognised; the rest by hand (see above)"})
 	}
 	return facts, nil
 }

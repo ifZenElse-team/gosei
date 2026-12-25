@@ -620,7 +620,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		"example.com/acme/shop",
 		"7", "2", // database: there is no seventh option; the second is pgx
 		"0", "5544", // its port, asked because a database was chosen
-		"4", "3", // authentication: there is no fourth option; the third, own accounts, is there with a database
+		"4", "3", // authentication: there is no fourth option; the third, own users, is there with a database
 		"3",      // frontend: the third option is Vue
 		"2",      // its layout, asked for a single-page frontend: Feature-Sliced Design
 		"3", "2", // gRPC: there is no third option; the second is yes
@@ -645,7 +645,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		// single-page frontend and gRPC
 		"Kind of project [Application]  (1/10)", "1. Application — an API with a frontend or pages for its users", "2. Microservice — an API for other services, behind a gateway",
 		"Project directory  (2/10)", "Go module path", "Database [None]  (4/10)", "PostgreSQL with GORM",
-		"PostgreSQL port", "(5/11)", "Authentication [None]  (6/11)", "3. Own accounts — e-mail and password, a session cookie",
+		"PostgreSQL port", "(5/11)", "Authentication [None]  (6/11)", "3. Own users — a session cookie; how they sign in is yours to write",
 		"Frontend [None]  (7/11)", "Svelte",
 		"Frontend layout [Flat]  (8/12)", "1. Flat — one App component", "2. Feature-Sliced Design — layers: app, pages, features, entities, shared",
 		"Serve gRPC? [No]  (9/12)", "1. No — the HTTP API only (also for a service that only calls gRPC)", "2. Yes — serve gRPC next to the HTTP API",
@@ -653,7 +653,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		"git repository?  (14/14)", "Create the project?",
 		// every answer stays on screen as a line
 		"✔ Kind           Application", "✔ Directory      shop", "✔ Module path    example.com/acme/shop", "✔ Database       PostgreSQL · pgx",
-		"✔ Database port  5544", "✔ Authentication Own accounts · sessions", "✔ Frontend       Vue", "✔ Layout         Feature-Sliced Design", "✔ gRPC server    yes", "✔ gRPC port      9400", "✔ First module   orders", "✔ Starts as      a resource", "✔ HTTP port      9300",
+		"✔ Database port  5544", "✔ Authentication Own users · sessions", "✔ Frontend       Vue", "✔ Layout         Feature-Sliced Design", "✔ gRPC server    yes", "✔ gRPC port      9400", "✔ First module   orders", "✔ Starts as      a resource", "✔ HTTP port      9300",
 		"✔ Git            no",
 		// invalid answers are explained
 		"not empty", "between 1 and 65535",
@@ -683,7 +683,7 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 
 	// Without a database its port is not asked, and the module path is
 	// suggested from the directory.
-	// Nor are own accounts offered: there is nowhere to keep them.
+	// Nor are own users offered: there is nowhere to keep them.
 	// An empty answer to the kind keeps the suggestion, an application.
 	e, out = wizardEnv(dir, "", "blog", "", "1", "", "", "", "", "", "", "")
 	o = defaults()
@@ -691,11 +691,11 @@ func TestWizardCollectsTheAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if o.Kind != kindApp || o.Module != "blog" || o.DB != dbNone || o.Auth != authNone || o.Frontend != feNone || strings.Contains(out.String(), "PostgreSQL port") || !strings.Contains(out.String(), "Go module path [blog]") ||
-		strings.Contains(out.String(), "3. Own accounts") || !strings.Contains(out.String(), "2. Gateway headers") {
+		strings.Contains(out.String(), "3. Own users") || !strings.Contains(out.String(), "2. Gateway headers") {
 		t.Errorf("got %+v\n%s", o, out)
 	}
 	// An answer of a previous round that is no longer possible is dropped:
-	// own accounts suggested, then no database.
+	// own users suggested, then no database.
 	e, out = wizardEnv(dir, "1", "blog", "", "1", "", "", "", "", "", "", "")
 	o = defaults()
 	o.DB, o.Auth = dbPgx, authSession
@@ -1059,7 +1059,7 @@ func TestFrameworkPins(t *testing.T) {
 		{"v1.2.3", dbPgx, authNone, false, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3"}, ""},
 		{"v1.2.3", dbGorm, authNone, false, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3", gorm + "@v1.2.3"}, ""},
 		{"v1.2.3", dbPgx, authNone, true, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3", core + "/rpc@v1.2.3"}, ""},
-		// The gateway is in the core; own accounts are a module of their own.
+		// The gateway is in the core; own users need a module of their own.
 		{"v1.2.3", dbNone, authGateway, false, []string{core + "@v1.2.3", web + "@v1.2.3"}, ""},
 		{"v1.2.3", dbGorm, authSession, true, []string{core + "@v1.2.3", web + "@v1.2.3", data + "@v1.2.3", gorm + "@v1.2.3", session + "@v1.2.3", core + "/rpc@v1.2.3"}, ""},
 		// NATS is a module of its own; the outbox is in data.

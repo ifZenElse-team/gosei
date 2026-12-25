@@ -1,0 +1,26 @@
+package users
+
+import (
+	"context"
+
+	"github.com/ifzenelse-team/gosei/auth"
+	"github.com/ifzenelse-team/gosei/auth/session"
+)
+
+type handler struct {
+	sessions *session.Module
+}
+
+type meOutput struct{ Body MeResponse }
+
+func (h *handler) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
+	id, ok := auth.From(ctx)
+	if !ok {
+		return &meOutput{}, nil
+	}
+	return &meOutput{Body: MeResponse{User: &Me{ID: id.UserID, Name: id.Name, Roles: append([]string{}, id.Roles...)}}}, nil
+}
+
+func (h *handler) signOut(ctx context.Context, _ *struct{}) (*struct{}, error) {
+	return nil, h.sessions.End(ctx)
+}

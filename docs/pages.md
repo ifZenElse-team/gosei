@@ -23,7 +23,7 @@ templates/                  every template of the site, in one directory
   home.html                   the start page
   error.html                  how an error looks to a visitor
   partials/                   templates shared by all pages
-  auth/                       the pages of the accounts: sign-in.html, account.html, …
+  users/sign-in.html          the sign-in page, in a project with own users
   orders/index.html           the page "orders/index" of the module orders
 internal/site/              the shell's Go code — what belongs to no module
   site.go                     the start page; Views, the view engine
@@ -114,8 +114,8 @@ func (h *handler) page(c fiber.Ctx) error {
 
 **Names.** A template is named after its path in `templates/`, without
 `.html`: `templates/orders/index.html` is the page `orders/index`,
-`templates/home.html` is `home`, `templates/auth/sign-in.html` is
-`auth/sign-in`.
+`templates/home.html` is `home`, `templates/orders/index.html` is
+`orders/index`.
 
 **Layout.** A page is rendered inside `templates/layout.html`.
 The layout declares blocks — `{{block "title" .}}`, `{{block "content" .}}`
@@ -304,7 +304,7 @@ of its own (below, "The layout and the request"); reading what a user
 types in their zone is the handler's.
 
 **Cross-site request forgery.** Where a cookie signs users in (own
-accounts), every form that posts is protected without a token: an unsafe
+users), every form that posts is protected without a token: an unsafe
 request another site makes the browser send is refused with 403
 `cross_site_request`, by its `Sec-Fetch-Site` and `Origin` headers. A
 request that changes something is a form with `method="post"`, never a
@@ -313,9 +313,8 @@ link. See [Authentication](auth.md#cross-site-requests-csrf).
 **Access.** A page declares who may open it, like an operation:
 `r.Fiber().Get("/orders", web.SignedIn(), m.handler.page)`. With
 `web.WithSignInPage`, a browser refused a page for signed-in users is sent
-to the sign-in page, and comes back after signing in; own accounts serve
-that page (`session.WithPages`, the template `sign-in` of the site), the
-account page and the pages of the account flows. See
+to the sign-in page, and comes back after signing in; a project with own
+users has that page, the template `users/sign-in`. See
 [Authentication](auth.md#pages).
 
 ## A list
@@ -516,7 +515,7 @@ The layout of a generated site:
       <a class="brand" href="/">{{appName}}</a>
       {{range nav}}<a href="{{.Path}}"{{if eq .Path path}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}
       {{with user}}
-      <span class="who">{{or .Email .UserID}}</span>
+      <span class="who">{{or .Name .Email .UserID}}</span>
       {{if can "POST /sign-out"}}<form method="post" action="/sign-out"><button type="submit" class="link">Sign out</button></form>{{end}}
       {{else}}{{if can "/sign-in"}}<a href="/sign-in">Sign in</a>{{end}}{{end}}
     </nav>
@@ -626,10 +625,9 @@ r.Fiber().Post("/subscribe", web.Public(), web.RateLimit(5, time.Minute, web.ByI
 ```
 
 Errors of the handler itself — invalid input, a conflict — are shown in
-the form by `view.Submit` (above). The sign-in form of own
-accounts uses `OnRefusal`: over its limit, it is the sign-in page again
-with "Too many sign-ins from this address. Try again in 45 seconds."
-([Authentication](auth.md#pages)).
+the form by `view.Submit` (above). A sign-in form uses
+`OnRefusal` in the same way: over its limit, it is the sign-in page again,
+saying how long to wait.
 
 ## Development
 
