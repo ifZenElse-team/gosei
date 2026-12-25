@@ -93,6 +93,16 @@ minor version may change the API.
   a module without a contract gets one and how a module with a closed part
   moves to one package.
 
+### Fixed
+
+- **web** builds with Fiber v3.8.0, which it now requires. Fiber added
+  `Name` to the interface of a route chain; `web` v0.8.0 does not compile
+  against it, so a project whose dependencies resolve to Fiber v3.8.0 — a
+  new one with server-rendered pages, or any after `go get -u` — failed
+  with `guardedRegister does not implement fiber.Register`. A route of
+  `RouteChain` can be named, and the routes chained after the name keep
+  their access checks and rate limits.
+
 ## [v0.8.0] — 2026-12-12
 
 ### Upgrading from v0.7.0

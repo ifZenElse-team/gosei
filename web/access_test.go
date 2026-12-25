@@ -83,6 +83,13 @@ func (guarded) Routes(r *web.Router) {
 	admin := f.Group("/pages/back-office", web.Role("admin"))
 	admin.Get("/stats", plainWho)
 	admin.Get("/open", web.Public(), plainWho)
+
+	// A chain keeps the checks after a route of it is named.
+	f.RouteChain("/pages/chain").
+		Get(web.Public(), plainWho).Name("chain-get").
+		Post(web.Role("admin"), plainWho).Name("chain-post").
+		Put(plainWho).
+		RouteChain("/nested").Name("chain-nested").Get(plainWho)
 }
 
 const alice = "0b0e5d2e-0000-4000-8000-000000000001"
@@ -148,6 +155,20 @@ func TestAccessOfOperations(t *testing.T) {
 	if ct := c.Get("/pages/signed-in").Header.Get("Content-Type"); !strings.HasPrefix(ct, web.ProblemContentType) {
 		t.Errorf("401 of a plain route: Content-Type = %q", ct)
 	}
+}
+
+func TestAccessOfANamedRouteChain(t *testing.T) {
+	c := webtest.New(t, []gosei.Module{webtest.Auth(), guarded{}})
+	user, admin := c.As(alice), c.As(alice, "admin")
+
+	c.Get("/pages/chain").RequireStatus(http.StatusOK)
+	c.Post("/pages/chain", nil).RequireUnauthenticated()
+	user.Post("/pages/chain", nil).RequireForbidden()
+	admin.Post("/pages/chain", nil).RequireStatus(http.StatusOK)
+	c.Put("/pages/chain", nil).RequireUnauthenticated()
+	user.Put("/pages/chain", nil).RequireStatus(http.StatusOK)
+	c.Get("/pages/chain/nested").RequireUnauthenticated()
+	user.Get("/pages/chain/nested").RequireStatus(http.StatusOK)
 }
 
 func TestAccessIsCheckedBeforeTheInput(t *testing.T) {
