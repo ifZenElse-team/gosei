@@ -16,8 +16,8 @@ neither reads, refreshes nor reports them.
 The `Dockerfile` and `.dockerignore` are generated files, like `README.md`
 and `AGENTS.md`: each ends with a marker in a comment, and `gosei add` and
 `gosei docs` regenerate it for the new shape of the project while it is
-unchanged — a frontend added later gets its stage in the Dockerfile, gRPC
-its port, a new gosei moves the pinned images. Edit one when the project
+unchanged — a frontend added later gets its stage in the Dockerfile, a new
+gosei moves the pinned images. Edit one when the project
 needs it to differ; from then on it is the project's, and when what gosei
 writes for it changes, `gosei docs` puts the new text next to it
 (`Dockerfile.gosei`) to compare ([CLI](cli.md#gosei-docs)).
@@ -46,9 +46,8 @@ The Dockerfile has up to three stages:
 3. **the image** — `gcr.io/distroless/static-debian13:nonroot`: CA
    certificates, no shell, no package manager; the binary at
    `/app/<project>`, run as user `65532` (by number: Kubernetes checks
-   `runAsNonRoot` only against a number), `APP__NAME` set, ports `8080`
-   (and `9090` with gRPC) — the defaults of `WEB__PORT` and `GRPC__PORT`,
-   since no `.env` is copied in.
+   `runAsNonRoot` only against a number), `APP__NAME` set, port `8080` —
+   the default of `WEB__PORT`, since no `.env` is copied in.
 
 The application writes nothing at run time, so the root filesystem may be
 read-only (`docker run --read-only`, `readOnlyRootFilesystem: true`). The
@@ -120,7 +119,6 @@ What a deployment sets, beyond what the application itself asks for:
 | `DATABASE__URL` | the fields | secret | `postgres://user:pass@host:5432/db?sslmode=require` |
 | `DATABASE__SSLMODE` | `disable` | `require` or `verify-full` | |
 | `SESSION__LOCAL_HTTP` | `true` | **`false`** | own users: the session cookie is `Secure` and `__Host-`; this setting drops that on plain HTTP to localhost, for development only |
-| `GRPC__REFLECTION` | `true` | `false` | |
 
 `gosei env --check .env` checks a file of settings before it is used.
 
@@ -129,16 +127,14 @@ What a deployment sets, beyond what the application itself asks for:
 | Path | Probe | Answers |
 |------|-------|---------|
 | `/healthz` | liveness, startup | 200 while the process serves |
-| `/readyz` | readiness | 200 when every module implementing `gosei.HealthChecker` is healthy (the database, the broker); 503 with the module that is not, and 503 from the moment the application is asked to stop |
+| `/readyz` | readiness | 200 when every module implementing `gosei.HealthChecker` is healthy (the database, say); 503 with the module that is not, and 503 from the moment the application is asked to stop |
 | `/metrics` | — | Prometheus metrics |
 
 The server listens only after every module has started — the migrations
-applied, the broker connected — so a startup probe on `/healthz` waits for
+applied — so a startup probe on `/healthz` waits for
 the migrations; give it a minute. Do not restart on `/readyz`: a database
 outage makes every instance unready, and restarting them helps nothing.
-With gRPC, `grpc.health.v1.Health` answers the same checks for gRPC load
-balancers; one readiness probe on HTTP takes the instance out of both
-ports. See [HTTP](http.md#probes-and-metrics).
+See [HTTP](http.md#probes-and-metrics).
 
 **Keep `/metrics` from the internet.** The three paths are served on the
 application's port without authentication — the orchestrator and the
@@ -158,15 +154,11 @@ On SIGTERM — `docker stop`, a rolling update — the application
    new ones included, are still served, each response closing its
    connection — the time a load balancer or Kubernetes needs to stop
    sending requests to an instance that is leaving;
-2. **stops accepting** and finishes the requests in flight; the gRPC server
-   stops with GOAWAY, finishing its calls, and its clients move to the
-   other instances;
+2. **stops accepting** and finishes the requests in flight;
 3. stops the runners — the relay of the outbox, the workers of the queue
-   of jobs, the consumers of a broker: they take no new work, and what is
-   in hand — a delivery, a job, an event received being stored — finishes
-   or, at the deadline, is cut and released, so that another instance
-   takes it at once, not after its lease or the broker's acknowledgement
-   timeout — and then the modules, in reverse order;
+   of jobs: they take no new work, and what is in hand — a delivery, a
+   job — finishes or, at the deadline, is cut and released, so that another
+   instance takes it at once, not after its lease — and then the modules, in reverse order;
 4. exits with 0.
 
 All of it shares `APP__SHUTDOWN_TIMEOUT` (15s); the drain is taken from it
@@ -208,13 +200,12 @@ database user of the instances that may not change the schema.
 |------|------------------|
 | the data, the sessions of own users | in PostgreSQL: shared |
 | the migrations | applied once, under a lock |
-| events through the outbox | each delivery handled by one instance; the relay to the broker one at a time, in order |
+| events through the outbox | each delivery handled by one instance |
 | the durable queue of jobs (`data/jobqueue`) | each job claimed by one instance; limits across all of them; each tick of a schedule enqueued once |
 | the in-memory runner of jobs | **each instance runs its own** jobs and schedules: a schedule fires in every instance |
 | events through the in-process bus | within the instance that published |
 | the in-memory cache | per instance: a deletion reaches only the instance that made it; the Redis store is shared ([Cache](cache.md#the-two-stores)) |
 | rate limits (`web.RateLimit`) | counted in the cache store: with the Redis store for the whole application; with the in-memory store or none, **per instance** — two instances serve twice the limit ([Rate limits](http.md#rate-limits)) |
-| the broker | every service gets every event; the instances of one service share its consumer |
 | a project without a database | the modules keep their data in memory: run **one** instance |
 
 Use the durable queue before adding a schedule to an application with
@@ -246,7 +237,7 @@ several instances.
 The log is JSON on the standard output, one record per line, with the
 service, the environment, the request ID and the trace ID — what a log
 collector reads as it is ([Application](application.md#logging)). `/metrics` serves
-the HTTP metrics, the Go runtime and the process, the caches, gRPC, the
+the HTTP metrics, the Go runtime and the process, the caches, the
 outbox of events and the queue of jobs — alert on parked events and jobs
 with them ([Events](events.md#metrics), [Jobs](jobs.md#metrics)).
 

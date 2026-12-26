@@ -103,7 +103,7 @@ func (e *ErrorDetail) WithCode(code string) *ErrorDetail {
 //	return nil, web.Error(http.StatusConflict, "email_taken", "this email is already registered")
 //
 // It is problem.New as a *Problem: the error model is the one of the core
-// package problem, which the gRPC server answers too; the constructors here
+// package problem; the constructors here
 // return a *Problem, the type an application of the web module expects
 // (errors.As, webtest's Problem), and the HTTP server answers the errors of
 // package problem exactly like them.
@@ -562,7 +562,7 @@ func problemFor(err error) *Problem {
 const ErrorPage = "error"
 
 // codeForStatus is the errorCode derived from a status: the table of the
-// core, problem.CodeFor, which the gRPC server uses too.
+// core, problem.CodeFor.
 func codeForStatus(status int) string { return problem.CodeFor(status) }
 
 // byteSize is a number of bytes as a person reads it: 4 MiB, 512 KiB, 100 bytes.

@@ -43,8 +43,7 @@ func (subscriptions) Routes(r *web.Router) {
 					web.FieldError("body.forms["+itoa(i)+"]", "the form is not live", f).WithCode("form_not_live"))
 			}
 			if f == "gone" {
-				// The same through package problem, which the gRPC server
-				// answers too.
+				// The same through package problem.
 				return nil, problem.Conflict("form_unknown", "a form is gone",
 					problem.FieldError("body.forms["+itoa(i)+"]", "the form is gone", f).WithCode("form_gone"))
 			}

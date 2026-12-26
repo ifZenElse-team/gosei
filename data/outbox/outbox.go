@@ -30,14 +30,8 @@
 // in publication order, but handlers run concurrently and a retry comes
 // after the events published since).
 //
-// With a broker (WithBroker), events also cross the boundary of the
-// process: the outbox relays the events main.go makes public to the broker,
-// and stores the events of other services that modules subscribe to with
-// events.OnExternal — an inbox — before delivering them like its own. See
-// WithBroker.
-//
 // The tables (gosei_outbox_events, gosei_outbox_deliveries,
-// gosei_outbox_rejected, gosei_outbox_unheard) belong to the framework: the module ships their
+// gosei_outbox_unheard) belong to the framework: the module ships their
 // migrations (data.Migrator), applied when the database starts.
 package outbox
 
@@ -49,7 +43,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"slices"
 	"sync"
 	"time"
 
@@ -126,15 +119,6 @@ type Outbox struct {
 	byName map[string][]*events.Subscription
 	names  []string // the subscription names, for queries
 
-	broker      events.Broker
-	public      []events.Event
-	publicNames []string                          // the events relayed to the broker, sorted
-	toBroker    []string                          // their pseudo-subscriptions, "broker:<event>"
-	external    map[string][]*events.Subscription // by event name: the subscriptions of OnExternal
-	foreign     []string                          // the names of the external events, sorted
-	app         string                            // the application name: source and consumer group
-	state       *brokerState
-
 	wake    *relay.Signal
 	unheard events.Unheard
 
@@ -159,17 +143,9 @@ var (
 	_ gosei.CommandProvider = (*Outbox)(nil)
 )
 
-// Option customises an Outbox.
-type Option func(*Outbox)
-
 // New creates the outbox on the database module.
-func New(db *data.DB, cfg Config, opts ...Option) *Outbox {
-	o := &Outbox{db: db, cfg: cfg.withDefaults(), log: slog.New(slog.DiscardHandler), wake: relay.NewSignal()}
-	for _, opt := range opts {
-		opt(o)
-	}
-	o.state = newBrokerState(o)
-	return o
+func New(db *data.DB, cfg Config) *Outbox {
+	return &Outbox{db: db, cfg: cfg.withDefaults(), log: slog.New(slog.DiscardHandler), wake: relay.NewSignal()}
 }
 
 // Name implements gosei.Module.
@@ -190,34 +166,20 @@ func (o *Outbox) Migrations() fs.FS {
 
 // Init collects the subscriptions of the modules of the application. A
 // module subscribing twice to one event fails the start.
-//
-// With a broker it also checks the wiring: a public event must have a valid
-// name and must not be subscribed to with events.OnExternal, and no module
-// may be named "broker". Without one, a subscription with OnExternal fails
-// the start: nothing would ever deliver to it.
 func (o *Outbox) Init(app *gosei.App) error {
 	o.log = app.Logger()
-	o.app = app.Config().Name
 	subs, err := events.Collect(app.Modules()...)
 	if err != nil {
 		return err
 	}
 	o.subs = map[string]*events.Subscription{}
 	o.names = nil
-	o.external = map[string][]*events.Subscription{}
-	var local []*events.Subscription
 	for _, s := range subs {
 		o.subs[s.Name] = s
 		o.names = append(o.names, s.Name)
-		if s.External {
-			o.external[s.Event] = append(o.external[s.Event], s)
-		} else {
-			local = append(local, s)
-		}
 	}
-	o.byName = events.ByEvent(local)
-	o.foreign = events.External(subs)
-	return o.checkBroker(app, subs)
+	o.byName = events.ByEvent(subs)
+	return nil
 }
 
 const (
@@ -235,12 +197,11 @@ SELECT $1::uuid, s FROM jsonb_array_elements_text($7::jsonb) AS s`
 	insertUnheard = `INSERT INTO gosei_outbox_unheard (name) VALUES ($1)`
 )
 
-// Publish stores the events, one delivery for every subscriber of each —
-// and one to the broker for an event made public with WithBroker —, in
+// Publish stores the events, one delivery for every subscriber of each, in
 // the transaction ctx carries — of db.Tx or of gormdb's Tx — so that they
 // are committed or rolled back with the change of the publisher. Without a
 // transaction in ctx it stores them in a transaction of its own. An event
-// nobody subscribes to — no module, and not public — is not stored: only
+// no module subscribes to is not stored: only
 // that it was published is recorded, in the same transaction, for "events
 // status", and the first one of each name is logged at WARN
 // (events.unheard), so that publishing into nothing does not go unnoticed.
@@ -273,9 +234,6 @@ func (o *Outbox) Publish(ctx context.Context, evs ...events.Event) error {
 		var names []string
 		for _, s := range o.byName[msg.Name] {
 			names = append(names, s.Name)
-		}
-		if slices.Contains(o.publicNames, msg.Name) {
-			names = append(names, BrokerSubscriber+":"+msg.Name)
 		}
 		if len(names) == 0 {
 			unheard = append(unheard, msg.Name)
@@ -337,12 +295,8 @@ func wrap(doing string, err error) error {
 }
 
 // Start starts the relay: the workers that deliver, a listener that wakes
-// them when events are published, and the removal of old deliveries. With
-// a broker, an application without a name does not start.
+// them when events are published, and the removal of old deliveries.
 func (o *Outbox) Start(context.Context) error {
-	if o.broker != nil && o.app == "" {
-		return errors.New("outbox: the application has no name (APP__NAME); it is the source of the events on the broker and the name of its consumer group")
-	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	loops, stop := context.WithCancel(context.Background())
@@ -350,23 +304,18 @@ func (o *Outbox) Start(context.Context) error {
 	o.stop, o.cancel, o.handlers = stop, cancel, handlers
 
 	o.running.Go(func() { o.clean(loops) })
-	if len(o.names) == 0 && len(o.toBroker) == 0 {
+	if len(o.names) == 0 {
 		return nil // nothing to deliver
 	}
 	o.running.Go(func() { o.listen(loops) })
-	if o.broker != nil {
-		o.startBroker(loops, handlers)
-	}
 	for range o.cfg.Workers {
 		o.running.Go(func() { o.work(loops, handlers) })
 	}
 	return nil
 }
 
-// Stop stops taking work — claiming deliveries, receiving from the
-// broker — and lets the work in hand finish until the deadline of ctx: the
-// handlers that are running, an event received being stored, a batch being
-// relayed. At the deadline it cuts what still runs (a handler that ignores
+// Stop stops claiming deliveries and lets the handlers that are running
+// finish until the deadline of ctx. At the deadline it cuts what still runs (a handler that ignores
 // its cancelled context is abandoned) and releases the deliveries it holds:
 // due at once, the attempt given back. Then it wakes the relays of every
 // instance, so that another one takes them now, not after their lease.
@@ -410,17 +359,14 @@ func (o *Outbox) Stop(ctx context.Context) error {
 }
 
 // Wait returns when no delivery to a subscriber of the application is
-// pending — every one is delivered or parked as failed —, the deliveries
-// to the broker included, and this instance holds none whose outcome it
-// has not finished recording —, or with an error when ctx ends first. It is
+// pending — every one is delivered or parked as failed — and this instance holds none whose outcome it
+// has not finished recording, or with an error when ctx ends first. It is
 // meant for tests: publish, Wait, then assert what the subscribers did.
-// It does not wait for messages the broker has not yet handed over.
 func (o *Outbox) Wait(ctx context.Context) error {
-	names := append(slices.Clone(o.names), o.toBroker...)
 	for {
 		var pending int
 		err := o.db.Pool().QueryRow(ctx,
-			"SELECT count(*) FROM gosei_outbox_deliveries WHERE state = 'pending' AND subscriber = ANY($1)", names).Scan(&pending)
+			"SELECT count(*) FROM gosei_outbox_deliveries WHERE state = 'pending' AND subscriber = ANY($1)", o.names).Scan(&pending)
 		if err != nil {
 			return wrap("count the pending deliveries", err)
 		}

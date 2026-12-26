@@ -184,9 +184,9 @@ func TestDescription(t *testing.T) {
 	p := describe(t, "ownership")
 	want := []archtest.Module{
 		{Name: "order", Path: "example.com/shop/internal/order", Shape: archtest.Flat, DependsOn: []string{}, Tables: []string{"order", "order_lines"},
-			Publishes: []string{}, Subscribes: []string{}, External: []string{}, Jobs: []string{}},
+			Publishes: []string{}, Subscribes: []string{}, Jobs: []string{}},
 		{Name: "orderlines", Path: "example.com/shop/internal/orderlines", Shape: archtest.Flat, DependsOn: []string{}, Tables: []string{"orderlines", "orderlines_notes"},
-			Publishes: []string{}, Subscribes: []string{}, External: []string{}, Jobs: []string{}},
+			Publishes: []string{}, Subscribes: []string{}, Jobs: []string{}},
 	}
 	if !reflect.DeepEqual(p.Modules, want) {
 		t.Errorf("modules: %+v", p.Modules)
@@ -270,9 +270,9 @@ func TestEvents(t *testing.T) {
 		t.Errorf("violations: %v", got)
 	}
 	want := []archtest.Event{
+		{Name: "notifications.settled", Type: "notifications.Settled", Publisher: "notifications", Subscribers: []string{"notifications"}, File: "internal/notifications/service.go", Line: 16},
 		{Name: "orders.cancelled", Type: "orders.Cancelled", Publisher: "orders", Subscribers: []string{}, File: "internal/orders/api.go", Line: 11},
 		{Name: "orders.created", Type: "orders.Created", Publisher: "orders", Subscribers: []string{"notifications"}, File: "internal/orders/api.go", Line: 7},
-		{Name: "orders.shipped", Type: "orders.Shipped", Publisher: "orders", Subscribers: []string{}, Public: true, File: "internal/orders/api.go", Line: 15},
 	}
 	if !reflect.DeepEqual(p.Events, want) {
 		t.Errorf("events:\n%+v\nwant:\n%+v", p.Events, want)
@@ -281,15 +281,15 @@ func TestEvents(t *testing.T) {
 	for _, m := range p.Modules {
 		modules[m.Name] = m
 	}
-	for name, want := range map[string][4][]string{
-		"orders":        {{"orders.cancelled", "orders.created", "orders.shipped"}, {}, {}, {}},
-		"notifications": {{}, {"orders.created"}, {"payments.settled"}, {"notifications.notify"}},
-		"reports":       {{}, {}, {}, {}},
+	for name, want := range map[string][3][]string{
+		"orders":        {{"orders.cancelled", "orders.created"}, {}, {}},
+		"notifications": {{"notifications.settled"}, {"notifications.settled", "orders.created"}, {"notifications.notify"}},
+		"reports":       {{}, {}, {}},
 	} {
 		m := modules[name]
-		got := [4][]string{m.Publishes, m.Subscribes, m.External, m.Jobs}
+		got := [3][]string{m.Publishes, m.Subscribes, m.Jobs}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: publishes, subscribes, external, jobs = %v, want %v", name, got, want)
+			t.Errorf("%s: publishes, subscribes, jobs = %v, want %v", name, got, want)
 		}
 	}
 	if len(p.Notes) != 1 || p.Notes[0].Line != 11 || !strings.Contains(p.Notes[0].Message, "orders publishes orders.cancelled (orders.Cancelled) and no module subscribes to it") ||

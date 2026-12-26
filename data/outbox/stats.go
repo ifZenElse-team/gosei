@@ -55,7 +55,7 @@ func (o *Outbox) DeliveryStats(ctx context.Context) ([]events.DeliveryStats, err
 	if err := rows.Err(); err != nil {
 		return nil, wrap("read the deliveries", err)
 	}
-	for _, name := range append(append(append([]string(nil), o.names...), o.toBroker...), o.counted.Names()...) {
+	for _, name := range append(append([]string(nil), o.names...), o.counted.Names()...) {
 		stat(name)
 	}
 	out := make([]events.DeliveryStats, 0, len(bySub))

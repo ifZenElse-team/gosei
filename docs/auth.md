@@ -76,8 +76,8 @@ type Authenticator interface {
 ```
 
 `auth.Request` is what it sees of a request — headers, cookies and the
-address of the peer — independent of HTTP, so that another protocol (gRPC
-and its metadata) adapts to it. `Authenticate` returns an identity when the
+address of the peer — independent of HTTP, so that another protocol can
+adapt to it. `Authenticate` returns an identity when the
 request carries a valid credential of its kind; `nil, nil` when it carries
 none, or one that is merely stale (an expired session) — anonymous to this
 authenticator; an error made by `auth.Refuse` when the credential must not
@@ -535,23 +535,11 @@ query, and ends the moment it is deleted — at sign-out, or when a user is
 blocked. A JWT cannot be revoked before it expires without
 a list of revoked tokens, which is a session table again.
 
-## gRPC
-
-The gRPC server of the `rpc` module establishes the identity of a call with
-the same authenticators, from its metadata and its peer, and enforces the
-access each method declares — `r.With(rpc.SignedIn(), rpc.Method("Get",
-rpc.Public()))` where the service is registered — with the same secure
-default; refusals are `UNAUTHENTICATED` and `PERMISSION_DENIED` with the
-reasons `unauthenticated` and `forbidden`. The gateway headers work as
-metadata; the session cookie does not apply. A call to another service
-carries the identity of this service when it has a key (below). See
-[gRPC](grpc.md#access).
-
 ## Calls between services
 
 A service calls another as itself, with a **key**: the service called
 lists the services that may call it, each with its own key, and gives the
-caller the identity of that service. A method or an operation then
+caller the identity of that service. An operation then
 declares who may call it as for users — never `Public()` for want of an
 identity.
 
@@ -563,8 +551,8 @@ app.Use(servicekey.New(cfg.Services)) // Services servicekey.Config: SERVICES__K
 ```
 
 ```go
-// billing: the method only orders calls
-billingv1.RegisterBillingServiceServer(r.With(rpc.Role("service:orders")), m.grpc)
+// billing: the operation only orders calls
+web.Post(r, "/v1/charges", m.handler.charge, web.Role("service:orders"))
 ```
 
 ```sh
@@ -572,17 +560,16 @@ billingv1.RegisterBillingServiceServer(r.With(rpc.Role("service:orders")), m.grp
 SERVICES__KEYS=orders:<key>                        BILLING__KEY=<key>
 ```
 
-The key of `rpc.ClientConfig` (`BILLING__KEY`) goes with every call as
-the metadata `x-service-key`; the one of `httpclient.Config` as the header
-`X-Service-Key`, to the base URL only — never to another host a request
-names. The call has the identity
+The key of `httpclient.Config` (`BILLING__KEY`) goes with every call as the
+header `X-Service-Key`, to the base URL only — never to another host a
+request names. The call has the identity
 
 ```go
 auth.Identity{UserID: "service:orders", Roles: []string{"service", "service:orders"}, Name: "orders", Method: "service-key"}
 ```
 
-so `rpc.Role(servicekey.Role)` (`"service"`) admits every service of the
-system and `rpc.Role("service:orders")` one of them — `web.Role` alike.
+so `web.Role(servicekey.Role)` (`"service"`) admits every service of the
+system and `web.Role("service:orders")` one of them.
 The user ID is not a UUID: it never equals a user's.
 
 - A key is at least 32 characters (`openssl rand -hex 32`); a malformed
@@ -601,10 +588,8 @@ The user ID is not a UUID: it never equals a user's.
   gateway's secret in every service, which could then be anybody.
 
 Keys in the environment are the smallest honest identity. Certificates
-(mTLS) and tokens are the infrastructure's: they plug into the client as
-options of grpc-go ([Options of grpc-go](grpc.md#options-of-grpc-go)) and
-into the server as an interceptor or an `auth.Authenticator` of the
-application's own.
+(mTLS) and tokens are the infrastructure's: a token plugs into the server
+as an `auth.Authenticator` of the application's own.
 
 ## Testing
 
@@ -620,9 +605,7 @@ c.As(userID).Delete("/v1/orders/" + id).RequireForbidden()          // 403
 c.As(userID, "admin").Delete("/v1/orders/" + id).RequireStatus(204)
 ```
 
-`As` returns a copy of the client; `Anonymous` drops the user. Over gRPC,
-`rpctest.Auth()` is the same authenticator (package `authtest`), with
-`c.ConnAs(userID, roles…)` and `c.As(ctx, userID, roles…)`. The key of
+`As` returns a copy of the client; `Anonymous` drops the user. The key of
 the authenticator is random per test, so it cannot sign anybody in where it
 is registered by mistake. Tests of signing in itself do it for
 real: the client keeps cookies like a browser (`NewBrowser` for another

@@ -27,7 +27,7 @@ func newModulesCommand(e env) *cobra.Command {
 its contract in api.go, or flat, without a contract — the modules it
 depends on (whose root package it imports), the tables it owns (named
 after it), and — when it has any — the events it publishes with who
-receives each (the subscribing modules, the broker, or no subscriber), the
+receives each (the subscribing modules, or no subscriber), the
 events it subscribes to, and the kinds of jobs it executes. Events and jobs
 are read from the sources: an event in the contract of a module is
 published by it; "events status" of the application shows what ran.

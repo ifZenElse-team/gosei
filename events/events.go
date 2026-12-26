@@ -26,12 +26,8 @@
 // transaction of the publisher and delivers it at least once. A module
 // cannot tell which one it has; its handlers must be idempotent either way.
 //
-// Events also cross the boundary of the application through a Broker: the
-// outbox relays the events main.go makes public, in an Envelope, and
-// stores the events of other services that modules subscribe to with
-// OnExternal before delivering them like its own. MemoryBroker is a broker
-// in memory; the module github.com/ifzenelse-team/gosei/events/nats is the
-// one on NATS JetStream.
+// Events stay inside the application. Another service is told by calling it,
+// from a job (package jobs) when the call must not be lost.
 package events
 
 import (
@@ -43,8 +39,6 @@ import (
 	"reflect"
 	"regexp"
 	"runtime/debug"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/ifzenelse-team/gosei"
@@ -97,43 +91,7 @@ type Subscriptions struct {
 // trace and user IDs for logs and the Delivery (see DeliveryFrom). Its work
 // is its own transaction. It may be called more than once for one event, so
 // it must be idempotent: DeliveryFrom(ctx).ID identifies the event.
-//
-// E is an event of this application, published by one of its modules. For
-// an event another service publishes through a broker, use OnExternal.
 func On[E Event](s *Subscriptions, handle func(ctx context.Context, e E) error) {
-	subscribe(s, handle, false)
-}
-
-// OnExternal registers handle as the handler of the module for events of
-// type E published by another service and received through a broker (see
-// Broker). The module cannot import the Go package of that service, so it
-// declares E itself — usually in its internal/core package — with the
-// stable name of the event and the fields it reads:
-//
-//	// OrderCreated is published by the orders service.
-//	type OrderCreated struct {
-//		ID    string `json:"id"`
-//		Total int64  `json:"total"`
-//	}
-//
-//	func (OrderCreated) EventName() string { return "orders.created" }
-//
-//	events.OnExternal(s, m.service.OrderCreated)
-//
-// Everything said about On holds: one handler per event and module, a
-// context of its own, at least once. The difference is where the event
-// comes from: only from the broker, never from a module of this
-// application. A publisher that cannot receive from a broker — the Bus, or
-// the outbox without one — refuses to start when a module subscribes with
-// OnExternal, and so does an application in which one module subscribes to
-// an event with On and another to the same event with OnExternal, so that a
-// wiring mistake fails at start instead of silently delivering nothing.
-// DeliveryFrom(ctx).Source names the service that published the event.
-func OnExternal[E Event](s *Subscriptions, handle func(ctx context.Context, e E) error) {
-	subscribe(s, handle, true)
-}
-
-func subscribe[E Event](s *Subscriptions, handle func(ctx context.Context, e E) error, external bool) {
 	if s.err != nil {
 		return
 	}
@@ -162,47 +120,33 @@ func subscribe[E Event](s *Subscriptions, handle func(ctx context.Context, e E) 
 			return
 		}
 	}
-	// The handler of an event of another service reads what it requires:
-	// a member it does not find is a contract broken by the publisher, not
-	// a zero value to act upon.
-	var reads *schema
-	if external {
-		reads = schemaOf(t, true)
-	}
 	s.list = append(s.list, &Subscription{
-		Name:     s.module + ":" + name,
-		Module:   s.module,
-		Event:    name,
-		External: external,
+		Name:   s.module + ":" + name,
+		Module: s.module,
+		Event:  name,
 		handle: func(ctx context.Context, payload []byte) error {
 			var e E
 			if err := json.Unmarshal(payload, &e); err != nil {
-				return &undecodable{fmt.Sprintf("events: %s%s does not decode into %v: %v", name, publishedBy(ctx), t, err)}
-			}
-			if missing := absent(reads, payload, ""); len(missing) > 0 {
-				return &undecodable{fmt.Sprintf("events: %s%s carries no %s, which %v requires: the publisher renamed or removed it; check this service against its contract (eventstest.CheckContract), mark the field optional (a pointer, or omitempty) if it may be absent, then events retry",
-					name, publishedBy(ctx), quoted(missing), t)}
+				return &undecodable{fmt.Sprintf("events: %s does not decode into %v: %v", name, t, err)}
 			}
 			return handle(ctx, e)
 		},
 	})
 }
 
-// publishedBy names the publisher of the event a handler runs for.
-func publishedBy(ctx context.Context) string {
-	if d, ok := DeliveryFrom(ctx); ok && d.Source != "" {
-		return " from " + d.Source
-	}
-	return ""
-}
+// ErrUndecodable is the error of a delivery whose payload does not decode
+// into the type of its handler: a field of another type. Retrying cannot
+// help: the payload stays what it is. The outbox parks such a delivery at
+// once; retry it (events retry) once the handler reads what is stored.
+var ErrUndecodable = errors.New("events: the payload does not decode into the type of the handler")
 
-func quoted(names []string) string {
-	q := make([]string, len(names))
-	for i, n := range names {
-		q[i] = fmt.Sprintf("%q", n)
-	}
-	return strings.Join(q, ", ")
-}
+// undecodable is an ErrUndecodable with what is wrong first: the first line
+// of an error is what the status of the outbox shows.
+type undecodable struct{ msg string }
+
+func (e *undecodable) Error() string { return e.msg }
+
+func (e *undecodable) Is(target error) bool { return target == ErrUndecodable }
 
 // Subscription is one handler of one module for one event. The publishers
 // of this package and of the outbox use it; a module never does.
@@ -215,9 +159,6 @@ type Subscription struct {
 	Module string
 	// Event is the name of the event.
 	Event string
-	// External is true for a subscription registered with OnExternal: to
-	// an event of another service, received through a broker.
-	External bool
 
 	handle func(ctx context.Context, payload []byte) error
 }
@@ -236,9 +177,7 @@ func (s *Subscription) Deliver(ctx context.Context, d Delivery, payload []byte) 
 
 // Collect returns the subscriptions of the modules that implement
 // Subscriber, in module order. It fails when a module subscribes wrongly or
-// twice to one event, and when one event is subscribed to both with On (an
-// event of this application) and with OnExternal (an event of another
-// service). Publishers call it in their Init.
+// twice to one event. Publishers call it in their Init.
 func Collect(modules ...gosei.Module) ([]*Subscription, error) {
 	var out []*Subscription
 	for _, m := range modules {
@@ -260,36 +199,7 @@ func Collect(modules ...gosei.Module) ([]*Subscription, error) {
 		}
 		seen[s.Name] = true
 	}
-	kind := map[string]*Subscription{} // the first subscription of every event
-	for _, s := range out {
-		first, ok := kind[s.Event]
-		if !ok {
-			kind[s.Event] = s
-			continue
-		}
-		if first.External != s.External {
-			local, external := first, s
-			if first.External {
-				local, external = s, first
-			}
-			return nil, fmt.Errorf("events: module %q subscribes to %q as an event of this application (events.On) and module %q as an event of another service (events.OnExternal); "+
-				"an event comes from one place — use the same call in both", local.Module, s.Event, external.Module)
-		}
-	}
 	return out, nil
-}
-
-// External returns the names of the events subscribed to with OnExternal,
-// sorted, each once.
-func External(subs []*Subscription) []string {
-	var out []string
-	for _, s := range subs {
-		if s.External && !slices.Contains(out, s.Event) {
-			out = append(out, s.Event)
-		}
-	}
-	slices.Sort(out)
-	return out
 }
 
 // Delivery describes the delivery a handler runs for.
@@ -306,10 +216,6 @@ type Delivery struct {
 	Attempt int
 	// PublishedAt is when the event was published.
 	PublishedAt time.Time
-	// Source is the application that published the event (the name of
-	// another service, APP__NAME there) for an event received through a
-	// broker; empty for an event of this application.
-	Source string
 }
 
 type deliveryKey struct{}

@@ -108,7 +108,7 @@ func (f *fatal) Fatalf(format string, args ...any) {
 }
 
 // TestRunningAnApplicationTwiceSaysHowToConnect: an application started by
-// one helper (rpctest.New) and handed to another (webtest.Run) fails the
+// one helper (webtest.New) and handed to another (webtest.Run) fails the
 // test with the way to reach it, not a panic of the registration.
 func TestRunningAnApplicationTwiceSaysHowToConnect(t *testing.T) {
 	app := goseitest.New()

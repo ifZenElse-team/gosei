@@ -113,7 +113,7 @@ func TestGeneratedDocumentsAreRecognisedByTheirMarker(t *testing.T) {
 
 	t.Run("regenerated", func(t *testing.T) {
 		root, r := plainProject(t, "--kind", "service", "--db", "pgx", "--auth", "none")
-		has(t, root, "AGENTS.md", "| Authentication | none |", "| Broker | none |")
+		has(t, root, "AGENTS.md", "| Authentication | none |")
 		e, out := r.env(root)
 		if err := run(ctx, []string{"add", "auth", "gateway"}, e); err != nil {
 			t.Fatalf("%v\n%s", err, out)
@@ -135,13 +135,6 @@ func TestGeneratedDocumentsAreRecognisedByTheirMarker(t *testing.T) {
 				t.Errorf("%s does not show the regenerated AGENTS.md", alias)
 			}
 		}
-
-		// A broker, added to the service, goes into the stack too.
-		e, out = r.env(root)
-		if err := run(ctx, []string{"add", "broker", "nats", "--no-tidy"}, e); err != nil {
-			t.Fatalf("%v\n%s", err, out)
-		}
-		has(t, root, "AGENTS.md", "| Broker | NATS JetStream (`events/nats`), fed by the outbox |")
 	})
 
 	t.Run("line endings and the end of the file", func(t *testing.T) {

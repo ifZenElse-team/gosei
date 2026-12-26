@@ -8,13 +8,11 @@ one configuration, and modules that keep their boundaries.
 | [Application and modules](application.md) | `gosei.App`, the module lifecycle, hooks, extension points, health checks, commands of the application binary, logging |
 | [Modules and their boundaries](modules.md) | the shape of a module, its contract, one module using another, who owns which table, foreign keys between modules, the architecture check |
 | [Events](events.md) | events between modules: declaring, subscribing, publishing; the in-process bus and the transactional outbox, their guarantees, idempotent handlers, the `events` command |
-| [Events between services](broker.md) | announcing events to other services and reacting to theirs through a broker: making an event public, the envelope and subjects as a contract, `events.OnExternal`, the inbox, NATS JetStream, duplicates and ordering, testing with the in-memory broker |
 | [Jobs](jobs.md) | background jobs: declaring, enqueueing, limits, delays, schedules (cron, time zones, missed ticks); the in-memory runner and the durable queue, their guarantees, progress of a group, the `jobs` command |
 | [Configuration](configuration.md) | typed configuration from the environment and `.env` files |
 | [HTTP](http.md) | routes, typed operations, OpenAPI, errors, rate limits, signed requests (webhooks), pagination, middleware, probes and metrics, the client address behind proxies |
 | [Authentication and access](auth.md) | who sends a request: the identity in the context, access declared at every operation and page (public, signed in, a role), the secure default; signing in through a trusted gateway's headers, or with the application's own users and server-side sessions; CSRF, tests as a user |
 | [Calling other services](httpclient.md) | the HTTP client for another service: forwarded request and trace IDs, logging, timeouts, safe retries, the fake service for tests |
-| [gRPC](grpc.md) | serving the modules over gRPC next to HTTP: contracts in `proto/` and buf, the error model and its status table, health and reflection, the client of another service, testing |
 | [Signed tokens](sign.md) | tokens an application hands out and takes back without storing them — links in e-mail, confirmations, downloads: purposes, compact payloads of IDs, expiry, rotation of the secret, moving from tokens of your own |
 | [Cache](cache.md) | one cache store per application, in memory or on Redis; a typed view per module, `GetOrLoad`, time to live, invalidation after the commit and through events, failures, metrics, testing |
 | [Data](data.md) | PostgreSQL: connection, migrations, transactions, pgx/sqlc and GORM |
@@ -53,14 +51,14 @@ silently.
    for **every** stack choice that applies:
 
    ```sh
-   gosei new orders --explicit --kind service --db pgx --auth gateway --grpc --broker nats --yes
+   gosei new orders --explicit --kind service --db pgx --auth gateway --yes
    ```
 
    `--explicit` makes the command fail, naming the choices, when one was
    left to a default.
 5. Record the choices nowhere else: the project's `AGENTS.md` and
    `README.md` record its stack, and `gosei add` keeps them current. Later,
-   when you are asked to add a part — a frontend, authentication, a broker —
+   when you are asked to add a part — a frontend, authentication —
    ask which variant the person wants (`gosei add --help` lists them).
 
 [CLI](cli.md#gosei-new) describes every choice.

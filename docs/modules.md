@@ -83,28 +83,6 @@ rendered in; the directory is the module's as its tables are, and the
 architecture check reports another module rendering a page of it
 (`foreign-template`, [Server-rendered pages](pages.md#where-things-are)).
 
-### A module with both transports
-
-A module of a project that serves gRPC (`gosei gen module orders --resource --grpc`)
-has two more files, and one at the root of the project:
-
-```
-internal/orders/
-  grpc.go              Services, and the gRPC handler: the mapping between messages and the model
-  grpc_test.go         tests through the gRPC API
-proto/orders/v1/
-  orders.proto         the gRPC contract, with its generated code next to it
-```
-
-The contract has the five operations of the HTTP API — list, get, create,
-a partial update and a soft delete — with string UUID IDs. Both handlers
-are thin: `handler.go` and `grpc.go` call the same service and return the
-same errors, which carry their answer, so a rule lives once, in the
-service. The gRPC contract sits in `proto/` at the root, not in
-`internal/`, because the clients in other applications import its
-generated code; it is a contract with other *services*, like the HTTP API,
-not with other modules — those still use `api.go`. See [gRPC](grpc.md).
-
 ### A pipeline
 
 A module that is work in the background — sending, importing, rendering:
@@ -992,41 +970,6 @@ of its own around the service would have to build the service by hand.
 deliveries of the running application and `gosei jobs status` its jobs; see
 [Events](events.md#failures-and-the-events-command) and
 [Jobs](jobs.md#the-jobs-command).
-
-### Reacting to another service
-
-When the event comes from **another service** — the orders service
-publishes `orders.created`, a billing module of this application reacts —
-the module cannot import the package that declares it. It declares the
-event itself, with the stable name and the fields it reads, next to its
-other subscriptions in `events.go`, and subscribes with
-`events.OnExternal` instead of `events.On`:
-
-```go
-// internal/billing/events.go
-
-// OrderCreated is published by the orders service. It is exported for the
-// tests of billing (package billing_test); it is not in api.go, so it is no
-// part of the contract.
-type OrderCreated struct {
-	ID   uuid.UUID `json:"id"`
-	Name string    `json:"name"`
-}
-
-func (OrderCreated) EventName() string { return "orders.created" }
-
-func (m *Module) Subscribe(s *events.Subscriptions) {
-	events.OnExternal(s, m.service.orderCreated)
-}
-```
-
-There is no import between the two, so the dependency is not in the code:
-the name of the event and the meaning of its fields are the contract, and
-the publishing service only ever adds fields to it. `main.go` connects the
-outbox to a broker; without one, the start fails and names the module.
-The handler, its idempotency and its tests are those of any handler;
-[Events between services](broker.md) describes the wiring, the envelope
-and the guarantees.
 
 ## The architecture check
 

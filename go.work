@@ -7,8 +7,6 @@ use (
 	./cmd/gosei
 	./data
 	./data/gormdb
-	./events/nats
 	./integration
-	./rpc
 	./web
 )

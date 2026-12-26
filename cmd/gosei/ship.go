@@ -55,12 +55,9 @@ const defaultGoVersion = "1.27"
 // defaultGoVersion: the code needs no more.
 const goToolchain = "go1.27.5"
 
-// The ports of the image: the defaults of web.Config and rpc.Config, which
-// apply in a container that sets none.
-const (
-	imageHTTPPort = 8080
-	imageGRPCPort = 9090
-)
+// imageHTTPPort is the port of the image: the default of web.Config, which
+// applies in a container that sets none.
+const imageHTTPPort = 8080
 
 // shipDirs are the templates of the generated files of shipping, each a
 // directory rendered at the root of the project.
@@ -212,10 +209,9 @@ func (d templateData) RuntimeImage() string { return runtimeImage }
 // RuntimeUser is the numeric user the binary runs as.
 func (d templateData) RuntimeUser() string { return runtimeUser }
 
-// HTTPPort and GRPCPortInImage are the ports the server listens on in the
-// image, where no .env sets them.
-func (d templateData) HTTPPort() int        { return imageHTTPPort }
-func (d templateData) GRPCPortInImage() int { return imageGRPCPort }
+// HTTPPort is the port the server listens on in the image, where no .env
+// sets it.
+func (d templateData) HTTPPort() int { return imageHTTPPort }
 
 func unquoteDotenv(v string) string {
 	v = strings.TrimSpace(v)

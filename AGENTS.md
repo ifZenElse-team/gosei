@@ -19,11 +19,9 @@ The repository holds several Go modules, tied together by `go.work`.
 |-----------|-----------|-----------|
 | `.` (`gosei.go`, `command.go`, `config/`, `logger/`, `events/`, `httpclient/`, `cache/`, `jobs/`, `problem/`, `auth/`, `auth/gateway/`, `auth/servicekey/`, `idempotency/`, `sign/`, `goseitest/`, `archtest/`) | `github.com/ifzenelse-team/gosei` | **standard library only** |
 | `web/` (+ `web/webtest`, `web/view`) | `…/gosei/web` | Fiber v3, Huma v2, Prometheus client |
-| `rpc/` (+ `rpc/rpctest`) | `…/gosei/rpc` | grpc-go, protobuf, Prometheus client (tests: `web`) |
 | `data/` (+ `data/datatest`, `data/outbox`, `data/jobqueue`, `data/idemstore`) | `…/gosei/data` | pgx v5, goose v3 |
 | `data/gormdb/` | `…/gosei/data/gormdb` | GORM |
 | `cache/redis/` | `…/gosei/cache/redis` | go-redis v9 |
-| `events/nats/` | `…/gosei/events/nats` | nats.go (its `jetstream` package) |
 | `auth/session/` | `…/gosei/auth/session` | core, web, data |
 | `integration/` | `…/gosei/integration`, tests only, never released | all of the above |
 | `cmd/gosei/` | `…/gosei/cmd/gosei` | Cobra, huh, fsnotify |
@@ -237,29 +235,8 @@ The repository holds several Go modules, tied together by `go.work`.
   project's `migrations/`. A change to its tables is a new migration
   there, compatible with the relays of the previous version still running.
   gormdb hands its transaction to the outbox with `data.DB.WithTxExecutor`.
-  Events cross the process through `events.Broker` (core: the interface,
-  `events.Envelope` — the CloudEvents wire format, a contract with services
-  in other languages: add attributes, never rename or remove one —,
-  `events.MemoryBroker` and `eventstest.RunBrokerTests`, the behaviour
-  every broker must have, run by the tests of each; a change of behaviour
-  goes there, once). The outbox is the only user of a broker
-  (`data/outbox/broker.go`): the relay of public events is a delivery
-  `broker:<event>` published by one relay at a time in order, the inbox
-  stores received events in the outbox's own tables. `events/nats` is the
-  adapter of NATS JetStream; another broker is another module next to it
-  (`docs/broker.md`, "Another broker"). The names of the ID attributes of
-  the envelope are in `logger`, next to the headers.
-  The contract of the public events (`events/contract.go`) is a JSON
-  Schema derived from the Go types by a small reflection of the rules of
-  `encoding/json` — stdlib only, not Huma's registry, so that the outbox
-  writes it without `web`. `events.Contract` is what `events contract`
-  of the outbox writes to `events.json`; `events.CompareContracts` the
-  rule of a breaking change, which `--write` refuses; `CheckContract`
-  the check of a consumer (`eventstest.CheckContract`). The schema of a
-  type is the file consumers commit: a change of `schemaOf` changes their
-  files, so keep its output stable. The handler of an external event
-  requires what its type requires (`absent`), and an undecodable payload
-  is `events.ErrUndecodable`, which the relay parks at once.
+  An undecodable payload is `events.ErrUndecodable`, which the relay parks
+  at once.
 - **The documents of a project** (`README.md`, `AGENTS.md`) start with its
   stack and end with a marker (`cmd/gosei/stamp.go`): an HTML comment
   `<!-- gosei:generated format=2 kind=… sha256=… -->` whose hash covers the
@@ -320,29 +297,7 @@ The repository holds several Go modules, tied together by `go.work`.
   interface (`web/problemdetails.go`); web's constructors build on
   `problem.New` and return a `*Problem`, which applications inspect. The
   HTTP server answers any `problem.Carrier` with its status — `problemFor`
-  for plain routes, the `huma.NewError` hook for operations, `ErrorCode` —
-  and the gRPC server of `rpc` reads nothing else, so `rpc` does not
-  import `web`.
-- `rpc/` is the gRPC server (a module, `ServiceProvider`), its
-  interceptors in the order of web's middleware, the status table
-  (`CodeFor`, `StatusOf`), the health service, and the client
-  (`NewClient`); `rpc/rpctest` runs a server in a test and fakes a remote
-  service. It takes the metric registry of the HTTP server through the
-  optional interface `MetricsRegisterer` (`Registerer()`), found with
-  `gosei.Find` in `Start`. Its tests use `web` (the `/metrics`, the chain
-  of an HTTP request into a gRPC call), so `web` is in its `go.mod`.
-  The client (`NewClient`) wraps every unary call in one interceptor:
-  the IDs and the key in the metadata, one deadline for every attempt
-  (`ClientConfig.Timeout`), the retries of the methods of `Retry` on
-  `UNAVAILABLE` only, a log record per attempt, the metrics
-  (`clientmetrics.go`, registered like the server's), and its error
-  wrapped in `callError` — a gRPC status and a `problem.Carrier`
-  (`CallProblem`, the table of what a remote answer is to the caller's
-  client). `WithDialOptions` go after the client's own options.
-  In the CLI, `templates/grpc` (buf.yaml, buf.gen.yaml) is what a project
-  with gRPC gets, `templates/grpcmodule` what `gosei gen module --grpc`
-  adds to a module, rendered at the root of the project; the shared
-  project templates carry the server behind `.GRPC`.
+  for plain routes, the `huma.NewError` hook for operations, `ErrorCode`.
 - `cache/` (core) is the cache: the `Store` interface, the typed view
   `cache.Of[T]` with `GetOrLoad`, the counting view `cache.CounterOf`
   (`Store.Increment`, which the rate limits of `web` count with), the
@@ -366,8 +321,8 @@ The repository holds several Go modules, tied together by `go.work`.
   the `Tx` of `WithTx`, GORM's), writing through `TxExecutor` so that
   both kinds of transaction work.
 - `integration/` is a Go module of tests that run several modules of the
-  repository together (web, data, the cache stores, two services through
-  NATS). It is in
+  repository together (web, data, the cache stores, services as
+  binaries). It is in
   `go.work` and `MODULES`, not in `DIRS` of the release script: it is
   never released.
 - `auth/` (core) is the identity of a request and `auth.Authenticator`;
@@ -417,11 +372,7 @@ The repository holds several Go modules, tied together by `go.work`.
     `SESSION__LOCAL_HTTP` on a plain-HTTP request to localhost
     (`TestTheCookie`); unsafe cross-site requests are refused where
     a cookie authenticates, not where a header does;
-  - the gRPC server (`rpc/auth.go`) resolves the identity with the same
-    authenticators and the same rules, enforces the access declared per
-    method (`Registrar.With`, `rpc.Method`) with the same default, and never
-    checks health or reflection (`rpc/auth_test.go`); `auth.Error` is a
-    `problem.Carrier`, so both transports answer it from one place.
+  - `auth.Error` is a `problem.Carrier`, answered from one place;
   - the client address (`web/clientip.go`) comes from forwarding headers
     only with `WEB__TRUST_PROXY`, only from a peer in
     `WEB__TRUSTED_PROXIES` when that is set, read from the right of
@@ -451,12 +402,6 @@ The repository holds several Go modules, tied together by `go.work`.
     without a key (`TestNoKeyLeaves`, `TestItDoesNotStartWithoutAKey`,
     `TestAServiceCallsWithItsKey`); `httpclient` sends its key to the
     host of its base URL only (`TestTheKeyGoesToItsServiceOnly`);
-  - the gRPC client retries only the methods declared with `rpc.Retry`,
-    on `UNAVAILABLE` only, never past the deadline
-    (`TestClientRetriesOnlyTheMethodsDeclaredSafe`); the problem of the
-    error of a call never carries the other service's message of a
-    failure or what grpc-go says of the connection
-    (`TestAHandlerReturnsTheErrorOfACall`);
   - a `web.Signed` operation (`web/signature.go`) is checked before its
     body is decoded (`TestABadSignatureIsRefusedBeforeTheBody`), its time
     window holds (`TestAReplayOutsideTheToleranceIsRefused`), MACs are
@@ -469,7 +414,7 @@ The repository holds several Go modules, tied together by `go.work`.
   verifying (`TestTokensOfEarlierReleasesVerify`: never change its tokens)
   — are in `sign/sign_test.go`.
   `auth/authtest` (core) is the authenticator of tests behind
-  `webtest.Auth` and `rpctest.Auth`.
+  `webtest.Auth`.
   `auth/session` has the mechanism of sessions and nothing of a user: who
   the users are and how they sign in is the application's, in the module
   `internal/users` that the CLI generates (`templates/usersmodule`,
@@ -516,7 +461,6 @@ The repository holds several Go modules, tied together by `go.work`.
 make gate       # the gate: fmt-check, test, lint (below)
 make db         # start PostgreSQL for the data tests (Docker)
 make redis      # start Redis for the tests of the cache store (Docker)
-make nats       # start NATS with JetStream for the tests of the broker (Docker)
 make test       # go test -race in every module
 make lint       # golangci-lint in every module
 make fmt        # gofmt -w
@@ -524,15 +468,8 @@ make fmt-check  # fail when a Go file is not gofmt-ed, naming it
 ```
 
 `make test` sets `GOSEI_TEST_DATABASE_URL` to the server `make db` starts.
-The end-to-end test of gRPC (`TestNewProjectWithGRPCPassesItsTests`) also
-needs `buf` on the `PATH` and skips without it:
-`go install github.com/bufbuild/buf/cmd/buf@v1.76.0`. The protoc plugins
-are not installed: generated projects run them as tools of their own
-`go.mod`. `grpcurl` (`go install
-github.com/fullstorydev/grpcurl/cmd/grpcurl@latest`) is for trying a
-server by hand.
 The end-to-end test of the image (`TestTheImagesOfTheTwoKinds`) needs
-Docker, `npm` and `buf`, and skips without them. It builds the image of an
+Docker and `npm`, and skips without them. It builds the image of an
 app and of a service from their generated Dockerfiles, against this tree
 served as a module proxy at a version made of the hash of the tree
 (`frameworkVersion`, `v0.999.0-test-<hash>`: the BuildKit cache of
@@ -550,11 +487,7 @@ actually ran (`go test -v` shows `SKIP`). Likewise `make test` sets
 `GOSEI_TEST_REDIS_ADDRESS` to the server `make redis` starts
 (`gosei-test-redis`, `127.0.0.1:56379`); without a server answering there
 the Redis tests of `cache/redis` and `integration/` skip — when you touch
-`cache/`, make sure they ran. And `GOSEI_TEST_NATS_URL` to the server
-`make nats` starts (`gosei-test-nats`, `nats://127.0.0.1:54222`, with
-`-js`); without it the NATS tests of `events/nats` and `integration/`
-skip — when you touch `events/`, `data/outbox` or `events/nats`, make sure
-they ran.
+`cache/`, make sure they ran.
 
 To work in one module: `cd web && go test ./...`.
 
@@ -578,9 +511,9 @@ a wrong expectation, and you must know which before changing either.
 `main`, nightly and by hand:
 
 - **gate** (Linux): `make gate` — all of it, the end-to-end tests of
-  `cmd/gosei` and the image included — with PostgreSQL, Redis and NATS
-  started from `compose.yaml` as `make db`/`redis`/`nats` do, Node.js for
-  the frontends, `buf` for gRPC, Docker for the image;
+  `cmd/gosei` and the image included — with PostgreSQL and Redis
+  started from `compose.yaml` as `make db`/`redis` do, Node.js for the
+  frontends, Docker for the image;
 - **macos**: `make test-short` and `make fmt-check` — the core, the CLI's
   own tests and every module's unit tests; the servers' tests skip there;
 - **govulncheck**: every module (`make modules`); it fails on a
@@ -595,14 +528,13 @@ GitHub: validate it here with `actionlint` (with `shellcheck` on the
 
 **Pinned versions.** In the repository's workflow the actions are pinned
 by major version, the tools by exact version (`GOLANGCI_LINT_VERSION`,
-`BUF_VERSION`, `NODE_VERSION`, `GO_VERSION` as `1.27.x`); to move an
+`NODE_VERSION`, `GO_VERSION` as `1.27.x`); to move an
 action, take the latest release of its repository (`gh api
 repos/actions/checkout/releases/latest`). The generated projects get the
 images of their Dockerfile, pinned in `ship.go`; to move one, take the
 current tag of the image (Docker Hub, `gcr.io/distroless`), change it
 everywhere it is named (`grep -rn` for the old one), and run
 `TestNewWritesTheFilesOfShipping` and `TestTheImagesOfTheTwoKinds`.
-`bufVersion` (`grpc.go`) is the one buf of the CLI and the CI.
 Every module of the repository says `go 1.27.0`: the language its code
 needs, which every dependent's `go` line must reach — never raise it for
 a security fix of the standard library, which would force the toolchain
@@ -815,8 +747,8 @@ Go module proxy keeps a published version forever.
    Open a pull request.
 2. After it is merged, on an up-to-date `main`:
    `scripts/release.sh tag vX.Y.Z` creates and pushes one tag per module —
-   `vX.Y.Z`, `web/vX.Y.Z`, `rpc/vX.Y.Z`, `data/vX.Y.Z`, `data/gormdb/vX.Y.Z`,
-   `cache/redis/vX.Y.Z`, `events/nats/vX.Y.Z`, `auth/session/vX.Y.Z`, `cmd/gosei/vX.Y.Z`. It refuses to run off
+   `vX.Y.Z`, `web/vX.Y.Z`, `data/vX.Y.Z`, `data/gormdb/vX.Y.Z`,
+   `cache/redis/vX.Y.Z`, `auth/session/vX.Y.Z`, `cmd/gosei/vX.Y.Z`. It refuses to run off
    `main`, on a dirty tree, or when a module still requires another at a
    different version. After pushing, it asks the module proxy for every module at the new version
    and waits until each is served: a version the proxy has never been asked

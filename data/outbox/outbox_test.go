@@ -36,6 +36,11 @@ type Created struct {
 
 func (Created) EventName() string { return "orders.created" }
 
+// Cancelled is an event most tests have no subscriber for.
+type Cancelled struct{ ID int64 }
+
+func (Cancelled) EventName() string { return "orders.cancelled" }
+
 // subscriber is a module that handles Created with handle.
 type subscriber struct {
 	name   string
@@ -748,5 +753,28 @@ func TestAnIdleOutboxStopsAfterItsDeadline(t *testing.T) {
 	cancel()
 	if err := box.Stop(deadline); err != nil {
 		t.Errorf("an idle outbox failed to stop: %v", err)
+	}
+}
+
+// Renamed is Created as another version of the application has it: the ID
+// is a text.
+type Renamed struct{ ID string }
+
+func (Renamed) EventName() string { return "orders.created" }
+
+// A payload that does not decode into the type of the handler is parked at
+// the first attempt, with an error that says why: retrying cannot help.
+func TestAnEventThatDoesNotDecodeIsParkedAtOnce(t *testing.T) {
+	got := newLog()
+	db, box := start(t, datatest.Config(t), fast, &subscriber{"mail", got.handle})
+	if err := box.Publish(context.Background(), Renamed{ID: "seven"}); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, box)
+	if n := count(t, db, "SELECT count(*) FROM gosei_outbox_deliveries WHERE state = 'failed' AND attempts = 1 AND last_error LIKE '%orders.created does not decode into%'"); n != 1 {
+		t.Errorf("%d deliveries parked at the first attempt, want 1", n)
+	}
+	if ids := got.orderIDs(); len(ids) != 0 {
+		t.Errorf("the handler got %v", ids)
 	}
 }

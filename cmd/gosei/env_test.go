@@ -37,7 +37,7 @@ func TestEnvExampleIsWhatTheConfigurationSays(t *testing.T) {
 
 	for name, flags := range map[string][]string{
 		"plain":   {},
-		"all":     {"--db", dbPgx, "--frontend", feTemplates, "--auth", authSession, "--grpc", "--broker", brokerNATS, "--first-module", ""},
+		"all":     {"--db", dbPgx, "--frontend", feTemplates, "--auth", authSession, "--first-module", ""},
 		"gateway": {"--db", dbGorm, "--auth", authGateway, "--port", "9191", "--db-port", "5544"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -58,7 +58,7 @@ func TestEnvExampleIsWhatTheConfigurationSays(t *testing.T) {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		root := filepath.Join(dir, "shop")
-		for _, add := range [][]string{{"db", dbPgx}, {"auth", authSession}, {"broker", brokerNATS}} {
+		for _, add := range [][]string{{"db", dbPgx}, {"auth", authSession}} {
 			project, out := testEnv(root)
 			if err := run(ctx, append(append([]string{"add"}, add...), "--local", repo), project); err != nil {
 				t.Fatalf("add %v: %v\n%s", add, err, out)

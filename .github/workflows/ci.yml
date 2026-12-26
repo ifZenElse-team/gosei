@@ -39,7 +39,6 @@ env:
   GO_VERSION: "1.27.x"
   NODE_VERSION: "26"
   GOLANGCI_LINT_VERSION: v2.14.0
-  BUF_VERSION: v1.76.0
 
 jobs:
   gate:
@@ -69,12 +68,10 @@ jobs:
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           install-only: true
-      - name: buf, for the end-to-end tests of gRPC
-        run: go install "github.com/bufbuild/buf/cmd/buf@${BUF_VERSION}"
-      # The servers of the tests, as make db, make redis and make nats start
-      # them locally (compose.yaml): PostgreSQL, Redis, NATS with JetStream.
-      - name: PostgreSQL, Redis and NATS
-        run: docker compose up --detach --wait postgres redis nats
+      # The servers of the tests, as make db and make redis start them
+      # locally (compose.yaml).
+      - name: PostgreSQL and Redis
+        run: docker compose up --detach --wait postgres redis
       - name: make gate
         run: make gate
       - name: The servers' logs, when something failed
@@ -94,16 +91,15 @@ jobs:
           cache-dependency-path: "**/go.sum"
       # Every module with -short: the core, the CLI's own tests (the wizard,
       # the templates, the edits of gosei add), the unit tests of the other
-      # modules. The database, Redis and NATS tests skip without their
+      # modules. The database and Redis tests skip without their
       # servers; the end-to-end tests skip with -short.
       - name: make test-short
         # No containers here: with the addresses empty, the tests that need
-        # PostgreSQL, Redis or NATS skip instead of failing to connect (the
+        # PostgreSQL or Redis skip instead of failing to connect (the
         # Makefile gives the addresses only when they are not set at all).
         env:
           GOSEI_TEST_DATABASE_URL: ""
           GOSEI_TEST_REDIS_ADDRESS: ""
-          GOSEI_TEST_NATS_URL: ""
         run: make test-short
       - name: Formatting
         run: make fmt-check

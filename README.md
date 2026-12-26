@@ -31,8 +31,7 @@ authentication, for an application the frontend (none; React, Vue or
 Svelte; an Astro site; or pages rendered by the application with Go
 templates and htmx) and for React, Vue and Svelte its layout (flat, or
 [Feature-Sliced Design](https://feature-sliced.design) checked by its
-linter Steiger), gRPC, for a service with a database a broker of events
-(NATS), a first module if you name one, the HTTP port, a git repository.
+linter Steiger), a first module if you name one, the HTTP port, a git repository.
 Every project gets a Dockerfile, and nothing to delete before its first
 feature.
 Flags set the suggested answers; `--yes` skips the questions;
@@ -52,7 +51,7 @@ The API is at http://127.0.0.1:8080, its documentation at `/docs`. Then:
 gosei gen module invoices --resource # internal/invoices, one package: its contract (api.go), routes, handlers, service, repository, tests; its migration in migrations/
 gosei modules --check     # the modules, their dependencies and tables; the check of their boundaries
 gosei gen migration add_status_to_orders   # the next SQL migration in migrations/
-gosei add                 # add a database, a frontend, authentication, gRPC or a broker to a project created without one
+gosei add                 # add a database, a frontend or authentication to a project created without one
 go test ./...
 gosei routes              # list the API operations
 gosei openapi -o api.yaml # write the OpenAPI document
@@ -74,11 +73,9 @@ request or response type in Go shows up in the frontend's type check;
 |--------|-------------|------------|
 | core   | `github.com/ifzenelse-team/gosei` (+ `/config`, `/logger`, `/events`, `/httpclient`, `/cache`, `/jobs`, `/problem`, `/auth`, `/auth/gateway`, `/sign`, `/goseitest`, `/archtest`) | standard library only |
 | web    | `github.com/ifzenelse-team/gosei/web` (+ `/web/webtest`) | Fiber v3, Huma v2, Prometheus client |
-| rpc    | `github.com/ifzenelse-team/gosei/rpc` (+ `/rpc/rpctest`) | grpc-go, protobuf, Prometheus client |
 | data   | `github.com/ifzenelse-team/gosei/data` (+ `/data/datatest`, `/data/outbox`, `/data/jobqueue`) | pgx v5, goose v3 |
 | gormdb | `github.com/ifzenelse-team/gosei/data/gormdb` | GORM |
 | redis  | `github.com/ifzenelse-team/gosei/cache/redis` | go-redis v9 |
-| nats   | `github.com/ifzenelse-team/gosei/events/nats` | nats.go (JetStream) |
 | session | `github.com/ifzenelse-team/gosei/auth/session` | core, web, data |
 | CLI    | `github.com/ifzenelse-team/gosei/cmd/gosei` | Cobra, huh, fsnotify |
 
@@ -187,26 +184,6 @@ subscriber, with retries and backoff, safe with several instances — so
 handlers are idempotent. `go run . events status | retry` shows and
 re-queues failed deliveries. See [docs/events.md](docs/events.md).
 
-Events also cross to other services through a broker — NATS JetStream
-first, behind an interface. `main.go` lists the events that leave; a module
-reacting to another service's event declares it and subscribes with
-`events.OnExternal`:
-
-```go
-broker := nats.New(cfg.Broker) // BROKER__PREFIX, BROKER__NATS__URLS, …
-app.Use(db, broker)
-box := outbox.New(db, cfg.Events, outbox.WithBroker(broker, orders.Created{}))
-```
-
-The outbox relays public events at least once, in a CloudEvents JSON
-envelope, and stores received ones before its modules handle them, with
-the same retries and de-duplication by event ID. The contract of the public
-events is a file the publisher writes from their Go types
-(`gosei events contract --write`) and its consumers check their types
-against in a test, so a renamed field fails a build, not an inbox.
-`gosei new --kind service --db pgx --broker nats` (or `gosei add broker
-nats`) wires the broker and the outbox. See [docs/broker.md](docs/broker.md).
-
 ## Calling other services
 
 Another service is called through `httpclient`, one client per service,
@@ -227,31 +204,6 @@ An operation declared `web.Idempotent` applies a request with an
 and a service calls another as itself with a key (`auth/servicekey`). See
 [docs/httpclient.md](docs/httpclient.md), [docs/http.md](docs/http.md#idempotency-key)
 and [docs/auth.md](docs/auth.md#calls-between-services).
-
-## gRPC
-
-An application can serve its modules over gRPC next to the HTTP API
-(`gosei new --grpc`, `gosei add grpc`), on a port of its own:
-
-```go
-app.Use(rpc.New(cfg.GRPC)) // GRPC__PORT, GRPC__REFLECTION, …
-
-// a module: its generated service over the same service layer as HTTP
-func (m *Module) Services(r *rpc.Registrar) {
-	ordersv1.RegisterOrderServiceServer(r, &grpcHandler{service: m.handler.service})
-}
-```
-
-The server has the guarantees of the HTTP one — request and trace IDs,
-an access log, metrics on `/metrics`, recovery — and one error model:
-`web.NotFound("order_not_found", …)` is `NOT_FOUND` with the errorCode in a
-`google.rpc.ErrorInfo`. The health service follows the readiness checks;
-reflection is a setting. Contracts live in `proto/` and are generated with
-buf (`gosei gen proto`); `rpc.NewClient` calls another service with the IDs
-forwarded, one deadline, retries of the methods declared safe, metrics, and
-errors a handler returns as they are; `rpctest` runs a server or fakes one
-in tests. See
-[docs/grpc.md](docs/grpc.md).
 
 ## Cache
 
@@ -320,9 +272,7 @@ signs anybody in. Users sign in through the headers of a trusted gateway
 keeps them signed in — server-side sessions in a cookie, CSRF protection —
 and a generated module, `internal/users`, has the users, their roles and,
 once it is written there, the way they sign in. Tests act as a user
-with `webtest.Auth()` and `c.As(id, roles…)`. The gRPC server takes the
-identity from the same authenticators and checks the access each method
-declares (`r.With(rpc.SignedIn(), rpc.Method("Get", rpc.Public()))`). See
+with `webtest.Auth()` and `c.As(id, roles…)`. See
 [docs/auth.md](docs/auth.md).
 
 ## Configuration
@@ -452,12 +402,10 @@ See [docs/data.md](docs/data.md).
 - [x] Module boundaries: a contract per module, an architecture check
 - [x] Events between modules: an in-process bus and a transactional outbox
 - [x] Calls to other services: an HTTP client that forwards the request and trace IDs
-- [x] gRPC next to the HTTP API: a server for the services of modules, a client, buf generation
 - [x] Cache: in memory or on Redis, a typed view per module, load-through
 - [x] Background jobs: delays, limits, schedules, an in-memory runner and a durable queue
 - [x] `auth`: identity, access declared at the operation, gateway headers, sessions for own users
 - [x] Rate limits, signed requests (webhooks) and signed tokens (links in e-mail)
-- [x] Events between services: a broker interface, NATS JetStream, an inbox
 - [x] Deployment: a Dockerfile in every project; draining on shutdown
 - [x] Frontend templates: React, Vue, Svelte, Astro, embedded into the binary
 - [x] Server-rendered pages: Go templates and htmx
@@ -484,7 +432,6 @@ The repository holds several Go modules, tied together by `go.work`.
 ```sh
 make db     # PostgreSQL for the data tests (Docker)
 make redis  # Redis for the tests of the cache store (Docker)
-make nats   # NATS with JetStream for the tests of the broker (Docker)
 make test   # go test -race in every module
 make lint   # golangci-lint in every module
 make gate   # formatting, tests and lint: run before every commit

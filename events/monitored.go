@@ -6,8 +6,7 @@ import (
 )
 
 // Monitored is implemented by a module that keeps events to deliver in a
-// store of its own — the outbox of package data/outbox, with what it
-// receives from a broker. The web module finds the registered modules that
+// store of its own — the outbox of package data/outbox. The web module finds the registered modules that
 // do and serves their statistics as metrics, read when /metrics is
 // scraped; the core has no Prometheus dependency.
 type Monitored interface {
@@ -18,7 +17,7 @@ type Monitored interface {
 }
 
 // DeliveryStats are the deliveries of one subscriber
-// ("notifications:orders.created", "broker:orders.created").
+// ("notifications:orders.created").
 //
 // The counts of the store are the same whichever instance reads them;
 // the outcomes are those this instance recorded since it started.

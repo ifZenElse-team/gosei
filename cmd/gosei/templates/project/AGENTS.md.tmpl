@@ -16,8 +16,6 @@ works is in its guide (below): read the page before guessing.
 | Database | <%.DBAccess%> |
 | Authentication | <%.AuthName%> |
 | Frontend | <%.FrontendStack%> |
-| gRPC | <% if .GRPC %>yes, on port <%.GRPCPort%><% else %>no<% end %> |
-| Broker | <% if .NATS %>NATS JetStream (`events/nats`), fed by the outbox<% else %>none<% end %> |
 
 These are the person's decisions, not yours. To add a part of the stack,
 ask which variant they want (`gosei add --help`), then run `gosei add`,
@@ -47,9 +45,6 @@ internal/<name>  a module: one package
 templates/       the pages: layout.html, home.html, error.html, partials/, and <module>/ — a module's own; it renders no other module's
 internal/site    the shell's Go code: the start page, site.Views, static/
 <%- end %>
-<%- if .GRPC %>
-proto/<name>/v1  the gRPC contracts, with their generated *.pb.go
-<%- end %>
 <%- if .Vite %>
 frontend/        <%.FrontendName%>, Vite, TypeScript<% if .FSD %>, laid out by Feature-Sliced Design<% end %>
 <%- if .Skeleton %>
@@ -76,9 +71,6 @@ gosei gen migration <name> # the next SQL migration in migrations/; applied once
 gosei migrate redo         # the last migration again, after editing it on your machine
 gosei db psql              # psql in the development database (also: up, down, reset)
 <%- end %>
-<%- if .GRPC %>
-gosei gen proto            # the Go code of the contracts in proto/ (needs buf)
-<%- end %>
 <%- if .JSFrontend %>
 gosei gen api              # frontend/<%.APIDir%>/schema.d.ts from the API (gosei dev does it)
 <%- end %>
@@ -96,9 +88,6 @@ go vet ./...
 go test ./...              # the architecture test included
 gosei env --check          # .env.example is what Config writes
 gosei docs --check         # the generated files are current
-<%- if .NATS %>
-gosei events contract --check  # events.json is the contract of the public events
-<%- end %>
 <%- if .JSFrontend %>
 gosei gen api --check      # schema.d.ts is what the API produces
 (cd frontend && npm run check<% if .Skeleton %> && npm test<% end %><% if .FSD %> && npm run lint:fsd<% end %>)
@@ -136,8 +125,7 @@ In development the frontend is at <%.DevServerURL%>.<% end %>
 <%- end %>
 - `go test ./...` runs `architecture_test.go`; `gosei modules --check`
   says what breaks these rules. `modules.md` is the guide to them.
-- **Never edit what is generated**: `Dockerfile`, `.dockerignore`<% if .GRPC %>,
-  `*.pb.go`<% end %><% if .JSFrontend %>,
+- **Never edit what is generated**: `Dockerfile`, `.dockerignore`<% if .JSFrontend %>,
   `frontend/<%.APIDir%>/schema.d.ts`, `internal/frontend/dist`<% end %><% if .Skeleton %>,
   the files of the frontend that end with a `gosei:generated` marker<% end %>,
   and this file and `README.md` outside the section between the
@@ -183,7 +171,6 @@ go doc github.com/ifzenelse-team/gosei/web.Errors   # the API, one identifier
 | `application.md` | touch `main.go`, the lifecycle of a module, commands, logging |
 | `modules.md` | let one module use another, add a table, publish an event, or wonder where code goes |
 | `events.md` | let modules react to what happens in another: events, the outbox, idempotent handlers |
-| `broker.md` | announce events to other services, or react to theirs; their contract (`events.json`) |
 | `jobs.md` | do work outside a request: jobs, limits, delays, schedules, the durable queue |
 | `configuration.md` | add or change a setting |
 | `http.md` | add an operation, a route, an error, a rate limit, an `Idempotency-Key`, a webhook, pagination, a download or a stream |
@@ -192,7 +179,6 @@ go doc github.com/ifzenelse-team/gosei/web.Errors   # the API, one identifier
 | `testing.md` | write a test, of this service or of several |
 | `sign.md` | put a link into an e-mail, a confirmation or a download |
 | `httpclient.md` | call another service over HTTP |
-| `grpc.md` | serve gRPC, or call another service over gRPC: retries, its errors, sharing a proto |
 | `cache.md` | cache a query, a value or the answer of another service |
 | `frontend.md` | work on a JavaScript frontend, or on how it is served and built |
 | `pages.md` | work on server-rendered pages: a form and a list on the inputs of the API, the layout and the request, htmx |

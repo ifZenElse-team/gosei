@@ -54,6 +54,16 @@ project of an earlier layout is moved by hand, once, before
   `AUTH__RENEW_INTERVAL` and `AUTH__LOCAL_HTTP` to `SESSION__…`. Everybody
   signs in again. The tables `gosei_auth_*` and `gosei_migrations_auth` are
   no longer used: drop them once nothing refers to them.
+- **An application that serves or calls gRPC, or exchanges events through
+  NATS** (#146) stays at v0.8.0, or drops them by hand: the calls go over
+  HTTP (`httpclient`, `auth/servicekey`). Delete `rpc.New`, `nats.New` and
+  their sections of `Config` (`GRPC__…`, `BROKER__…`), `proto/`,
+  `buf.yaml`, `buf.gen.yaml`, `events.json`, the `Services` method and
+  `grpc.go` of the modules, and the `tool` lines of `go.mod`; write
+  `outbox.New(db, cfg.Events)`, without options. The migration
+  `00004_drop_broker` of the outbox drops `gosei_outbox_rejected` and the
+  column `source` when the application starts: stop the instances of the
+  previous version first.
 
 ### Added
 
@@ -71,6 +81,16 @@ project of an earlier layout is moved by hand, once, before
 
 ### Removed
 
+- **gRPC** (#146): the module `rpc` with `rpctest`, and in the CLI
+  `--grpc`, `--grpc-port`, `gosei add grpc`, `gosei gen proto` and
+  `gosei grpc-methods`.
+- **Events between services** (#146): the module `events/nats`; in
+  `events`, `Broker`, `MemoryBroker`, `Envelope`, `OnExternal` and the
+  contract of public events; `eventstest.RunBrokerTests` and
+  `CheckContract`; `outbox.Option` with `WithBroker`, `Delivery.Source` and
+  the command `events contract`; in the CLI `--broker` and
+  `gosei add broker`. Events between the modules of an application — the
+  bus, the outbox — are as before, and so is Redis.
 - **The support of earlier layouts.** The CLI no longer reads, describes
   or extends modules with a closed part, modules that carry their
   migrations, a `main.go` without `func assemble`, templates in
@@ -119,9 +139,9 @@ project of an earlier layout is moved by hand, once, before
   constant. `gosei gen module partials` is refused in a site.
 - **A module is one package** (#136). `gosei gen module`, `gosei new
   --first-module`, `--resource` (with its pages and every storage),
-  `--pipeline` and `--grpc` write `internal/<name>` alone: `module.go`
+  and `--pipeline` write `internal/<name>` alone: `module.go`
   (the assembly), `api.go` (the contract), `dto.go`, `handler.go`,
-  `pages.go`, `service.go`, `repository.go`, `grpc.go`, `templates/` and
+  `pages.go`, `service.go`, `repository.go`, `templates/` and
   the tests, package `<name>_test`, which build the module by `New`. There
   is no `internal/<name>/internal/core` any more, no `core.` qualifier and
   no alias in `api.go`: an event a module publishes is declared in its
@@ -313,7 +333,7 @@ project of an earlier layout is moved by hand, once, before
   the other service's refusals with their status and errorCode, 503 and
   504 when it is down or late, 502 `internal_error` for its failures. A
   test that expected 500 there expects 502; a `mapErr` of the codes of
-  the other service can go ([Errors of the other service](docs/grpc.md#errors-of-the-other-service)).
+  the other service can go ([Errors of the other service](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/grpc.md#errors-of-the-other-service)).
 - **`<CLIENT>__TIMEOUT` of an `rpc.Client` is the one deadline of a unary
   call**, every attempt included, also when the caller's context has a
   later one (it applied only to a context without a deadline). A timeout
@@ -324,17 +344,17 @@ project of an earlier layout is moved by hand, once, before
   with an error naming the field and the publisher, instead of reaching
   the handler as a zero value. Mark a field the publisher may leave out as
   optional. A payload that does not decode is parked at once too, not
-  retried ([A broken contract at run time](docs/broker.md#a-broken-contract-at-run-time)).
+  retried ([A broken contract at run time](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/broker.md#a-broken-contract-at-run-time)).
 - **A broker adapter of the application's own** (an `events.Broker` other
   than `events/nats`) follows the stop that `eventstest.RunBrokerTests`
   now checks: when the context of `Consume` ends, the handler of the
   message in hand gets a context that is not cancelled with it, and the
   messages received and not handled are handed back at once
-  ([Another broker](docs/broker.md#another-broker)).
+  ([Another broker](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/broker.md#another-broker)).
 - A service with public events writes their contract once,
   `gosei events contract --write`, and commits `events.json`; its
   consumers take a copy and check against it
-  ([The contract of the public events](docs/broker.md#the-contract-of-the-public-events)).
+  ([The contract of the public events](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/broker.md#the-contract-of-the-public-events)).
 - A table of `Idempotency-Key`s of the application's own, or IDs derived
   from the key, can give way to `web.Idempotent` and `data/idemstore`
   ([Idempotency-Key](docs/http.md#idempotency-key)); methods made
@@ -396,7 +416,7 @@ project of an earlier layout is moved by hand, once, before
   transports of one application. Running an application twice
   (`webtest.Run` on the application of `rpctest.New`) fails the test
   with that way, instead of panicking with "goseitest.started registered
-  after Run" ([gRPC](docs/grpc.md#testing)).
+  after Run" ([gRPC](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/grpc.md#testing)).
 - **`web.Bind` and `view.Submit` bind the files of an upload**: an input
   with `RawBody huma.MultipartFormFiles[T]` is read from a multipart form
   as its operation reads it — files, media types, values, errors at
@@ -460,7 +480,7 @@ project of an earlier layout is moved by hand, once, before
   and the pages of the flows that are on, on `view.Submit`; a new site has
   their templates. `gosei users` gains `invite`, `invitations`,
   `uninvite`, `reset-link` (printing the links) and `set-name`
-  ([How people get an account](docs/auth.md#how-people-get-an-account)).
+  ([How people get an account](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/auth.md#how-people-get-an-account)).
 - **Other modules look users up without loading everybody**:
   `UsersByID(ctx, ids)` returns the users of a page's IDs in one query,
   `FindUsers(ctx, text, limit)` the choices of a picker
@@ -531,14 +551,14 @@ project of an earlier layout is moved by hand, once, before
   the code. A consumer keeps a copy of the publisher's file and checks
   the types of its `OnExternal` handlers against it in one line of a test,
   `eventstest.CheckContract`, so a renamed field fails its build, not its
-  inbox ([The contract of the public events](docs/broker.md#the-contract-of-the-public-events)).
+  inbox ([The contract of the public events](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/broker.md#the-contract-of-the-public-events)).
 - `events.ErrUndecodable`: a payload that does not decode into the type
   of its handler, or lacks a field it requires, is parked at the first
   attempt with the event, the field and the publisher in its error.
 - `MemoryBroker.Announce` publishes events as another service does, and
   `MemoryBroker.Wait` returns once what was published is taken — the
   inbox stored it —, so a test of a consumer needs no polling
-  ([Testing](docs/broker.md#testing)).
+  ([Testing](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/broker.md#testing)).
 - **Options of the gRPC client.** `rpc.NewClient(name, cfg, opts…)`:
   `rpc.Retry(methods…)` retries a call of a method declared safe answered
   `UNAVAILABLE`, up to `<CLIENT>__MAX_ATTEMPTS` (3), with the backoff of
@@ -546,7 +566,7 @@ project of an earlier layout is moved by hand, once, before
   `rpc.WithDialOptions` passes interceptors, a load-balancing policy or
   credentials to grpc-go. The client counts its calls in
   `grpc_client_requests_total` and `grpc_client_request_duration_seconds`
-  ([Calling another service](docs/grpc.md#calling-another-service)).
+  ([Calling another service](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/grpc.md#calling-another-service)).
 - The error of a unary call of an `rpc.Client` is a problem: returned as
   it is by an HTTP handler, it answers the other service's refusal with
   its status and errorCode, 503/504 when it is down or late, 502 for its
@@ -654,7 +674,7 @@ project of an earlier layout is moved by hand, once, before
   taken from its last enabled holder, nor is that user disabled: 409
   `last_admin` (`PATCH /v1/auth/users/{id}`), an error of `gosei users`,
   `session.ErrLastAdmin` of `SetRoles` and `SetDisabled`
-  ([Authentication](docs/auth.md#users-and-the-first-administrator)).
+  ([Authentication](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/auth.md#users-and-the-first-administrator)).
 - **A request the server cannot read is a 400 that quotes nothing.** A
   space in a query that was not escaped got fasthttp's own text as the
   detail — "unsupported http version …" with the bytes of the request,
@@ -675,7 +695,7 @@ project of an earlier layout is moved by hand, once, before
   takes no list) was accepted, and every call then failed with "too many
   colons in address". The guide shows how to call several instances
   without DNS: a resolver of `resolver/manual` given with
-  `rpc.WithDialOptions` ([Options of grpc-go](docs/grpc.md#options-of-grpc-go)).
+  `rpc.WithDialOptions` ([Options of grpc-go](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/grpc.md#options-of-grpc-go)).
 - **A problem of another gosei service comes back through gRPC with its
   status and errorCode.** A gRPC code is the class of several statuses, and
   `rpc.Problem` answered the class: `400 unknown_sku` with field errors came
@@ -685,13 +705,13 @@ project of an earlier layout is moved by hand, once, before
   HTTP status in the metadata of the `ErrorInfo` (`httpStatus`), which
   `rpc.Problem` and `rpc.CallProblem` read; from another server,
   `INVALID_ARGUMENT` with field violations is 422 only without a reason
-  other than `invalid_argument`, 400 otherwise ([Errors of the other service](docs/grpc.md#errors-of-the-other-service)).
+  other than `invalid_argument`, 400 otherwise ([Errors of the other service](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/grpc.md#errors-of-the-other-service)).
 - **An `rpc.Client` reaches the other service as soon as it is back.** It
   left grpc-go's backoff of reconnection at its default, which grows to two
   minutes: after an outage of 70 s a caller answered 503 for 43 s more with
   the other service healthy. The backoff now grows to 5 s at most, and a
   call that finds the connection failed has it made again at once (at most
-  every 100 ms) ([The connection](docs/grpc.md#the-connection)).
+  every 100 ms) ([The connection](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/grpc.md#the-connection)).
 - `Wait` of the outbox and of the queue of jobs also waits for the outcomes
   this instance is still recording, so that what a test reads after it —
   the log, the metrics — has them.
@@ -873,7 +893,7 @@ project of an earlier layout is moved by hand, once, before
 - **The sign-in of own accounts has a rate limit**: 20 requests a minute
   per client address, by the API and by the form of the pages, before the
   password is checked and apart from the failures it counted already
-  ([Authentication](docs/auth.md#failed-sign-ins)). One address could keep
+  ([Authentication](https://github.com/ifZenElse-team/gosei/blob/v0.8.0/docs/auth.md#failed-sign-ins)). One address could keep
   the hashing of passwords busy with sign-ins that succeed. `gosei routes`
   shows it in `LIMIT`; the OpenAPI document gives the 429 of `auth-sign-in`
   `Retry-After` and `rate_limited`, so the `schema.d.ts` of a project with

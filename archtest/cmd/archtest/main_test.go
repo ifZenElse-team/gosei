@@ -99,15 +99,14 @@ func TestDescribeListsThePackagesThatAreNotModules(t *testing.T) {
 func TestDescribeEvents(t *testing.T) {
 	dir := writeProject(t, map[string]string{
 		"go.mod":  "module example.com/shop\n",
-		"main.go": "package main\n\nimport \"example.com/shop/internal/orders\"\n\nfunc main() { _ = outbox.WithBroker(nil, orders.Shipped{}) }\n",
+		"main.go": "package main\n\nfunc main() {}\n",
 		"internal/orders/module.go": strings.ReplaceAll(module, "%s", "orders") +
 			"\ntype Created struct{}\n\nfunc (Created) EventName() string { return \"orders.created\" }\n" +
-			"\ntype Cancelled struct{}\n\nfunc (Cancelled) EventName() string { return \"orders.cancelled\" }\n" +
-			"\ntype Shipped struct{}\n\nfunc (Shipped) EventName() string { return \"orders.shipped\" }\n",
+			"\ntype Cancelled struct{}\n\nfunc (Cancelled) EventName() string { return \"orders.cancelled\" }\n",
 		"internal/notifications/module.go": "package notifications\n\nimport (\n\t\"context\"\n\n\t\"example.com/shop/internal/orders\"\n)\n\n" +
 			"type Module struct{}\n\nfunc (m *Module) Name() string { return \"notifications\" }\n\nfunc (m *Module) Subscribe(any) {}\n\n" +
 			"func (m *Module) created(ctx context.Context, e orders.Created) error { return nil }\n\n" +
-			"type Settled struct{}\n\nfunc (Settled) EventName() string { return \"payments.settled\" }\n\n" +
+			"type Settled struct{}\n\nfunc (Settled) EventName() string { return \"notifications.settled\" }\n\n" +
 			"func (m *Module) settled(ctx context.Context, e Settled) error { return nil }\n\n" +
 			"type Notify struct{}\n\nfunc (Notify) JobName() string { return \"notifications.notify\" }\n",
 	})
@@ -118,13 +117,14 @@ func TestDescribeEvents(t *testing.T) {
 	want := `notifications  (flat: everything it exports is reachable)
   depends on  orders
   tables      —
-  subscribes  orders.created (from orders); payments.settled (from another service)
+  publishes   notifications.settled → notifications
+  subscribes  notifications.settled (from notifications); orders.created (from orders)
   jobs        notifications.notify
 
 orders  (flat: everything it exports is reachable)
   depends on  —
   tables      —
-  publishes   orders.cancelled → no subscriber; orders.created → notifications; orders.shipped → the broker
+  publishes   orders.cancelled → no subscriber; orders.created → notifications
 
 No violations of the module boundaries.
 `
