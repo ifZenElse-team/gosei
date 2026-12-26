@@ -154,8 +154,10 @@ type Server struct {
 	now        func() time.Time
 
 	authenticators []auth.Authenticator
-	cookieAuth     bool     // an authenticator reads a cookie
-	docsPaths      []string // the routes Huma registers for the documentation
+	cookieAuth     bool // an authenticator reads a cookie
+	crossOrigin    *http.CrossOriginProtection
+	allowedOrigins map[string]bool // Config.AllowedOrigins
+	docsPaths      []string        // the routes Huma registers for the documentation
 	limiter        *limiter
 	limited        bool // a route or an operation declares a rate limit
 
@@ -205,6 +207,9 @@ func (s *Server) Init(app *gosei.App) error {
 	if err := s.collectAuthenticators(app); err != nil {
 		return err
 	}
+	if err := s.allowOrigins(); err != nil {
+		return err
+	}
 	if s.signInPage != "" && LocalPath(s.signInPage) != s.signInPage {
 		return fmt.Errorf("web: WithSignInPage(%q): the sign-in page must be a path of this site, like /sign-in", s.signInPage)
 	}
@@ -241,6 +246,12 @@ func (s *Server) Init(app *gosei.App) error {
 	// log and the metrics wrap recovery, so that both see the 500 of a
 	// recovered panic; a panic never unwinds through them.
 	s.app.Use(s.closeWhileDraining, s.requestID(), s.accessLog(), s.metrics.middleware(), s.recovery())
+
+	// Before the probes and every refusal, so that a page of an allowed
+	// origin can read them.
+	if len(s.allowedOrigins) > 0 {
+		s.app.Use(s.cors())
+	}
 
 	// Probes and metrics are registered ahead of application middleware:
 	// the orchestrator and the scraper come without credentials.

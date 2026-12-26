@@ -255,7 +255,9 @@ with them ([Events](events.md#metrics), [Jobs](jobs.md#metrics)).
 A JavaScript frontend is built into the image and embedded in the binary:
 one image serves the API and the pages, with long-lived caching of the
 hashed assets ([Frontend](frontend.md#production)). There is nothing else to
-deploy and no CORS to configure.
+deploy and no CORS to configure. A frontend that is deployed apart from the
+API is built with its address, and the API names its origin
+([Frontend](frontend.md#on-a-host-of-its-own)).
 
 ## Before the first production deploy
 

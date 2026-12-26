@@ -403,6 +403,10 @@ The repository holds several Go modules, tied together by `go.work`.
     but its cookie (`TestTheCookie`); it changes at every sign-in and the
     one before ends (`TestTheIDChangesAtEverySignIn`); an answer with an
     error sets no cookie (`TestAFailedSignInLeavesNothing`);
+  - `WEB__ALLOWED_ORIGINS` (`web/cors.go`) takes exact origins, never a
+    pattern, and answers CORS headers to those alone
+    (`TestAPageOfAnotherOrigin`, `TestAllowedOriginsAreOrigins`); a
+    preflight is answered before the access and reaches no handler;
   - the user of a session is asked of `session.Users` at every request,
     never kept: nobody is anonymous, a failure is a 500
     (`TestTheUserIsAskedAtEveryRequest`);

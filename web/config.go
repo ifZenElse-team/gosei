@@ -47,7 +47,11 @@ type Config struct {
 	// rightmost entry of X-Forwarded-For outside them. Empty, any peer is
 	// trusted and the client is the rightmost entry.
 	TrustedProxies []netip.Prefix `doc:"with WEB__TRUST_PROXY, the networks of the proxies, comma-separated: forwarding headers from another peer are ignored, and the client is the rightmost address of X-Forwarded-For outside them; empty trusts any peer" example:"10.0.0.0/8,fd00::/8"`
-	Docs           bool           `default:"false" doc:"serve /openapi.yaml, /openapi.json and the /docs page"`
+	// AllowedOrigins are the origins of the pages, besides those of this
+	// server, that may call the API from a browser with the cookies of the
+	// user: a frontend served from a host of its own. See cors.go.
+	AllowedOrigins []string `doc:"origins of a frontend served from another host than the API, comma-separated: their pages may call it with the session cookie; none by default" example:"https://app.example.com"`
+	Docs           bool     `default:"false" doc:"serve /openapi.yaml, /openapi.json and the /docs page"`
 }
 
 // Paths of the built-in endpoints.

@@ -54,7 +54,7 @@ func TestNewWithAFrontend(t *testing.T) {
 			// The client: generated types, a typed client, and the calls of the
 			// first module typed by them.
 			contains("frontend/package.json", `"openapi-fetch": "^`, `"openapi-typescript": "7.13.0"`, `"typescript": "$typescript"`)
-			contains("frontend/src/api/client.ts", "createClient<paths>()", "from './schema'", "components['schemas']['Problem']", "class ApiError", "function unwrap", "function describeError", "function readiness", "not part of the OpenAPI document", `"db" is the database`, "Vite dev server proxies them")
+			contains("frontend/src/api/client.ts", "createClient<paths>({ baseUrl: apiURL, credentials: 'include' })", "from './schema'", "components['schemas']['Problem']", "class ApiError", "function unwrap", "function describeError", "function readiness", "not part of the OpenAPI document", `"db" is the database`, "Vite dev server proxies them")
 			// The skeleton: the query layer over the client, the errors for
 			// forms, the pages of a list, their tests.
 			contains("frontend/package.json", append(libraries[frontend], `"vitest": "^`, `"test": "vitest run"`)...)
@@ -153,7 +153,7 @@ func TestNewWithAstro(t *testing.T) {
 	contains("frontend/tsconfig.json", "astro/tsconfigs/strict")
 	contains("frontend/.gitignore", "node_modules", ".astro")
 	contains("frontend/package.json", `"openapi-fetch": "^`, `"openapi-typescript": "7.13.0"`, `"typescript": "$typescript"`)
-	contains("frontend/src/api/client.ts", "Astro dev server proxies them to the backend (astro.config.mjs)", "createClient<paths>()", "class ApiError", `"db" is the database`)
+	contains("frontend/src/api/client.ts", "Astro dev server proxies them to the backend (astro.config.mjs)", "createClient<paths>({ baseUrl: apiURL, credentials: 'include' })", "class ApiError", `"db" is the database`)
 	contains("frontend/src/api/orders.ts", "export type Order = MethodResponse", "latestOrders", "createOrder", "'/v1/orders'")
 	contains("frontend/src/api/schema.d.ts", `"/v1/orders/{id}"`, "OrdersOrderResponse: {")
 	contains("frontend/src/layouts/Layout.astro", "import '../style.css'", "<slot />", "'shop'", `href="/favicon.svg"`)

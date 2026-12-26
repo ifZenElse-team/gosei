@@ -1146,6 +1146,38 @@ frontend with `npm ci` from `package-lock.json` in a Node stage, its
 `internal/frontend/dist` copied into the Go stage — and `gosei build
 --image` builds it ([Deployment](deployment.md#the-image)).
 
+### On a host of its own
+
+The frontend can be served apart from the API — by a CDN, a static host —
+on another host of the same domain: `https://app.example.com` with the API
+on `https://api.example.com`. Two settings, one on each side:
+
+```sh
+# the build of the frontend (an Astro site: PUBLIC_API_URL)
+cd frontend && VITE_API_URL=https://api.example.com npm run build -- --outDir dist --emptyOutDir
+
+# the API
+WEB__ALLOWED_ORIGINS=https://app.example.com
+```
+
+- The address is **built in**: a build for each API. `client` calls it, and
+  a link to the backend starts with `apiURL` (`src/api/client.ts`):
+  ``href={`${apiURL}/v1/reports/1/file`}``.
+- `WEB__ALLOWED_ORIGINS` holds exact origins, comma-separated: the scheme,
+  the host, the port if it is not the default one. No pattern is taken. A
+  page of a listed origin may call every operation with the cookie of its
+  user and read the answers, `Retry-After` and `X-Request-Id` included; any
+  other origin gets what it got before, a 403 `cross_site_request` for a
+  request that could change something and no permission to read.
+- **Both hosts must be of one site**: the same registrable domain
+  (`example.com`) and `https`. The session cookie is `SameSite=Lax`, which
+  a browser does not send to another site, whatever the API allows.
+- The host of the frontend answers an unknown path with `index.html`, so
+  that `/orders?page=2` survives a reload (an Astro site: with `404.html`
+  and the status 404).
+
+`gosei dev` needs neither: its dev server proxies the API.
+
 ## Checks
 
 ```sh

@@ -2,9 +2,9 @@
   // The start page: whether the backend answers.
   import { onMount } from 'svelte'
 <%- if .FSD %>
-  import { type Readiness, readiness } from '@/shared/api'
+  import { apiURL, type Readiness, readiness } from '@/shared/api'
 <%- else %>
-  import { type Readiness, readiness } from '../api/client'
+  import { apiURL, type Readiness, readiness } from '../api/client'
 <%- end %>
 
   let ready = $state<Readiness | null>(null)
@@ -53,6 +53,6 @@
 </section>
 
 <footer>
-  <a href="/docs">API documentation</a>
+  <a href="{apiURL}/docs">API documentation</a>
   <a href="https://github.com/ifzenelse-team/gosei/tree/main/docs" target="_blank" rel="noreferrer">gosei guide</a>
 </footer>

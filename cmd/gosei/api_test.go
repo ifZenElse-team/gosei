@@ -459,7 +459,7 @@ func TestAddFrontendGeneratesTheAPITypes(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, apiTypesPath(false))); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("schema.d.ts must not be left behind: %v", err)
 	}
-	has(t, root, "frontend/src/api/client.ts", "createClient<paths>()")
+	has(t, root, "frontend/src/api/client.ts", "createClient<paths>({ baseUrl: apiURL, credentials: 'include' })")
 	for _, want := range []string{"– API types · the dependencies of the frontend are not installed", `The frontend does not type-check without frontend/src/api/schema.d.ts: run "gosei gen api"`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)

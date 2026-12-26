@@ -61,6 +61,13 @@ project of an earlier layout is moved by hand, once, before
   context belongs to: `Header`, `Cookie`, `RemoteAddr`, `TLS` and
   `SetCookie`, from an operation and a plain route alike. An answer with an
   error sets no cookie (#142).
+- **A frontend on a host of its own** (#144), on another host of the API's
+  domain: `WEB__ALLOWED_ORIGINS` names the origins whose pages may call the
+  API with the session cookie (CORS, and the check of cross-site requests);
+  `VITE_API_URL` (`PUBLIC_API_URL` in an Astro site) builds the address of
+  the API into the frontend, whose `client.ts` exports it as `apiURL`. See
+  [Frontend](docs/frontend.md#on-a-host-of-its-own). Run
+  `gosei env --write` and `gosei docs` in a project to get both.
 
 ### Removed
 
