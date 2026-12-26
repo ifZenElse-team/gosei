@@ -7,6 +7,8 @@ minor version may change the API.
 
 ## [Unreleased]
 
+## [v0.9.0] — 2026-12-26
+
 ### Upgrading from v0.8.0
 
 gosei supports one layout of a project, the one `gosei new` writes. A
@@ -44,7 +46,6 @@ project of an earlier layout is moved by hand, once, before
   below) for every module with an `api.go`: code outside it that uses a
   name declared in another file of the module than `api.go` or `module.go`
   fails, with the file, the line and the fix.
-
 - **An application with own accounts** (`auth/session`, `AUTH__…`) stays at
   v0.8.0, or moves by hand: take `internal/users` from a new project
   (`gosei new --auth session` in a scratch directory), add to its table and
@@ -2443,7 +2444,8 @@ The first release.
 - The guide in `docs/` and `AGENTS.md` for AI agents, in the repository and
   in every generated project.
 
-[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.9.0...HEAD
+[v0.9.0]: https://github.com/ifZenElse-team/gosei/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/ifZenElse-team/gosei/compare/v0.7.0...v0.8.0
 [v0.7.0]: https://github.com/ifZenElse-team/gosei/compare/v0.6.0...v0.7.0
 [v0.6.0]: https://github.com/ifZenElse-team/gosei/compare/v0.5.0...v0.6.0

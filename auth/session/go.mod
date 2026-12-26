@@ -5,9 +5,9 @@ go 1.27.0
 require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/gofiber/fiber/v3 v3.8.0
-	github.com/ifzenelse-team/gosei v0.8.0
-	github.com/ifzenelse-team/gosei/data v0.8.0
-	github.com/ifzenelse-team/gosei/web v0.8.0
+	github.com/ifzenelse-team/gosei v0.9.0
+	github.com/ifzenelse-team/gosei/data v0.9.0
+	github.com/ifzenelse-team/gosei/web v0.9.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
 
