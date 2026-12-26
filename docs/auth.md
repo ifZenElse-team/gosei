@@ -397,9 +397,11 @@ No token is needed: the pages of the application, its frontend and its
 forms pass by themselves, since all current browsers send `Sec-Fetch-Site`.
 `SameSite=Lax` stays as a second line. Behind a proxy, keep the `Host`
 header of the client (only browsers without `Sec-Fetch-Site` depend on it).
-A frontend served from **another origin** than the API is refused — serve
-it from the application (`web.WithFrontend`), or through the dev server's
-proxy in development, as the generated projects do.
+A frontend served from **another origin** than the API is refused, unless
+`WEB__ALLOWED_ORIGINS` names it: exactly that origin then passes the check
+and reads the answers. Every page of it can do what its user can, so list
+only origins that are yours
+([Frontend](frontend.md#on-a-host-of-its-own)).
 
 ### Pages
 
@@ -431,7 +433,7 @@ signs out with a form — a request that changes something is never a link;
 
 ### Frontend
 
-The typed client sends the cookie with every request (same origin), passes
+The typed client sends the cookie with every request, passes
 the CSRF check by itself, and a 401 is an `ApiError` whose
 `problem.errorCode` is `unauthenticated`. In development the dev server
 proxies `/v1` to the backend without changing the `Host` header, so the

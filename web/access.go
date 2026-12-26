@@ -226,7 +226,7 @@ func (s *Server) identify() fiber.Handler {
 		// from another site is refused — unless a header, which a browser
 		// never sends by itself, established the identity.
 		if s.cookieAuth && (id == nil || scheme.In == auth.InCookie) {
-			if err := crossSite(c); err != nil {
+			if err := s.crossSite(c); err != nil {
 				return err
 			}
 		}
@@ -234,16 +234,13 @@ func (s *Server) identify() fiber.Handler {
 	}
 }
 
-// crossOrigin is the check of the standard library, without trusted
-// origins or exceptions.
-var crossOrigin = http.NewCrossOriginProtection()
-
 // crossSite refuses an unsafe request a browser sends from another origin:
 // by its Sec-Fetch-Site header, or — from a browser too old to send one —
-// by an Origin that differs from the Host. Safe methods and requests
+// by an Origin that differs from the Host. The origins of
+// Config.AllowedOrigins pass. Safe methods and requests
 // without either header (programs) pass. It is http.CrossOriginProtection
 // applied to the request.
-func crossSite(c fiber.Ctx) error {
+func (s *Server) crossSite(c fiber.Ctx) error {
 	switch c.Method() {
 	case fiber.MethodGet, fiber.MethodHead, fiber.MethodOptions:
 		return nil
@@ -254,7 +251,7 @@ func crossSite(c fiber.Ctx) error {
 			req.Header.Set(name, v)
 		}
 	}
-	if err := crossOrigin.Check(req); err != nil {
+	if err := s.crossOrigin.Check(req); err != nil {
 		return Forbidden(codeCrossSite, "a request from another site may not change anything here; send it from the application's own pages")
 	}
 	return nil

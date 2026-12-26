@@ -4,19 +4,34 @@
 // regenerates it whenever it rebuilds the application; "gosei gen api" does
 // it on demand.
 //
-// Paths are relative: in development the
+// By default the paths are relative: in development the
 <%- if .Vite %>
 // Vite dev server proxies them to the backend (vite.config.ts), in
 // production the backend serves this application itself.
+// Served from a host of its own, the application is built with
+// VITE_API_URL, the address of the API.
 <%- else %>
 // Astro dev server proxies them to the backend (astro.config.mjs), in
 // production the backend serves the built pages itself.
+// Served from a host of its own, the site is built with PUBLIC_API_URL,
+// the address of the API.
 <%- end %>
 import createClient from 'openapi-fetch'
 import type { components, paths } from './schema'
 
-/** Calls the operations of the API: client.GET(path, …), client.POST(path, …). */
-export const client = createClient<paths>()
+/**
+ * The address of the API, without a slash at the end; '' when it is where
+ * this application is served from. A link to the backend starts with it:
+ * a download, say.
+ */
+export const apiURL: string = (import.meta.env.<% if .Vite %>VITE_API_URL<% else %>PUBLIC_API_URL<% end %> ?? '').replace(/\/+$/, '')
+
+/**
+ * Calls the operations of the API: client.GET(path, …), client.POST(path, …).
+ * The session cookie goes with every call, also to another host, whose
+ * WEB__ALLOWED_ORIGINS must name the origin of this application.
+ */
+export const client = createClient<paths>({ baseUrl: apiURL, credentials: 'include' })
 
 /** The body of every error response of the backend (RFC 9457). */
 export type Problem = components['schemas']['Problem']
@@ -101,7 +116,7 @@ export type Readiness = {
 export async function readiness(): Promise<Readiness> {
   try {
     // /readyz answers 503 with the same body when something is down.
-    const response = await fetch('/readyz')
+    const response = await fetch(apiURL + '/readyz')
     return await response.json()
   } catch {
     return { status: 'unreachable' }

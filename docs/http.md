@@ -32,6 +32,7 @@ are stopped.
 | `WEB__DRAIN_DELAY` | `0s` | on shutdown, time the server keeps serving with `/readyz` answering 503 before it stops accepting requests (see [Shutdown](#shutdown)) |
 | `WEB__TRUST_PROXY` | `false` | take the client address from `X-Forwarded-For` (read from the right) or `X-Real-Ip` (see [Client address](#client-address)) |
 | `WEB__TRUSTED_PROXIES` | — | with `WEB__TRUST_PROXY`, the networks of the proxies (`10.0.0.0/8,fd00::/8`); forwarding headers from another peer are ignored |
+| `WEB__ALLOWED_ORIGINS` | — | origins of a frontend served from another host than the API (`https://app.example.com`): their pages may call it with the session cookie ([Frontend](frontend.md#on-a-host-of-its-own)) |
 | `WEB__DOCS` | `false` | serve `/docs`, `/openapi.yaml`, `/openapi.json` |
 
 Options: `web.WithTitle`, `web.WithVersion`, `web.WithServers` (OpenAPI

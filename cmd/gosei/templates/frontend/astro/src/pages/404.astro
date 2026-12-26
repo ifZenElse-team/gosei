@@ -1,6 +1,7 @@
 ---
 // The page for a path that is not a page. The backend serves it with the
 // status 404 to a browser that asks for such a path.
+import { apiURL } from '../api/client.ts';
 import Layout from '../layouts/Layout.astro';
 ---
 
@@ -11,6 +12,6 @@ import Layout from '../layouts/Layout.astro';
   </header>
   <footer>
     <a href="/">Start page</a>
-    <a href="/docs">API documentation</a>
+    <a href={`${apiURL}/docs`}>API documentation</a>
   </footer>
 </Layout>

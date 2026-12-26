@@ -1,6 +1,7 @@
 ---
 // The start page. The page itself is static, built once; whether the
 // backend answers is asked in the browser by the script below.
+import { apiURL } from '../api/client.ts';
 import Layout from '../layouts/Layout.astro';
 <%- if .AuthSession %>
 import Account from '../components/Account.astro';
@@ -35,7 +36,7 @@ import Account from '../components/Account.astro';
   </section>
 
   <footer>
-    <a href="/docs">API documentation</a>
+    <a href={`${apiURL}/docs`}>API documentation</a>
     <a href="https://github.com/ifzenelse-team/gosei/tree/main/docs" target="_blank" rel="noreferrer">
       gosei guide
     </a>
