@@ -61,13 +61,11 @@ func run(t *testing.T) *webtest.Client {
 	return webtest.Run(t, app, gosei.Find[*web.Server](app)[0])
 }
 
-// testSettings are the settings of the tests: servers on free local ports.
+// testSettings are the settings of the tests: the server on a free local port.
 // A setting of a part the application does not have is ignored.
 var testSettings = map[string]string{
 	"APP__NAME":                  "<%.App%>",
 	"WEB__HOST":                  "127.0.0.1",
 	"WEB__PORT":                  "0",
-	"GRPC__HOST":                 "127.0.0.1",
-	"GRPC__PORT":                 "0",
 	"GATEWAY__TRUSTED_NETWORKS":  "127.0.0.1/32,::1/128",
 }

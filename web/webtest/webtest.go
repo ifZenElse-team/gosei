@@ -113,12 +113,13 @@ func Run(t testing.TB, app *gosei.App, server *web.Server) *Client {
 }
 
 // Connect returns a client for the server of an application the test has
-// already started — with rpctest.New, to test both transports of one
-// application, or with goseitest.Run:
+// already started, with goseitest.Run:
 //
 //	server := web.New(web.Config{Host: "127.0.0.1"})
-//	g := rpctest.New(t, []gosei.Module{db, orders.New(db), server})
-//	h := webtest.Connect(t, g.App, server)
+//	app := goseitest.New()
+//	app.Use(db, orders.New(db), server)
+//	goseitest.Run(t, app)
+//	c := webtest.Connect(t, app, server)
 //
 // Its server listens on a local port (Host "127.0.0.1", Port 0).
 func Connect(t testing.TB, app *gosei.App, server *web.Server) *Client {

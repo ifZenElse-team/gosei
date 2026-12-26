@@ -22,8 +22,6 @@ const (
 	addFrontend = "frontend"
 	addDatabase = "db"
 	addAuth     = "auth"
-	addGRPC     = "grpc"
-	addBroker   = "broker"
 	addDocker   = "docker"
 )
 
@@ -37,7 +35,6 @@ type addOptions struct {
 	fsdSet bool
 
 	DBPort    int
-	GRPCPort  int
 	Local     string
 	NoTidy    bool
 	NoInstall bool
@@ -46,8 +43,8 @@ type addOptions struct {
 func newAddCommand(e env) *cobra.Command {
 	o := addOptions{}
 	cmd := &cobra.Command{
-		Use:   "add [frontend|db|auth|grpc|broker|docker] [variant]",
-		Short: "Add a frontend, a database, authentication, gRPC, a broker, or the Dockerfile",
+		Use:   "add [frontend|db|auth|docker] [variant]",
+		Short: "Add a frontend, a database, authentication, or the Dockerfile",
 		Long: `Add to an existing project what it was created without.
 
 Without arguments the command looks at the project, says what it has and
@@ -58,10 +55,6 @@ offers what it lacks. With arguments it adds one thing directly:
   gosei add db pgx             pgx or gorm
   gosei add auth session       gateway (headers of a trusted gateway) or
                                session (own users; needs a database)
-  gosei add grpc               a gRPC server next to the HTTP API
-  gosei add broker nats        events between services through NATS
-                               JetStream, relayed by the outbox (needs a
-                               database)
   gosei add docker             the Dockerfile and .dockerignore of the image
 
 Existing code is extended, never rewritten: the frontend or the database is
@@ -73,8 +66,6 @@ recognised, the command leaves it alone and prints what to add by hand.`,
   gosei add frontend svelte
   gosei add db gorm --db-port 5433
   gosei add auth gateway
-  gosei add grpc --grpc-port 9091
-  gosei add broker nats
   gosei add docker`,
 		Args: cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -90,7 +81,6 @@ recognised, the command leaves it alone and prints what to add by hand.`,
 	}
 	f := cmd.Flags()
 	f.IntVar(&o.DBPort, "db-port", 5432, "PostgreSQL port for local development")
-	f.IntVar(&o.GRPCPort, "grpc-port", defaultGRPCPort, "gRPC port for local development")
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
 	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
@@ -109,10 +99,7 @@ type projectState struct {
 	auth     string // none, gateway or session
 	port     int    // HTTP port of local development
 	dbPort   int
-	grpc     bool // the project serves gRPC
-	grpcPort int
 	kind     string // app or service, as the marker of its documents records
-	broker   string // none or nats
 	// It has the Dockerfile of its image (ship.go).
 	docker bool
 }
@@ -145,10 +132,7 @@ func inspectProject(dir string) (projectState, error) {
 		auth:     projectAuth(dir),
 		port:     number("WEB__PORT", 8080),
 		dbPort:   number("DATABASE__PORT", 5432),
-		grpc:     projectGRPC(dir),
-		grpcPort: number("GRPC__PORT", defaultGRPCPort),
 		kind:     projectKind(dir),
-		broker:   projectBroker(dir),
 		docker:   exists(filepath.Join(dir, dockerfile)),
 	}, nil
 }
@@ -184,9 +168,8 @@ func (p projectState) data() templateData {
 		App: p.app, Module: p.module, Port: p.port,
 		DB: p.db, DBPort: p.dbPort, DBName: databaseName(p.app),
 		Frontend: frontend, FrontendName: frontendLabel(frontend), FSD: p.fsd && usesVite(frontend),
-		Auth: p.auth,
-		GRPC: p.grpc, GRPCPort: p.grpcPort,
-		Kind: p.kind, Broker: p.broker,
+		Auth:       p.auth,
+		Kind:       p.kind,
 		NoSkeleton: usesVite(frontend) && !frontendSkeleton(p.dir, p.fsd),
 		Docker:     p.docker,
 		GoVersion:  goDirective(p.dir),
@@ -206,9 +189,6 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 	if state.auth != authNone {
 		u.fact("Authentication", authLabel(state.auth))
 	}
-	if state.broker != brokerNone {
-		u.fact("Broker", brokerLabel(state.broker))
-	}
 	fmt.Fprintln(u.out)
 
 	var missing []string
@@ -222,10 +202,6 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 	}
 	if state.auth == authNone {
 		missing = append(missing, addAuth)
-	}
-	// A broker is offered to a service, which has the database it needs.
-	if state.kind == kindService && state.db != dbNone && state.broker == brokerNone {
-		missing = append(missing, addBroker)
 	}
 
 	switch o.Kind {
@@ -244,7 +220,6 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 				addFrontend: "A frontend — React, Vue, Svelte, Astro or Go templates",
 				addDatabase: "A database — PostgreSQL",
 				addAuth:     "Authentication — gateway headers or own users",
-				addBroker:   "A broker — events between services through NATS",
 			}
 			options := make([]huh.Option[string], len(missing))
 			for i, m := range missing {
@@ -267,19 +242,6 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 			}
 			return fmt.Errorf("the project already has a frontend (%s, in %s/)", name, frontendDir)
 		}
-	case addGRPC:
-		if state.grpc {
-			return errors.New("the project already serves gRPC (rpc.New in main.go)")
-		}
-		if o.Variant != "" {
-			return fmt.Errorf("gosei add grpc takes no variant, got %q: modules get gRPC services with \"gosei gen module <name> --grpc\"", o.Variant)
-		}
-		if o.FSD {
-			return errors.New("--fsd lays out a frontend; gRPC has no layout")
-		}
-		u.answered("gRPC", "yes")
-		fmt.Fprintln(u.out)
-		return addGRPCTo(ctx, e, u, state, o)
 	case addDatabase, "database":
 		o.Kind = addDatabase
 		if state.db != dbNone {
@@ -289,34 +251,13 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 		if state.auth != authNone {
 			return fmt.Errorf("the project already signs users in (%s); a second way is wired by hand, see docs/auth.md", authLabel(state.auth))
 		}
-	case addBroker:
-		if state.broker != brokerNone {
-			return fmt.Errorf("the project already has a broker (%s)", brokerLabel(state.broker))
-		}
-		if o.FSD {
-			return errors.New("--fsd lays out a frontend; a broker has no layout")
-		}
 	case addDocker:
 		if o.FSD {
 			return fmt.Errorf("--fsd lays out a frontend; %s has no layout", o.Kind)
 		}
 		return addShipTo(e, u, state, o)
 	default:
-		return fmt.Errorf("cannot add %q: want frontend, db, auth, grpc, broker or docker", o.Kind)
-	}
-
-	if o.Kind == addBroker {
-		if err := chooseVariant(e, &o.Variant, "Broker",
-			"Events the service announces to other services, and theirs it reacts to,\nrelayed by the transactional outbox in PostgreSQL.",
-			[]string{brokerNATS}, brokerLabel, "gosei add broker nats"); err != nil {
-			return err
-		}
-		if err := validateBroker(o.Variant, state.db); err != nil {
-			return errors.New("a broker is fed by the transactional outbox, which keeps the events in PostgreSQL: run \"gosei add db pgx\" (or gorm) first")
-		}
-		u.answered("Broker", brokerLabel(o.Variant))
-		fmt.Fprintln(u.out)
-		return addBrokerTo(ctx, e, u, state, o)
+		return fmt.Errorf("cannot add %q: want frontend, db, auth or docker", o.Kind)
 	}
 
 	if o.Kind == addAuth {
@@ -401,8 +342,6 @@ func addHints(missing []string) []string {
 			hints[i] = `"gosei add frontend react|vue|svelte|astro|templates"`
 		case addDatabase:
 			hints[i] = `"gosei add db pgx|gorm"`
-		case addBroker:
-			hints[i] = `"gosei add broker nats"`
 		default:
 			hints[i] = `"gosei add auth gateway|session"`
 		}
@@ -783,7 +722,7 @@ func addDatabaseTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		quiet := e
 		quiet.stdout, quiet.stderr = &output, &output
 		err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
-			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: o.Variant, Auth: state.auth, GRPC: state.grpc, Broker: state.broker})
+			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: o.Variant, Auth: state.auth})
 		})
 		if err != nil {
 			return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
@@ -1010,7 +949,7 @@ func addAuthTo(ctx context.Context, e env, u *ui, state projectState, o addOptio
 			quiet := e
 			quiet.stdout, quiet.stderr = &output, &output
 			err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
-				return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: authSession, GRPC: state.grpc, Broker: state.broker})
+				return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: authSession})
 			})
 			if err != nil {
 				return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
@@ -1225,169 +1164,6 @@ func modulesOf(dir string) []string {
 		}
 	}
 	return names
-}
-
-// --- broker -----------------------------------------------------------------
-
-// addBrokerTo makes the project exchange events with other services: the
-// broker and the outbox that feeds it in main.go and config.go, the
-// settings of the broker in .env. No event is public yet: main.go lists
-// them.
-func addBrokerTo(ctx context.Context, e env, u *ui, state projectState, o addOptions) error {
-	before := state.data()
-	after := before
-	after.Broker = o.Variant
-
-	err := u.step("Writing the settings", "Wrote the settings in .env", func() (string, error) {
-		for _, name := range []string{".env.example", ".env"} {
-			if !exists(filepath.Join(e.dir, name)) {
-				continue
-			}
-			// The outbox, then the broker it relays to: the order of
-			// their sections in config.go.
-			for _, section := range []string{"EVENTS__", "BROKER__"} {
-				if err := appendSection(e.dir, name, section, section, after); err != nil {
-					return "", err
-				}
-			}
-		}
-		return "", nil
-	})
-	if err != nil {
-		return err
-	}
-
-	wired := wireBroker(e.dir, state)
-	if wired == nil {
-		u.done("Wired it into main.go and config.go")
-	} else {
-		u.manual("main.go and config.go were not changed ("+wired.Error()+"). Add by hand:", brokerManual(state.db)...)
-	}
-
-	if o.NoTidy {
-		u.skipped("Dependencies", "--no-tidy; run \"go mod tidy\" in the project")
-	} else {
-		var output bytes.Buffer
-		quiet := e
-		quiet.stdout, quiet.stderr = &output, &output
-		err := u.step("Resolving dependencies", "Resolved dependencies", func() (string, error) {
-			return "", resolveDependencies(ctx, quiet, newOptions{Local: o.Local, DB: state.db, Auth: state.auth, GRPC: state.grpc, Broker: o.Variant})
-		})
-		if err != nil {
-			return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
-		}
-	}
-
-	refreshDocs(e.dir, u, after)
-	remember(e, e.dir)
-	u.outro("The broker is added", []string{
-		"docker run --rm -p 127.0.0.1:4222:4222 nats:2 -js  # NATS for local development",
-		"gosei dev",
-	}, [][2]string{
-		{"Broker", "NATS JetStream at BROKER__NATS__URLS (.env)"},
-		{"Public events", "none yet: list them in main.go, outbox.WithBroker(broker, orders.Created{}) (broker.md)"},
-		{"Publishers", "pass box, the outbox, to the modules that publish"},
-	})
-	return nil
-}
-
-// brokerStatements create the broker and the outbox, after the database;
-// boxStatements register the outbox after the modules. They are what the
-// template of main.go writes.
-const (
-	brokerStatements = "\n\t// Events between services. The broker goes before the outbox: it is\n" +
-		"\t// started before it and stopped after it.\n" +
-		"\tbroker := nats.New(cfg.Broker)\n\tapp.Use(broker)\n" +
-		"\n\t// The outbox stores the events of the modules in the transaction of\n" +
-		"\t// their change and delivers them: to the modules subscribed to them, and\n" +
-		"\t// the public ones to other services, through the broker. Pass box to the\n" +
-		"\t// modules that publish. Only the events listed in WithBroker leave the\n" +
-		"\t// service — outbox.WithBroker(broker, orders.Created{}); see broker.md\n" +
-		"\t// of the gosei guide.\n" +
-		"\tbox := outbox.New(db, cfg.Events, outbox.WithBroker(broker))\n"
-	boxStatements = "\n\t// The relay of events goes after the modules whose handlers it runs, so\n" +
-		"\t// that it stops before them.\n" +
-		"\tapp.Use(box)\n"
-)
-
-// wireBroker adds the broker and the outbox to main.go and their sections to
-// config.go. Both files are changed, or neither. A project that has an
-// outbox already gets nothing: its outbox is given the broker by hand.
-func wireBroker(dir string, state projectState) error {
-	mainFile, configFile := filepath.Join(dir, "main.go"), filepath.Join(dir, "config.go")
-	main, err := os.ReadFile(mainFile)
-	if err != nil {
-		return err
-	}
-	config, err := os.ReadFile(configFile)
-	if err != nil {
-		return err
-	}
-	if callsFunction(main, "outbox", "New") {
-		return errors.New("main.go creates an outbox already; give it the broker: outbox.WithBroker(broker)")
-	}
-	for _, name := range []string{"broker", "box"} {
-		if declares(main, name) {
-			return fmt.Errorf("main.go already declares a variable named %q", name)
-		}
-	}
-	for _, imp := range []string{outboxPath, natsPath} {
-		if main, err = addImport(main, imp, corePath); err != nil {
-			return fmt.Errorf("main.go: %w", err)
-		}
-	}
-	after := "db"
-	if state.db == dbGorm {
-		after = "orm"
-	}
-	if main, err = addAfterUse(main, after, brokerStatements); err != nil {
-		return fmt.Errorf("main.go: %w", err)
-	}
-	if main, err = addAfterModules(main, boxStatements); err != nil {
-		return fmt.Errorf("main.go: %w", err)
-	}
-	if main, err = formatted(main); err != nil {
-		return fmt.Errorf("main.go: %w", err)
-	}
-
-	for _, imp := range []string{outboxPath, natsPath} {
-		if config, err = addImport(config, imp, corePath); err != nil {
-			return fmt.Errorf("config.go: %w", err)
-		}
-	}
-	if config, err = addStructField(config, "Config", "\tEvents outbox.Config\n\tBroker nats.Config"); err != nil {
-		return fmt.Errorf("config.go: %w", err)
-	}
-	if config, err = formatted(config); err != nil {
-		return fmt.Errorf("config.go: %w", err)
-	}
-
-	if err := os.WriteFile(configFile, config, 0o644); err != nil {
-		return err
-	}
-	return os.WriteFile(mainFile, main, 0o644)
-}
-
-// brokerManual is what to add by hand when the files were not recognised.
-func brokerManual(db string) []string {
-	after := "app.Use(db)"
-	if db == dbGorm {
-		after = "app.Use(orm)"
-	}
-	return []string{
-		"// config.go, in the Config struct:",
-		"Events outbox.Config",
-		"Broker nats.Config",
-		"",
-		"// main.go, after " + after + ":",
-		"broker := nats.New(cfg.Broker)",
-		"app.Use(broker)",
-		"box := outbox.New(db, cfg.Events, outbox.WithBroker(broker))",
-		"",
-		"// main.go, after the app.Use of the modules (or, with an outbox already,",
-		"// give it outbox.WithBroker(broker) instead):",
-		"app.Use(box)",
-	}
 }
 
 // --- shared -----------------------------------------------------------------

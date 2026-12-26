@@ -22,7 +22,7 @@ import (
 func (o *Outbox) Commands() []gosei.Command {
 	return []gosei.Command{{
 		Name:    "events",
-		Summary: "inspect the deliveries of events, retry or discard the failed ones (status [--wide], retry [subscriber], discard <event ID|subscriber>); the contract of the public events (contract [--write|--check])",
+		Summary: "inspect the deliveries of events, retry or discard the failed ones (status [--wide], retry [subscriber], discard <event ID|subscriber>)",
 		Run:     o.command,
 	}}
 }
@@ -32,23 +32,16 @@ const usage = `Usage: events <action>
 Actions:
   status                the deliveries of every subscriber: pending, retrying, failed;
                         the events published while no module subscribed to them;
-                        with a broker, the events published to it and received from it
-                        and the messages it sent that the application could not take;
                         then the deliveries that failed, with their last error cut
                         at 80 characters
   status --wide         the same, with every error whole
   retry                 deliver every failed delivery again, from attempt 1
   retry <subscriber>    the same for one subscriber ("notifications:orders.created")
                         or every subscription of one module ("notifications");
-                        "broker" for the events relayed to the broker
   discard <event ID>    delete the failed (parked) deliveries of one event, for good:
                         lists them and asks; --yes without a terminal
   discard <subscriber>  the same for every failed delivery of one subscriber or module,
                         and every delivery to a subscriber not in this application
-  contract              print the contract of the public events (WithBroker in main.go):
-                        the JSON Schema of their data, which consumers check against
-  contract --write      write it to events.json, refusing a change that breaks a consumer
-  contract --check      fail when events.json is not what the code publishes
 `
 
 func (o *Outbox) command(ctx context.Context, out io.Writer, args []string) error {
@@ -75,8 +68,6 @@ func (o *Outbox) command(ctx context.Context, out io.Writer, args []string) erro
 		return o.db.Connected(ctx, func(ctx context.Context) error { return o.discard(ctx, out, fs.Args()[1:]) })
 	case "retry":
 		return o.db.Connected(ctx, func(ctx context.Context) error { return o.retry(ctx, out, fs.Arg(1)) })
-	case "contract":
-		return o.contract(out, fs.Args()[1:])
 	case "":
 		fmt.Fprint(out, usage)
 		return errors.New("events: an action is required")
@@ -112,7 +103,7 @@ func (o *Outbox) status(ctx context.Context, out io.Writer, wide bool) error {
 		return wrap("read the deliveries", err)
 	}
 
-	names := append(append([]string(nil), o.names...), o.toBroker...)
+	names := slices.Clone(o.names)
 	slices.Sort(names)
 	var unknown []string
 	for name := range bySub {
@@ -144,9 +135,6 @@ func (o *Outbox) status(ctx context.Context, out io.Writer, wide bool) error {
 			"events discard <subscriber>.")
 	}
 	if err := o.unheardStatus(ctx, out); err != nil {
-		return err
-	}
-	if err := o.brokerStatus(ctx, out, wide); err != nil {
 		return err
 	}
 	return o.errorList(ctx, out, wide)
@@ -187,94 +175,6 @@ func (o *Outbox) unheardStatus(ctx context.Context, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "A subscriber added later gets only the events published after it is deployed.")
 	return nil
-}
-
-// brokerStatus prints what crosses the broker: the events published to it,
-// the events received from it, and the messages it sent that the
-// application could not take.
-func (o *Outbox) brokerStatus(ctx context.Context, out io.Writer, wide bool) error {
-	var rejected int
-	if err := o.db.Pool().QueryRow(ctx, "SELECT count(*) FROM gosei_outbox_rejected").Scan(&rejected); err != nil {
-		return wrap("read the rejected messages", err)
-	}
-	if o.broker == nil && rejected == 0 {
-		return nil
-	}
-	received := map[string]int{}
-	rows, err := o.db.Pool().Query(ctx, "SELECT name, count(*) FROM gosei_outbox_events WHERE source <> '' GROUP BY name")
-	if err != nil {
-		return wrap("read the received events", err)
-	}
-	for rows.Next() {
-		var name string
-		var n int
-		if err := rows.Scan(&name, &n); err != nil {
-			rows.Close()
-			return wrap("read the received events", err)
-		}
-		received[name] = n
-	}
-	if err := rows.Err(); err != nil {
-		return wrap("read the received events", err)
-	}
-
-	if o.broker != nil {
-		fmt.Fprintf(out, "\nBroker (source and consumer group %q):\n", o.app)
-		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "DIRECTION\tEVENT\tSUBJECT\tRECEIVED")
-		if len(o.publicNames)+len(o.foreign) == 0 {
-			fmt.Fprintln(w, "(no event is published to or received from the broker)\t\t\t")
-		}
-		for _, name := range o.publicNames {
-			fmt.Fprintf(w, "out\t%s\t%s\t-\n", name, o.broker.Subject(name))
-		}
-		for _, name := range o.foreign {
-			fmt.Fprintf(w, "in\t%s\t%s\t%d\n", name, o.broker.Subject(name), received[name])
-		}
-		if err := w.Flush(); err != nil {
-			return err
-		}
-	}
-	if rejected == 0 {
-		return nil
-	}
-	list, err := o.db.Pool().Query(ctx, `SELECT id, received_at, subject, event, source, error FROM gosei_outbox_rejected ORDER BY id DESC LIMIT $1`, listed)
-	if err != nil {
-		return wrap("read the rejected messages", err)
-	}
-	defer list.Close()
-	fmt.Fprintln(out, "\nMessages of the broker the application could not take, newest first:")
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tRECEIVED\tSUBJECT\tEVENT\tSOURCE\tERROR")
-	for list.Next() {
-		var id int64
-		var at time.Time
-		var subject, event, source, reason string
-		if err := list.Scan(&id, &at, &subject, &event, &source, &reason); err != nil {
-			return wrap("read the rejected messages", err)
-		}
-		reason = cut(reason, wide)
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", id, at.UTC().Format("2006-01-02 15:04:05"), subject, dash(event), dash(source), reason)
-	}
-	if err := list.Err(); err != nil {
-		return wrap("read the rejected messages", err)
-	}
-	if err := w.Flush(); err != nil {
-		return err
-	}
-	if rejected > listed {
-		fmt.Fprintf(out, "… and %d more\n", rejected-listed)
-	}
-	fmt.Fprintln(out, "They stay in gosei_outbox_rejected, with their data, until you delete them:\n"+
-		"DELETE FROM gosei_outbox_rejected WHERE id = <id> (or all of them).")
-	return nil
-}
-
-func dash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
 }
 
 const listed = 20
@@ -377,9 +277,6 @@ func (o *Outbox) retry(ctx context.Context, out io.Writer, who string) error {
 // known reports whether who names a subscription or a module, of this
 // application or in the table.
 func (o *Outbox) known(ctx context.Context, who string) bool {
-	if len(o.toBroker) > 0 && (who == BrokerSubscriber || slices.Contains(o.toBroker, who)) {
-		return true
-	}
 	for _, s := range o.subs {
 		if s.Name == who || s.Module == who {
 			return true
@@ -414,7 +311,7 @@ func (o *Outbox) discard(ctx context.Context, out io.Writer, args []string) erro
 	if who == "" {
 		return errors.New("events discard: name the event ID or the subscriber of the failed deliveries; \"events status\" lists them")
 	}
-	subscribed := append(append([]string{}, o.names...), o.toBroker...)
+	subscribed := append([]string{}, o.names...)
 	byEvent := eventID.MatchString(who)
 	if byEvent {
 		who = strings.ToLower(who)

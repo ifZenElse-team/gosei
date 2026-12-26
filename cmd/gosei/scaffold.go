@@ -31,10 +31,6 @@ const (
 	dataPath = corePath + "/data"
 	gormPath = dataPath + "/gormdb"
 	viewPath = webPath + "/view"
-	rpcPath  = corePath + "/rpc"
-	// The broker of events between services and the outbox that feeds it.
-	natsPath   = corePath + "/events/nats"
-	outboxPath = dataPath + "/outbox"
 	// The ways of signing in (see docs/auth.md).
 	gatewayPath = corePath + "/auth/gateway"
 	sessionPath = corePath + "/auth/session"
@@ -107,19 +103,10 @@ type templateData struct {
 	// as before.
 	Auth string
 
-	// GRPC tells that the project serves gRPC next to its HTTP API: the
-	// rpc server in main.go, its section in config.go and .env, buf.yaml.
-	GRPC bool
-	// GRPCPort is the gRPC port for local development.
-	GRPCPort int
-
 	// Kind is what the project is: app or service. It is the one choice
 	// the code of a project does not show; the marker of its README.md and
 	// AGENTS.md records it (see stamp.go).
 	Kind string
-	// Broker is the broker of events between services: none or nats. It
-	// is never stored: projectBroker reads it from main.go.
-	Broker string
 
 	// Docker tells that the project has the Dockerfile of its image
 	// (ship.go), read from its files, never stored.
@@ -132,10 +119,6 @@ type templateData struct {
 	// nothing reads it.
 	ProjectDir string
 }
-
-// NATS tells the templates that events between services go through NATS
-// JetStream, relayed by the outbox.
-func (d templateData) NATS() bool { return d.Broker == brokerNATS }
 
 // Service tells the templates that the project is a microservice.
 func (d templateData) Service() bool { return d.Kind == kindService }
@@ -207,7 +190,7 @@ func newGenCommand(e env) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	entity, db, withGRPC, noPage, bare, pipeline, resource := "", "", false, false, false, false, false
+	entity, db, noPage, bare, pipeline, resource := "", "", false, false, false, false
 	module := &cobra.Command{
 		Use:   "module <name>",
 		Short: "Add a module in internal/<name> and register it in main.go",
@@ -231,12 +214,6 @@ the navigation added to src/routes.ts (src/app/routes.ts). --no-page leaves
 the page out, in the frontend and on the server. In an Astro site it is the
 calls of the module.
 
-With --resource --grpc, in a project that serves gRPC ("gosei add grpc"),
-the resource also serves its operations over gRPC: its contract in
-proto/<name>/v1/<name>.proto, the handler that calls the same service in
-internal/<name>/grpc.go, and the generated code, written by
-"gosei gen proto", which needs buf.
-
 With --pipeline the module is work in the background with a table and no
 routes: one job per item of work and the table that records each item. It
 gets module.go (New, Name, Jobs with the handler of its job), api.go (the
@@ -254,13 +231,12 @@ wrong.`,
   gosei gen module orders --resource
   gosei gen module people --resource --entity Person
   gosei gen module audits --resource --no-page
-  gosei gen module orders --resource --grpc
   gosei gen module delivery --pipeline`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if pipeline {
-				if resource || entity != "" || withGRPC || noPage {
-					return errors.New("--pipeline makes a module of jobs and a table, without routes: it takes no --resource, --entity, --grpc or --no-page")
+				if resource || entity != "" || noPage {
+					return errors.New("--pipeline makes a module of jobs and a table, without routes: it takes no --resource, --entity or --no-page")
 				}
 				if db == "" {
 					db = projectDB(e.dir)
@@ -274,8 +250,8 @@ wrong.`,
 				return errors.New("--bare and --resource exclude each other; a module is bare unless --resource is given")
 			}
 			if !resource {
-				if db != "" || entity != "" || withGRPC || noPage {
-					return fmt.Errorf("--db, --entity, --grpc and --no-page describe a resource: add --resource (gosei gen module %s --resource …)", args[0])
+				if db != "" || entity != "" || noPage {
+					return fmt.Errorf("--db, --entity and --no-page describe a resource: add --resource (gosei gen module %s --resource …)", args[0])
 				}
 				if err := generateBareModule(e, args[0]); err != nil {
 					return err
@@ -289,24 +265,13 @@ wrong.`,
 			if err := validateDB(db); err != nil {
 				return err
 			}
-			if withGRPC {
-				if err := grpcModuleReady(e); err != nil {
-					return err
-				}
-			}
-			migration, err := generateModule(e, args[0], entity, db, withGRPC, noPage)
+			migration, err := generateModule(e, args[0], entity, db, noPage)
 			if err != nil {
 				return err
 			}
 			fmt.Fprintf(e.stdout, "Created internal/%s and registered the module in main.go.\n", args[0])
 			if migration != "" {
 				fmt.Fprintf(e.stdout, "Created %s, the migration of its table.\n", migration)
-			}
-			if withGRPC {
-				fmt.Fprintf(e.stdout, "Created proto/%s/v1/%s.proto, its gRPC contract, and the handler that serves it.\n", args[0], args[0])
-				if err := genProto(cmd.Context(), e, newUI(e), false); err != nil {
-					return fmt.Errorf("the module is written, but its gRPC code is not generated: %w", err)
-				}
 			}
 			moduleForFrontend(cmd.Context(), e, newUI(e), args[0], entityName(args[0], entity), !noPage)
 			return nil
@@ -318,9 +283,8 @@ wrong.`,
 	module.Flags().BoolVar(&bare, "bare", false, "a bare module, which is what a module starts as")
 	_ = module.Flags().MarkDeprecated("bare", "a module is bare unless --resource or --pipeline is given")
 	module.Flags().BoolVar(&pipeline, "pipeline", false, "a module of jobs and a table, without routes: one job per item of work, and the table that records each item")
-	module.Flags().BoolVar(&withGRPC, "grpc", false, "with --resource: serve the module over gRPC too: a .proto mirroring its operations and the handler over the same service (needs a project that serves gRPC, and buf)")
 	module.Flags().BoolVar(&noPage, "no-page", false, "with --resource: write no page of the module, neither on the server nor in a React, Vue or Svelte frontend")
-	gen.AddCommand(module, newGenMigrationCommand(e), newGenAPICommand(e), newGenProtoCommand(e))
+	gen.AddCommand(module, newGenMigrationCommand(e), newGenAPICommand(e))
 	return gen
 }
 
@@ -742,7 +706,7 @@ func generateBareModule(e env, name string) error {
 // registers the module in main.go. A module with a database gets the
 // migration of its table, in migrations/ of the project, whose path it
 // returns.
-func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (string, error) {
+func generateModule(e env, name, entity, db string, noPage bool) (string, error) {
 	if err := validateModuleName(name); err != nil {
 		return "", err
 	}
@@ -768,9 +732,6 @@ func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (stri
 	}
 	if name == "partials" && rendersPages(e.dir) {
 		return "", errors.New(`templates/partials holds the templates every page may use; choose another name for the module`)
-	}
-	if withGRPC && exists(filepath.Join(e.dir, "proto", name)) {
-		return "", fmt.Errorf("proto/%s already exists", name)
 	}
 	if db != dbNone {
 		if err := migrationsReady(e.dir, modulePath); err != nil {
@@ -807,14 +768,6 @@ func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (stri
 			return "", err
 		}
 	}
-	if withGRPC {
-		// The contract at the root of the project, where the clients of
-		// other applications import its code from, and the handler next
-		// to handler.go.
-		if err := render("templates/grpcmodule", e.dir, data); err != nil {
-			return "", err
-		}
-	}
 	var migration string
 	if db != dbNone {
 		if migration, err = writeModuleMigration(e.dir, "module.sql", data); err != nil {
@@ -842,11 +795,11 @@ func generateModule(e env, name, entity, db string, withGRPC, noPage bool) (stri
 var takenInAModule = []string{
 	// The packages its files import.
 	"bytes", "clause", "context", "data", "embed", "errors", "fiber", "fs", "gorm", "gormdb", "http", "huma", "pgx", "problem",
-	"rpc", "slices", "strings", "sync", "time", "timestamppb", "utf8", "uuid", "view", "web",
+	"slices", "strings", "sync", "time", "utf8", "uuid", "view", "web",
 	// What it declares.
 	"changes", "checkName", "cleanName", "columns", "createInput", "deleteInput", "errBlankName", "errNoChanges", "errNotFound",
-	"getInput", "grpcHandler", "handler", "itemOutput", "listInput", "listOutput", "migrations", "newHandler", "newRepository",
-	"newService", "one", "pageData", "parseID", "repository", "row", "service", "stored", "templates", "toMessage", "toResponse",
+	"getInput", "handler", "itemOutput", "listInput", "listOutput", "migrations", "newHandler", "newRepository",
+	"newService", "one", "pageData", "parseID", "repository", "row", "service", "stored", "templates", "toResponse",
 	// Its variables.
 	"api", "ch", "ctx", "err", "form", "id", "in", "item", "items", "live", "name", "out", "page", "query", "res", "rows", "rw",
 	"set", "tag", "total",

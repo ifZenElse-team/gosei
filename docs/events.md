@@ -12,9 +12,8 @@ Package `github.com/ifzenelse-team/gosei/events` (the core) holds the model
 and an in-process bus; package `github.com/ifzenelse-team/gosei/data/outbox`
 holds the transactional outbox on PostgreSQL. [Modules and their
 boundaries](modules.md#reacting-to-another-module-events) builds a complete
-example with three modules. Events also cross the boundary of the
-application — announced to other services, received from them — through a
-broker: [Events between services](broker.md).
+example with three modules. Events stay inside the application: another
+service is called over HTTP ([Calling other services](httpclient.md)).
 
 ## Contract, event or job?
 
@@ -117,9 +116,7 @@ shows it. The publisher never names its subscribers.
   It reads the conventions of this page: an event declared in the
   `api.go` of a module is published by it; a module with `Subscribe`
   subscribes to the
-  events its functions take as a handler does (`func(ctx, E) error`); an
-  event a module declares and handles itself is one of another service; an
-  event listed in `outbox.WithBroker` in `main.go` goes to the broker.
+  events its functions take as a handler does (`func(ctx, E) error`).
 
 ## Publishing
 
@@ -160,10 +157,7 @@ return s.events.Publish(ctx, Created{ID: item.ID, Name: item.Name})
 
 The bus is a convenience; the outbox is what keeps the promise that an
 event is delivered when, and only when, the change of the publisher is
-committed. With a broker (`outbox.WithBroker`), the outbox also relays
-the events `main.go` makes public to other services and stores the events
-of other services that modules subscribe to with `events.OnExternal`;
-see [Events between services](broker.md).
+committed.
 
 ## Wiring
 
@@ -209,16 +203,10 @@ type Config struct {
 With the bus, `bus := events.NewBus(cfg.Events)` and
 `Events events.BusConfig`; the rest is the same.
 
-A project created with a broker (`gosei new --broker nats`, or
-`gosei add broker nats`) has the outbox wired already, as `box`, with the
-broker that carries its public events to other services; pass `box` to
-the modules that publish. See [Events between services](broker.md#created-with-a-broker).
-
 The publisher is registered after the modules and before the HTTP server.
 On shutdown the server stops first, so no request publishes any more; then
 the outbox stops taking work and lets the work in hand finish — the
-handlers that are running, an event received from a broker being stored,
-a batch being relayed to it — up to `APP__SHUTDOWN_TIMEOUT`. At the
+handlers that are running — up to `APP__SHUTDOWN_TIMEOUT`. At the
 deadline what still runs is cut — a handler that ignores its cancelled
 context is abandoned, not waited for — and the deliveries the instance
 holds are released: due again at once, the attempt not counted
@@ -350,8 +338,8 @@ type Attribution struct {
   what its subscribers get, and a reader of the contract sees it. There is no
   ambient request data to reach for in a handler.
 - **Never a secret**: no `Authorization` header, cookie, token or
-  password. The event is stored in the outbox, may cross to a broker, and
-  is kept until the retention removes it.
+  password. The event is stored in the outbox until the retention removes
+  it.
 - **Who caused it** is the identity's, not a header's: put the user's ID
   from `auth.From(ctx)` into the event (see
   [Authentication](auth.md#the-model)).
@@ -580,8 +568,7 @@ deliver them. Alert on its metrics instead.
 ### Metrics
 
 With the web module, `/metrics` serves the state of the outbox, read from
-its tables when it is scraped (the inbox of a broker included: its
-deliveries are those of its subscribers), by subscriber — the
+its tables when it is scraped, by subscriber — the
 subscriptions of the code, so the series are few:
 
 | Metric | Type | |
@@ -599,8 +586,7 @@ max by (subscriber) (events_deliveries{state="parked"}) > 0       # a delivery i
 max by (subscriber) (events_deliveries_oldest_seconds) > 300      # a subscriber is 5 minutes behind
 ```
 
-The subscriber of the events relayed to a broker is `broker:<event>`. A
-store that cannot be read is left out of that scrape, with a
+A store that cannot be read is left out of that scrape, with a
 `web.metrics.failed` warning in the log.
 
 ## Testing

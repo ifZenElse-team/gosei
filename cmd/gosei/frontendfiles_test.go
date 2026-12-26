@@ -121,9 +121,14 @@ func TestTheFrameworkFilesOfTheFrontend(t *testing.T) {
 	}
 	// gosei add refreshes them too, and says so.
 	write(t, filepath.Join(fe, "src/api/query.ts"), old)
+	for _, name := range []string{"Dockerfile", ".dockerignore"} {
+		if err := os.Remove(filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	r := &recorder{}
 	project, addOut := r.env(root)
-	if err := run(ctx, []string{"add", "grpc", "--no-tidy"}, project); err != nil {
+	if err := run(ctx, []string{"add", "docker"}, project); err != nil {
 		t.Fatalf("%v\n%s", err, addOut)
 	}
 	for _, want := range []string{"✔ Updated the framework's files of the frontend · frontend/src/api/query.ts", "frontend/src/api/errors.ts · framework's files edited in the project"} {

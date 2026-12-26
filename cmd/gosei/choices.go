@@ -28,12 +28,6 @@ const (
 	kindService = "service"
 )
 
-// Brokers that carry events between services.
-const (
-	brokerNone = "none"
-	brokerNATS = "nats"
-)
-
 // answerType is how a choice is answered.
 type answerType string
 
@@ -159,7 +153,7 @@ func newChoices() []*choice {
 			Type: answerSelect,
 			Values: []choiceValue{
 				{Value: kindApp, Label: "Application — an API with a frontend or pages for its users", Meaning: "a full application: an API with a frontend or server-rendered pages; asks for the frontend"},
-				{Value: kindService, Label: "Microservice — an API for other services, behind a gateway", Meaning: "a service among other services: an API (and gRPC) for them, users signed in by a gateway in front; asks for a broker of events"},
+				{Value: kindService, Label: "Microservice — an API for other services, behind a gateway", Meaning: "a service among other services: an API for them, users signed in by a gateway in front"},
 			},
 			Kinds: bothKinds(),
 			def:   func(*newOptions) string { return kindApp },
@@ -305,60 +299,6 @@ func newChoices() []*choice {
 			display: func(o *newOptions) string { return layoutLabel(o.FSD) },
 		},
 		{
-			Name: "grpc", Flag: "grpc", Title: "Serve gRPC?", Label: "gRPC server", Stack: true,
-			Help: "serve gRPC next to the HTTP API, for other services to call (needs buf); a service that only calls another's gRPC needs no server",
-			Description: func(*newOptions) string {
-				return "Do other services call this one over gRPC? Then it serves gRPC next to the\nHTTP API: contracts in proto/, code generated with buf. A service that only\ncalls another's gRPC answers no: it imports that service's proto module and\ncalls it with rpc.NewClient (\"A service that only calls\" in docs/grpc.md)."
-			},
-			Type: answerSelect,
-			Values: []choiceValue{
-				{Value: "false", Label: "No — the HTTP API only (also for a service that only calls gRPC)", Meaning: "no gRPC server: the HTTP API only; calling another service's gRPC needs none"},
-				{Value: "true", Label: "Yes — serve gRPC next to the HTTP API", Meaning: "a gRPC server next to the HTTP API, contracts in proto/; a first resource serves its operations over it"},
-			},
-			Kinds: bothKinds(),
-			def:   func(*newOptions) string { return "false" },
-			get:   func(o *newOptions) string { return boolString(o.GRPC) },
-			set: func(o *newOptions, v string) (err error) {
-				o.GRPC, err = parseBool("grpc", v)
-				return err
-			},
-			display: func(o *newOptions) string { return yesNo(o.GRPC) },
-		},
-		{
-			Name: "grpc-port", Flag: "grpc-port", Title: "gRPC port", Label: "gRPC port",
-			Help: "the local port of the gRPC server (GRPC__PORT in .env)",
-			Description: func(*newOptions) string {
-				return "The port the gRPC server listens on in local development (GRPC__PORT in .env)."
-			},
-			Type: answerNumber, Kinds: bothKinds(), When: "only with gRPC",
-			when: func(o *newOptions) bool { return o.GRPC },
-			def:  func(*newOptions) string { return strconv.Itoa(defaultGRPCPort) },
-			get:  func(o *newOptions) string { return strconv.Itoa(o.GRPCPort) },
-			set: func(o *newOptions, v string) (err error) {
-				o.GRPCPort, err = parsePort("grpc-port", v)
-				return err
-			},
-			display:  func(o *newOptions) string { return strconv.Itoa(o.GRPCPort) },
-			validate: func(_ env, v string) error { return validatePort(v) },
-		},
-		{
-			Name: "broker", Flag: "broker", Title: "Broker", Label: "Broker", Stack: true,
-			Help: "a message broker for events between services, relayed by the transactional outbox",
-			Description: func(*newOptions) string {
-				return "Events the service announces to other services, and theirs it reacts to.\nThe outbox stores them in PostgreSQL in the transaction of the change and\nrelays them through the broker."
-			},
-			Type: answerSelect,
-			Values: []choiceValue{
-				{Value: brokerNone, Label: "None — events stay inside the service", Meaning: "no broker: events stay inside the application"},
-				{Value: brokerNATS, Label: "NATS JetStream — events to and from other services", Meaning: "NATS JetStream, with the transactional outbox; needs a database", WhenText: "only with a database", when: hasDB},
-			},
-			Kinds: []string{kindService}, When: "only with a database", when: hasDB,
-			def:     func(*newOptions) string { return brokerNone },
-			get:     func(o *newOptions) string { return o.Broker },
-			set:     func(o *newOptions, v string) error { o.Broker = v; return nil },
-			display: func(o *newOptions) string { return brokerLabel(o.Broker) },
-		},
-		{
 			Name: "first-module", Flag: "first-module", Title: "First module", Label: "First module",
 			Help: "the name of the first module, in internal/<name>; empty for none",
 			Description: func(*newOptions) string {
@@ -453,14 +393,14 @@ func (f choiceFlag) Set(v string) error {
 }
 
 // IsBoolFlag tells pflag that a yes-or-no choice may be given without a
-// value: --grpc.
+// value: --fsd.
 func (f choiceFlag) IsBoolFlag() bool { return f.Type() == "bool" }
 
 func (f choiceFlag) Type() string {
 	switch {
 	case f.c.Type == answerNumber:
 		return "int"
-	case f.c.Type == answerConfirm, f.c.Flag == "fsd", f.c.Flag == "grpc", f.c.Flag == "resource":
+	case f.c.Type == answerConfirm, f.c.Flag == "fsd", f.c.Flag == "resource":
 		return "bool"
 	}
 	return "string"
@@ -496,7 +436,7 @@ func registerChoiceFlags(f *pflag.FlagSet, o *newOptions, choices []*choice) {
 func (c *choice) usage() string {
 	var b strings.Builder
 	b.WriteString(c.Help)
-	if c.Type == answerSelect && c.Flag != "fsd" && c.Flag != "grpc" && c.Flag != "resource" {
+	if c.Type == answerSelect && c.Flag != "fsd" && c.Flag != "resource" {
 		b.WriteString(": " + strings.Join(c.valueNames(), ", "))
 	}
 	if c.byKind {
@@ -659,32 +599,10 @@ func kindLabel(kind string) string {
 	return "Application"
 }
 
-func brokerLabel(broker string) string {
-	if broker == brokerNATS {
-		return "NATS JetStream"
-	}
-	return "None"
-}
-
 func validateKind(kind string) error {
 	switch kind {
 	case kindApp, kindService:
 		return nil
 	}
 	return fmt.Errorf("unknown kind of project %q: want app (a full application) or service (a microservice)", kind)
-}
-
-// validateBroker tells why the broker cannot be chosen with the storage, or
-// returns nil when it can.
-func validateBroker(broker, db string) error {
-	switch broker {
-	case brokerNone:
-		return nil
-	case brokerNATS:
-		if db == dbNone {
-			return errors.New("a broker (--broker nats) is fed by the transactional outbox, which keeps the events in PostgreSQL: add --db pgx or --db gorm")
-		}
-		return nil
-	}
-	return fmt.Errorf("unknown broker choice %q: want none or nats", broker)
 }

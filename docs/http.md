@@ -308,18 +308,14 @@ module builds on it:
 | Kind of application or code | Return | Why |
 |---|---|---|
 | a handler or a service of an application with the web module | `web.NotFound`, `web.Conflict`, `web.Invalid`, … | they are `problem.New`… as a `*web.Problem`, the type `errors.As`, `webtest`'s `Problem()` and `web.ErrorCodes` work with |
-| a service that serves gRPC alone, without the web module | `problem.NotFound`, `problem.Conflict`, `problem.Invalid`, … | no Fiber or Huma in the binary |
-| code that must not depend on the web module (a shared library) | `problem.…` | the same |
+| code that must not depend on the web module (a shared library) | `problem.NotFound`, `problem.Conflict`, `problem.Invalid`, … | it does not import Fiber or Huma |
 
-Both are answered alike by both transports. The HTTP server answers an
+Both are answered alike: the HTTP server answers an
 error of package `problem` exactly like the error of `web` with the same
 status, code, detail and field errors — from an operation and from a
 plain route, in the response, the access log and the metrics: a
 `problem.NotFound("item_not_found", …)` is a 404 with that `errorCode`, not
-a 500. The gRPC server answers both: `web.NotFound("order_not_found", …)` is
-`NOT_FOUND` with the errorCode in a `google.rpc.ErrorInfo`, `web.Invalid`
-`INVALID_ARGUMENT` with a `google.rpc.BadRequest` of the field errors; the
-table is in [gRPC](grpc.md#errors).
+a 500.
 
 Note: importing `web` sets two package-level settings of Huma: the
 `huma.NewError` hook, so that validation errors and the error schema in the
@@ -440,9 +436,7 @@ return nil, web.Conflict("form_unknown", "a subscription names a form that is no
 `errors[]` may come with any status below 500, always with the same
 shape; a client reads the location from it, never from `detail`. The
 errors of package `problem` take field errors the same way
-(`problem.Conflict(code, detail, problem.FieldError(…).WithCode(…))`), and
-the gRPC server sends them as the violations of a `google.rpc.BadRequest`
-at any status, the code as their `reason`.
+(`problem.Conflict(code, detail, problem.FieldError(…).WithCode(…))`).
 
 ### Declaring the codes of an operation
 

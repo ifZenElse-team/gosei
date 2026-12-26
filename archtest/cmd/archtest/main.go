@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/ifzenelse-team/gosei/archtest"
@@ -86,7 +85,7 @@ func writeDescription(w io.Writer, dir string, p *archtest.Project) {
 		if len(m.Publishes) > 0 {
 			fmt.Fprintf(w, "  publishes   %s\n", publishes(p, m.Publishes))
 		}
-		if len(m.Subscribes)+len(m.External) > 0 {
+		if len(m.Subscribes) > 0 {
 			fmt.Fprintf(w, "  subscribes  %s\n", subscribes(p, m))
 		}
 		if len(m.Jobs) > 0 {
@@ -138,7 +137,7 @@ func writeCheck(w io.Writer, p *archtest.Project) {
 }
 
 // publishes is each event with who receives it: the subscribing modules,
-// the broker, or nobody.
+// or nobody.
 func publishes(p *archtest.Project, names []string) string {
 	var out []string
 	for _, name := range names {
@@ -146,10 +145,7 @@ func publishes(p *archtest.Project, names []string) string {
 			if e.Name != name {
 				continue
 			}
-			to := slices.Clone(e.Subscribers)
-			if e.Public {
-				to = append(to, "the broker")
-			}
+			to := e.Subscribers
 			if len(to) == 0 {
 				to = []string{"no subscriber"}
 			}
@@ -168,9 +164,6 @@ func subscribes(p *archtest.Project, m archtest.Module) string {
 				out = append(out, fmt.Sprintf("%s (from %s)", name, e.Publisher))
 			}
 		}
-	}
-	for _, name := range m.External {
-		out = append(out, name+" (from another service)")
 	}
 	return strings.Join(out, "; ")
 }

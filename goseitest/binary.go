@@ -18,8 +18,8 @@ import (
 // its own binary with its own database (datatest.Config gives one):
 //
 //	billing := goseitest.Start(t, goseitest.Build(t, "../billing"),
-//		"WEB__PORT=0", "GRPC__PORT=0", "DATABASE__URL="+datatest.Config(t).URL, "SERVICES__KEYS=orders:"+key)
-//	target := billing.Address(t, "grpc.listening", 60*time.Second)
+//		"WEB__PORT=0", "DATABASE__URL="+datatest.Config(t).URL, "SERVICES__KEYS=orders:"+key)
+//	baseURL := "http://" + billing.Address(t, "web.listening", 60*time.Second)
 func Build(t testing.TB, dir string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), filepath.Base(filepath.Clean(dir)))
@@ -62,7 +62,7 @@ func Start(t testing.TB, binary string, env ...string) *Process {
 var addressAttr = regexp.MustCompile(`"?address"?[=:]"?([^"\s,}]+)`)
 
 // Address waits for the log record named record — web.listening,
-// grpc.listening — and returns its address: what a server listening on a
+// say — and returns its address: what a server listening on a
 // port the system picked (WEB__PORT=0) tells.
 func (p *Process) Address(t testing.TB, record string, timeout time.Duration) string {
 	t.Helper()

@@ -6,15 +6,14 @@
 //
 // The service called lists the services that may call it with a key each,
 // SERVICES__KEYS=orders:<key>,shipping:<key>; the caller sends its key with
-// every call — the Key of its rpc.ClientConfig or httpclient.Config
-// (BILLING__KEY) — in the X-Service-Key header or gRPC metadata. A call
-// with a known key has the identity
+// every call — the Key of its httpclient.Config (BILLING__KEY) — in the
+// X-Service-Key header. A call with a known key has the identity
 //
 //	auth.Identity{UserID: "service:orders", Roles: []string{"service", "service:orders"}, Name: "orders"}
 //
-// so a method or an operation declares the services that may call it like
-// any other access: rpc.Role(servicekey.Role) for every service of the
-// system, rpc.Role("service:orders") for one of them. The user ID is not a
+// so an operation declares the services that may call it like any other
+// access: web.Role(servicekey.Role) for every service of the system,
+// web.Role("service:orders") for one of them. The user ID is not a
 // UUID, so it never equals the ID of a user.
 //
 // A call carrying an unknown key is refused (401), never anonymous. A key
@@ -39,8 +38,7 @@ import (
 	"github.com/ifzenelse-team/gosei/config"
 )
 
-// Header is the header — and, in lower case, the gRPC metadata — that
-// carries the key of the calling service.
+// Header is the header that carries the key of the calling service.
 const Header = "X-Service-Key"
 
 // Role is the role of every service signed in with a key. A service also

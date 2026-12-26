@@ -191,15 +191,13 @@ So the sections of the framework check:
 | Section | At load (`Validate`) | At `Start` |
 |---------|----------------------|------------|
 | `gosei.Config` (`APP__`) | — | — |
-| `web.Config`, `rpc.Config` | `TRUSTED_PROXIES` are networks; `ALLOWED_ORIGINS` (`web`) are origins | the port is free; every `web.Signed` operation with `web.HMAC` has a secret |
+| `web.Config` | `TRUSTED_PROXIES` are networks; `ALLOWED_ORIGINS` are origins | the port is free; every `web.Signed` operation with `web.HMAC` has a secret |
 | `sign.Config` (`SIGN__`) | the secrets, when set, are 32 characters or more | `SECRET` is set |
 | `data.Config` (`DATABASE__`) | `URL` is a URL | `URL`, or `HOST`, `USER` and `NAME`, are set (also `migrate`) |
 | `httpclient.Config` | `BASE_URL`, when set, is an absolute http(s) URL | — (empty is "not configured"; a request without a host fails) |
-| `rpc.ClientConfig` | not both `INSECURE` and `CA_FILE` | the CA file reads (empty `TARGET` is "not configured"; a call fails) |
 | `gateway.Config` (`GATEWAY__`) | networks, a secret of 16 characters or more, distinct headers, the role map | `TRUSTED_NETWORKS` or `SECRET` is set |
 | `session.Config` (`SESSION__`) | — | one module of the application knows its users (`session.Users`) |
 | `redis.Config` (`CACHE__`) | `ADDRESS` is `host:port`, `PREFIX` has no `:`, `DB` ≥ 0 | — (a server that does not answer is logged, not fatal) |
-| `events.BrokerConfig`, `nats.Settings` (`BROKER__`) | the prefix, the URLs, the stream name, one way of authenticating, … | the stream exists or can be created; with a broker, `APP__NAME` is set (outbox) |
 
 A new section follows the same rule: its `Validate` returns
 `config.Invalid` for each field (never a hard-coded prefix such as

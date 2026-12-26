@@ -218,7 +218,7 @@ func TestWizardAsksTheLayoutOfASinglePageFrontend(t *testing.T) {
 	dir := t.TempDir()
 	defaults := defaultNewOptions
 	// Kind, directory, module path, database, authentication, frontend,
-	// [layout,] gRPC, first module, HTTP port, CI, deployment, git, create.
+	// [layout,] first module, HTTP port, CI, deployment, git, create.
 	for _, tc := range []struct {
 		frontend string // the number of its option
 		want     string
@@ -230,7 +230,7 @@ func TestWizardAsksTheLayoutOfASinglePageFrontend(t *testing.T) {
 		if tc.layout {
 			answers = append(answers, "2") // Feature-Sliced Design
 		}
-		answers = append(answers, "", "", "", "", "", "n", "") // gRPC, first module, HTTP port, CI, deployment, git, create
+		answers = append(answers, "", "", "", "", "n", "") // first module, HTTP port, CI, deployment, git, create
 		e, out := wizardEnv(dir, answers...)
 		o := defaults()
 		if err := wizard(&o, e, newUI(e)); err != nil {

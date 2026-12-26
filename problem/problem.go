@@ -3,21 +3,16 @@
 // errorCode, a human-readable detail and the errors of single fields.
 //
 // The HTTP server of the web module answers such an error as an RFC 9457
-// problem; the gRPC server of the rpc module answers it with the gRPC
-// status of the same class, the errorCode in an ErrorInfo and the field
-// errors in a BadRequest. The errors of the web module (web.NotFound,
-// web.Invalid, …) carry problem details, so a service returns the same
-// error to both transports.
+// problem. The errors of the web module (web.NotFound, web.Invalid, …)
+// carry problem details too.
 //
-// This package is the one error model of gosei: its constructors and the
-// table of the codes derived from a status (CodeFor) are the ones both
-// transports use. The HTTP server answers an error of this package exactly
-// like the error of web with the same status — web.NotFound is
-// problem.NotFound as a *web.Problem —, and the gRPC server answers both.
-// An application of the web module keeps using web's constructors, whose
-// *web.Problem it may inspect; a service without the web module (gRPC
-// alone) and code that must not import it (a service layer, a library)
-// use these.
+// This package is the one error model of gosei: web builds on its
+// constructors and on its table of the codes derived from a status
+// (CodeFor). The HTTP server answers an error of this package exactly like
+// the error of web with the same status — web.NotFound is
+// problem.NotFound as a *web.Problem. An application of the web module
+// keeps using web's constructors, whose *web.Problem it may inspect; code
+// that must not import the web module (a shared library) uses these.
 package problem
 
 import (

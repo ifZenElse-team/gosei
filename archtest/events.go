@@ -3,7 +3,6 @@ package archtest
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"path"
 	"path/filepath"
@@ -21,16 +20,13 @@ import (
 // convention, not by running the application: an event in the contract of
 // a module is published by that module; a module subscribes to an event
 // when it has a method Subscribe and a function of it takes the event as
-// in a handler, func(ctx, E) error — an event the module declares and
-// handles itself is one of another service; an event is public when main.go lists
-// a value of it in outbox.WithBroker. What runs is in "events status" of
+// in a handler, func(ctx, E) error. What runs is in "events status" of
 // the application.
 type Event struct {
 	Name        string   `json:"name"`        // its EventName, e.g. "orders.created"
 	Type        string   `json:"type"`        // the Go type, e.g. "orders.Created"
 	Publisher   string   `json:"publisher"`   // the module that declares it in its contract
 	Subscribers []string `json:"subscribers"` // the modules that handle it, sorted
-	Public      bool     `json:"public"`      // relayed to a broker: listed in outbox.WithBroker
 	File        string   `json:"file"`        // where its EventName is declared
 	Line        int      `json:"line"`
 }
@@ -61,7 +57,6 @@ type eventFacts struct {
 	jobs       []named
 	handlers   []handlerRef
 	subscriber map[string]bool // modules with a method Subscribe
-	public     map[[2]string]bool
 	// typeFile is the file that declares a type, by package and name.
 	typeFile map[[2]string]string
 }
@@ -148,44 +143,6 @@ func (a *analysis) readEventFacts(m *moduleInfo, file string, fset *token.FileSe
 	})
 }
 
-// readPublic finds the events main.go makes public: the values listed in
-// a call of WithBroker, as in outbox.WithBroker(broker, orders.Created{}).
-func (a *analysis) readPublic() error {
-	files, err := goFiles(a.root)
-	if err != nil {
-		return err
-	}
-	for _, file := range files {
-		f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
-		if err != nil {
-			continue // a file that does not parse does not build either
-		}
-		imports := importNames(f)
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "WithBroker" {
-				return true
-			}
-			for _, arg := range call.Args {
-				lit, ok := arg.(*ast.CompositeLit)
-				if !ok {
-					continue
-				}
-				if sel, ok := lit.Type.(*ast.SelectorExpr); ok {
-					if x, ok := sel.X.(*ast.Ident); ok && imports[x.Name] != "" {
-						a.facts.public[[2]string{imports[x.Name], sel.Sel.Name}] = true
-					}
-				}
-			}
-			return true
-		})
-	}
-	return nil
-}
-
 // returnsConstant reports the string constant a method returns when its
 // body is just that: return "orders.created".
 func returnsConstant(fn *ast.FuncDecl) (string, bool) {
@@ -217,7 +174,7 @@ func receiverType(e ast.Expr) string {
 
 // events resolves the facts into the events of the project and what each
 // module publishes, subscribes to and handles. An event published with
-// no subscriber, and not public, is a note.
+// no subscriber is a note.
 func (a *analysis) events() []Event {
 	type key struct{ pkg, typ string }
 	// The contract of a module is its api.go: an event declared elsewhere
@@ -252,23 +209,16 @@ func (a *analysis) events() []Event {
 		k := key{d.pkg, d.typ}
 		subs := sortedKeys(subscribers[k])
 		info := a.modules[d.module]
-		if slices.Contains(subs, d.module) {
-			// An event a module declares and handles itself is one of
-			// another service, which it subscribes to (events.OnExternal).
-			info.external = append(info.external, d.name)
-			continue
-		}
-		if !d.root {
+		if !d.root && len(subs) == 0 {
 			continue // not in the contract: nobody else can publish or handle it
 		}
-		e := Event{Name: d.name, Type: path.Base(d.pkg) + "." + d.typ, Publisher: d.module, Subscribers: subs,
-			Public: a.facts.public[[2]string{d.pkg, d.typ}], File: d.file, Line: d.line}
+		e := Event{Name: d.name, Type: path.Base(d.pkg) + "." + d.typ, Publisher: d.module, Subscribers: subs, File: d.file, Line: d.line}
 		out = append(out, e)
 		info.publishes = append(info.publishes, d.name)
 		for _, s := range subs {
 			a.modules[s].subscribes = append(a.modules[s].subscribes, d.name)
 		}
-		if len(subs) == 0 && !e.Public {
+		if len(subs) == 0 {
 			a.notes = append(a.notes, Note{File: d.file, Line: d.line, Module: d.module,
 				Message: fmt.Sprintf("%s publishes %s (%s) and no module subscribes to it: the outbox does not store an event nobody subscribes to, "+
 					"so what is published before the first subscriber is deployed is never delivered to it. "+
@@ -280,7 +230,7 @@ func (a *analysis) events() []Event {
 	}
 	slices.SortFunc(out, func(x, y Event) int { return strings.Compare(x.Name, y.Name) })
 	for _, m := range a.modules {
-		for _, l := range []*[]string{&m.publishes, &m.subscribes, &m.external, &m.jobs} {
+		for _, l := range []*[]string{&m.publishes, &m.subscribes, &m.jobs} {
 			slices.Sort(*l)
 			*l = slices.Compact(*l)
 		}

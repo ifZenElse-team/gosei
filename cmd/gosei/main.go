@@ -3,9 +3,8 @@
 //	gosei new [dir]            create a project, asking what to set up
 //	gosei gen module <name>    add a module to the project
 //	gosei gen migration <name> add the next SQL migration to migrations/
-//	gosei add [frontend|db|grpc]
-//	                           add a frontend, a database or gRPC to the project
-//	gosei gen proto [--check]  generate the Go code of the gRPC contracts
+//	gosei add [frontend|db|auth|docker]
+//	                           add to the project what it was created without
 //	gosei modules [--check]    the modules, their dependencies and tables;
 //	                           the check of the boundaries between them
 //	gosei list                 the projects created on this machine
@@ -14,7 +13,7 @@
 //	gosei dev                  run the project and restart it on changes
 //	gosei build                build the frontend and the binary
 //	gosei db up | down | …     manage the database of the project
-//	gosei openapi | routes | env | grpc-methods | migrate | events | jobs | users
+//	gosei openapi | routes | env | migrate | events | jobs
 //	                           run a command of the project binary
 //
 // Install it with:
@@ -156,9 +155,8 @@ func newRoot(e env) *cobra.Command {
 		passThrough(e, "openapi", "Print the OpenAPI document of the project (-o file, -json)"),
 		passThrough(e, "routes", "List the API operations and the plain routes (pages, downloads) of the project"),
 		passThrough(e, "env", "List the configuration variables of the project; --write updates .env.example from them, --check fails when it is out of date, --check .env checks the local configuration"),
-		passThrough(e, "grpc-methods", "List the gRPC methods of the project"),
 		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module], redo [module], reset)"),
-		passThrough(e, "events", "Inspect the deliveries of events and retry the failed ones (status, retry [subscriber]); the contract of the public events (contract [--write|--check])"),
+		passThrough(e, "events", "Inspect the deliveries of events and retry the failed ones (status, retry [subscriber], discard <event ID|subscriber>)"),
 		passThrough(e, "jobs", "Inspect the queue of jobs, retry failed jobs, cancel waiting ones, steer groups (status, retry [kind|id], cancel <id>|--group <group>, pause|resume --group <group>)"),
 	)
 	return root

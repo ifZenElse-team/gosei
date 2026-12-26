@@ -9,8 +9,7 @@ to run on every save.
 | `gosei/goseitest` | an application that lives as long as the test |
 | `gosei/web/webtest` | the same, with an HTTP server and a client |
 | `gosei/data/datatest` | an empty PostgreSQL database of its own |
-| `gosei/events/eventstest` | a publisher that records events; a subscriber's handler run synchronously; the behaviour every broker must have |
-| `gosei/events` (`MemoryBroker`) | a broker in memory: what an application announced to other services, a message of another service handed to it |
+| `gosei/events/eventstest` | a publisher that records events; a subscriber's handler run synchronously |
 | `gosei/httpclient/httpclienttest` | a fake of another service that answers as scripted and records what it was sent |
 
 ## A module through HTTP
@@ -120,7 +119,7 @@ is for people.
 
 ### The log of the application
 
-The application of `webtest.New`, `rpctest.New` and `goseitest.New` keeps
+The application of `webtest.New` and `goseitest.New` keeps
 its log in memory, every level, in the text format, sensitive attributes
 masked. A passing test prints none of it. A failing test prints all of it
 after the application stopped, through `t.Log`, so the cause of the
@@ -139,33 +138,6 @@ failure is in the output without wiring a logger:
 or all of them with `""` — for a test that looks at the log itself. An
 application the test assembled with a logger of its own (`webtest.Run`)
 keeps its log where that logger writes.
-
-## A module through gRPC
-
-A module that serves gRPC is tested the same way, through
-`rpctest.New(t, modules, options...)`: an application from the modules plus
-a gRPC server on a free local port, and a connection to it for the
-generated client.
-
-```go
-// internal/orders/grpc_test.go
-func TestGRPCErrors(t *testing.T) {
-	c := rpctest.New(t, []gosei.Module{orders.New()})
-	client := ordersv1.NewOrderServiceClient(c.Conn)
-
-	_, err := client.Get(t.Context(), &ordersv1.GetRequest{Id: 42})
-	if d, _ := rpc.Problem(err); status.Code(err) != codes.NotFound || d.Code != "order_not_found" {
-		t.Fatalf("%v (%+v)", err, d)
-	}
-}
-```
-
-`c.Conn`, `c.Server`, `c.App`; `rpc.Problem(err)` reads the errorCode and
-the field violations out of the status. A module generated with `--grpc`
-has this test, against the same storage as its HTTP tests. One
-application over both transports: `rpctest.New` with its web server among
-the modules, and `webtest.Connect(t, g.App, server)` for the HTTP client.
-See [gRPC](grpc.md#testing).
 
 ## As a user
 
@@ -338,19 +310,18 @@ database. `goseitest.Build` builds the main package of a directory,
 `goseitest.Start` runs the binary with the environment the test gives it
 and kills it when the test ends (printing its output when the test
 fails), and `Address` reads where a server on a port the system picked
-(`WEB__PORT=0`, `GRPC__PORT=0`) listens:
+(`WEB__PORT=0`) listens:
 
 ```go
 // e2e/e2e_test.go, a Go module of its own next to the services
 func TestAnOrderIsPaid(t *testing.T) {
 	key := "…" // the key of orders at billing, 32 characters or more
-	broker := []string{"BROKER__NATS__URLS=" + os.Getenv("GOSEI_TEST_NATS_URL"), "BROKER__PREFIX=" + run, "BROKER__NATS__STREAM=" + strings.ToUpper(run)}
 
-	billing := goseitest.Start(t, goseitest.Build(t, "../billing"), append(broker,
-		"APP__NAME=billing", "WEB__PORT=0", "GRPC__PORT=0", "DATABASE__URL="+datatest.Config(t).URL, "SERVICES__KEYS=orders:"+key)...)
-	orders := goseitest.Start(t, goseitest.Build(t, "../orders"), append(broker,
+	billing := goseitest.Start(t, goseitest.Build(t, "../billing"),
+		"APP__NAME=billing", "WEB__PORT=0", "DATABASE__URL="+datatest.Config(t).URL, "SERVICES__KEYS=orders:"+key)
+	orders := goseitest.Start(t, goseitest.Build(t, "../orders"),
 		"APP__NAME=orders", "WEB__PORT=0", "DATABASE__URL="+datatest.Config(t).URL,
-		"BILLING__TARGET="+billing.Address(t, "grpc.listening", time.Minute), "BILLING__INSECURE=true", "BILLING__KEY="+key)...)
+		"BILLING__BASE_URL=http://"+billing.Address(t, "web.listening", time.Minute), "BILLING__KEY="+key)
 	api := "http://" + orders.Address(t, "web.listening", time.Minute)
 	// POST api+"/v1/orders", then follow the order to "paid"
 }
@@ -359,16 +330,15 @@ func TestAnOrderIsPaid(t *testing.T) {
 `Kill` stops a service with SIGKILL, and `Start` of the same binary on the
 same ports brings it back: what a crash does to the other services is a
 test. The binaries read the `.env` files of the directory the test runs
-in, not of their own. A prefix and a stream of NATS per run keep runs on
-a shared server apart. `integration/binaries_test.go` in the repository
+in, not of their own. `integration/binaries_test.go` in the repository
 of gosei is a working example.
 
 Running the services of a system together for development is not the
 framework's: each service runs with `gosei dev` in a terminal of its own,
-on ports of its own (`WEB__PORT`, `GRPC__PORT` in its `.env`, and a
+on a port of its own (`WEB__PORT` in its `.env`, and a
 `--db-port` of its own at `gosei new`, or one PostgreSQL with a database
-per service); the target of a client is the port of the other
-(`BILLING__TARGET=127.0.0.1:9091`). A port taken by the other service
+per service); the base URL of a client has the port of the other
+(`BILLING__BASE_URL=http://127.0.0.1:8081`). A port taken by the other service
 fails the start with the variable to change.
 
 ## Pages
@@ -450,23 +420,9 @@ stub of it — see [Modules and their boundaries](modules.md#using-another-modul
   event was published in it; after `bus.Wait(ctx)` nothing of it was
   delivered ([above](#a-transaction-that-fails-at-its-commit)).
 
-- **Through a broker**: give the outbox `outbox.WithBroker(broker, …)` with
-  `broker := events.NewMemoryBroker(events.BrokerConfig{})`. After `Wait`,
-  `broker.Published()` holds what was announced (decode it with
-  `events.DecodeEnvelope`); an event of another service is
-  `broker.Announce(ctx, "billing", orders.PaymentCaptured{…})`, received
-  once `broker.Wait(ctx)` returns and handled once `box.Wait(ctx)` does.
-  Two applications in one test share one `MemoryBroker`;
-  `broker.SetDown(err)` takes it away. A handler of `events.OnExternal`
-  alone is tested with `eventstest.Deliver`, like any handler, and its
-  type against the publisher's contract with `eventstest.CheckContract`
-  ([The contract of the public events](broker.md#the-contract-of-the-public-events)).
-
 [Events](events.md#testing) has the examples, [Modules and their
 boundaries](modules.md#reacting-to-another-module-events) a test of an
-order that becomes a notification only when its transaction commits,
-[Events between services](broker.md#testing) the tests of a service that
-announces and of one that reacts.
+order that becomes a notification only when its transaction commits.
 
 ## Calls to other services
 
@@ -498,11 +454,6 @@ if sent.Header.Get("X-Request-Id") != "test-request-1" { … }
 [Calling other services](httpclient.md#testing) has a test of a call made
 from an event handler.
 
-A service called over gRPC through `rpc.NewClient` is faked by
-`rpctest.NewFake(t)`: `On(fullMethod, rpctest.Reply(msg))` or
-`rpctest.Fail(err)` scripts the answers, `Calls()` and `Wait(t, n)` return
-what was received — the method, the metadata with `x-request-id`, the
-request to `Decode`. See [gRPC](grpc.md#testing).
 ## A cache
 
 The in-memory store is the store of tests. `cachetest.New()` returns one

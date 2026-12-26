@@ -67,9 +67,6 @@ func TestTheImagesOfTheTwoKinds(t *testing.T) {
 	if out, err := exec.Command("docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
 		t.Skipf("Docker is not usable here (docker info: %v %s); skipping the end-to-end test of the image", err, bytes.TrimSpace(out))
 	}
-	if _, err := exec.LookPath("buf"); err != nil {
-		t.Skip("buf is not installed; skipping the end-to-end test of the image of a service with gRPC (go install github.com/bufbuild/buf/cmd/buf@" + bufVersion + ")")
-	}
 	if _, err := exec.LookPath("npm"); err != nil {
 		t.Skip("npm is not installed; skipping the end-to-end test of the image of an application with a frontend")
 	}
@@ -85,7 +82,6 @@ func TestTheImagesOfTheTwoKinds(t *testing.T) {
 	waitFor(t, "PostgreSQL", 60*time.Second, func() error {
 		return exec.Command("docker", "exec", pg.name, "pg_isready", "-U", "test", "-h", "127.0.0.1").Run()
 	})
-	nats := startContainer(t, "nats", dockerHub("nats:2-alpine"), nil, "-js")
 	databaseURL := "postgres://test:test@" + pg.ip + ":5432/test?sslmode=disable"
 
 	t.Run("app", func(t *testing.T) {
@@ -108,22 +104,15 @@ func TestTheImagesOfTheTwoKinds(t *testing.T) {
 	})
 
 	t.Run("service", func(t *testing.T) {
-		root := createForImage(t, repo, "orders", "--kind", "service", "--db", "pgx", "--auth", "gateway", "--grpc", "--broker", "nats")
+		root := createForImage(t, repo, "orders", "--kind", "service", "--db", "pgx", "--auth", "gateway")
 		image := buildTestImage(t, root, proxy)
 		c := runImage(t, image, []string{
 			"-e", "DATABASE__URL=" + databaseURL,
 			"-e", "GATEWAY__TRUSTED_NETWORKS=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
-			"-e", "BROKER__NATS__URLS=nats://" + nats.ip + ":4222",
-			"-e", "BROKER__PREFIX=gosei-deploy", "-e", "BROKER__NATS__STREAM=GOSEI_DEPLOY",
 			// A drain delay, as behind a load balancer: the drain is tested here.
 			"-e", "WEB__DRAIN_DELAY=2s",
-		}, 8080, 9090)
+		}, 8080)
 		checkContainer(t, c, "orders")
-		if conn, err := net.DialTimeout("tcp", c.ports[9090], 2*time.Second); err != nil {
-			t.Errorf("the gRPC port does not answer: %v", err)
-		} else {
-			_ = conn.Close()
-		}
 		stopWithARequestInFlight(t, c, true)
 	})
 }
@@ -473,7 +462,7 @@ func serveFramework(t *testing.T, repo string) *frameworkProxy {
 	// The version is the hash of every file of every module, by its path:
 	// the same tree, the same version.
 	sum := sha256.New()
-	for _, dir := range []string{"", "web", "rpc", "data", "data/gormdb", "cache/redis", "events/nats", "auth/session"} {
+	for _, dir := range []string{"", "web", "data", "data/gormdb", "cache/redis", "auth/session"} {
 		path := corePath
 		if dir != "" {
 			path += "/" + dir

@@ -1,6 +1,6 @@
 // Package authtest is the authenticator of tests: it lets a test call an
-// application as a user, with roles, without signing in — over HTTP
-// (webtest.Auth, Client.As) and over gRPC (rpctest.Client.As) alike.
+// application as a user, with roles, without signing in (webtest.Auth,
+// Client.As).
 //
 // Every instance has a random key that only the clients of its test know,
 // so it signs nobody in even where it is registered by mistake.
@@ -21,13 +21,12 @@ import (
 // establishes.
 const Scheme = "test"
 
-// Header is the header (the gRPC metadata key, lower-cased) that carries
-// the user a test acts as.
+// Header is the header that carries the user a test acts as.
 const Header = "X-Gosei-Test-User"
 
 // Authenticator is the authenticator of tests. Add it to the modules of the
 // application under test. Like any authenticator, it makes the operations
-// and methods that declare no access require a signed-in user, as in the
+// that declare no access require a signed-in user, as in the
 // application with its real way of signing in.
 type Authenticator struct {
 	key string

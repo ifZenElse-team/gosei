@@ -98,8 +98,8 @@ func Run(t testing.TB, app *gosei.App) {
 		close(started)
 		return nil
 	}) {
-		t.Fatalf("goseitest: the application already runs — started by rpctest.New, webtest.New or goseitest.Run; " +
-			"connect to it instead: webtest.Connect(t, app, server) for its HTTP server, rpctest.Dial(t, server.Addr()) for its gRPC server")
+		t.Fatalf("goseitest: the application already runs — started by webtest.New or goseitest.Run; " +
+			"connect to it instead: webtest.Connect(t, app, server) for its HTTP server")
 	}
 
 	// Registered first, so that it runs last: after the shutdown below,

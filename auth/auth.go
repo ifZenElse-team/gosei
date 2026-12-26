@@ -121,10 +121,9 @@ func RequireRole(ctx context.Context, roles ...string) (Identity, error) {
 }
 
 // Error is a refusal for want of an identity or of a role. It carries
-// problem details (problem.Carrier), so every transport answers it alike,
-// wherever it is returned — from an operation, a plain route, a gRPC
-// method or an authenticator: HTTP with 401/403 and its errorCode, gRPC
-// with Unauthenticated/PermissionDenied and the errorCode as the reason.
+// problem details (problem.Carrier), so the server answers it alike
+// wherever it is returned — from an operation, a plain route or an
+// authenticator: with 401 or 403 and its errorCode.
 type Error struct {
 	status int
 	code   string
@@ -183,7 +182,7 @@ func (e *Error) Is(target error) bool {
 
 // Request is what an authenticator sees of a request. It is independent
 // of the transport: the HTTP server adapts its requests to it, and a server
-// of another protocol (gRPC with its metadata) can do the same.
+// of another protocol can do the same.
 type Request interface {
 	// Header returns the first value of the header, case-insensitively,
 	// or "".

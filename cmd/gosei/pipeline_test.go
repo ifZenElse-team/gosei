@@ -82,7 +82,7 @@ func TestGenPipelineModuleRefusesOtherShapes(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	project, _ := testEnv(filepath.Join(dir, "shop"))
-	for _, args := range [][]string{{"--resource"}, {"--grpc"}, {"--entity", "Note"}, {"--no-page"}} {
+	for _, args := range [][]string{{"--resource"}, {"--entity", "Note"}, {"--no-page"}} {
 		err := run(ctx, append([]string{"gen", "module", "other", "--pipeline"}, args...), project)
 		if err == nil || !strings.Contains(err.Error(), "--pipeline makes a module of jobs and a table") {
 			t.Errorf("%v: %v", args, err)

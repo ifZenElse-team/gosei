@@ -12,7 +12,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei gen module <name>` | add a module to the project |
 | `gosei gen migration <name>` | add the next SQL migration to `migrations/` |
 | `gosei gen api [--check]` | generate the TypeScript types of the API for the frontend |
-| `gosei add [frontend\|db\|auth\|grpc\|broker]` | add a frontend, a database, authentication, gRPC or a broker to a project created without one |
+| `gosei add [frontend\|db\|auth\|docker]` | add a frontend, a database, authentication or the Dockerfile to a project created without one |
 | `gosei docs [--check]` | refresh what gosei keeps current — `README.md`, `AGENTS.md`, the files of shipping, the framework's files of the frontend — to what this gosei writes; check that they are current |
 | `gosei modules [--check]` | the modules, what each depends on, their tables, the events each publishes and subscribes to, its jobs; the check of their boundaries |
 | `gosei list` | the projects created on this machine |
@@ -39,7 +39,7 @@ what they suggest.
 | Kind | `--kind` | What it is |
 |------|----------|------------|
 | Application | `app` (the default) | an API with a frontend or server-rendered pages for its users |
-| Microservice | `service` | an API (and gRPC) for other services, behind a gateway that signs users in; its events reach other services through a broker |
+| Microservice | `service` | an API for other services, behind a gateway that signs users in |
 
 In a terminal the command is a conversation. It asks one question at a
 time; an answered question collapses into a line that stays on screen, so
@@ -52,14 +52,15 @@ what has been chosen is always in view:
   ✔ Directory      shop
   ✔ Module path    github.com/acme/shop
   ✔ Database       PostgreSQL · pgx
-  ┃ PostgreSQL port  (5/11)
+  ┃ PostgreSQL port  (5/10)
   ┃ The local port of the database started by compose.yaml (DATABASE__PORT in .env).
   ┃ Pick another one if 5432 is taken on this machine.
   ┃ > 5432
 ```
 
 The questions, in order. The counter of a question counts the questions
-the answers so far lead to: a database adds its port, gRPC its port.
+the answers so far lead to: a database adds its port, a single-page
+frontend its layout.
 
 | # | Choice | Flag | Values | Default: app | Default: service | Asked |
 |---|--------|------|--------|--------------|------------------|-------|
@@ -71,15 +72,12 @@ the answers so far lead to: a database adds its port, gRPC its port.
 | 6 | authentication | `--auth` | `none`; `gateway` (a gateway in front signs users in); `session` (own users, only with a database) — see [Authentication](auth.md) | `none` | `gateway` | always |
 | 7 | frontend | `--frontend` | `none`; `react`, `vue`, `svelte`; `astro`; `templates` (Go templates with htmx) | `none` | `none` | for an app |
 | 8 | frontend layout | `--fsd` | flat (one App component) or Feature-Sliced Design — see [Frontend](frontend.md#two-layouts) | flat | flat | with `react`, `vue` or `svelte` |
-| 9 | serve gRPC | `--grpc` | no, or a gRPC server next to the HTTP API, for other services to call — see [gRPC](grpc.md); needs buf. A service that only *calls* another's gRPC answers no: it needs no server and nothing generated ("A service that only calls" in [gRPC](grpc.md#a-service-that-only-calls)) | no | no | always |
-| 10 | gRPC port | `--grpc-port` | must differ from the HTTP port | `9090` | `9090` | with gRPC |
-| 11 | broker | `--broker` | `none`; `nats` (NATS JetStream, fed by the outbox) — see [Events between services](broker.md) | `none` | `none` | for a service with a database |
-| 12 | first module | `--first-module` | the first module, named after what it holds (`orders`); empty for none | none | none | always |
-| 13 | what it starts as | `--resource` | bare (its wiring, its contract, an empty service) or a resource (list, get, create, update, delete of one entity with a name, with storage, pages and tests) | bare | bare | with a first module |
-| 14 | HTTP port | `--port` | | `8080` | `8080` | always |
-| 15 | git | `--git` | a repository with a first commit, `Initial commit`, when git knows your `user.name` and `user.email` | yes | yes | always |
+| 9 | first module | `--first-module` | the first module, named after what it holds (`orders`); empty for none | none | none | always |
+| 10 | what it starts as | `--resource` | bare (its wiring, its contract, an empty service) or a resource (list, get, create, update, delete of one entity with a name, with storage, pages and tests) | bare | bare | with a first module |
+| 11 | HTTP port | `--port` | | `8080` | `8080` | always |
+| 12 | git | `--git` | a repository with a first commit, `Initial commit`, when git knows your `user.name` and `user.email` | yes | yes | always |
 
-The choices 1, 4, 6, 7, 8, 9 and 11 are the **stack**; the others are
+The choices 1, 4, 6, 7 and 8 are the **stack**; the others are
 settings of the project. Every project gets a `Dockerfile` and
 `.dockerignore`, whatever the answers: the image of the project
 ([Deployment](deployment.md)); gosei writes no pipeline of a CI and no
@@ -87,7 +85,7 @@ manifests of a deployment. `gosei new --choices` prints this list from the
 CLI itself, so it is always the list of the installed version (below).
 
 **The defaults of an application** are what `gosei new` did before there
-were kinds: no sign-in, no frontend, no gRPC. Own users are not the
+were kinds: no sign-in, no frontend. Own users are not the
 default even with a database: an authenticator makes every operation that
 declares no access require a signed-in user, which a default must not do
 unasked. **A service** is asked no frontend and gets none, and its
@@ -96,12 +94,10 @@ gateway.
 
 **Every flag works with either kind.** The kind only decides what is asked
 and suggested: `gosei new api --kind service --frontend react` creates a
-service with a React frontend, and an application may have a broker
-(`--broker nats`). A flag the kind does not ask about is kept as given.
-What cannot work is refused with the reason — own users or a broker
-without a database (the broker is fed by the transactional outbox, which
-lives in PostgreSQL), a layout without a single-page frontend — and the
-wizard does not offer it.
+service with a React frontend. A flag the kind does not ask about is kept
+as given. What cannot work is refused with the reason — own users without a
+database, a layout without a single-page frontend — and the wizard does not
+offer it.
 
 The closing block names the kind and the layout of a frontend laid out by
 Feature-Sliced Design: `Frontend  http://localhost:5173  (React,
@@ -111,8 +107,8 @@ Then, with every answer on screen: **Create**, **Change the answers** (go
 through the questions again, each answer kept as the suggestion) or
 **Cancel**. Nothing is written before that. `Ctrl+C` cancels at any point.
 Changing the kind in the second round asks what the new kind asks; a
-choice it does not ask (the frontend of a service, the broker of an
-application) goes back to its default unless a flag gave it.
+choice it does not ask (the frontend of a service) goes back to its
+default unless a flag gave it.
 
 While the project is created each step is reported — writing the files,
 resolving dependencies, installing the dependencies of the frontend,
@@ -144,7 +140,7 @@ with the flags that would give them, so that a default taken silently
 shows in the output:
 
 ```
-  Defaulted, not given as flags: --kind app, --auth none, --frontend none, --grpc=false.
+  Defaulted, not given as flags: --kind app, --auth none, --frontend none.
   Every choice: gosei new --choices. Give each as a flag, or --explicit to refuse defaults.
 ```
 
@@ -157,11 +153,8 @@ shows in the output:
 | `--auth none\|gateway\|session` | `none` for an app, `gateway` for a service | how users sign in; `session` needs a database |
 | `--frontend none\|react\|vue\|svelte\|astro\|templates` | `none` | `react`, `vue`, `svelte`: a Vite application in `frontend/`; `astro`: a static site with a page per route in `frontend/`, see [Frontend](frontend.md); `templates`: pages rendered by the application with Go templates and htmx, see [Server-rendered pages](pages.md) |
 | `--fsd` | | lay the frontend out by Feature-Sliced Design; only with `react`, `vue` or `svelte` — with `astro`, `templates` or no frontend it is an error that says why |
-| `--grpc` | | serve gRPC next to the HTTP API, for other services to call (see [gRPC](grpc.md)); with a first resource it needs `buf`, and fails before writing anything without it. Not for a service that only calls another's gRPC |
-| `--grpc-port n` | `9090` | gRPC port for local development; must differ from `--port` |
-| `--broker none\|nats` | `none` | a broker of events between services: NATS JetStream, fed by the outbox; needs a database |
 | `--first-module name` | none | the first module, `internal/<name>`, as `gosei gen module` writes it: bare |
-| `--resource` | | the first module is a resource, as `gosei gen module --resource` writes it; with `--grpc` it serves its operations over gRPC too |
+| `--resource` | | the first module is a resource, as `gosei gen module --resource` writes it |
 | `--port n` | `8080` | HTTP port for local development |
 | `--git` | `true` | run `git init` and commit the generated project as `Initial commit` (skipped inside a repository, or without git; see below) |
 | `--no-install` | | do not install the dependencies of the frontend |
@@ -176,8 +169,7 @@ gosei new                                  # ask everything
 gosei new shop --db pgx                    # ask everything, with suggestions
 gosei new shop --db gorm --yes             # ask nothing
 gosei new shop --frontend react --fsd --yes   # React, laid out by Feature-Sliced Design
-gosei new shop --db pgx --grpc --yes       # with gRPC next to the HTTP API
-gosei new orders --kind service --db pgx --grpc --broker nats --yes   # a service
+gosei new orders --kind service --db pgx --yes   # a service
 gosei init . --module github.com/acme/shop --first-module orders --yes
 ```
 
@@ -193,16 +185,10 @@ questions, the flags and the checks, so it cannot drift from them:
 1. kind *  --kind
    Kind of project — what is being built: the same architecture either way; the kind decides which questions follow and what they suggest
      app      a full application: an API with a frontend or server-rendered pages; asks for the frontend
-     service  a service among other services: an API (and gRPC) for them, users signed in by a gateway in front; asks for a broker of events
+     service  a service among other services: an API for them, users signed in by a gateway in front
    default: app
    asked: for every kind
 …
-11. broker *  --broker
-   Broker — a message broker for events between services, relayed by the transactional outbox
-     none  no broker: events stay inside the application
-     nats  NATS JetStream, with the transactional outbox; needs a database (only with a database)
-   default: none
-   asked: for service; only with a database
 ```
 
 `gosei new --choices --json` gives the same as JSON, for an agent:
@@ -250,7 +236,7 @@ person first, from this list — see [the guide's entry page](README.md#creating
 runs `gosei new` with `--explicit` and a flag for every stack choice:
 
 ```sh
-gosei new orders --explicit --kind service --db pgx --auth gateway --grpc=false --broker nats --yes
+gosei new orders --explicit --kind service --db pgx --auth gateway --yes
 ```
 
 With `ACCESSIBLE=1` or `TERM=dumb` the questions are plain line-by-line
@@ -310,8 +296,7 @@ there, with the wiring of `main.go` rather than a copy of it
 is its first test. `gosei gen module` and `gosei add` edit `assemble`.
 
 `README.md` and `AGENTS.md` start with the **stack** the project was created
-with — kind, database, authentication, frontend and its layout, gRPC,
-broker — so that whoever works on it later, an AI agent included, knows the
+with — kind, database, authentication, frontend and its layout — so that whoever works on it later, an AI agent included, knows the
 choices without inferring them from the code; `gosei add` keeps the list
 current. Both end with a marker, an HTML comment that does not show when
 the file is rendered:
@@ -343,39 +328,6 @@ marker also records the kind of the project, the one choice the code does
 not show. A document of `format=1`, written before the region, is
 recognised all the same (its hash covers all of its text) and is rewritten
 with an empty region.
-
-With a broker (`--broker nats`) `main.go` gets the broker and the outbox
-that feeds it, `config.go` their sections (`Events outbox.Config`,
-`Broker nats.Config`) and `.env` the `BROKER__…` settings:
-
-```go
-// main.go — the imports it gains: "github.com/ifzenelse-team/gosei/data/outbox",
-// "github.com/ifzenelse-team/gosei/events/nats"
-
-// Events between services. The broker goes before the outbox: it is
-// started before it and stopped after it.
-broker := nats.New(cfg.Broker)
-app.Use(broker)
-
-// … Only the events listed in WithBroker leave the
-// service — outbox.WithBroker(broker, orders.Created{}); see broker.md
-// of the gosei guide.
-box := outbox.New(db, cfg.Events, outbox.WithBroker(broker))
-
-app.Use(
-	orders.New(db),
-	// gosei:modules — `gosei gen module` adds new modules above this line
-)
-
-// The relay of events goes after the modules whose handlers it runs, so
-// that it stops before them.
-app.Use(box)
-```
-
-No event is public yet: list the ones other services may consume in
-`outbox.WithBroker`, and pass `box` to the modules that publish (see
-[Events between services](broker.md)). `gosei dev` does not start NATS;
-the application runs without it and relays the events once it answers.
 
 With a database the project keeps its migrations in `migrations/`, one
 numbered sequence for the whole project; `migrations.go` embeds the
@@ -528,7 +480,6 @@ gosei gen module orders --resource
 gosei gen module people --resource --entity Person
 gosei gen module cache --resource --db none
 gosei gen module audits --resource --no-page  # no page, on the server or in the frontend
-gosei gen module orders --resource --grpc
 gosei gen module delivery --pipeline
 ```
 
@@ -557,7 +508,7 @@ architecture test checks. Its key is a UUID the storage
 generates, a delete is soft, the list is newest first — the same with
 every storage, in memory, with pgx and with GORM
 ([Data](data.md#keys-and-soft-delete)). Its tests cover every operation
-and the soft delete. `--entity`, `--db`, `--no-page` and `--grpc` describe
+and the soft delete. `--entity`, `--db` and `--no-page` describe
 a resource and need `--resource`.
 `--entity Module` and `--entity New` are refused: the module declares
 them itself. With a database the migration of the
@@ -669,8 +620,8 @@ the service with the handler — idempotent: it locks the item and leaves a
 done one alone — the repository of the items on the project's storage
 (pgx, GORM, or memory with `--db none`), the migration of the table in
 `migrations/`, and tests through the queue's `Wait` and `jobstest`.
-Nothing in the frontend. It takes `--db`, not `--resource`, `--entity`,
-`--grpc` or `--no-page`. The module's `New` takes the queue of jobs of the
+Nothing in the frontend. It takes `--db`, not `--resource`, `--entity`
+or `--no-page`. The module's `New` takes the queue of jobs of the
 application, the variable `queue` of `main.go`: in a project that has it,
 the module is registered (`delivery.New(db, queue)`); in one that does
 not, `main.go` is left alone and the command prints the lines to add —
@@ -720,31 +671,6 @@ migration back — with the `Down` of the file as it was applied — and
 applies the file again; `gosei db reset` empties the database. The warning
 `db.migration.changed` names the one to run. See [Data](data.md#migrations).
 
-With `--resource --grpc`, in a project that serves gRPC (`gosei add grpc`), the module
-also serves its operations over gRPC: `proto/<name>/v1/<name>.proto` (list,
-get, create, a partial update with `optional` fields and delete, like its
-HTTP API), `internal/<name>/grpc.go` (the
-`Services` method and the handler over the same service) and
-`grpc_test.go`; then the code of the contract is
-generated as by `gosei gen proto`. Without gRPC in the project, or without
-buf, the command refuses before writing anything. See [gRPC](grpc.md).
-
-## gosei gen proto
-
-```sh
-gosei gen proto            # regenerate the Go code of the contracts in proto/
-gosei gen proto --check    # write nothing; fail when it is out of date
-```
-
-Runs `buf generate` with the project's `buf.gen.yaml`, which writes the Go
-code of every `.proto` file in `proto/` next to it. The plugins are tools of
-the project's `go.mod` (`go tool protoc-gen-go`, `go tool
-protoc-gen-go-grpc`): only `buf` is installed, and without it the command
-says how. `--check` generates into a temporary directory and fails, naming
-the files, when a committed `*.pb.go` differs from what the contracts
-produce now, or no contract produces it. Run it in CI with `buf lint` and
-`buf breaking`. See [gRPC](grpc.md#contracts-and-generated-code).
-
 ## gosei gen api
 
 ```sh
@@ -788,8 +714,6 @@ gosei add frontend svelte    # react, vue, svelte, astro or templates
 gosei add frontend react --fsd   # laid out by Feature-Sliced Design
 gosei add db pgx             # pgx or gorm
 gosei add auth gateway       # gateway headers, or session (own users; needs a database)
-gosei add grpc               # a gRPC server next to the HTTP API
-gosei add broker nats        # events between services through NATS; needs a database
 gosei add docker             # the Dockerfile and .dockerignore of the image
 ```
 
@@ -878,18 +802,6 @@ one — its migration goes to `migrations/` like any other.
 Modules created afterwards with `gosei gen module` use the database, with
 the migration of their table in `migrations/`.
 
-**`add grpc`** writes `buf.yaml` and `buf.gen.yaml`, adds the `GRPC`
-section to `config.go`, `app.Use(rpc.New(cfg.GRPC))` to `main.go` right
-before the statement with `web.New` (and above its comment), the
-`GRPC__…` settings to `.env` and `.env.example` (`--grpc-port`, `9090` by
-default), and the plugins of the generation as tools to `go.mod`; then it
-resolves the dependencies. A `main.go` without the `web.New` call is left
-alone, as is `config.go`, and the lines to add are printed. Existing
-modules get no gRPC service: `gosei gen module <name> --grpc` creates
-modules that have one, and [gRPC](grpc.md#a-module-that-serves-grpc) shows
-the three steps by hand. It is not among what `gosei add` without
-arguments offers.
-
 What the command guarantees:
 
 - **It extends, never rewrites.** Where a file was reworked so much that the
@@ -909,21 +821,6 @@ What the command guarantees:
 Replacing one variant with another — pgx with GORM, React with Vue — is not
 something the command does.
 
-**`add broker nats`** wires what `gosei new --broker nats` writes: the
-broker and the outbox after the database in `main.go` (after GORM in a
-GORM project), `app.Use(box)` after the statement that registers the
-modules, the `Events` and `Broker` sections in `config.go`, the
-`BROKER__…` settings in `.env` and `.env.example`; then it resolves the
-dependencies. It needs a database — the outbox keeps the events in
-PostgreSQL — and refuses without one. No event is made public: which
-events a service announces is its own decision, listed in
-`outbox.WithBroker` (see [Events between
-services](broker.md#making-an-event-public)); pass `box` to the modules
-that publish. A `main.go` that creates an outbox already is left alone, as
-is `config.go`, and the lines to add are printed — the existing outbox
-takes `outbox.WithBroker(broker)`. Without arguments, `gosei add` offers a
-broker to a service with a database.
-
 **`add docker`** writes the `Dockerfile` and `.dockerignore` that build
 the image of the project ([Deployment](deployment.md)) into a project that
 lacks them — one made before they existed, or that removed them. It
@@ -931,7 +828,7 @@ writes only files that are not there: a `.dockerignore` of the project,
 say, stops it, naming it. It is not offered by `gosei add` without
 arguments. From then on they are generated files: `gosei add` and
 `gosei docs` keep each current while it is unchanged — a frontend added
-later gets its stage in the Dockerfile, `add grpc` the port. gosei writes
+later gets its stage in the Dockerfile. gosei writes
 no pipeline of a CI and no manifests of a deployment: `add ci` and
 `add deploy` say so.
 
@@ -972,9 +869,8 @@ generates; "flat: everything it exports is reachable" for one without
 another when it imports its package; it owns the
 tables named after it. The lines of events and jobs appear for a module
 that has any: an event declared in its `api.go` is one it publishes, with
-who receives it — the subscribing modules, the broker (listed in
-`outbox.WithBroker`), or no subscriber, which `--check` also notes —; the
-events it subscribes to, with their publisher or "another service"; the
+who receives it — the subscribing modules, or no subscriber, which `--check` also notes —; the
+events it subscribes to, with their publisher; the
 kinds of jobs it declares and so executes. They are read from the sources
 by the conventions of [Events](events.md); what actually ran is in
 `gosei events status`. `--check` lists every violation with its file and
@@ -1098,11 +994,8 @@ running program reported, not one read from a file: the frontend's is the one
 its dev server prints — it takes another port when its usual one (5173 for
 Vite, 4321 for Astro) is busy — and those of the API and the database are
 the ones the application logs, `web.listening` and `db.connected` — where
-it really listens, also when the environment overrides `.env`. An
-application with gRPC adds the line `gRPC` with the address of
-`grpc.listening`, and `grpcurl -plaintext <address> list` as the hint when
-reflection is on. The log of the
-application is held back until it logs `web.listening`, then follows the
+it really listens, also when the environment overrides `.env`. The log of
+the application is held back until it logs `web.listening`, then follows the
 block in full. An application that stops before it listens has its output
 shown at once, and the block waits for a start that listens; one that runs
 for 15 seconds without logging `web.listening` — with a log level above
@@ -1237,8 +1130,8 @@ older one the command says to update `data`.
 
 ## Commands of the application
 
-`gosei routes`, `gosei openapi`, `gosei env`, `gosei grpc-methods`,
-`gosei migrate`, `gosei events` and `gosei jobs` run the
+`gosei routes`, `gosei openapi`, `gosei env`, `gosei migrate`,
+`gosei events` and `gosei jobs` run the
 corresponding command of the application binary in the project directory —
 `gosei routes` is `go run . routes`. They run with a configuration that
 misses required variables, after a warning naming them; only serving needs
@@ -1253,11 +1146,7 @@ variable, a required one not set, a refused value, a value
 works in an application that registers the outbox of events
 (`outbox.New`), `gosei jobs` in one that registers the queue of jobs
 (`jobqueue.New`);
-without them the binary has no such command. With a broker, `gosei events
-status` also shows what the application publishes to it and receives from
-it (see [Events between services](broker.md#operations)).
-`gosei grpc-methods` lists the gRPC methods, with the module and the access
-of each, in an application with the gRPC server (see [gRPC](grpc.md)).
+without them the binary has no such command.
 
 ```sh
 gosei openapi -o api.yaml
@@ -1270,16 +1159,12 @@ gosei migrate reset           # list the schemas the application uses; with --ye
                               # apply every migration again (gosei db reset runs it)
                               # redo and reset: only with DATABASE__DEVELOPMENT=true and APP__ENV=local
 gosei events status           # the deliveries of events, per subscriber, and the failed ones;
-                              # the events published to nobody (no subscriber);
-                              # with a broker, the events published and received
+                              # the events published to nobody (no subscriber)
 gosei events retry            # deliver the failed deliveries again
 gosei events retry notifications   # … those of one module
-gosei events retry broker     # … the events the broker rejected
 gosei events status --wide    # … with every error whole
 gosei events discard <event ID>    # delete the failed deliveries of one event for good (asks; --yes)
 gosei events discard notifications # … those of one module or subscription
-gosei events contract --write # events.json: the contract of the public events (broker.md)
-gosei events contract --check # fail when events.json is behind the code
 gosei jobs status             # the jobs of every kind, the schedules, the failed jobs
 gosei jobs retry              # run the failed jobs again
 gosei jobs retry campaigns.send    # … those of one kind; or give the ID of one job

@@ -93,18 +93,15 @@
 // # Events and jobs
 //
 // Describe also lists who publishes, subscribes to and executes what
-// (Event, Module.Publishes, Subscribes, External, Jobs), read from the
+// (Event, Module.Publishes, Subscribes, Jobs), read from the
 // sources by the conventions of docs/events.md: an event — a type with a
 // method EventName returning a constant — declared in the api.go of
 // a module, or in the root package of a flat one, is published by that
 // module; a module with a method Subscribe
 // subscribes to the events its functions take the way a handler does,
-// func(ctx, E) error, and an event it declares and handles itself is one
-// of another service; main.go makes an event public by listing a value of
-// it in outbox.WithBroker; a job kind (JobName) is executed by the module
-// that declares it. None of it is a violation: an event published with no
-// subscriber, and not public, is a note, because the outbox stores nothing
-// for it.
+// func(ctx, E) error; a job kind (JobName) is executed by the module that
+// declares it. None of it is a violation: an event published with no
+// subscriber is a note, because the outbox stores nothing for it.
 //
 // # Escape hatch
 //
@@ -200,7 +197,6 @@ type Module struct {
 
 	Publishes  []string `json:"publishes"`  // the events declared in its contract, sorted
 	Subscribes []string `json:"subscribes"` // the events of other modules it handles, sorted
-	External   []string `json:"external"`   // the events of other services it handles (events.OnExternal), sorted
 	Jobs       []string `json:"jobs"`       // the kinds of the jobs it declares, and so executes, sorted
 }
 
@@ -275,15 +271,12 @@ func Describe(dir string) (*Project, error) {
 		directives:  map[string]map[int]string{},
 		commentOnly: map[string]map[int]bool{},
 		schema:      newSchema(),
-		facts:       eventFacts{subscriber: map[string]bool{}, public: map[[2]string]bool{}},
+		facts:       eventFacts{subscriber: map[string]bool{}},
 	}
 	if err := a.findModules(); err != nil {
 		return nil, err
 	}
 	if err := a.readGo(); err != nil {
-		return nil, err
-	}
-	if err := a.readPublic(); err != nil {
 		return nil, err
 	}
 	if err := a.readMigrations(); err != nil {
@@ -328,7 +321,7 @@ type moduleInfo struct {
 	nameFile string // the file declaring its method Name, absolute
 	nameLine int
 
-	publishes, subscribes, external, jobs []string
+	publishes, subscribes, jobs []string
 }
 
 // goRef is a table named by Go code or a query file of a module.
@@ -1323,7 +1316,7 @@ func (a *analysis) result() *Project {
 			}
 		}
 		p.Modules = append(p.Modules, Module{Name: name, Path: path.Join(a.modulePath, "internal", name), Shape: m.shape, DependsOn: deps, Tables: owned,
-			Publishes: orEmpty(m.publishes), Subscribes: orEmpty(m.subscribes), External: orEmpty(m.external), Jobs: orEmpty(m.jobs)})
+			Publishes: orEmpty(m.publishes), Subscribes: orEmpty(m.subscribes), Jobs: orEmpty(m.jobs)})
 	}
 	if p.Modules == nil {
 		p.Modules = []Module{}

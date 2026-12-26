@@ -32,15 +32,15 @@ func TestNewWritesTheFilesOfShipping(t *testing.T) {
 	has(t, root, "Dockerfile", "ARG GO_IMAGE=golang:1.27-alpine3.25", "ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot",
 		"CGO_ENABLED=0 go build -trimpath -tags timetzdata", "USER 65532:65532", "ENV APP__NAME=shop", "EXPOSE 8080\n",
 		`CMD ["/app/shop", "health"]`, `ENTRYPOINT ["/app/shop"]`)
-	lacks(t, root, "Dockerfile", "NODE_IMAGE", "9090", "pipeline")
+	lacks(t, root, "Dockerfile", "NODE_IMAGE", "pipeline")
 	has(t, root, "README.md", "## Ship", "gosei build --image", "`deployment.md`")
 	lacks(t, root, "README.md", "gosei add ci", "PUSH_IMAGE", "deploy/k8s")
 	has(t, root, "AGENTS.md", "| `deployment.md` |", "**Never edit what is generated**: `Dockerfile`")
 
-	root = newProject(t, "--db", "pgx", "--auth", "session", "--frontend", "react", "--fsd", "--grpc", "--first-module", "")
+	root = newProject(t, "--db", "pgx", "--auth", "session", "--frontend", "react", "--fsd", "--first-module", "")
 	has(t, root, "Dockerfile", "ARG NODE_IMAGE=node:26-alpine3.25", "FROM ${NODE_IMAGE} AS frontend",
 		"COPY frontend/package.json frontend/package-lock.json ./", "RUN --mount=type=cache,target=/root/.npm npm ci",
-		"COPY --from=frontend /src/internal/frontend/dist ./internal/frontend/dist", "EXPOSE 8080 9090")
+		"COPY --from=frontend /src/internal/frontend/dist ./internal/frontend/dist", "EXPOSE 8080\n")
 	has(t, root, ".dockerignore", "frontend/node_modules", "internal/frontend/dist/*")
 	for _, file := range []string{".github", ".gitlab-ci.yml", "deploy"} {
 		if exists(filepath.Join(root, file)) {
@@ -95,7 +95,7 @@ func TestTheFilesOfShippingFollowTheProject(t *testing.T) {
 	edited := dockerfileText + "\n# our own line\n"
 	write(t, filepath.Join(root, "Dockerfile"), edited)
 	e, out = r.env(root)
-	if err := run(context.Background(), []string{"add", "grpc", "--no-tidy"}, e); err != nil {
+	if err := run(context.Background(), []string{"add", "db", "pgx", "--no-tidy"}, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if read(t, filepath.Join(root, "Dockerfile")) != edited || !strings.Contains(out.String(), "Dockerfile · edited by hand, left as it is") {

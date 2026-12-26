@@ -58,11 +58,11 @@ func TestChoicesListEveryStepAndFlag(t *testing.T) {
 	title := regexp.MustCompile(`(?m)^(.+?)(?: \[[^\]]*\])?  \((\d+)/(\d+)\)\s*$`)
 	for kind, answers := range map[string][]string{
 		// kind, dir, module, PostgreSQL, port, own users, React,
-		// layout, gRPC yes, port, first module, HTTP port, git, create
-		kindApp: {"1", "shop", "", "2", "", "3", "2", "", "2", "", "", "", "n", ""},
-		// kind, dir, module, PostgreSQL, port, auth, gRPC yes, port,
-		// NATS, first module, HTTP port, git, create
-		kindService: {"2", "orders", "", "2", "", "", "2", "", "2", "", "", "n", ""},
+		// layout, first module, HTTP port, git, create
+		kindApp: {"1", "shop", "", "2", "", "3", "2", "", "", "", "n", ""},
+		// kind, dir, module, PostgreSQL, port, auth, first module, HTTP
+		// port, git, create
+		kindService: {"2", "orders", "", "2", "", "", "", "", "n", ""},
 	} {
 		we, wout := wizardEnv(t.TempDir(), answers...)
 		o := defaultNewOptions()
@@ -111,7 +111,6 @@ func TestChoicesListing(t *testing.T) {
 		"default: none for an app, gateway for a service",
 		"session  users of the application itself, kept in PostgreSQL with their sessions; how they sign in is yours to write (only with a database)",
 		"7. frontend *  --frontend", "asked: for app\n",
-		"broker *  --broker", "asked: for service; only with a database",
 		"default: the name of the directory",
 	} {
 		if !strings.Contains(text, want) {
@@ -186,9 +185,9 @@ func TestNewWithAKind(t *testing.T) {
 		}
 		has(t, root, "main.go", "app.Use(gateway.New(cfg.Gateway))")
 		has(t, root, "AGENTS.md", "| Kind | service — a microservice: an API for other services |", "| Authentication | gateway headers (`auth/gateway`) |",
-			"| Broker | none |", "ask which variant they want", "<!-- gosei:generated format=2 kind=service ")
+			"ask which variant they want", "<!-- gosei:generated format=2 kind=service ")
 		has(t, root, "README.md", "A [gosei](https://github.com/ifzenelse-team/gosei) service.", "- **Kind:** service")
-		for _, want := range []string{"Kind           Microservice", "Defaulted, not given as flags: --auth gateway, --grpc=false, --broker none.", "gosei new --choices"} {
+		for _, want := range []string{"Kind           Microservice", "Defaulted, not given as flags: --auth gateway.", "gosei new --choices"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("the output lacks %q:\n%s", want, out)
 			}
@@ -204,7 +203,7 @@ func TestNewWithAKind(t *testing.T) {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		has(t, root, "AGENTS.md", "| Kind | app — a full application |", "| Authentication | none |", "<!-- gosei:generated format=2 kind=app ")
-		if !strings.Contains(out, "Defaulted, not given as flags: --kind app, --auth none, --frontend none, --grpc=false.") {
+		if !strings.Contains(out, "Defaulted, not given as flags: --kind app, --auth none, --frontend none.") {
 			t.Errorf("the defaulted choices are not listed:\n%s", out)
 		}
 		if strings.Contains(read(t, filepath.Join(root, "main.go")), "gateway") {
@@ -218,11 +217,11 @@ func TestNewWithAKind(t *testing.T) {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		has(t, root, "AGENTS.md", "| Frontend | React, laid out by Feature-Sliced Design |", "| Authentication | none |")
-		root, out, _, err = newProject(t, "--kind", "app", "--db", "gorm", "--broker", "nats", "--no-tidy")
+		root, out, _, err = newProject(t, "--kind", "app", "--db", "gorm", "--auth", "gateway", "--no-tidy")
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		has(t, root, "main.go", "broker := nats.New(cfg.Broker)")
+		has(t, root, "main.go", "app.Use(gateway.New(cfg.Gateway))")
 	})
 
 	t.Run("impossible combinations are refused with the reason", func(t *testing.T) {
@@ -231,8 +230,6 @@ func TestNewWithAKind(t *testing.T) {
 			want string
 		}{
 			{[]string{"--kind", "monolith"}, "unknown kind of project \"monolith\": want app"},
-			{[]string{"--kind", "service", "--broker", "nats"}, "--broker nats) is fed by the transactional outbox, which keeps the events in PostgreSQL: add --db pgx or --db gorm"},
-			{[]string{"--broker", "kafka", "--db", "pgx"}, "unknown broker choice \"kafka\": want none or nats"},
 			{[]string{"--kind", "service", "--auth", "session"}, "add --db pgx or --db gorm"},
 		} {
 			_, out, _, err := newProject(t, append(tc.args, "--no-tidy")...)
@@ -244,48 +241,21 @@ func TestNewWithAKind(t *testing.T) {
 
 	t.Run("explicit refuses a default", func(t *testing.T) {
 		_, out, _, err := newProject(t, "--explicit", "--kind", "service", "--db", "pgx", "--no-tidy")
-		if err == nil || !strings.Contains(err.Error(), "--explicit: these choices were not given and would take their defaults: --auth gateway, --grpc=false, --broker none") {
+		if err == nil || !strings.Contains(err.Error(), "--explicit: these choices were not given and would take their defaults: --auth gateway") {
 			t.Errorf("got %v\n%s", err, out)
 		}
-		root, out, _, err := newProject(t, "--explicit", "--kind", "service", "--db", "pgx", "--auth", "gateway", "--grpc=false", "--broker", "none", "--no-tidy")
+		_, out, _, err = newProject(t, "--explicit", "--kind", "service", "--db", "pgx", "--auth", "gateway", "--no-tidy")
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		if strings.Contains(out, "Defaulted") {
 			t.Errorf("nothing was defaulted:\n%s", out)
 		}
-		has(t, root, "AGENTS.md", "| Broker | none |")
 		// The settings (ports, the first module, git) are not stack
 		// choices: they keep their defaults.
-		_, out, _, err = newProject(t, "--explicit", "--kind", "app", "--db", "none", "--auth", "none", "--frontend", "templates", "--grpc=false", "--no-tidy")
+		_, out, _, err = newProject(t, "--explicit", "--kind", "app", "--db", "none", "--auth", "none", "--frontend", "templates", "--no-tidy")
 		if err != nil {
 			t.Fatalf("an app with server-rendered pages has no layout to choose: %v\n%s", err, out)
-		}
-	})
-
-	t.Run("a broker: the dependency and the checkout", func(t *testing.T) {
-		root, out, r, err := newProject(t, "--kind", "service", "--db", "pgx", "--broker", "nats", "--first-module", "", "--local", "/checkout")
-		if err != nil {
-			t.Fatalf("%v\n%s", err, out)
-		}
-		edit := ""
-		for _, call := range r.calls {
-			if strings.Contains(call, "go mod edit") {
-				edit = call
-			}
-		}
-		if !strings.Contains(edit, "-replace=github.com/ifzenelse-team/gosei/events/nats=/checkout/events/nats") {
-			t.Errorf("events/nats is not pointed at the checkout: %q", edit)
-		}
-		has(t, root, "main.go", `"github.com/ifzenelse-team/gosei/data/outbox"`, `"github.com/ifzenelse-team/gosei/events/nats"`,
-			"broker := nats.New(cfg.Broker)\n\tapp.Use(broker)", "box := outbox.New(db, cfg.Events, outbox.WithBroker(broker))",
-			"outbox.WithBroker(broker, orders.Created{})", "\t)\n\n\t// The relay of events goes after the modules whose handlers it runs, so\n\t// that it stops before them.\n\tapp.Use(box)")
-		has(t, root, "config.go", "Events   outbox.Config", "Broker   nats.Config")
-		has(t, root, ".env", "BROKER__PREFIX=events", "BROKER__NATS__URLS=nats://127.0.0.1:4222")
-		has(t, root, "AGENTS.md", "| Broker | NATS JetStream (`events/nats`), fed by the outbox |", "| `broker.md` |")
-		has(t, root, "README.md", "- **Broker:** NATS JetStream", "(`docker run --rm -p 127.0.0.1:4222:4222\nnats:2 -js`)")
-		if !strings.Contains(out, "Broker         NATS JetStream") {
-			t.Errorf("the summary does not name the broker:\n%s", out)
 		}
 	})
 }
@@ -297,9 +267,7 @@ func TestWizardOfAService(t *testing.T) {
 		"orders", // directory
 		"",       // module path
 		"2", "",  // PostgreSQL with pgx, its port
-		"",      // authentication: the suggestion of a service, the gateway
-		"2", "", // gRPC, its port
-		"2",    // the broker: NATS, offered with a database
+		"",     // authentication: the suggestion of a service, the gateway
 		"", "", // first module, HTTP port
 		"n", "", // git, create
 	)
@@ -307,17 +275,15 @@ func TestWizardOfAService(t *testing.T) {
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if o.Kind != kindService || o.Auth != authGateway || o.Frontend != feNone || !o.GRPC || o.Broker != brokerNATS || o.DB != dbPgx {
+	if o.Kind != kindService || o.Auth != authGateway || o.Frontend != feNone || o.DB != dbPgx {
 		t.Errorf("got %+v", o)
 	}
 	for _, shown := range []string{
 		// The kind is asked before it is known: the count is that of an
 		// application until the answer.
-		"Kind of project [Application]  (1/10)", "Project directory  (2/9)", "Database [None]  (4/9)", "PostgreSQL port", "(5/11)",
-		"Authentication [Gateway headers]  (6/11)", "Serve gRPC? [No]  (7/11)", "gRPC port", "(8/12)", "Broker [None]  (9/12)",
-		"1. None — events stay inside the service", "2. NATS JetStream — events to and from other services",
-		"(10/12)", "Initialize a git repository?  (12/12)",
-		"✔ Kind           Microservice", "✔ Authentication Gateway headers", "✔ Broker         NATS JetStream",
+		"Kind of project [Application]  (1/9)", "Project directory  (2/8)", "Database [None]  (4/8)", "PostgreSQL port", "(5/9)",
+		"Authentication [Gateway headers]  (6/9)", "(7/9)", "Initialize a git repository?  (9/9)",
+		"✔ Kind           Microservice", "✔ Authentication Gateway headers",
 	} {
 		if !strings.Contains(out.String(), shown) {
 			t.Errorf("the wizard did not show %q:\n%s", shown, out)
@@ -327,33 +293,22 @@ func TestWizardOfAService(t *testing.T) {
 		t.Errorf("a service is not asked for a frontend:\n%s", out)
 	}
 
-	// Without a database there is no broker to offer.
-	e, out = wizardEnv(dir, "2", "orders", "", "1", "", "", "", "", "n", "")
-	o = defaultNewOptions()
-	if err := wizard(&o, e, newUI(e)); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if strings.Contains(out.String(), "Broker") || o.Broker != brokerNone || !strings.Contains(out.String(), "(9/9)") {
-		t.Errorf("got %+v\n%s", o, out)
-	}
-
 	// A service turned into an application in the second round: the
-	// frontend is asked, the broker — no longer asked — is dropped, the
-	// answers given stay.
+	// frontend is asked, the answers given stay.
 	e, out = wizardEnv(dir,
-		"2", "svc", "", "2", "", "", "", "2", "", "", "n", "2", // a service with NATS; change
-		"1", "", "", "", "", "", "3", "", "", "", "", "", "", // an application with Vue, flat; create
+		"2", "svc", "", "2", "", "", "", "", "n", "2", // a service; change
+		"1", "", "", "", "", "", "3", "", "", "", "", "", // an application with Vue, flat; create
 	)
 	o = defaultNewOptions()
 	if err := wizard(&o, e, newUI(e)); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if o.Kind != kindApp || o.Broker != brokerNone || o.Frontend != feVue || o.Auth != authGateway || o.DB != dbPgx {
+	if o.Kind != kindApp || o.Frontend != feVue || o.Auth != authGateway || o.DB != dbPgx {
 		t.Errorf("got %+v\n%s", o, out)
 	}
 
 	// A flag the kind does not ask about is kept, not asked.
-	e, out = wizardEnv(dir, "", "svc", "", "", "", "", "", "", "n", "")
+	e, out = wizardEnv(dir, "", "svc", "", "", "", "", "", "n", "")
 	o = defaultNewOptions()
 	o.Kind, o.Frontend = kindService, feReact
 	o.give("frontend")
@@ -365,81 +320,11 @@ func TestWizardOfAService(t *testing.T) {
 	}
 }
 
-func TestAddBroker(t *testing.T) {
-	ctx := context.Background()
-
-	// A broker needs the outbox, which needs a database.
-	root, r := plainProject(t, "--kind", "service")
-	e, out := r.env(root)
-	if err := run(ctx, []string{"add", "broker", "nats"}, e); err == nil || !strings.Contains(err.Error(), `run "gosei add db pgx" (or gorm) first`) {
-		t.Errorf("without a database: %v\n%s", err, out)
-	}
-	// Without a terminal the variant is said, not chosen.
-	root, r = plainProject(t, "--kind", "service", "--db", "gorm")
-	e, out = r.env(root)
-	if err := run(ctx, []string{"add", "broker"}, e); err == nil || !strings.Contains(err.Error(), "say which one: gosei add broker nats") {
-		t.Errorf("without a variant: %v\n%s", err, out)
-	}
-	// "gosei add" offers it to a service with a database.
-	e, out = r.env(root)
-	if err := run(ctx, []string{"add"}, e); err == nil || !strings.Contains(err.Error(), `"gosei add broker nats"`) {
-		t.Errorf("what a service lacks: %v\n%s", err, out)
-	}
-
-	e, out = r.env(root)
-	if err := run(ctx, []string{"add", "broker", "nats", "--local", "/checkout"}, e); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	for _, want := range []string{"✔ Wrote the settings in .env", "✔ Wired it into main.go and config.go", "✔ Resolved dependencies", "✔ Updated README.md and AGENTS.md", "✔ The broker is added"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("the output lacks %q:\n%s", want, out)
-		}
-	}
-	// What gosei new writes for a service created with the broker.
-	has(t, root, "main.go", "\torm := gormdb.New(db)\n\tapp.Use(orm)\n\n\t// Events between services.", "broker := nats.New(cfg.Broker)",
-		"box := outbox.New(db, cfg.Events, outbox.WithBroker(broker))", "\t)\n\n\t// The relay of events goes after the modules")
-	has(t, root, "config.go", "Events   outbox.Config", "Broker   nats.Config")
-	has(t, root, ".env.example", "BROKER__NATS__URLS=nats://127.0.0.1:4222")
-	has(t, root, ".env", "BROKER__NATS__URLS=nats://127.0.0.1:4222")
-	if !slices.ContainsFunc(r.calls, func(c string) bool {
-		return strings.Contains(c, "-replace=github.com/ifzenelse-team/gosei/events/nats=/checkout/events/nats")
-	}) {
-		t.Errorf("events/nats is not pointed at the checkout:\n%s", strings.Join(r.calls, "\n"))
-	}
-	e, _ = r.env(root)
-	if err := run(ctx, []string{"add", "broker", "nats"}, e); err == nil || !strings.Contains(err.Error(), "already has a broker (NATS JetStream)") {
-		t.Errorf("a second broker: %v", err)
-	}
-
-	// A project with an outbox of its own: the lines to add are printed,
-	// and nothing is changed.
-	root, r = plainProject(t, "--kind", "service", "--db", "pgx")
-	mainFile := filepath.Join(root, "main.go")
-	withOutbox := strings.Replace(read(t, mainFile), "\tapp.Use(db)\n", "\tapp.Use(db)\n\tbus := outbox.New(db, cfg.Events)\n\tapp.Use(bus)\n", 1)
-	withOutbox = strings.Replace(withOutbox, "\t\"github.com/ifzenelse-team/gosei/data\"\n", "\t\"github.com/ifzenelse-team/gosei/data\"\n\t\"github.com/ifzenelse-team/gosei/data/outbox\"\n", 1)
-	write(t, mainFile, withOutbox)
-	config := read(t, filepath.Join(root, "config.go"))
-	e, out = r.env(root)
-	if err := run(ctx, []string{"add", "broker", "nats", "--no-tidy"}, e); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if !strings.Contains(out.String(), "main.go creates an outbox already; give it the broker: outbox.WithBroker(broker)") ||
-		!strings.Contains(out.String(), "broker := nats.New(cfg.Broker)") {
-		t.Errorf("the lines to add by hand are not printed:\n%s", out)
-	}
-	if read(t, mainFile) != withOutbox || read(t, filepath.Join(root, "config.go")) != config {
-		t.Error("main.go and config.go must be changed together or not at all")
-	}
-}
-
-// serviceWiringTest is written into a generated service. It proves that a
-// public event reaches the broker through the outbox — with
-// events.NewMemoryBroker in place of NATS — and that the application of
-// main.go, with the real NATS, starts, gets ready and stops cleanly.
+// serviceWiringTest is written into a generated service. It proves that the
+// application of main.go starts, gets ready and stops cleanly.
 const serviceWiringTest = `package main
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -451,18 +336,7 @@ import (
 	"time"
 
 	"github.com/ifzenelse-team/gosei/data/datatest"
-	"github.com/ifzenelse-team/gosei/data/outbox"
-	"github.com/ifzenelse-team/gosei/events"
-	"github.com/ifzenelse-team/gosei/goseitest"
-
-	"example.com/acme/orders/migrations"
 )
-
-type pinged struct {
-	N int ` + "`json:\"n\"`" + `
-}
-
-func (pinged) EventName() string { return "orders.pinged" }
 
 func TestMain(m *testing.M) {
 	if os.Getenv("RUN_MAIN") == "1" {
@@ -470,32 +344,6 @@ func TestMain(m *testing.M) {
 		return
 	}
 	os.Exit(m.Run())
-}
-
-func TestAPublicEventReachesTheBroker(t *testing.T) {
-	broker := events.NewMemoryBroker(events.BrokerConfig{})
-	db := datatest.DB(t, migrations.Files())
-	box := outbox.New(db, outbox.Config{}, outbox.WithBroker(broker, pinged{}))
-	app := goseitest.New()
-	app.Use(db, box)
-	goseitest.Run(t, app)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := box.Publish(ctx, pinged{N: 1}); err != nil {
-		t.Fatal(err)
-	}
-	if err := box.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
-	msgs := broker.Published()
-	if len(msgs) != 1 || msgs[0].Subject != "events.orders.pinged" {
-		t.Fatalf("published: %+v", msgs)
-	}
-	env, err := events.DecodeEnvelope(msgs[0].Data)
-	if err != nil || env.Type != "orders.pinged" || !strings.Contains(string(env.Data), ` + "`\"n\":1`" + `) {
-		t.Fatalf("envelope: %+v, %v", env, err)
-	}
 }
 
 func freePort(t *testing.T) int {
@@ -508,22 +356,15 @@ func freePort(t *testing.T) int {
 }
 
 func TestTheServiceStartsAndStops(t *testing.T) {
-	natsURL := os.Getenv("GOSEI_TEST_NATS_URL")
-	if natsURL == "" {
-		t.Skip("GOSEI_TEST_NATS_URL is not set")
-	}
 	db := datatest.Config(t)
-	web, grpc := freePort(t), freePort(t)
+	web := freePort(t)
 	var logs strings.Builder
 	cmd := exec.Command(os.Args[0])
 	cmd.Stdout, cmd.Stderr = &logs, &logs
 	cmd.Env = append(os.Environ(), "RUN_MAIN=1", "APP__LOG_FORMAT=json",
-		fmt.Sprintf("WEB__PORT=%d", web), fmt.Sprintf("GRPC__PORT=%d", grpc),
+		fmt.Sprintf("WEB__PORT=%d", web),
 		"DATABASE__URL="+db.URL, "DATABASE__HOST="+db.Host, fmt.Sprintf("DATABASE__PORT=%d", db.Port),
-		"DATABASE__USER="+db.User, "DATABASE__PASSWORD="+db.Password, "DATABASE__NAME="+db.Name,
-				// A stream of its own on the shared server of the tests, created
-		// once and used by every run.
-		"BROKER__NATS__URLS="+natsURL, "BROKER__PREFIX=gosei-cli-e2e", "BROKER__NATS__STREAM=GOSEI_CLI_E2E")
+		"DATABASE__USER="+db.User, "DATABASE__PASSWORD="+db.Password, "DATABASE__NAME="+db.Name)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +390,7 @@ func TestTheServiceStartsAndStops(t *testing.T) {
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("the service did not stop cleanly: %v\n%s", err, logs.String())
 	}
-	for _, want := range []string{"broker.connected", "db.connected", "web.listening"} {
+	for _, want := range []string{"db.connected", "web.listening"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("the log lacks %q:\n%s", want, logs.String())
 		}
@@ -558,19 +399,13 @@ func TestTheServiceStartsAndStops(t *testing.T) {
 `
 
 // A microservice with every part a service asks for — PostgreSQL through
-// pgx, gateway headers, gRPC and NATS — builds, and its tests pass.
+// pgx and gateway headers — builds, and its tests pass.
 func TestNewServicePassesItsTests(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a project; skipped with -short")
 	}
 	if os.Getenv("GOSEI_TEST_DATABASE_URL") == "" {
 		t.Skip("GOSEI_TEST_DATABASE_URL is not set; skipping a test that needs PostgreSQL")
-	}
-	if os.Getenv("GOSEI_TEST_NATS_URL") == "" {
-		t.Skip("GOSEI_TEST_NATS_URL is not set; skipping a test that needs NATS")
-	}
-	if _, err := exec.LookPath("buf"); err != nil {
-		t.Skip("buf is not installed; skipping the end-to-end test of a service with gRPC (go install github.com/bufbuild/buf/cmd/buf@" + bufVersion + ")")
 	}
 	repo, err := filepath.Abs("../..")
 	if err != nil {
@@ -580,7 +415,7 @@ func TestNewServicePassesItsTests(t *testing.T) {
 	dir := t.TempDir()
 	e, out := testEnv(dir)
 	ctx := context.Background()
-	args := []string{"new", "--first-module", "hello", "--resource", "orders", "--explicit", "--kind", "service", "--db", "pgx", "--auth", "gateway", "--grpc", "--broker", "nats",
+	args := []string{"new", "--first-module", "hello", "--resource", "orders", "--explicit", "--kind", "service", "--db", "pgx", "--auth", "gateway",
 		"--module", "example.com/acme/orders", "--local", repo, "--git=false"}
 	if err := run(ctx, args, e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -608,15 +443,12 @@ func TestNewServicePassesItsTests(t *testing.T) {
 		t.Errorf("generated files are not gofmt-ed: %s", unformatted)
 	}
 	result := tool("go", "test", "-count=1", "-v", "./...")
-	for _, want := range []string{"--- PASS: TestArchitecture", "--- PASS: TestAPublicEventReachesTheBroker", "--- PASS: TestTheServiceStartsAndStops", "--- PASS: TestGRPC"} {
+	for _, want := range []string{"--- PASS: TestArchitecture", "--- PASS: TestTheServiceStartsAndStops"} {
 		if !strings.Contains(result, want) {
 			t.Errorf("the tests of the service lack %q", want)
 		}
 	}
 	if strings.Contains(result, "SKIP") || strings.Contains(result, "--- FAIL") {
 		t.Errorf("the tests of the service did not all run and pass:\n%s", result)
-	}
-	if gomod := read(t, filepath.Join(root, "go.mod")); !strings.Contains(gomod, "github.com/ifzenelse-team/gosei/events/nats") {
-		t.Errorf("go.mod lacks events/nats:\n%s", gomod)
 	}
 }
