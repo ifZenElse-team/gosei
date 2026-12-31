@@ -73,6 +73,9 @@ type env struct {
 	// (docker, npm); nil means the real ones.
 	run      func(ctx context.Context, c command) error
 	lookPath func(name string) (string, error)
+	// listening tells whether something listens on a port of this machine;
+	// nil means asking the machine.
+	listening func(port int) bool
 }
 
 // command is one invocation of an outside tool.

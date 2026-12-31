@@ -58,22 +58,60 @@ func envFiles(dir string, names ...string) func(key string) string {
 			if !ok || strings.HasPrefix(line, "#") {
 				continue
 			}
-			value = strings.TrimSpace(value)
-			if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
-				value = value[1 : len(value)-1]
-			} else if i := strings.Index(value, " #"); i >= 0 {
-				value = strings.TrimSpace(value[:i])
-			}
-			files[strings.TrimSpace(key)] = value
+			files[strings.TrimSpace(key)] = envValue(strings.TrimSpace(value))
 		}
 	}
 	return func(key string) string { return files[key] }
 }
 
+// envValue is the value of a line of a .env file as the application reads
+// it: quoted, with a comment behind it or not, or up to a comment.
+func envValue(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	switch raw[0] {
+	case '\'':
+		if value, _, ok := strings.Cut(raw[1:], "'"); ok {
+			return value
+		}
+	case '"':
+		var b strings.Builder
+		for i := 1; i < len(raw); i++ {
+			switch {
+			case raw[i] == '"':
+				return b.String()
+			case raw[i] == '\\' && i+1 < len(raw):
+				i++
+				switch raw[i] {
+				case 'n':
+					b.WriteByte('\n')
+				case 't':
+					b.WriteByte('\t')
+				case 'r':
+					b.WriteByte('\r')
+				default:
+					b.WriteByte(raw[i])
+				}
+			default:
+				b.WriteByte(raw[i])
+			}
+		}
+	}
+	for i := 1; i < len(raw); i++ {
+		if raw[i] == '#' && (raw[i-1] == ' ' || raw[i-1] == '\t') {
+			return strings.TrimSpace(raw[:i])
+		}
+	}
+	return raw
+}
+
 // databaseAddr returns the host:port of the database the project is
 // configured to use, or "" when it has none.
-func databaseAddr(dir string) string {
-	get := projectEnv(dir)
+func databaseAddr(dir string) string { return databaseAddrOf(projectEnv(dir)) }
+
+// databaseAddrOf is databaseAddr for the variables get returns.
+func databaseAddrOf(get func(key string) string) string {
 	if raw := get("DATABASE__URL"); raw != "" {
 		u, err := url.Parse(raw)
 		if err != nil || u.Hostname() == "" {
