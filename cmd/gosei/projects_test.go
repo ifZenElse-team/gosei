@@ -713,7 +713,14 @@ func TestTheDatabaseOfALiveCopyIsLeftAlone(t *testing.T) {
 	t.Run("the commands that use the database say so", func(t *testing.T) {
 		c := setup(t)
 		c.e.dir = c.copy
-		noteSharedDatabase(c.e, newUI(c.e))
+		// gosei dev says it before it starts the database, which fails here.
+		file := filepath.Join(c.copy, ".env")
+		write(t, file, regexp.MustCompile(`(?m)^DATABASE__PORT=.*$`).ReplaceAllString(read(t, file), "DATABASE__PORT=1"))
+		c.r.fail = map[string]string{"docker compose up": "no"}
+		if err := run(ctx, []string{"dev"}, c.e); err == nil {
+			t.Fatal("the database did not start, and gosei dev went on")
+		}
+		c.r.fail = nil
 		says(t, c.out.String(), "This project shares its database with "+shortPath(c.original), "name:", "DATABASE__PORT")
 		c.out.Reset()
 		if err := run(ctx, []string{"db", "reset"}, c.e); err == nil || !strings.Contains(err.Error(), "--yes") {
