@@ -512,6 +512,16 @@ gosei pin main       # the commit main is at now
   · Replaces       5, of the checkout /home/me/gosei (--local) — dropped
 
   ✔ Pinned go.mod
+
+  ✔ The project requires gosei at 3ab08bc
+
+  Next steps
+    go build ./...                   what does not compile is in the notes of the release, CHANGELOG.md
+    gosei docs                       the documents and the framework's files, as this version writes them
+    gosei env --write                .env.example: the settings of this version and their descriptions
+    cd frontend && npm install       gosei gen api needs what it installs
+    gosei gen api                    the types of the API; look at what changed
+    go test ./...
 ```
 
 Requires every gosei module the project requires — the core, `web`,
@@ -521,6 +531,11 @@ moves meanwhile cannot split the modules between two commits. All gosei
 modules are released together, so they are moved together. The replaces
 `--local` wrote are dropped, with the placeholder versions only they
 resolved; then `go mod tidy` runs.
+
+It changes `go.mod` and `go.sum` only; the steps it prints are the rest of a
+move to another version, in their order, those of the frontend only when the
+project has one. `gosei docs --check`, `gosei env --check` and
+`gosei gen api --check` fail until they are done.
 
 - Nothing is changed until every module is resolved. A reference that does
   not exist, or a module proxy that cannot be reached, is reported, and

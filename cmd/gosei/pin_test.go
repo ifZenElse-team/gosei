@@ -142,6 +142,52 @@ func TestPinMovesALocalProjectToACommit(t *testing.T) {
 	}
 }
 
+// The pin changes go.mod; the steps the notes of a release ask for after it
+// are printed, those that apply to the project.
+func TestPinNamesTheNextSteps(t *testing.T) {
+	pinned := func(t *testing.T, root string, r *recorder, e env) string {
+		t.Helper()
+		pinGo(r, "", "")
+		var out strings.Builder
+		e.stdout = &out
+		if err := run(context.Background(), []string{"pin", "3ab08bc"}, e); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		_, next, ok := strings.Cut(out.String(), "Next steps\n")
+		if !ok {
+			t.Fatalf("no next steps:\n%s", out.String())
+		}
+		var steps []string
+		for line := range strings.Lines(next) {
+			if line = strings.TrimSpace(line); line != "" {
+				command, _, _ := strings.Cut(line, "   ")
+				steps = append(steps, command)
+			}
+		}
+		return strings.Join(steps, "\n")
+	}
+
+	root, r, e := pinProject(t, localGoMod)
+	write(t, filepath.Join(root, ".env.example"), "WEB__PORT=8080\n")
+	if got, want := pinned(t, root, r, e), "go build ./...\ngosei docs\ngosei env --write\ngo test ./..."; got != want {
+		t.Errorf("next steps:\n%s\nwant:\n%s", got, want)
+	}
+
+	root, r, e = pinProject(t, localGoMod)
+	write(t, filepath.Join(root, ".env.example"), "WEB__PORT=8080\n")
+	write(t, filepath.Join(root, frontendDir, "package.json"), `{"devDependencies": {"openapi-typescript": "7.0.0"}}`)
+	if got, want := pinned(t, root, r, e), "go build ./...\ngosei docs\ngosei env --write\ncd frontend && npm install\ngosei gen api\ngo test ./..."; got != want {
+		t.Errorf("next steps with a frontend:\n%s\nwant:\n%s", got, want)
+	}
+
+	// gosei docs refuses a project of an earlier layout.
+	root, r, e = pinProject(t, localGoMod)
+	write(t, filepath.Join(root, "internal", "orders", "internal", "core", "service.go"), "package core\n")
+	if got, want := pinned(t, root, r, e), "go build ./...\ngo test ./..."; got != want {
+		t.Errorf("next steps of an earlier layout:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // Whatever stops the pin before go.mod is changed leaves it as it was, and
 // says why: a reference that does not exist, no network, a replace the
 // command did not write, nothing of gosei to pin.

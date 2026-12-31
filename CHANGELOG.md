@@ -29,6 +29,10 @@ minor version may change the API.
   (above): a delivery or a job that failed left a test green ([Work that
   failed](docs/testing.md#work-that-failed)) (#159).
 
+- `gosei pin` prints the steps that follow it: beside the build and the
+  tests, `gosei docs`, `gosei env --write` and, with a frontend, its
+  dependencies and `gosei gen api` (#159).
+
 ### Fixed
 
 - `gosei.IsPermanent` of joined errors: a handler with one call per recipient
