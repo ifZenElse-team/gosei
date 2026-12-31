@@ -185,7 +185,10 @@ The repository holds several Go modules, tied together by `go.work`.
 - `archtest/` (core module) is the architecture check of a project: the
   modules and their shapes (`Single`: one package with `api.go`;
   `Flat`: without it), their dependencies (imports),
-  the uses of their contracts, the tables of the migrations and
+  a package below a module's own `internal/` (rule `closed-part`, the
+  shape of v0.5.0–v0.8.0; `Module.Closed`; a helper package elsewhere below
+  the module is allowed), the uses of their contracts, the tables of the
+  migrations and
   their foreign keys, the tables named in queries, the pages of another
   module's directory of templates named in `Render`/`Fragment`
   (`templateRefs`, string constants only), the order in which
@@ -227,13 +230,28 @@ The repository holds several Go modules, tied together by `go.work`.
   module other than its own, an import cycle, and uses past a contract
   (an HTTP DTO, an exported repository, a method reaching the service);
   keep the guide and the test in step.
+- **One layout, and what is left of the earlier ones is said, not
+  supported**: `cmd/gosei/layout.go` (`earlierLayout`) finds what a project
+  of v0.8.0 and before builds, starts and tests with although it is wrong;
+  `presentLayout` makes the commands that write or describe the layout
+  refuse it. When a layout or a convention is dropped, try a project of the
+  last release on the new one: what does not fail by itself with a clear
+  message goes there, into `archtest` or into the start of the package that
+  no longer reads it (`web/view`, `templatesInModules`).
 - `events/` (core) is the model of events and the in-process bus;
   `data/outbox` is the transactional outbox, which uses the core's
   `events.Collect` and `Subscription.Deliver`, so both publishers dispatch
   alike. The outbox owns its tables through its own migrations
   (`data.Migrator`, `data/outbox/migrations`); never put them into a
   project's `migrations/`. A change to its tables is a new migration
-  there, compatible with the relays of the previous version still running.
+  there, compatible with the relays of the previous version still running —
+  and with the previous version started again after a rollback. So **a
+  column or a table is dropped one release after the code stops reading
+  it**, never in the same: release N stops reading it, N+1 drops it (`DROP …
+  IF EXISTS`), and says so under "Upgrading". The same holds for a rename
+  and for a constraint the old code violates. Check it by running the last
+  release and the new one on one database, not by reading the diff
+  (`00004_drop_broker` broke the relay of v0.8.0).
   gormdb hands its transaction to the outbox with `data.DB.WithTxExecutor`.
   A failure that is permanent (`gosei.IsPermanent`, `permanent.go`: marked
   with `gosei.Permanent`, or an error with a method `Permanent() bool`, as
@@ -264,7 +282,8 @@ The repository holds several Go modules, tied together by `go.work`.
   `jobs.Collect` and `Kind.Run`, so both run handlers alike. It owns its
   tables like the outbox (`data/jobqueue/migrations`, recorded in
   `gosei_migrations_jobs`); a change to them is a new migration there,
-  compatible with the workers of the previous version still running. What
+  compatible with the workers of the previous version still running (a drop
+  waits a release, as for the outbox). What
   the outbox and the queue share — the wake-up signal, the `LISTEN` loop —
   is in `data/internal/relay`. The web module serves the statistics of
   the modules implementing `events.Monitored` and `jobs.Monitored` (the
@@ -856,6 +875,9 @@ the skeleton of `gosei gen migration` — is never applied (`upToEmpty`);
 the checksums record the text of each file applied, and a rollback runs
 that text (`asApplied`), so that `migrate down` and `redo` undo what the
 database has. `db.migration.changed` names the command to run.
+`migrate accept` replaces the recorded text by the file's, after showing the
+difference and only with `--yes`; it is bookkeeping, so it runs in any
+environment.
 
 ## Pitfalls
 

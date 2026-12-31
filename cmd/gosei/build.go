@@ -95,7 +95,7 @@ func build(ctx context.Context, e env, u *ui, output string) error {
 		}
 		if !exists(filepath.Join(frontend.dir, "node_modules")) {
 			err := u.step("Installing frontend dependencies", "Installed frontend dependencies", func() (string, error) {
-				return "", frontend.tool(ctx, manager, "install")
+				return "", installFrontend(ctx, frontend, manager)
 			})
 			if err != nil {
 				return failed(err)

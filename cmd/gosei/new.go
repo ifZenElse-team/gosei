@@ -551,7 +551,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 			u.skipped("Frontend dependencies", manager+" is not installed; install Node.js, then run \""+manager+" install\" in "+frontendDir+"/")
 		default:
 			err = u.step("Installing frontend dependencies", "Installed frontend dependencies", func() (string, error) {
-				return "", frontend.tool(ctx, manager, "install")
+				return "", installFrontend(ctx, frontend, manager)
 			})
 			if err != nil {
 				return failed(fmt.Errorf("%w\nthe project is written; fix the problem and run \"%s install\" in %s/%s", err, manager, o.Dir, frontendDir))

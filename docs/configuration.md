@@ -290,9 +290,9 @@ checks it against the struct, without the process environment:
 ```
 
 It reports a required variable that is not set, a value that is refused, a
-variable of a section of the configuration that no field reads (a
-misspelt name — variables of other tools, outside the sections, are not
-its business), and a variable `.env.example` sets that `.env` does not:
+variable named `SECTION__KEY` that no field reads (a misspelt name, or a
+setting that was renamed or removed; variables of other tools, named
+without `__`, are not its business), and a variable `.env.example` sets that `.env` does not:
 `.env` starts as a copy of it, so a value left out there is usually one
 forgotten.
 

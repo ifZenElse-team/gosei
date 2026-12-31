@@ -193,6 +193,9 @@ func (e *Engine) Init(app *gosei.App) error {
 	if err != nil {
 		return err
 	}
+	if err := e.templatesInModules(app.Modules()); err != nil {
+		return err
+	}
 	e.pages = map[string]*page{}
 
 	// Every template of the directory but the layout and the partials,
@@ -217,6 +220,23 @@ func onlyDir(fsys fs.FS, name string) (fs.FS, bool) {
 	return dir, err == nil
 }
 
+// templatesInModules refuses a module that hands out its templates itself
+// and has no directory among the templates of the site: up to gosei v0.8.0 a
+// module embedded its pages and returned them from a method Templates, which
+// nothing calls any more, so each of its pages would be a 500.
+func (e *Engine) templatesInModules(modules []gosei.Module) error {
+	for _, m := range modules {
+		if _, ok := m.(interface{ Templates() fs.FS }); !ok {
+			continue
+		}
+		if _, err := fs.Stat(e.tmpl, m.Name()); errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("view: the module %q returns its templates from a method Templates, which nothing reads: the templates of a site are one directory, templates/ at the root of the project. "+
+				"Move them to templates/%s/ and delete the method with its go:embed", m.Name(), m.Name())
+		}
+	}
+	return nil
+}
+
 // partialsDir is the directory of the templates every page may use.
 const partialsDir = "partials"
 
@@ -239,6 +259,11 @@ func (e *Engine) base() (*template.Template, error) {
 	}
 
 	layout, err := fs.ReadFile(e.tmpl, layoutName+".html")
+	if _, below := fs.Stat(e.tmpl, "templates/"+layoutName+".html"); err != nil && below == nil {
+		return nil, fmt.Errorf("view: view.New was given a directory that holds templates/%s.html, not the directory of the templates — the layout of a site up to gosei v0.8.0. "+
+			"The templates of a site are one directory, templates/ at the root of the project: view.New(cfg, templates.Files(), view.WithStatic(static)). "+
+			"\"Upgrading from v0.8.0\" in the notes of v0.9.0 has the steps: https://github.com/ifZenElse-team/gosei/blob/main/CHANGELOG.md", layoutName)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("view: the templates need templates/%s.html: %w", layoutName, err)
 	}

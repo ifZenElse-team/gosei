@@ -79,6 +79,9 @@ func writeDescription(w io.Writer, dir string, p *archtest.Project) {
 		if m.Shape == archtest.Flat {
 			shape = "flat: everything it exports is reachable"
 		}
+		if len(m.Closed) > 0 {
+			shape = "not one package: the files of " + list(m.Closed) + " belong in internal/" + m.Name
+		}
 		fmt.Fprintf(w, "%s  (%s)\n", m.Name, shape)
 		fmt.Fprintf(w, "  depends on  %s\n", list(m.DependsOn))
 		fmt.Fprintf(w, "  tables      %s\n", list(m.Tables))
