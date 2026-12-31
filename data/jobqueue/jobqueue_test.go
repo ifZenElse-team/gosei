@@ -113,6 +113,18 @@ func wait(t testing.TB, q *jobqueue.Queue) {
 	}
 }
 
+// waitParked is wait where something is parked; it returns what Wait says.
+func waitParked(t testing.TB, q *jobqueue.Queue) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := q.Wait(ctx)
+	if !errors.Is(err, jobs.ErrParked) {
+		t.Fatalf("Wait with something parked: %v", err)
+	}
+	return err.Error()
+}
+
 func count(t testing.TB, db *data.DB, sql string, args ...any) int {
 	t.Helper()
 	var n int
@@ -315,7 +327,7 @@ func TestFailuresAreRetriedParkedAndRetriedOnRequest(t *testing.T) {
 	if err := q.Enqueue(context.Background(), Send{}, jobs.Group("campaigns.mailing", "g")); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, q) // returns when the job is parked
+	waitParked(t, q) // returns when the job is parked
 	if n := attempts.Load(); n != 3 {
 		t.Errorf("%d attempts, want MaxAttempts = 3", n)
 	}
@@ -371,7 +383,7 @@ func TestFailuresAreRetriedParkedAndRetriedOnRequest(t *testing.T) {
 	if err := q.Enqueue(context.Background(), Send{Batch: 2}); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, q)
+	waitParked(t, q)
 	if err := db.Pool().QueryRow(context.Background(), "SELECT uid::text FROM gosei_jobs WHERE state = 'failed'").Scan(&id); err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +456,7 @@ func TestAPanicIsAFailure(t *testing.T) {
 	if err := q.Enqueue(context.Background(), Send{}); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, q)
+	waitParked(t, q)
 	var lastErr string
 	if err := db.Pool().QueryRow(context.Background(), "SELECT last_error FROM gosei_jobs WHERE state = 'failed'").Scan(&lastErr); err != nil {
 		t.Fatal(err)
@@ -464,7 +476,7 @@ func TestTheKindSetsAttemptsAndTimeout(t *testing.T) {
 	if err := q.Enqueue(context.Background(), Send{}); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, q)
+	waitParked(t, q)
 	if n := attempts.Load(); n != 2 {
 		t.Errorf("%d attempts, want the kind's 2", n)
 	}
@@ -582,7 +594,7 @@ func TestFinishedJobsAreDeletedAfterTheRetention(t *testing.T) {
 	if _, err := command(t, q, "cancel", later); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, q)
+	waitParked(t, q)
 	// The queue prunes every second at this retention.
 	deadline := time.Now().Add(15 * time.Second)
 	for count(t, db, "SELECT count(*) FROM gosei_jobs") != 1 {
@@ -649,7 +661,7 @@ func TestProgressOfAGroup(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	close(release)
-	wait(t, q)
+	waitParked(t, q)
 	if c, _ := q.Progress(ctx, "campaigns.mailing", "campaign-42"); c != (jobs.Counts{Done: 10, Failed: 1}) {
 		t.Errorf("progress at the end: %+v", c)
 	}

@@ -656,7 +656,10 @@ if err := bus.Wait(ctx); err != nil {
 ```
 
 `Wait` returns when no delivery to a subscriber of the application is
-pending: each is delivered or parked. A test of failures sets
+pending. When one is parked it returns `events.ErrParked`, naming the
+delivery and its error, so that a handler that failed fails the test; a
+test of a failure expects it with `errors.Is`
+([Work that failed](testing.md#work-that-failed)). It also sets
 `outbox.Config{MaxAttempts: 2, MinBackoff: time.Millisecond}` so that it
 does not wait for the real backoff.
 

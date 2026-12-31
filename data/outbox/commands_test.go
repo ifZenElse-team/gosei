@@ -20,7 +20,7 @@ func TestStatusWideShowsTheWholeError(t *testing.T) {
 	if err := box.Publish(context.Background(), Created{ID: 1}); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, box)
+	waitParked(t, box)
 
 	out, err := command(t, box, "status")
 	if err != nil || strings.Contains(out, long) || !strings.Contains(out, long[:77]+"...") || !strings.Contains(out, "events status --wide") {
@@ -60,7 +60,7 @@ func TestDiscardDeletesTheFailedDeliveriesItNamesAfterAsking(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	wait(t, box)
+	waitParked(t, box)
 	failed := func(sub string) int {
 		return count(t, db, "SELECT count(*) FROM gosei_outbox_deliveries WHERE state = 'failed' AND subscriber = $1", sub)
 	}

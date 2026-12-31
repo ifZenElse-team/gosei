@@ -16,6 +16,18 @@ minor version may change the API.
   says nothing counts as one that may pass: where a sentinel is joined for
   its name (`fmt.Errorf("%w: %w", errNotSent, err)`) and the work is to be
   parked at once, mark the whole with `gosei.Permanent`.
+- **`Wait` of the outbox, the queue and the in-memory runner returns an
+  error when something is parked**: `events.ErrParked`, `jobs.ErrParked`,
+  naming the deliveries or the jobs with their errors. It returned nil. A
+  test that starts to fail with it has a handler that fails: read the error.
+  A test that parks work on purpose expects it at every `Wait` after that:
+  `if err := queue.Wait(ctx); !errors.Is(err, jobs.ErrParked) { … }`.
+
+### Changed
+
+- `Wait` of the outbox, the queue and the runner says what is parked
+  (above): a delivery or a job that failed left a test green ([Work that
+  failed](docs/testing.md#work-that-failed)) (#159).
 
 ### Fixed
 

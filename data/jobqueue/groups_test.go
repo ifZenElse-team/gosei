@@ -265,7 +265,7 @@ func TestAGroupEndsOnceAcrossInstances(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	wait(t, queues[0])
+	waitParked(t, queues[0])
 	for g := range groups {
 		got := e.of(fmt.Sprint(g))
 		if len(got) != 1 {
@@ -304,7 +304,7 @@ func TestARetriedGroupEndsAgain(t *testing.T) {
 	if err := q.SealGroup(ctx, mailing, "r"); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, q)
+	waitParked(t, q)
 	if got := e.of("r"); len(got) != 1 || got[0].Counts != (jobs.Counts{Failed: 1}) {
 		t.Fatalf("after the job was parked: %+v", got)
 	}

@@ -491,13 +491,14 @@ func (q *Queue) Stop(ctx context.Context) error {
 // or waiting for a retry, no schedule of the application is due, and this
 // instance holds no job whose outcome it has not finished recording — or
 // with an error when ctx ends first. A job enqueued for later (At, After)
-// that is not yet due is not waited for, nor is a parked one or one of a
-// paused group; a waiting job of a cancelled group is, until the queue has
+// that is not yet due is not waited for, nor is one of a paused group; a waiting job of a cancelled group is, until the queue has
 // cancelled it. A job due when it was enqueued — the end of a group, a
 // job without At or After — is waited for even when another instance's
-// clock enqueued it a moment after this one read the time. It is meant for
-// tests: enqueue (or move the clock), Wait, then assert what the handlers
-// did.
+// clock enqueued it a moment after this one read the time. When it returns
+// and a job of these kinds is parked, the error is jobs.ErrParked, naming
+// the jobs and why they failed; a test of a failure expects it (errors.Is).
+// It is meant for tests: enqueue (or move the clock), Wait, then assert what
+// the handlers did.
 func (q *Queue) Wait(ctx context.Context) error {
 	for {
 		now := q.clock.Now()
@@ -514,7 +515,12 @@ func (q *Queue) Wait(ctx context.Context) error {
 			return wrap("count the jobs to do", err)
 		}
 		if busy == 0 && due == 0 && len(q.held.IDs()) == 0 {
-			return nil
+			err := relay.Parked(ctx, q.db.Pool(), jobs.ErrParked, `SELECT kind || ' ' || uid::text, attempts, coalesce(last_error, ''), count(*) OVER ()
+				FROM gosei_jobs WHERE state = 'failed' AND kind = ANY($1) ORDER BY id LIMIT $2`, q.names, relay.MostParked)
+			if err != nil && !errors.Is(err, jobs.ErrParked) {
+				return wrap("read the parked jobs", err)
+			}
+			return err
 		}
 		select {
 		case <-ctx.Done():

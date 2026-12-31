@@ -20,7 +20,7 @@ func TestJobsStatusWideShowsTheWholeError(t *testing.T) {
 	if err := q.Enqueue(context.Background(), Send{}); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, q)
+	waitParked(t, q)
 	out, err := command(t, q, "status")
 	if err != nil || strings.Contains(out, long) || !strings.Contains(out, "jobs status --wide") {
 		t.Errorf("status: %v\n%s", err, out)

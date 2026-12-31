@@ -100,6 +100,18 @@ func wait(t *testing.T, box *outbox.Outbox) {
 	}
 }
 
+// waitParked is wait where something is parked; it returns what Wait says.
+func waitParked(t *testing.T, box *outbox.Outbox) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := box.Wait(ctx)
+	if !errors.Is(err, events.ErrParked) {
+		t.Fatalf("Wait with something parked: %v", err)
+	}
+	return err.Error()
+}
+
 func count(t *testing.T, db *data.DB, sql string, args ...any) int {
 	t.Helper()
 	var n int
@@ -331,7 +343,7 @@ func TestFailuresAreRetriedParkedAndRetriedOnRequest(t *testing.T) {
 	if err := box.Publish(context.Background(), Created{ID: 1}); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, box) // returns when billing is parked
+	waitParked(t, box) // returns when billing is parked
 
 	if n := attempts.Load(); n != 3 {
 		t.Errorf("%d attempts, want MaxAttempts = 3", n)
@@ -395,7 +407,7 @@ func TestAPanicIsAFailure(t *testing.T) {
 	if err := box.Publish(context.Background(), Created{ID: 1}); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, box)
+	waitParked(t, box)
 	var lastErr string
 	if err := db.Pool().QueryRow(context.Background(), "SELECT last_error FROM gosei_outbox_deliveries WHERE state = 'failed'").Scan(&lastErr); err != nil {
 		t.Fatal(err)
@@ -494,7 +506,7 @@ func TestDeliveredEventsAreDeletedAfterTheRetention(t *testing.T) {
 	if err := box.Publish(context.Background(), Created{ID: 1}, Created{ID: 2}, Cancelled{ID: 3}); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, box)
+	waitParked(t, box)
 
 	// The relay prunes every second at this retention.
 	deadline := time.Now().Add(15 * time.Second)
@@ -770,7 +782,7 @@ func TestAnEventThatDoesNotDecodeIsParkedAtOnce(t *testing.T) {
 	if err := box.Publish(context.Background(), Renamed{ID: "seven"}); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, box)
+	waitParked(t, box)
 	if n := count(t, db, "SELECT count(*) FROM gosei_outbox_deliveries WHERE state = 'failed' AND attempts = 1 AND last_error LIKE '%orders.created does not decode into%'"); n != 1 {
 		t.Errorf("%d deliveries parked at the first attempt, want 1", n)
 	}

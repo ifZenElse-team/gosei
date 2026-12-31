@@ -142,6 +142,10 @@ func On[E Event](s *Subscriptions, handle func(ctx context.Context, e E) error) 
 	})
 }
 
+// ErrParked is the error of the outbox's Wait when a delivery is parked:
+// its handler failed for good (gosei.Permanent) or on its last attempt.
+var ErrParked = errors.New("events: deliveries are parked as failed")
+
 // ErrUndecodable is the error of a delivery whose payload does not decode
 // into the type of its handler: a field of another type. Retrying cannot
 // help: the payload stays what it is, so the failure is permanent

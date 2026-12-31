@@ -1113,8 +1113,10 @@ if err := queue.Wait(ctx); err != nil {
 
 `Wait` (of both implementations) returns when no job is running, due or
 waiting for a retry, and no schedule is due; a job enqueued for later
-that is not yet due, or a parked one, is not waited for. A test of
-failures sets `jobqueue.Config{MaxAttempts: 2, MinBackoff: time.Millisecond}`
+that is not yet due is not waited for. When a job is parked it returns
+`jobs.ErrParked`, naming the job and its error, so that a job that failed
+fails the test; a test of a failure expects it with `errors.Is`
+([Work that failed](testing.md#work-that-failed)). It also sets `jobqueue.Config{MaxAttempts: 2, MinBackoff: time.Millisecond}`
 so that it does not wait for the real backoff.
 
 ## Throughput

@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"cmp"
 	"container/heap"
 	"context"
 	"encoding/json"
@@ -163,6 +164,7 @@ type entry struct {
 	scheduledAt time.Time // when it was first due
 	enqueuedAt  time.Time
 	finishedAt  time.Time
+	failure     string // why it is parked
 	unique      string
 	group       GroupID
 	ctx         context.Context // the correlation IDs of whoever enqueued it
@@ -553,6 +555,10 @@ func (r *Runner) execute(k *runnerKind, e *entry) {
 		r.finish(e, stateDone, now)
 		r.log.InfoContext(ctx, "jobs.done", append(attrs, "duration", time.Since(started))...)
 	case e.attempts >= maxAttempts || gosei.IsPermanent(err):
+		e.failure, _, _ = strings.Cut(err.Error(), "\n") // a panic carries its stack
+		if gosei.IsPermanent(err) {
+			e.failure = "permanent: " + e.failure
+		}
 		r.finish(e, stateFailed, now)
 		r.log.ErrorContext(ctx, "jobs.parked", append(attrs, "permanent", gosei.IsPermanent(err), "err", err)...)
 	case g != nil && g.state == groupCancelled:
@@ -830,13 +836,15 @@ func (r *Runner) Scheduled(_ context.Context, name string) (ScheduleInfo, error)
 // Wait returns when no job is running, due or waiting for a retry, and no
 // schedule is due — or with an error when ctx ends first. A job enqueued
 // for later (At, After) that is not yet due is not waited for, nor is a
-// job of a paused group. It is meant for tests: enqueue (or move the
-// clock), Wait, then assert what the handlers did.
+// job of a paused group. When it returns and a job the runner ran is parked,
+// the error is ErrParked, naming the jobs and why they failed; a test of a
+// failure expects it (errors.Is). It is meant for tests: enqueue (or move
+// the clock), Wait, then assert what the handlers did.
 func (r *Runner) Wait(ctx context.Context) error {
 	for {
 		busy := r.busy()
 		if busy == "" {
-			return nil
+			return r.parked()
 		}
 		select {
 		case <-ctx.Done():
@@ -844,6 +852,31 @@ func (r *Runner) Wait(ctx context.Context) error {
 		case <-time.After(2 * time.Millisecond):
 		}
 	}
+}
+
+// parked returns ErrParked with the jobs that are parked, or nil.
+func (r *Runner) parked() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var failed []*entry
+	for _, e := range r.jobs {
+		if e.state == stateFailed {
+			failed = append(failed, e)
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	slices.SortFunc(failed, func(a, b *entry) int { return cmp.Compare(a.id, b.id) })
+	const most = 5 // enough to see what went wrong
+	var list strings.Builder
+	for _, e := range failed[:min(most, len(failed))] {
+		fmt.Fprintf(&list, "\n  %s %s, attempt %d: %s", e.kind, e.uid, e.attempts, e.failure)
+	}
+	if more := len(failed) - most; more > 0 {
+		fmt.Fprintf(&list, "\n  and %d more", more)
+	}
+	return fmt.Errorf("%w:%s", ErrParked, list.String())
 }
 
 // busy says what the runner still has to do, or "".
