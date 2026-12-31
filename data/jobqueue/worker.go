@@ -342,25 +342,27 @@ const renewLeases = `WITH h AS (
 SELECT h.id FROM h LEFT JOIN gosei_jobs j ON j.id = h.id
 WHERE j.id IS NULL OR j.attempts <> h.attempt OR j.state <> 'running'`
 
-// beats renews the leases of what the instance holds every relay.Beat,
-// until work ends: also while the instance stops and its last handlers
+// beats renews the leases of what the instance holds every relay.Beat from
+// now on, until work ends: also while the instance stops and its last handlers
 // finish.
-func (q *Queue) beats(work context.Context) {
+func (q *Queue) beats(work context.Context, now time.Time) {
 	for {
+		// From the moment the last beat began, not from the one it ended: a
+		// slow one does not put off the next.
 		select {
-		case <-q.clock.WakeAt(q.clock.Now().Add(relay.Beat)):
+		case <-q.clock.WakeAt(now.Add(relay.Beat)):
 		case <-work.Done():
 			return
 		}
 		if q.beforeBeat != nil {
 			q.beforeBeat()
 		}
-		q.beat(work)
+		now = q.clock.Now()
+		q.beat(work, now)
 	}
 }
 
-func (q *Queue) beat(ctx context.Context) {
-	now := q.clock.Now()
+func (q *Queue) beat(ctx context.Context, now time.Time) {
 	held := map[int64]*claimed{}
 	var ids []int64
 	var attempts []int32
