@@ -44,7 +44,9 @@ func newDevCommand(e env) *cobra.Command {
   - the frontend: when the project has one, its dev server runs next to the
     application, with the API proxied to it; after every build of the
     application the TypeScript types of the API are regenerated
-    (frontend/src/api/schema.d.ts), the file written only when it changes.
+    (schema.d.ts, next to the API client: frontend/src/api/, or
+    frontend/src/shared/api/ with Feature-Sliced Design), the file written
+    only when it changes.
 
 Arguments after "--" are passed to the application.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -72,7 +74,9 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 	remember(e, e.dir)
 	// Once per run: the documents for agents follow the framework only when
 	// asked to.
-	if behind := docsBehind(e.dir); len(behind) > 0 {
+	if noteEarlierLayout(u, e.dir) {
+		// Its documents describe what it is: gosei docs would not.
+	} else if behind := docsBehind(e.dir); len(behind) > 0 {
 		u.note(joinAnd(frontendNames(behind)) + ` behind what this gosei writes for the project: run "gosei docs"`)
 	}
 
@@ -451,8 +455,10 @@ func startFrontend(ctx context.Context, e env, u *ui) (*process, string, error) 
 	}
 	if !exists(filepath.Join(dir, "node_modules")) {
 		var output bytes.Buffer
+		quiet := e
+		quiet.dir, quiet.stdout, quiet.stderr = dir, &output, &output
 		err := u.step("Installing frontend dependencies", "Installed frontend dependencies", func() (string, error) {
-			return "", e.exec(ctx, command{dir: dir, name: manager, args: []string{"install"}, stdout: &output, stderr: &output})
+			return "", installFrontend(ctx, quiet, manager)
 		})
 		if err != nil {
 			return nil, "", fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))

@@ -96,6 +96,32 @@ func TestDescribeListsThePackagesThatAreNotModules(t *testing.T) {
 	}
 }
 
+// A module with the closed part of an earlier layout is not described as
+// one package.
+func TestDescribeNamesAClosedPart(t *testing.T) {
+	dir := project(t, false)
+	p := filepath.Join(dir, "internal", "users", "internal", "core", "dto.go")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("package core\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{dir}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	for _, want := range []string{"users  (not one package: the files of internal/users/internal/core belong in internal/users)\n", "1 violation of the module boundaries"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the output lacks %q:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	if code := run([]string{"-check", dir}, &out, &errOut); code != 1 || !strings.Contains(out.String(), "[closed-part]") {
+		t.Errorf("exit %d:\n%s", code, out.String())
+	}
+}
+
 func TestDescribeEvents(t *testing.T) {
 	dir := writeProject(t, map[string]string{
 		"go.mod":  "module example.com/shop\n",

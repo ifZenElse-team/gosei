@@ -25,6 +25,7 @@ The CLI creates and runs projects. Applications never import it.
 | `gosei openapi` | print the OpenAPI document |
 | `gosei env [--write\|--check [.env]]` | the configuration variables; write or check `.env.example` from them, check `.env` |
 | `gosei migrate …` | apply or inspect database migrations |
+| `gosei version` | print the version of the command, as `gosei --version` does |
 | `gosei completion <shell>` | print a shell completion script |
 
 `gosei <command> --help` shows the flags of a command.

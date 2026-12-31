@@ -179,6 +179,7 @@ func pinFramework(ctx context.Context, e env, u *ui, ref string) error {
 		restore()
 		return fmt.Errorf("%w\n\n%s\ngo.mod and go.sum are as they were", err, strings.TrimSpace(output.String()))
 	}
+	noteEarlierLayout(u, e.dir)
 	u.outro("The project requires gosei at "+ref, []string{"go build ./...", "go test ./..."}, nil)
 	return nil
 }

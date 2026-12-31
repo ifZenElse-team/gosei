@@ -198,6 +198,9 @@ func generateAPITypes(ctx context.Context, e env, document command) ([]byte, err
 	if err := e.exec(ctx, document); err != nil {
 		return nil, withOutput(fmt.Errorf("the application did not print its OpenAPI document: %w", err), docErr.String())
 	}
+	if err := namedAfterTheModules(e.dir, doc.Bytes()); err != nil {
+		return nil, err
+	}
 
 	dir := filepath.Join(e.dir, frontendDir)
 	manager := packageManager(dir)

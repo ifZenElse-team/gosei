@@ -13,6 +13,7 @@
 //	gosei dev                  run the project and restart it on changes
 //	gosei build                build the frontend and the binary
 //	gosei db up | down | …     manage the database of the project
+//	gosei version              the version of the command
 //	gosei openapi | routes | env | migrate | events | jobs
 //	                           run a command of the project binary
 //
@@ -151,6 +152,8 @@ func newRoot(e env) *cobra.Command {
 		newPinCommand(e),
 		newDevCommand(e),
 		newBuildCommand(e),
+		&cobra.Command{Use: "version", Short: "Print the version of gosei, as --version does", Args: cobra.NoArgs,
+			Run: func(*cobra.Command, []string) { fmt.Fprintln(e.stdout, "gosei version "+version()) }},
 		newDBCommand(e),
 		passThrough(e, "openapi", "Print the OpenAPI document of the project (-o file, -json)"),
 		passThrough(e, "routes", "List the API operations and the plain routes (pages, downloads) of the project"),

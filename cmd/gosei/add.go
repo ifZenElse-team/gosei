@@ -182,6 +182,9 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 	if err != nil {
 		return err
 	}
+	if err := presentLayout(e.dir); err != nil {
+		return err
+	}
 
 	u.intro("add to " + state.app)
 	u.fact("Database", databaseShort(state.db))
@@ -448,7 +451,7 @@ func addFrontendTo(ctx context.Context, e env, u *ui, state projectState, o addO
 		var output bytes.Buffer
 		frontend.stdout, frontend.stderr = &output, &output
 		err := u.step("Installing frontend dependencies", "Installed frontend dependencies", func() (string, error) {
-			return "", frontend.tool(ctx, manager, "install")
+			return "", installFrontend(ctx, frontend, manager)
 		})
 		if err != nil {
 			return fmt.Errorf("%w\n\n%s", err, strings.TrimSpace(output.String()))
