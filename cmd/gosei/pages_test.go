@@ -83,7 +83,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 		t.Errorf(".gitignore:\n%s", ignore)
 	}
 	r.ran(t, "[shop] go mod tidy")
-	for _, want := range []string{"Site           http://127.0.0.1:9400  (Go templates + htmx", "start PostgreSQL, run the site; restart on changes"} {
+	for _, want := range []string{"Site           http://127.0.0.1:9400  (Go templates + htmx, in templates/)", "start PostgreSQL, run the site; restart on changes"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}

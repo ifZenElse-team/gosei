@@ -145,6 +145,8 @@ minor version may change the API.
   `GET` answers; after a form posted to a path of its own it led to a 405.
   A project of an earlier version replaces, in `templates/error.html`,
   `(ne path "/")` by `(ne path "/") (can path)`.
+- `gosei new` and `gosei dev` name `templates/` as the place of the pages,
+  not `internal/*/templates`.
 - A failed job is retried when its backoff is over, not up to
   `JOBS__POLL_INTERVAL` later (#153).
 - The cause of a 5xx is in the log when an operation returns an error that

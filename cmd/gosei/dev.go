@@ -586,7 +586,7 @@ func devBanner(u *ui, dir string, state projectState, frontendURL string, l list
 	switch {
 	case api == "":
 	case state.frontend == feTemplates:
-		where = append(where, [3]string{"Site", api, "open this one in the browser; pages are in internal/*/templates"})
+		where = append(where, [3]string{"Site", api, "open this one in the browser; pages are in templates/"})
 		where = append(where, [3]string{"API", api + "/v1/…", ""})
 	default:
 		where = append(where, [3]string{"API", api, ""})
