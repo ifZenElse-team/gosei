@@ -19,16 +19,16 @@ import (
 	"github.com/ifzenelse-team/gosei/web/webtest"
 )
 
-// checkout asks another service, which hangs, before it stores an order.
-type checkout struct {
+// slowCheckout asks another service, which hangs, before it stores an order.
+type slowCheckout struct {
 	db      *data.DB
 	asked   chan struct{} // one per handler that waits for the service
 	answers chan struct{} // closed when the service answers
 }
 
-func (*checkout) Name() string { return "checkout" }
+func (*slowCheckout) Name() string { return "checkout" }
 
-func (m *checkout) Routes(r *web.Router) {
+func (m *slowCheckout) Routes(r *web.Router) {
 	api := r.Group("/v1")
 	huma.Post(api, "/orders", func(ctx context.Context, in *tillInput) (*tillOutput, error) {
 		m.asked <- struct{}{}
@@ -51,7 +51,7 @@ func (m *checkout) Routes(r *web.Router) {
 // needs only the database, and readiness, answer all the same.
 func TestAHangingServiceLeavesTheDatabaseFree(t *testing.T) {
 	db := datatest.DB(t, tillMigrations)
-	m := &checkout{db: db, asked: make(chan struct{}), answers: make(chan struct{})}
+	m := &slowCheckout{db: db, asked: make(chan struct{}), answers: make(chan struct{})}
 	c := webtest.New(t, []gosei.Module{db, idemstore.New(db), m})
 
 	waiting := 3 * int(db.Pool().Stat().MaxConns())
@@ -85,7 +85,7 @@ func TestAHangingServiceLeavesTheDatabaseFree(t *testing.T) {
 // TestALostAnswerIsAConflict: the effect committed, the answer did not.
 func TestALostAnswerIsAConflict(t *testing.T) {
 	db := datatest.DB(t, tillMigrations)
-	m := &checkout{db: db, asked: make(chan struct{}, 1), answers: make(chan struct{})}
+	m := &slowCheckout{db: db, asked: make(chan struct{}, 1), answers: make(chan struct{})}
 	close(m.answers)
 	c := webtest.New(t, []gosei.Module{db, idemstore.New(db), m}).With(web.HeaderIdempotencyKey, "k")
 	lamp := map[string]any{"item": "lamp"}
