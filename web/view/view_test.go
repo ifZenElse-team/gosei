@@ -241,9 +241,10 @@ func TestBrokenTemplatesFailTheStartup(t *testing.T) {
 		shell fs.FS
 		want  string
 	}{
-		"no layout":    {fstest.MapFS{"home.html": file("x")}, "need templates/layout.html"},
-		"syntax error": {fstest.MapFS{"layout.html": file(layout), "home.html": file("{{if}}")}, `page "home"`},
-		"unknown func": {fstest.MapFS{"layout.html": file(layout), "home.html": file("{{nope}}")}, `function "nope" not defined`},
+		"no layout":     {fstest.MapFS{"home.html": file("x")}, "need templates/layout.html"},
+		"earlier shell": {fstest.MapFS{"templates/layout.html": file(layout), "static/app.css": file("")}, "not the directory of the templates"},
+		"syntax error":  {fstest.MapFS{"layout.html": file(layout), "home.html": file("{{if}}")}, `page "home"`},
+		"unknown func":  {fstest.MapFS{"layout.html": file(layout), "home.html": file("{{nope}}")}, `function "nope" not defined`},
 	} {
 		// A broken template must stop the application at startup, not
 		// surprise the first visitor of the page.
@@ -255,6 +256,33 @@ func TestBrokenTemplatesFailTheStartup(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v", name, err)
 		}
+	}
+}
+
+// embedding is a module that hands out its templates itself, as modules did
+// up to v0.8.0.
+type embedding struct{}
+
+func (embedding) Name() string     { return "invoices" }
+func (embedding) Templates() fs.FS { return fstest.MapFS{"index.html": file("x")} }
+
+// Its pages would each be a 500: the start says where they belong, until
+// they are there.
+func TestATemplatesMethodNobodyReadsFailsTheStartup(t *testing.T) {
+	start := func(shell fs.FS) error {
+		app := goseitest.New()
+		app.Use(view.New(view.Config{}, shell), embedding{})
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		return app.Run(ctx)
+	}
+	layout := file(`{{block "content" .}}{{end}}`)
+	err := start(fstest.MapFS{"layout.html": layout})
+	if err == nil || !strings.Contains(err.Error(), `module "invoices"`) || !strings.Contains(err.Error(), "Move them to templates/invoices/") {
+		t.Errorf("got %v", err)
+	}
+	if err := start(fstest.MapFS{"layout.html": layout, "invoices/index.html": file("x")}); err != nil {
+		t.Errorf("once they are moved: %v", err)
 	}
 }
 

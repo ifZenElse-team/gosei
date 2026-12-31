@@ -13,6 +13,7 @@
 //	gosei dev                  run the project and restart it on changes
 //	gosei build                build the frontend and the binary
 //	gosei db up | down | …     manage the database of the project
+//	gosei version              the version of the command
 //	gosei openapi | routes | env | migrate | events | jobs
 //	                           run a command of the project binary
 //
@@ -154,11 +155,13 @@ func newRoot(e env) *cobra.Command {
 		newPinCommand(e),
 		newDevCommand(e),
 		newBuildCommand(e),
+		&cobra.Command{Use: "version", Short: "Print the version of gosei, as --version does", Args: cobra.NoArgs,
+			Run: func(*cobra.Command, []string) { fmt.Fprintln(e.stdout, "gosei version "+version()) }},
 		newDBCommand(e),
 		passThrough(e, "openapi", "Print the OpenAPI document of the project (-o file, -json)"),
 		passThrough(e, "routes", "List the API operations and the plain routes (pages, downloads) of the project"),
 		passThrough(e, "env", "List the configuration variables of the project; --write updates .env.example from them, --check fails when it is out of date, --check .env checks the local configuration"),
-		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module], redo [module], reset)"),
+		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module], redo [module], accept <version>, reset)"),
 		passThrough(e, "events", "Inspect the deliveries of events and retry the failed ones (status, retry [subscriber], discard <event ID|subscriber>)"),
 		passThrough(e, "jobs", "Inspect the queue of jobs, retry failed jobs, cancel waiting ones, steer groups (status, retry [kind|id], cancel <id>|--group <group>, pause|resume --group <group>)"),
 	)

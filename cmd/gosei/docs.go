@@ -71,6 +71,9 @@ func refreshProjectDocs(e env, u *ui, check, offer bool) error {
 	if err != nil {
 		return err
 	}
+	if err := presentLayout(e.dir); err != nil {
+		return err
+	}
 	data := state.data()
 	u.intro("docs of " + state.app)
 	var behind []string

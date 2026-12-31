@@ -234,6 +234,9 @@ wrong.`,
   gosei gen module delivery --pipeline`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := presentLayout(e.dir); err != nil {
+				return err
+			}
 			if pipeline {
 				if resource || entity != "" || noPage {
 					return errors.New("--pipeline makes a module of jobs and a table, without routes: it takes no --resource, --entity or --no-page")

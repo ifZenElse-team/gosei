@@ -312,7 +312,7 @@ func TestEnvChecksALocalConfiguration(t *testing.T) {
 		}
 	}
 	write(".env.example", "APP__NAME=shop\nGATEWAY__ROLES_HEADER=X-User-Role\n")
-	write(".env", "APP__LOG_LEVEL=loud\nTRACKING__BASE_URL=off\nGATEWAY__ROLE_HEADER=X-User-Role\nPOSTGRES_PASSWORD=x\nPATH_OF_SOMETHING=y\n")
+	write(".env", "APP__LOG_LEVEL=loud\nTRACKING__BASE_URL=off\nGATEWAY__ROLE_HEADER=X-User-Role\nPOSTGRES_PASSWORD=x\nPATH_OF_SOMETHING=y\nAUTH__LOCAL_HTTP=true\n")
 	_, err := run("--check", ".env")
 	for _, want := range []string{
 		"APP__NAME is required",
@@ -320,6 +320,7 @@ func TestEnvChecksALocalConfiguration(t *testing.T) {
 		"TRACKING__BASE_URL is not an absolute http or https URL",
 		"GATEWAY__ROLE_HEADER is read by no field of the configuration",
 		"GATEWAY__ROLES_HEADER is set in .env.example (X-User-Role) and not here",
+		"AUTH__LOCAL_HTTP is read by no field of the configuration, which has no section AUTH",
 	} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v\ndoes not say %q", err, want)

@@ -21,6 +21,13 @@
 //
 // # The rules
 //
+//   - A module is one package: Go code below internal/<name>/internal/ is a
+//     violation (rule closed-part), reported once per package. It is where
+//     gosei kept the logic of a module up to v0.8.0
+//     (internal/<name>/internal/core); left there, the schemas of the API
+//     are named after that package and an event declared through an alias
+//     is not seen. A package elsewhere below the module (internal/<name>/pdf)
+//     is not reported: the rule on imports keeps other modules out of it.
 //   - The name of a module — its directory — is lower-case letters and
 //     digits, starting with a letter: a Go package name without
 //     underscores, which is also the path of its API (/v1/<name>) and the
@@ -170,6 +177,9 @@ const (
 	// RuleForeignTemplate: a module renders a page of another module's
 	// directory of templates (templates/<module>/).
 	RuleForeignTemplate Rule = "foreign-template"
+	// RuleClosedPart: a module has a Go package below its own internal/,
+	// the closed part modules had up to gosei v0.8.0.
+	RuleClosedPart Rule = "closed-part"
 )
 
 // Project is the analysis of one project.
@@ -191,13 +201,17 @@ type Project struct {
 type Module struct {
 	Name      string   `json:"name"`      // the directory in internal/
 	Path      string   `json:"path"`      // the import path of its root package
-	Shape     Shape    `json:"shape"`     // closed or flat
+	Shape     Shape    `json:"shape"`     // single or flat
 	DependsOn []string `json:"dependsOn"` // modules whose root package it imports, sorted
 	Tables    []string `json:"tables"`    // the tables it owns, sorted
 
 	Publishes  []string `json:"publishes"`  // the events declared in its contract, sorted
 	Subscribes []string `json:"subscribes"` // the events of other modules it handles, sorted
 	Jobs       []string `json:"jobs"`       // the kinds of the jobs it declares, and so executes, sorted
+
+	// Closed are the packages below its own internal/ — the closed part of
+	// an earlier layout (RuleClosedPart) —, relative to the project, sorted.
+	Closed []string `json:"closed,omitempty"`
 }
 
 // Table is a table the migrations of the project leave behind.
@@ -1112,6 +1126,18 @@ func (a *analysis) result() *Project {
 				name, name, suggestedName(name))})
 	}
 
+	// Packages in a closed part.
+	for _, name := range a.names {
+		for _, dir := range a.closedParts(a.modules[name]) {
+			file, line := packageClause(dir)
+			a.violate(Violation{Rule: RuleClosedPart, File: a.rel(file), Line: line, Module: name,
+				Message: fmt.Sprintf("the module %s has the package %s: a module is one package, internal/%s, with its contract in api.go. "+
+					"Modules had a closed part below their own internal/ up to gosei v0.8.0; left there, the schemas of the API are named after that package (%s…), and so are the types generated for its clients. "+
+					"Move its files into internal/%s — \"Upgrading from v0.8.0\" in the notes of v0.9.0 has the steps: https://github.com/ifZenElse-team/gosei/blob/main/CHANGELOG.md",
+					name, a.rel(dir), name, exported(path.Base(a.rel(dir))), name)})
+		}
+	}
+
 	// Imports: the dependencies, and what reaches past a contract.
 	noted := map[[2]string]bool{}
 	for _, imp := range a.imports {
@@ -1316,7 +1342,8 @@ func (a *analysis) result() *Project {
 			}
 		}
 		p.Modules = append(p.Modules, Module{Name: name, Path: path.Join(a.modulePath, "internal", name), Shape: m.shape, DependsOn: deps, Tables: owned,
-			Publishes: orEmpty(m.publishes), Subscribes: orEmpty(m.subscribes), Jobs: orEmpty(m.jobs)})
+			Publishes: orEmpty(m.publishes), Subscribes: orEmpty(m.subscribes), Jobs: orEmpty(m.jobs),
+			Closed: a.closed(m)})
 	}
 	if p.Modules == nil {
 		p.Modules = []Module{}
@@ -1333,6 +1360,43 @@ func (a *analysis) result() *Project {
 		p.Notes = []Note{}
 	}
 	return p
+}
+
+// closedParts are the directories of the packages of a module below its own
+// internal/.
+func (a *analysis) closedParts(m *moduleInfo) []string {
+	closed := filepath.Join(m.dir, "internal")
+	var dirs []string
+	for _, dir := range m.packages {
+		if dir == closed || strings.HasPrefix(dir, closed+string(filepath.Separator)) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// closed are the closedParts relative to the project.
+func (a *analysis) closed(m *moduleInfo) []string {
+	var dirs []string
+	for _, dir := range a.closedParts(m) {
+		dirs = append(dirs, a.rel(dir))
+	}
+	return dirs
+}
+
+// packageClause is the place that stands for the package in dir: the
+// package clause of its first Go file.
+func packageClause(dir string) (file string, line int) {
+	files, err := goFiles(dir)
+	if err != nil || len(files) == 0 {
+		return dir, 1
+	}
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, files[0], nil, parser.PackageClauseOnly)
+	if err != nil {
+		return files[0], 1
+	}
+	return files[0], fset.Position(parsed.Package).Line
 }
 
 func orEmpty(s []string) []string {

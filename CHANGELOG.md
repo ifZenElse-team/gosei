@@ -14,6 +14,12 @@ minor version may change the API.
   port is named — its container, its project — with the two ways out,
   before anything is built; the project's own database created with other
   settings is recognised too (#150).
+- **`gosei migrate accept <version> [module]`** shows how the file of an
+  applied migration differs from the text that was applied and, with
+  `--yes`, records it as it is now, so that a reviewed change is no longer
+  reported (`db.migration.changed`) at every start. It changes no schema
+  (#152).
+- `gosei version` prints what `gosei --version` does (#152).
 
 ### Changed
 
@@ -22,6 +28,23 @@ minor version may change the API.
   other project of the machine has and nothing listens on. `--port` and
   `--db-port` win as before; existing projects keep their ports (#150).
 - The closing block of `gosei new` names the address of the database (#150).
+- **A project of an earlier layout is reported** (#152). The architecture
+  check has the rule `closed-part`: a Go package below
+  `internal/<name>/internal/` is a violation, and `gosei modules` no longer
+  describes such a module as one package (`closed` in `--json`). `gosei gen
+  module`, `gosei add` and `gosei docs` refuse a project whose modules have
+  `internal/core`, whose site has its templates in `internal/site/templates`
+  or whose modules return theirs from `Templates()`, instead of writing the
+  present layout next to it; `gosei pin` and `gosei dev` say it. `gosei gen
+  api`, and the types `gosei dev` keeps, refuse schemas named `Core…` after
+  a closed part.
+- **web/view** does not start when a module returns its templates from
+  `Templates()` and has no directory in `templates/`: each of its pages was
+  a 500. The error for the shell in `internal/site/templates` says where
+  its templates belong (#152).
+- **`gosei env --check .env`** reports every variable named `SECTION__KEY`
+  that no field reads, also when the configuration has no such section: a
+  setting left behind by a rename (`AUTH__…`) passed (#152).
 
 ### Fixed
 
@@ -31,24 +54,79 @@ minor version may change the API.
   stopped — instead of "is Docker running, is the port free?" (#150).
 - The CLI reads a quoted value of `.env` followed by a comment, or with
   escapes, as the application does (#150).
+- `gosei pin` that fails because the version dropped a package or a module
+  the project imports names the files and lines of the imports (#152).
+- The `package-lock.json` of a new frontend with Feature-Sliced Design held
+  packages nothing depends on (`extraneous`), which the next `npm install`
+  removed (#152).
+- `gosei dev --help` names the place of `schema.d.ts` in both layouts of a
+  frontend (#152).
 
 ## [v0.9.0] — 2026-12-26
 
 ### Upgrading from v0.8.0
 
-gosei supports one layout of a project, the one `gosei new` writes. A
-project of an earlier layout is moved by hand, once, before
-`gosei pin <version>` (or stays at v0.8.0):
+gosei supports one layout of a project, the one `gosei new` writes. **Move
+a project of an earlier layout first, while it is on v0.8.0, and pin
+after**: pinned first, it builds, and passes its tests and
+`gosei modules --check`, but the schemas of its API are renamed `Core…`,
+and `gosei gen api` would write those names into the frontend. (A project
+may also stay at v0.8.0.) The steps, in this order:
 
+1. On v0.8.0, move the project to the one layout — the items on modules,
+   templates and migrations below — until its tests pass and
+   `gosei gen api --check` (with a frontend) finds nothing changed.
+2. Delete what v0.9.0 does not have, tests included: `gosei pin` ends with
+   `go mod tidy`, which fails, and takes the pin back, while any file
+   imports a removed package (`auth/session/sessiontest`, `rpc`,
+   `rpc/rpctest`, `events/nats`). The code may not compile until the pin.
+3. `gosei pin v0.9.0`, then make it compile.
+4. `gosei docs`: `AGENTS.md`, `README.md`, the files of shipping and the
+   framework's files of the frontend.
+5. `gosei env --write`: `.env.example` gains `WEB__ALLOWED_ORIGINS` and
+   what else is new. It keeps values by name: a renamed setting
+   (`AUTH__…` is `SESSION__…`) comes back commented out with its default.
+   Carry its value over by hand, there, in every `.env` and in the
+   deployments — the old name is ignored without a word.
+6. `gosei gen api --check` in a project with a frontend: only what you
+   changed may differ. Then `gosei modules --check` and `go test ./...`.
+7. Deploy it as the next item says.
+
+- **Every application with the outbox: stop all instances of v0.8.0 before
+  the first of v0.9.0 starts** — no rolling update. At its start v0.9.0
+  applies the migration `00004_drop_broker` of the outbox, which drops the
+  column `gosei_outbox_events.source` (and the table
+  `gosei_outbox_rejected`); the relay of v0.8.0 reads that column, with or
+  without a broker. An instance of v0.8.0 that runs on, or is started again,
+  delivers no event: it answers requests, `/readyz` is 200, publishing works
+  — only the warning `events.relay.failed` (`column e.source does not
+  exist`) and `events_deliveries_oldest_seconds` tell. Nothing is lost:
+  v0.9.0 delivers what waits. **To roll back**, stop v0.9.0 and give the
+  column back with its binary, `<app> migrate down outbox` (`gosei migrate
+  down outbox` in the project), before v0.8.0 starts.
 - **A module with a closed part** (`internal/<name>/internal/core`) becomes
   one package. While it builds, rename (`gopls rename`) the names both
   packages declare; `git mv internal/<name>/internal/core/*.go
-  internal/<name>/`; change `package core` to `package <name>` and
+  internal/<name>/` and remove the empty directories it leaves; change
+  `package core` to `package <name>` and
   `core_test` to `<name>_test`; drop the import of the closed part and the
-  qualifier `core.` (in the tests, `<name>.`); in `api.go`, put the
-  declarations themselves where it had aliases (`type Created =
-  core.Created`). The OpenAPI document stays the same once the module is
-  one package; until then its schemas are named `Core…`.
+  qualifier `core.` (in the tests, `<name>.`), then run `gofmt -w` on it; in
+  `api.go`, put the declarations themselves where it had aliases (`type
+  Created = core.Created`). The OpenAPI document stays the same once the
+  module is one package; until then its schemas are named `Core…`.
+  It compiles now, and is not done: everything the closed part exported is
+  within reach of the other modules, held back by the architecture test
+  only. **Unexport what only the module uses** — the service, the
+  repository, the handler, their constructors and methods, the errors
+  (`ErrNotFound` → `errNotFound`), the domain model, the inputs and outputs
+  of the operations — so that the compiler keeps it in; the bodies of
+  `dto.go` stay exported, their names are the schema names. An unexported
+  name can collide: with a parameter or a variable (`changes Changes` —
+  gosei writes `ch changes`), a method or a function (`toChanges`), an
+  import (`Events` → `events`) or a keyword. Leave `Test…` functions alone,
+  and compare the number of tests before and after: a test that was renamed
+  no longer runs, and `go test` says `ok`. Last, the comments that name
+  `core` or `internal/core`.
 - **The templates of a site** go to `templates/` at the root:
   `internal/site/templates/{layout,home,error}.html` and `partials/` to
   `templates/`, those of a
@@ -75,7 +153,8 @@ project of an earlier layout is moved by hand, once, before
   v0.8.0, or moves by hand: take `internal/users` from a new project
   (`gosei new --auth session` in a scratch directory), add to its table and
   its code what your users sign in with, copy them from `gosei_auth_users`
-  in a migration with their IDs, wire `session.New(db, cfg.Session)` as the
+  in a migration with their IDs (and their password hashes, argon2id in the
+  usual `$argon2id$…` text, which your code can verify), wire `session.New(db, cfg.Session)` as the
   new `main.go` does, and rename `AUTH__IDLE_TIMEOUT`, `AUTH__LIFETIME`,
   `AUTH__RENEW_INTERVAL` and `AUTH__LOCAL_HTTP` to `SESSION__…`. Everybody
   signs in again. The tables `gosei_auth_*` and `gosei_migrations_auth` are
@@ -86,10 +165,40 @@ project of an earlier layout is moved by hand, once, before
   their sections of `Config` (`GRPC__…`, `BROKER__…`), `proto/`,
   `buf.yaml`, `buf.gen.yaml`, `events.json`, the `Services` method and
   `grpc.go` of the modules, and the `tool` lines of `go.mod`; write
-  `outbox.New(db, cfg.Events)`, without options. The migration
-  `00004_drop_broker` of the outbox drops `gosei_outbox_rejected` and the
-  column `source` when the application starts: stop the instances of the
-  previous version first.
+  `outbox.New(db, cfg.Events)`, without options.
+- **Migrations that refer to `gosei_auth_users`** — the foreign key the
+  guide of v0.8.0 showed. v0.9.0 does not create that table, so such a
+  migration, applied long ago, fails on an empty database: in every test and
+  every new installation. A new migration does not help, the old one never
+  gets that far. This is the one case to edit an applied migration:
+  1. in the old migration delete the reference and keep the column
+     (`owner_id uuid NOT NULL REFERENCES gosei_auth_users (id)` becomes
+     `owner_id uuid NOT NULL`);
+  2. add a migration that drops the key where it exists, with nothing in its
+     Down: `ALTER TABLE orders DROP CONSTRAINT IF EXISTS
+     orders_owner_id_fkey;`. A key to the new table `users` goes into a
+     migration after the one that creates and fills it, when the module
+     depends on `users`;
+  3. guard whatever else reads the old tables, the copy of the accounts
+     first: `DO $$ BEGIN IF to_regclass('gosei_auth_users') IS NOT NULL THEN
+     INSERT INTO users … SELECT … FROM gosei_auth_users; END IF; END $$;`,
+     between `-- +goose StatementBegin` and `-- +goose StatementEnd`;
+  4. run the tests (an empty database) and start it on a copy of a database
+     of v0.8.0. Each database that had applied the old text then logs
+     `db.migration.changed` at every start. That is expected; the release
+     after v0.9.0 has `gosei migrate accept <version>`, which records the
+     reviewed file and ends it.
+- **Files of the project no command updates.** `main_test.go`: delete
+  `GRPC__HOST` and `GRPC__PORT` from `testSettings`. The start page of a
+  frontend (`HomePage`; `index.astro` in an Astro site) links to `/docs`,
+  where a new project links to `${apiURL}/docs` (`apiURL` of the API
+  client): the old link is wrong once `VITE_API_URL` is set.
+- **The frontend of an application that had own accounts**: `signIn`
+  (`session.ts`) and `signInMutation` (`access.ts`) are gone from the
+  framework's files. How people sign in is an operation of your
+  `internal/users`; declare its mutation in a file of your own, with
+  `mutationOptions('post', '/v1/auth/sign-in')` of `query.ts` — or whatever
+  its path is; below `/v1/auth`, `meQuery` refetches after it by itself.
 
 ### Added
 
