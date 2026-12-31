@@ -24,7 +24,7 @@ The repository holds several Go modules, tied together by `go.work`.
 | `cache/redis/` | `…/gosei/cache/redis` | go-redis v9 |
 | `auth/session/` | `…/gosei/auth/session` | core, web, data |
 | `integration/` | `…/gosei/integration`, tests only, never released | all of the above |
-| `cmd/gosei/` | `…/gosei/cmd/gosei` | Cobra, huh, fsnotify |
+| `cmd/gosei/` | `…/gosei/cmd/gosei` | Cobra, huh, fsnotify, pgx (`pgconn` only) |
 
 - `cmd/gosei/templates/` — templates of generated projects, modules and
   frontends (`text/template` with `<% %>` delimiters, because `{{ }}` and
@@ -811,7 +811,19 @@ remembers between runs. It is a cache of what the projects themselves say:
 a command must never fail because it is missing or unreadable, and tests
 must never write to the real one — `TestMain` points `GOSEI_HOME` at a
 temporary directory, and a test that looks at the registry gives its `env`
-a `home` of its own.
+a `home` of its own. The default ports of a new project (`ports.go`) avoid
+those of the recorded projects, read from the projects themselves, and
+those something listens on: a test that expects a certain default gives
+its `env` a `listening` as well.
+
+**The development database that is not there** (`cmd/gosei/dbaccess.go`,
+`composefailure.go`): gosei says only what it saw. Whether a server lets
+the project in is found by connecting with the project's settings
+(`pgconn`); the cause of a failed `docker compose up` is read from its
+output, which stays above the explanation. A new cause needs the real
+output of Docker in `composefailure_test.go`; one that is not recognised
+gets no guess. Messages name the command to run; gosei runs nothing that
+deletes.
 
 **Anything that deletes** — `gosei remove`, `gosei db reset`, the cleanup
 of a leftover database — states what it is about to delete, asks, requires

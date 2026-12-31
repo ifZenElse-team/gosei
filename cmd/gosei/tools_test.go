@@ -128,8 +128,8 @@ DATABASE__NAME='shop'
 	}
 }
 
-// listener returns the port of something that accepts connections, and of
-// something that does not.
+// ports returns the port of something that accepts connections (and hangs
+// up: it is no PostgreSQL), and of something that does not.
 func ports(t *testing.T) (open, closed string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -137,6 +137,15 @@ func ports(t *testing.T) (open, closed string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
 	gone, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +218,7 @@ func TestEnsureDatabaseStartsItOnlyWhenNeeded(t *testing.T) {
 	r = &recorder{fail: map[string]string{"docker compose up": "Cannot connect to the Docker daemon"}}
 	e, out = r.env(projectWithDatabase(t, closed))
 	err := ensureDatabase(ctx, e, newUI(e))
-	if err == nil || !strings.Contains(err.Error(), "Cannot connect to the Docker daemon") || !strings.Contains(err.Error(), "is Docker running, is the port free?") {
+	if err == nil || !strings.Contains(err.Error(), "Cannot connect to the Docker daemon") || !strings.HasSuffix(err.Error(), "Docker is not running, or does not answer here. Start it, then run the command again.") {
 		t.Fatalf("got %v", err)
 	}
 	if !strings.Contains(out.String(), "✖ Starting the database") {

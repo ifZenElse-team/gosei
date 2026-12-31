@@ -20,7 +20,8 @@ It runs <% if ne .DB "none" %>PostgreSQL (from `compose.yaml`, when nothing answ
 under `/v1`<% end %> — its documentation at `/docs`<% if .JSFrontend %>, and the frontend at <%.DevServerURL%>,
 with the API proxied to it<% end %>; it restarts the application when the code
 changes. The settings are read from the environment and `.env`
-(`gosei env` lists them).
+(`gosei env` lists them); `.env` is yours alone and not committed: a port that
+is taken on your machine is changed there.
 <%- if .AuthSession %>
 
 The application has users of its own, in `internal/users`, kept signed in

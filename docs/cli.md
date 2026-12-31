@@ -54,7 +54,7 @@ what has been chosen is always in view:
   ✔ Database       PostgreSQL · pgx
   ┃ PostgreSQL port  (5/10)
   ┃ The local port of the database started by compose.yaml (DATABASE__PORT in .env).
-  ┃ Pick another one if 5432 is taken on this machine.
+  ┃ By default one that no other project of this machine has and nothing listens on.
   ┃ > 5432
 ```
 
@@ -68,13 +68,13 @@ frontend its layout.
 | 2 | directory | the argument | must not exist yet, or be empty | | | always |
 | 3 | Go module path | `--module` | | the directory name | the directory name | always |
 | 4 | database | `--db` | `none`; `pgx` (PostgreSQL, plain SQL); `gorm` (PostgreSQL with GORM) | `none` | `none` | always |
-| 5 | PostgreSQL port | `--db-port` | | `5432` | `5432` | with a database |
+| 5 | PostgreSQL port | `--db-port` | | `5432`, or the next [free one](#the-ports-of-a-project) | the same | with a database |
 | 6 | authentication | `--auth` | `none`; `gateway` (a gateway in front signs users in); `session` (own users, only with a database) — see [Authentication](auth.md) | `none` | `gateway` | always |
 | 7 | frontend | `--frontend` | `none`; `react`, `vue`, `svelte`; `astro`; `templates` (Go templates with htmx) | `none` | `none` | for an app |
 | 8 | frontend layout | `--fsd` | flat (one App component) or Feature-Sliced Design — see [Frontend](frontend.md#two-layouts) | flat | flat | with `react`, `vue` or `svelte` |
 | 9 | first module | `--first-module` | the first module, named after what it holds (`orders`); empty for none | none | none | always |
 | 10 | what it starts as | `--resource` | bare (its wiring, its contract, an empty service) or a resource (list, get, create, update, delete of one entity with a name, with storage, pages and tests) | bare | bare | with a first module |
-| 11 | HTTP port | `--port` | | `8080` | `8080` | always |
+| 11 | HTTP port | `--port` | | `8080`, or the next [free one](#the-ports-of-a-project) | the same | always |
 | 12 | git | `--git` | a repository with a first commit, `Initial commit`, when git knows your `user.name` and `user.email` | yes | yes | always |
 
 The choices 1, 4, 6, 7 and 8 are the **stack**; the others are
@@ -149,13 +149,13 @@ shows in the output:
 | `--kind app\|service` | `app` | what is built; decides which questions are asked and what they suggest |
 | `--module path` | directory name | Go module path |
 | `--db none\|pgx\|gorm` | `none` | storage of the modules |
-| `--db-port n` | `5432` | PostgreSQL port for local development |
+| `--db-port n` | `5432`, or the next free one | PostgreSQL port for local development; see [below](#the-ports-of-a-project) |
 | `--auth none\|gateway\|session` | `none` for an app, `gateway` for a service | how users sign in; `session` needs a database |
 | `--frontend none\|react\|vue\|svelte\|astro\|templates` | `none` | `react`, `vue`, `svelte`: a Vite application in `frontend/`; `astro`: a static site with a page per route in `frontend/`, see [Frontend](frontend.md); `templates`: pages rendered by the application with Go templates and htmx, see [Server-rendered pages](pages.md) |
 | `--fsd` | | lay the frontend out by Feature-Sliced Design; only with `react`, `vue` or `svelte` — with `astro`, `templates` or no frontend it is an error that says why |
 | `--first-module name` | none | the first module, `internal/<name>`, as `gosei gen module` writes it: bare |
 | `--resource` | | the first module is a resource, as `gosei gen module --resource` writes it |
-| `--port n` | `8080` | HTTP port for local development |
+| `--port n` | `8080`, or the next free one | HTTP port for local development; see [below](#the-ports-of-a-project) |
 | `--git` | `true` | run `git init` and commit the generated project as `Initial commit` (skipped inside a repository, or without git; see below) |
 | `--no-install` | | do not install the dependencies of the frontend |
 | `--no-tidy` | | do not run `go mod tidy` |
@@ -358,6 +358,36 @@ these replaces and the placeholder versions with them.
 it is in `.gitignore`. `.env.example` is what `gosei env --write` writes
 from the `Config` struct: every variable with its description, the values
 for local development set ([Configuration](configuration.md#envexample)).
+
+### The ports of a project
+
+Two projects of one machine share no port by default. The HTTP port is
+8080 and the port of the database 5432, or the next one up that
+
+- no other project in the [list of projects](#gosei-list) is configured
+  with — read from its `.env.local`, `.env` or `.env.example`, whether it
+  runs or not — and
+- nothing listens on at this moment.
+
+The wizard suggests that port; without questions, a port other than the
+usual one is explained:
+
+```
+  Database port 5433: 5432 is used on this machine, by another project or a running program (--db-port to choose).
+```
+
+`--port` and `--db-port` are taken as given. `gosei add db` finds the port
+of the database the same way. The dev server of a frontend needs no port
+of its own: it takes another one when its usual one is busy, and
+`gosei dev` prints the one it took.
+
+The port is chosen once, when the project is created, and written to
+`.env`, `.env.example` and `compose.yaml`: everybody who works on the
+project gets the same one. Where it is taken on a machine of theirs, they
+change `WEB__PORT` or `DATABASE__PORT` in their `.env`, which is not
+committed; `compose.yaml` reads `DATABASE__PORT` from there (not from
+`.env.local`), and `.env.example` stays as it is, so `gosei env --check`
+still passes.
 
 ### A database of its own
 
@@ -1022,8 +1052,45 @@ gosei's default names:
 configured in `.env` does not answer, `gosei dev` runs
 `docker compose up --detach --wait` and goes on once the database accepts
 connections. A database that already answers is left alone — whether it was
-started earlier or is not run by Docker at all. Without Docker the command
-says so and carries on. `--no-services` skips this step.
+started earlier or is not run by Docker at all — as long as it lets the
+project in. Without Docker the command says so and carries on.
+`--no-services` skips this step.
+
+*A database of somebody else.* A PostgreSQL that answers on the port but
+refuses the user, the password or the name of the database is most often
+the one of another project. `gosei dev` connects with the settings of the
+project before it builds anything, and stops with what it found — the
+container that publishes the port, and its project when Docker and the list
+of projects know it:
+
+```
+gosei: the PostgreSQL answering at 127.0.0.1:5432 refuses this project: password authentication failed for user "runner"
+
+It is not the database of this project, but the container shop-3f9a2c-postgres-1 of the project shop (~/work/shop).
+Either stop it:
+  docker stop shop-3f9a2c-postgres-1
+or give the database of this project another port, in .env, and run the command again:
+  DATABASE__PORT=5433
+If that server is the one you want, correct DATABASE__USER, DATABASE__PASSWORD and DATABASE__NAME in .env.
+```
+
+When it is the project's own container, created before the settings in
+`.env` were changed, the message says that instead.
+
+*A database that does not start.* The output of Docker is shown, and below
+it the cause it names with the next step:
+
+| Cause | Next step |
+|-------|-----------|
+| Docker is not running | start it |
+| the port is taken — by which container, of which project | stop that one, or another `DATABASE__PORT` |
+| the image could not be pulled | run it again once the registry answers; a local image under that name (`docker tag`) is enough |
+| the registry has no such image | correct `image` in `compose.yaml`, or `docker login` |
+| Docker has no address range left for a network | `docker network prune` |
+| the container stopped, or its health check never passed | `docker logs <container>` |
+
+gosei runs none of these itself. A failure it does not recognise ends
+without a guess: the output of Docker is the explanation.
 
 **The application.** Built and run; when a `.go` file, `go.mod`, `go.sum`,
 a `.env` file — or a template, a static file or a migration (`.html`,
@@ -1110,6 +1177,9 @@ The development database: the services of `compose.yaml`, run by Docker.
 
 After `gosei db reset` the migrations are applied again the next time the
 application starts.
+
+A database that does not start, or a server on its port that refuses the
+project, is explained as by [`gosei dev`](#gosei-dev).
 
 **A database of your own is not gosei's.** When the database `.env` points
 to answers and Docker has no container of the project's `compose.yaml` —
