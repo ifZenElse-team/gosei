@@ -9,6 +9,20 @@ minor version may change the API.
 
 ### Upgrading from v0.9.0
 
+- **Every application with the outbox: a rolling update is possible again**,
+  from v0.9.0 and from v0.8.0. The migration `00005_source_back` of the
+  outbox, applied at the start, gives back what v0.9.0 dropped and v0.8.0
+  reads. An instance of v0.8.0 on a database v0.9.0 has migrated delivers
+  again from then on, what waited included. From v0.8.0 straight to this
+  version, its relay may log `events.relay.failed` once, between two
+  migrations, and goes on. **An application of v0.8.0 with a broker** (NATS)
+  is still stopped first: nothing here publishes to a broker or receives
+  from one.
+- **To roll back** to v0.9.0 or v0.8.0, start the old version; the outbox
+  needs no command. Do not run `<app> migrate down outbox` first, as the
+  notes of v0.9.0 say: with this version it takes the column away again.
+  A later release drops the column and the table for good, and says so
+  here: move every instance of v0.8.0 before it.
 - **The types given to `httpclient`'s `DoJSON`**: tag `omitempty` (or make a
   pointer) every field the other service may leave out. A call whose answer
   lacks another one now fails — after the other service applied it. The
@@ -22,8 +36,8 @@ minor version may change the API.
   their first attempt when the other service refuses the request for good
   (most of the 4xx). Where it may accept it later — it learns of the order
   from another job — return `gosei.Retryable(err)`.
-- Instances of v0.9.0 and of this version share the tables during a rolling
-  deployment; there is no migration. `gosei env --write` takes over the new
+- Instances of v0.9.0 and of this version share the tables of the jobs and
+  the events during a rolling deployment. `gosei env --write` takes over the new
   descriptions of `JOBS__TIMEOUT` and `EVENTS__TIMEOUT`.
 
 - **`web.Idempotent` with `data/idemstore`** no longer runs the handler in
@@ -123,6 +137,10 @@ minor version may change the API.
 
 ### Fixed
 
+- The relay of v0.8.0 delivers beside a newer version, and after a rollback
+  to it: the outbox has the column `gosei_outbox_events.source` and the
+  table `gosei_outbox_rejected` again, which v0.9.0 dropped while v0.8.0
+  still read them. Nothing of this version uses either.
 - A failed job is retried when its backoff is over, not up to
   `JOBS__POLL_INTERVAL` later (#153).
 - The cause of a 5xx is in the log when an operation returns an error that
@@ -201,7 +219,8 @@ may also stay at v0.8.0.) The steps, in this order:
   exist`) and `events_deliveries_oldest_seconds` tell. Nothing is lost:
   v0.9.0 delivers what waits. **To roll back**, stop v0.9.0 and give the
   column back with its binary, `<app> migrate down outbox` (`gosei migrate
-  down outbox` in the project), before v0.8.0 starts.
+  down outbox` in the project), before v0.8.0 starts. (The release after
+  v0.9.0 gives the column back: neither is needed with it.)
 - **A module with a closed part** (`internal/<name>/internal/core`) becomes
   one package. While it builds, rename (`gopls rename`) the names both
   packages declare; `git mv internal/<name>/internal/core/*.go
