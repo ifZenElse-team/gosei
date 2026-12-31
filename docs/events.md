@@ -301,8 +301,10 @@ A handler that knows that trying again cannot help returns
 `gosei.Permanent(err)`: the outbox parks the delivery at once, after
 whatever attempt, with the error. A payload that does not decode is such a
 failure, and so is an answer of another service that refuses the call for
-good. [Jobs](jobs.md#permanent-failures) has the whole of it; it is the same
-for both.
+good. A handler that joins several failures (`errors.Join`) fails
+permanently only when every one of them is permanent.
+[Jobs](jobs.md#permanent-failures) has the whole of it; it is the same for
+both.
 
 ### What a handler needs of the request
 

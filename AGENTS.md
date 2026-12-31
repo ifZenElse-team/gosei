@@ -259,7 +259,8 @@ The repository holds several Go modules, tied together by `go.work`.
   gormdb hands its transaction to the outbox with `data.DB.WithTxExecutor`.
   A failure that is permanent (`gosei.IsPermanent`, `permanent.go`: marked
   with `gosei.Permanent`, or an error with a method `Permanent() bool`, as
-  `events.ErrUndecodable` and the errors of `httpclient` have) is parked at
+  `events.ErrUndecodable` and the errors of `httpclient` have; joined errors
+  only when every one of them is) is parked at
   once by the relay, the queue and the runner; none of them knows the
   packages whose errors say so.
 - **The documents of a project** (`README.md`, `AGENTS.md`) start with its

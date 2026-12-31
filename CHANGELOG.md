@@ -7,8 +7,22 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Upgrading from v0.10.0
+
+- **Joined errors** (`errors.Join`, `fmt.Errorf` with several `%w`) are
+  permanent only when every one of them is; before, the first that said
+  anything decided. A job or a delivery that returns a refusal joined with a
+  failure that may pass is now tried again, instead of parked. An error that
+  says nothing counts as one that may pass: where a sentinel is joined for
+  its name (`fmt.Errorf("%w: %w", errNotSent, err)`) and the work is to be
+  parked at once, mark the whole with `gosei.Permanent`.
+
 ### Fixed
 
+- `gosei.IsPermanent` of joined errors: a handler with one call per recipient
+  was parked at its first attempt when a 422 came before a 500, and the 500
+  was never tried again ([Permanent
+  failures](docs/jobs.md#permanent-failures)) (#159).
 - **`gosei remove` deleted the database of another checkout.** A git worktree
   or a second clone has the Compose name of the original, and so its
   database; `gosei list` offered `gosei remove` for a deleted one, which ran
