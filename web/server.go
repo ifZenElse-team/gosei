@@ -126,9 +126,11 @@ func WithViews(views fiber.Views) Option {
 
 // WithSignInPage names the page of the application where a person signs
 // in. A browser that opens a plain route for signed-in users without an
-// identity is redirected there, with the path it asked for in the query
-// parameter "next" (see LocalPath), instead of getting a 401. Without it,
-// the browser gets the error page.
+// identity is redirected there, with the page to come back to in the query
+// parameter "next" (see LocalPath), instead of getting a 401: the path it
+// asked for, the page that held a form it posted, or the page a request of
+// htmx was sent from — htmx is told with HX-Redirect, whatever it accepts.
+// Without a sign-in page, the browser gets the error page.
 func WithSignInPage(path string) Option {
 	return func(s *Server) { s.signInPage = path }
 }

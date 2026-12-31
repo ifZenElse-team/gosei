@@ -151,12 +151,28 @@ func (db *DB) Stop(context.Context) error {
 	return nil
 }
 
-// CheckHealth implements gosei.HealthChecker.
+// CheckHealth implements gosei.HealthChecker: it asks the database through
+// the pool, and tells a pool without a free connection from a database that
+// does not answer.
 func (db *DB) CheckHealth(ctx context.Context) error {
 	if db.pool == nil {
 		return errNotStarted
 	}
-	return db.pool.Ping(ctx)
+	conn, err := db.pool.Acquire(ctx)
+	if err != nil {
+		// Waiting for a connection of the pool that nobody gave back in time
+		// says nothing about the database: it was not asked.
+		if stat := db.pool.Stat(); errors.Is(err, context.DeadlineExceeded) && stat.AcquiredConns() >= stat.MaxConns() {
+			return fmt.Errorf("data: the pool is exhausted: all %d connections are in use, the database was not asked; "+
+				"look for transactions held during slow work, or raise DATABASE__MAX_CONNS: %w", stat.MaxConns(), err)
+		}
+		return fmt.Errorf("data: the database does not answer: %w", err)
+	}
+	defer conn.Release()
+	if err := conn.Ping(ctx); err != nil {
+		return fmt.Errorf("data: the database does not answer: %w", err)
+	}
+	return nil
 }
 
 // connect opens the pool and logs db.connected at level: info when the
@@ -238,6 +254,9 @@ func (db *DB) Conn(ctx context.Context) Querier {
 	if tx, ok := ctx.Value(txKey{db}).(pgx.Tx); ok {
 		return tx
 	}
+	if before, ok := db.BeforeCommit(ctx); ok {
+		return ownTx{db: db, before: before}
+	}
 	return db.Pool()
 }
 
@@ -261,7 +280,14 @@ func (db *DB) TxWith(ctx context.Context, opts pgx.TxOptions, fn func(ctx contex
 	}
 	after := &afterCommit{}
 	err := pgx.BeginTxFunc(ctx, db.Pool(), opts, func(tx pgx.Tx) error {
-		return fn(context.WithValue(context.WithValue(ctx, txKey{db}, tx), afterKey{db}, after))
+		ctx := context.WithValue(context.WithValue(ctx, txKey{db}, tx), afterKey{db}, after)
+		if err := fn(ctx); err != nil {
+			return err
+		}
+		if before, ok := db.BeforeCommit(ctx); ok && opts.AccessMode != pgx.ReadOnly {
+			return before(ctx)
+		}
+		return nil
 	})
 	if err != nil {
 		return err

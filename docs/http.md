@@ -125,6 +125,16 @@ rather than silently answered with the first page. Plain
 routes (`r.Fiber()`), the probes, `/metrics` and the documentation take
 any query.
 
+Parameters several inputs share go into a struct they embed, as
+`web.PageQuery` is. **Its type must be exported**: Huma reads exported fields
+only, and silently ignores the parameters of an embedded `paging` — they
+are missing in the document, refused as unknown, and their defaults are not
+applied. The operation cannot be refused at the start for it, since Huma
+does not say what type it registers; `web.Bind` refuses such an input on a
+page, naming the field, and the parameters of an operation are worth a
+look in `/docs`. A named field of a struct type with parameters
+(`Paging Paging`) is ignored the same way: embed it.
+
 A member that is a pointer to a struct (``Context *ContextRequest
 `json:"context,omitempty"` ``) is optional, and `null` is taken as absent;
 the document says it is an object.
@@ -161,6 +171,40 @@ its own.
 an object: Huma cannot document it there, and the server does not start,
 naming the member, the type that declares it and the struct to put the
 blank field into.
+
+#### A partial update
+
+In the body of a `PATCH`, a member left out stays as it is. For most
+members that is a pointer with `omitempty`, where `null` is taken as absent.
+A member that may also be **cleared** — nobody, no date — is a
+`web.Optional`, tagged `omitzero`:
+
+```go
+type UpdateIssueRequest struct {
+	Status     *string                 `json:"status,omitempty" enum:"open,done"`
+	AssigneeID web.Optional[uuid.UUID] `json:"assigneeId,omitzero"`
+	Estimate   web.Optional[int]       `json:"estimate,omitzero" minimum:"1"`
+}
+```
+
+| Sent | `AssigneeID` | Means |
+|---|---|---|
+| `{"status": "done"}` | `Set` false, `Value` nil | leave it |
+| `{"assigneeId": null}` | `Set` true, `Value` nil | nobody |
+| `{"assigneeId": "7c1f…"}` | `Set` true, `Value` the ID | that user |
+
+```go
+if in.AssigneeID.Set {
+	issue.AssigneeID = in.AssigneeID.Value // *uuid.UUID, nil for nobody
+}
+```
+
+The document has the member as optional and of the type or `null`
+(`assigneeId?: string | null` in `schema.d.ts`), and the tags of the member
+are the rules of its value. A form binds the same way: a field sent empty is
+`null` ([Server-rendered pages](pages.md#what-a-form-binds-to)). It is for
+scalars, times, UUIDs and lists; whether an object may be `null` is said by
+its struct (above).
 
 ### Lists
 
@@ -303,7 +347,10 @@ There is one error model: package `github.com/ifzenelse-team/gosei/problem`
 of the core holds it — `problem.Details` (status, errorCode, detail, field
 errors), the interface `problem.Carrier` of every error that has them, the
 constructors and the table of the codes derived from a status. The web
-module builds on it:
+module builds on it, and its constructors have the same names there:
+`Error`, `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`,
+`Invalid`, `InvalidAll` and `FieldError` (`problem.New` is `problem.Error`).
+`problem.At` is for the errors of both:
 
 | Kind of application or code | Return | Why |
 |---|---|---|
@@ -334,8 +381,8 @@ failure in `errors[]`: what is wrong, where, and the value found there.
   "status": 422,
   "detail": "validation failed",
   "errors": [
-    {"message": "expected length <= 200", "location": "body.name", "value": "…"},
-    {"message": "expected required property email to be present", "location": "body.email"}
+    {"message": "must be at most 200 characters long", "location": "body.name", "value": "…"},
+    {"message": "is required", "location": "body.email"}
   ],
   "errorCode": "invalid_argument",
   "requestId": "7bee4de5-01f6-4caa-85eb-6fde82693bbb"
@@ -348,6 +395,14 @@ failure in `errors[]`: what is wrong, where, and the value found there.
 location (`body.email`), without `value`, like a wrong value of the same
 member — also one that `dependentRequired` asks for. Read the location,
 never the message.
+
+The message is for the person who typed the value, the same from the API
+and in a form: `is required`, `must not be empty`, `must be at least 10
+characters long`, `must be at most 99`, `must be one of open, done`, `must
+be an e-mail address`, `must be a whole number`. A `pattern` is shown as it
+is unless the member says what it stands for:
+``Code string `json:"code" pattern:"^[A-Z]{3}$" patternDescription:"a currency, like EUR"` ``
+answers `must be a currency, like EUR`.
 
 A rule the tags cannot express — a format with a business meaning, "at
 least one of these fields", a rule across fields — is checked in code and
@@ -717,30 +772,56 @@ Idempotency-Replayed: true
 | the key again, the same request (method, path, query, body) | the kept answer, with `Idempotency-Replayed: true`; the handler does not run |
 | the key again, another request | 422 `idempotency_key_reused` |
 | the key again while the first has not ended | 409 `idempotency_key_in_use`: repeat it later |
-| the key again after an answer that is not a 2xx | the operation runs again: nothing was kept |
+| the key again after an answer that is not a 2xx | the operation runs again: nothing was kept — unless the handler had committed something in the database; then its answer is kept like a 2xx |
+| the key again, after a crash between the commit of the effect and the record of its answer | 409 `idempotency_answer_lost`: it was applied; read what it made |
 
 - **A key is the caller's.** It is kept per signed-in user (per client
   address for an anonymous caller) and per operation: no caller ever gets
   the answer kept for another.
-- **The answer is kept with the effect.** `idemstore` runs the handler in
-  a transaction that what it writes through the database module joins —
-  `db.Tx`, `db.Conn`, the outbox, the queue of jobs —, and records the
-  answer in it before the commit: after a crash, a repeat gets the answer
-  if and only if the effect is there. An answer other than a 2xx rolls the
-  transaction back. With GORM, `idemstore.New(db, idemstore.WithTx(orm.Tx))`.
-  The transaction lasts as long as the handler, calls to other services
-  included: keep them within their timeouts.
+- **The effect is applied once.** `idemstore` holds no transaction and no
+  connection while the handler runs, so a handler may wait for another
+  service: a service that hangs costs waiting requests, not the pool of
+  connections. It claims the key before the handler; what the handler
+  commits marks the claim as applied *in the handler's own transaction*
+  (`db.Tx`, `orm.Tx`, or the single statement run through `db.Conn` or
+  `orm.Conn`); and it records the answer right after the handler. What a
+  repeat finds:
+
+  | The first request | A repeat |
+  |---|---|
+  | crashed before its effect committed | runs the operation, as soon as the claim is free: a minute after the crash (409 `idempotency_key_in_use` until then) |
+  | committed, and its answer was recorded | gets the answer |
+  | committed, and crashed before its answer was recorded — the milliseconds between the two | is refused, 409 `idempotency_answer_lost`; never applied again |
+  | is still running | is refused, 409 `idempotency_key_in_use`; the claim is renewed for as long as the handler runs |
+  | was frozen for longer than its claim, and wakes up after a repeat took over | the late one cannot commit: its transaction fails, 500 |
+
+- **Write the effect in one `db.Tx`**, after the calls to other services.
+  The guarantee is about commits: of a handler that commits twice, a crash
+  in between leaves the first half, and a repeat is told
+  `idempotency_answer_lost`. A handler that commits and then answers with an
+  error has its error kept, since running it again would commit again:
+  refuse first, or inside the transaction, which rolls back. Not covered
+  are writes past the context: `db.Pool()`, and GORM's `Raw("INSERT …")`
+  outside `orm.Tx`.
+- **What it costs**: with a key, three short statements more (the claim,
+  the answer, the removal of old ones), one more in each transaction, and a
+  transaction around each single statement. A request without a key costs
+  nothing.
 - Without `idemstore` each instance keeps the answers in its memory, after
   the effect — the start says so (`web.idempotency.local`); right for
   tests and an application without a database.
 - **The key of the effect goes on.** A handler that asks another service
   for an effect makes the key of that request from `web.IdempotencyKey(ctx)`
   and the caller, so that a repeat after a crash, which runs the handler
-  again, asks for the same effect:
+  again, asks for the same effect. The other service refuses that key with
+  another body (422 `idempotency_key_reused`): everything the body is made
+  of must be the same on a repeat too, such as an ID you generate.
 
   ```go
   key := "orders:" + customer + ":" + web.IdempotencyKey(ctx) // "" without a key: use the ID of the order
-  auth, err := m.billing.Authorize(ctx, &billingv1.AuthorizeRequest{IdempotencyKey: key, …})
+  req, err := httpclient.NewJSONRequest(ctx, http.MethodPost, "/v1/authorizations", authorizeRequest{…})
+  …
+  req.Header.Set(httpclient.HeaderIdempotencyKey, key)
   ```
 
 It is checked after the rate limits and the access, before the input is
@@ -1147,9 +1228,16 @@ func (h *handler) importAddresses(ctx context.Context, in *ImportInput) (*Import
 
 - **Parts.** A `huma.FormFile` is one file, `[]huma.FormFile` several in
   one part; `contentType` lists the media types accepted
-  (`"text/csv,text/plain"`), any by default. A value part is a string or a
-  number with a `form` tag; every part is required unless it says
-  `required:"false"`.
+  (`"text/csv,text/plain"`, `"image/*"`), any by default. A value part is a
+  string or a number with a `form` tag; every part is required unless it
+  says `required:"false"`.
+- **The media type is what the client says it is.** A file declared as a
+  type that is not in the list is refused; one *declared* `image/png` may
+  still hold anything. Where it matters, look at the content in the handler
+  — `http.DetectContentType` of the first 512 bytes, or better the decoder
+  of the format —, and never serve a file of a user under the origin of the
+  site other than with `web.Attachment`
+  ([Streaming responses](#streaming-responses)).
 - **Limits.** The whole body is read before the handler runs and must fit
   `WEB__BODY_LIMIT` (4 MiB by default): raise it for larger files.
   `op.MaxBodyBytes` lowers the limit for one operation, never raises it. A

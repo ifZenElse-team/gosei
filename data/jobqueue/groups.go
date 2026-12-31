@@ -127,15 +127,14 @@ func (q *Queue) inTx(ctx context.Context, doing string, stmts ...statement) erro
 		}
 		return nil
 	}
-	err := pgx.BeginFunc(ctx, q.db.Pool(), func(tx pgx.Tx) error {
+	return wrap(doing, q.db.Tx(ctx, func(ctx context.Context) error {
 		for _, st := range stmts {
-			if _, err := tx.Exec(ctx, st.sql, st.args...); err != nil {
+			if _, err := q.db.Conn(ctx).Exec(ctx, st.sql, st.args...); err != nil {
 				return err
 			}
 		}
 		return nil
-	})
-	return wrap(doing, err)
+	}))
 }
 
 type statement struct {

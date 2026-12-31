@@ -25,6 +25,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -37,6 +38,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -63,10 +65,22 @@ type Client struct {
 }
 
 // New runs an application made of the given modules plus an HTTP server and
-// returns a client for it. Options configure the server.
+// returns a client for it. Options configure the server; NewWithConfig
+// takes its settings too.
 func New(t testing.TB, modules []gosei.Module, opts ...web.Option) *Client {
 	t.Helper()
 	return run(t, web.Config{Host: "127.0.0.1"}, modules, opts)
+}
+
+// NewWithConfig is New with settings of the server that are not their zero
+// value: a larger body limit for a test that uploads, say. Host and Port
+// are those of New, whatever cfg says.
+//
+//	c := webtest.NewWithConfig(t, web.Config{BodyLimit: 20 << 20}, []gosei.Module{attachments.New(db)})
+func NewWithConfig(t testing.TB, cfg web.Config, modules []gosei.Module, opts ...web.Option) *Client {
+	t.Helper()
+	cfg.Host, cfg.Port = "127.0.0.1", 0
+	return run(t, cfg, modules, opts)
 }
 
 // NewBehindProxy is New with the server configured as a deployment behind
@@ -351,6 +365,10 @@ func (c *Client) send(method, path string, reader io.Reader, contentType string)
 	}
 
 	res, err := c.http.Do(req)
+	if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
+		c.t.Fatalf("webtest: %s %s: the server closed the connection while the request was sent, as it does with a body over its limit "+
+			"(web.Config.BodyLimit, 4 MiB by default; NewWithConfig raises it): %v", method, path, err)
+	}
 	if err != nil {
 		c.t.Fatalf("webtest: %s %s: %v", method, path, err)
 	}
