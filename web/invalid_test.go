@@ -48,7 +48,7 @@ func (forms) Routes(r *web.Router) {
 	})
 	huma.Post(api, "/coded", func(_ context.Context, in *codedInput) (*struct{}, error) {
 		if len(in.Body.Slug) > 5 {
-			return nil, web.Invalid(web.FieldError("body.slug", "expected length <= 5", in.Body.Slug))
+			return nil, web.Invalid(web.FieldError("body.slug", "must be at most 5 characters long", in.Body.Slug))
 		}
 		return nil, nil
 	})
@@ -59,7 +59,7 @@ func (forms) Routes(r *web.Router) {
 		if err := c.Bind().JSON(&body); err != nil {
 			return err
 		}
-		return web.Invalid(web.FieldError("body.slug", "expected length <= 5", body.Slug))
+		return web.Invalid(web.FieldError("body.slug", "must be at most 5 characters long", body.Slug))
 	})
 }
 
@@ -158,18 +158,18 @@ func TestMissingMemberIsReportedAtItsLocation(t *testing.T) {
 		want []web.ErrorDetail
 	}{
 		{"top level", `{}`, []web.ErrorDetail{
-			{Location: "body.slug", Message: "expected required property slug to be present"},
+			{Location: "body.slug", Message: "is required"},
 		}},
 		{"nested", `{"slug":"a","fields":[{"key":"k"},{}]}`, []web.ErrorDetail{
-			{Location: "body.fields[1].key", Message: "expected required property key to be present"},
+			{Location: "body.fields[1].key", Message: "is required"},
 		}},
 		{"dependent", `{"slug":"a","min":1}`, []web.ErrorDetail{
-			{Location: "body.max", Message: "expected property max to be present when min is present"},
+			{Location: "body.max", Message: "is required when min is given"},
 		}},
 		{"next to a wrong value", `{"slug":"toolong","fields":[{"key":""},{}]}`, []web.ErrorDetail{
-			{Location: "body.fields[0].key", Message: "expected length >= 1", Value: ""},
-			{Location: "body.fields[1].key", Message: "expected required property key to be present"},
-			{Location: "body.slug", Message: "expected length <= 5", Value: "toolong"},
+			{Location: "body.fields[0].key", Message: "must not be empty", Value: ""},
+			{Location: "body.fields[1].key", Message: "is required"},
+			{Location: "body.slug", Message: "must be at most 5 characters long", Value: "toolong"},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

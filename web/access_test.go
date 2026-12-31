@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -597,4 +598,44 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// TestSignInComesBackToAPageThatExists: what a browser and htmx send when
+// the session is over, and where the person comes back to.
+func TestSignInComesBackToAPageThatExists(t *testing.T) {
+	c := webtest.New(t, []gosei.Module{webtest.Auth(), guarded{}}, web.WithSignInPage("/sign-in")).WithoutRedirects()
+	site := c.URL("")
+	for name, tc := range map[string]struct {
+		method, path string
+		header       map[string]string
+		next         string
+	}{
+		"a form, from the page that holds it":     {"POST", "/pages/form", map[string]string{"Accept": "text/html", "Referer": site + "/pages/signed-in?tab=2"}, "/pages/signed-in?tab=2"},
+		"a form, without a Referer":               {"POST", "/pages/form", map[string]string{"Accept": "text/html"}, "/"},
+		"a form, from a path only a POST answers": {"POST", "/pages/form", map[string]string{"Accept": "text/html", "Referer": site + "/pages/form"}, "/"},
+		"a form, from another site":               {"POST", "/pages/form", map[string]string{"Accept": "text/html", "Referer": "https://evil.example/pages/signed-in"}, "/"},
+		"a form, from the other host in the path": {"POST", "/pages/form", map[string]string{"Accept": "text/html", "Referer": site + "//evil.example/pages"}, "/"},
+		"a form, from the sign-in page":           {"POST", "/pages/form", map[string]string{"Accept": "text/html", "Referer": site + "/sign-in?next=%2Fpages"}, "/"},
+		"htmx, a fragment polled":                 {"GET", "/pages/signed-in", map[string]string{"Accept": "*/*", "HX-Request": "true", "HX-Current-URL": site + "/pages/public?q=a"}, "/pages/public?q=a"},
+		"htmx, a form":                            {"POST", "/pages/form", map[string]string{"Accept": "*/*", "HX-Request": "true", "HX-Current-URL": site + "/pages/public"}, "/pages/public"},
+		"htmx, a page of another site":            {"GET", "/pages/signed-in", map[string]string{"Accept": "*/*", "HX-Request": "true", "HX-Current-URL": "https://evil.example/pages/public"}, "/"},
+		"htmx, an address not a URL":              {"GET", "/pages/signed-in", map[string]string{"Accept": "*/*", "HX-Request": "true", "HX-Current-URL": "://"}, "/"},
+	} {
+		client := c
+		for k, v := range tc.header {
+			client = client.With(k, v)
+		}
+		res := client.Do(tc.method, tc.path, nil)
+		got, status := res.Header.Get("Location"), http.StatusSeeOther
+		if tc.header["HX-Request"] != "" {
+			got, status = res.Header.Get("HX-Redirect"), http.StatusUnauthorized
+		}
+		if want := "/sign-in?next=" + url.QueryEscape(tc.next); res.Status != status || got != want {
+			t.Errorf("%s: %d to %q, want %d to %q", name, res.Status, got, status, want)
+		}
+	}
+	// A user without the role is not sent to sign in, with htmx either.
+	if res := c.As(alice).With("HX-Request", "true").Get("/pages/admin").RequireStatus(http.StatusForbidden); res.Header.Get("HX-Redirect") != "" {
+		t.Error("a 403 is sent to the sign-in page")
+	}
 }

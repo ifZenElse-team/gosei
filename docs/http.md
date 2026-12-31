@@ -717,30 +717,56 @@ Idempotency-Replayed: true
 | the key again, the same request (method, path, query, body) | the kept answer, with `Idempotency-Replayed: true`; the handler does not run |
 | the key again, another request | 422 `idempotency_key_reused` |
 | the key again while the first has not ended | 409 `idempotency_key_in_use`: repeat it later |
-| the key again after an answer that is not a 2xx | the operation runs again: nothing was kept |
+| the key again after an answer that is not a 2xx | the operation runs again: nothing was kept — unless the handler had committed something in the database; then its answer is kept like a 2xx |
+| the key again, after a crash between the commit of the effect and the record of its answer | 409 `idempotency_answer_lost`: it was applied; read what it made |
 
 - **A key is the caller's.** It is kept per signed-in user (per client
   address for an anonymous caller) and per operation: no caller ever gets
   the answer kept for another.
-- **The answer is kept with the effect.** `idemstore` runs the handler in
-  a transaction that what it writes through the database module joins —
-  `db.Tx`, `db.Conn`, the outbox, the queue of jobs —, and records the
-  answer in it before the commit: after a crash, a repeat gets the answer
-  if and only if the effect is there. An answer other than a 2xx rolls the
-  transaction back. With GORM, `idemstore.New(db, idemstore.WithTx(orm.Tx))`.
-  The transaction lasts as long as the handler, calls to other services
-  included: keep them within their timeouts.
+- **The effect is applied once.** `idemstore` holds no transaction and no
+  connection while the handler runs, so a handler may wait for another
+  service: a service that hangs costs waiting requests, not the pool of
+  connections. It claims the key before the handler; what the handler
+  commits marks the claim as applied *in the handler's own transaction*
+  (`db.Tx`, `orm.Tx`, or the single statement run through `db.Conn` or
+  `orm.Conn`); and it records the answer right after the handler. What a
+  repeat finds:
+
+  | The first request | A repeat |
+  |---|---|
+  | crashed before its effect committed | runs the operation, as soon as the claim is free: a minute after the crash (409 `idempotency_key_in_use` until then) |
+  | committed, and its answer was recorded | gets the answer |
+  | committed, and crashed before its answer was recorded — the milliseconds between the two | is refused, 409 `idempotency_answer_lost`; never applied again |
+  | is still running | is refused, 409 `idempotency_key_in_use`; the claim is renewed for as long as the handler runs |
+  | was frozen for longer than its claim, and wakes up after a repeat took over | the late one cannot commit: its transaction fails, 500 |
+
+- **Write the effect in one `db.Tx`**, after the calls to other services.
+  The guarantee is about commits: of a handler that commits twice, a crash
+  in between leaves the first half, and a repeat is told
+  `idempotency_answer_lost`. A handler that commits and then answers with an
+  error has its error kept, since running it again would commit again:
+  refuse first, or inside the transaction, which rolls back. Not covered
+  are writes past the context: `db.Pool()`, and GORM's `Raw("INSERT …")`
+  outside `orm.Tx`.
+- **What it costs**: with a key, three short statements more (the claim,
+  the answer, the removal of old ones), one more in each transaction, and a
+  transaction around each single statement. A request without a key costs
+  nothing.
 - Without `idemstore` each instance keeps the answers in its memory, after
   the effect — the start says so (`web.idempotency.local`); right for
   tests and an application without a database.
 - **The key of the effect goes on.** A handler that asks another service
   for an effect makes the key of that request from `web.IdempotencyKey(ctx)`
   and the caller, so that a repeat after a crash, which runs the handler
-  again, asks for the same effect:
+  again, asks for the same effect. The other service refuses that key with
+  another body (422 `idempotency_key_reused`): everything the body is made
+  of must be the same on a repeat too, such as an ID you generate.
 
   ```go
   key := "orders:" + customer + ":" + web.IdempotencyKey(ctx) // "" without a key: use the ID of the order
-  auth, err := m.billing.Authorize(ctx, &billingv1.AuthorizeRequest{IdempotencyKey: key, …})
+  req, err := httpclient.NewJSONRequest(ctx, http.MethodPost, "/v1/authorizations", authorizeRequest{…})
+  …
+  req.Header.Set(httpclient.HeaderIdempotencyKey, key)
   ```
 
 It is checked after the rate limits and the access, before the input is

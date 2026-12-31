@@ -332,9 +332,11 @@ func (s *Server) guard(rule accessRule, limits []rateLimit, refused Refusal) fib
 		if err == nil {
 			return c.Next()
 		}
-		if s.signInPage != "" && errors.Is(err, auth.ErrUnauthenticated) && acceptsHTML(c) {
-			target := s.signInPage + "?next=" + url.QueryEscape(string(c.Request().RequestURI()))
-			if c.Get("HX-Request") == "true" {
+		// htmx accepts "*/*": it is a page all the same.
+		htmx := c.Get("HX-Request") == "true"
+		if s.signInPage != "" && errors.Is(err, auth.ErrUnauthenticated) && (htmx || acceptsHTML(c)) {
+			target := s.signInPage + "?next=" + url.QueryEscape(s.pageOf(c, htmx))
+			if htmx {
 				// htmx follows this header; it would swap a redirect.
 				c.Set("HX-Redirect", target)
 				return err
@@ -343,6 +345,36 @@ func (s *Server) guard(rule accessRule, limits []rateLimit, refused Refusal) fib
 		}
 		return refuse(c, err)
 	}
+}
+
+// pageOf is where a person refused for want of an identity goes back to
+// after signing in: the page they were on, a path of this site that a GET
+// answers. That is the page asked for; for a request htmx sends — a
+// fragment, a poll — the page it was sent from; for a form posted, the page
+// that held it, since its own path may answer a POST only. "/" when there
+// is no such page.
+func (s *Server) pageOf(c fiber.Ctx, htmx bool) string {
+	from := ""
+	switch get := c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead; {
+	case htmx && c.Get("HX-Current-URL") != "":
+		from = c.Get("HX-Current-URL")
+	case get:
+		return LocalPath(string(c.Request().RequestURI()))
+	default:
+		from = c.Get(fiber.HeaderReferer)
+	}
+	u, err := url.Parse(from)
+	if err != nil || !strings.EqualFold(u.Host, string(c.Request().Host())) || u.Path == s.signInPage {
+		return "/"
+	}
+	want := segments(u.EscapedPath())
+	for _, r := range s.plainRoutes {
+		if r.methods != nil && !slices.Contains(r.methods, fiber.MethodGet) || !matches(segments(r.path), want) {
+			continue
+		}
+		return LocalPath(u.RequestURI())
+	}
+	return "/"
 }
 
 // LocalPath returns next when it is a path of this site — what a sign-in

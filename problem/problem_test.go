@@ -148,3 +148,10 @@ func TestARuleIsReturnedAtItsPlace(t *testing.T) {
 		t.Error("an error without details changed")
 	}
 }
+
+func TestErrorIsNew(t *testing.T) {
+	d, ok := problem.From(problem.Error(402, "card_declined", "the card was declined", problem.FieldError("body.card", "declined", nil)))
+	if !ok || d.Status != 402 || d.Code != "card_declined" || d.Detail != "the card was declined" || len(d.Fields) != 1 {
+		t.Fatalf("%+v", d)
+	}
+}
