@@ -7,6 +7,31 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Added
+
+- `gosei dev` and `gosei db` tell a database that refuses the project from
+  one that does not answer: a PostgreSQL of another project on the same
+  port is named — its container, its project — with the two ways out,
+  before anything is built; the project's own database created with other
+  settings is recognised too (#150).
+
+### Changed
+
+- `gosei new` and `gosei add db` no longer give every project the ports
+  8080 and 5432: a new project gets the first ports from there up that no
+  other project of the machine has and nothing listens on. `--port` and
+  `--db-port` win as before; existing projects keep their ports (#150).
+- The closing block of `gosei new` names the address of the database (#150).
+
+### Fixed
+
+- A `docker compose up` that fails ends with the cause Docker named and the
+  next step — Docker not running, the port taken and by whom, the image not
+  pulled, no address range left for a network, the container unhealthy or
+  stopped — instead of "is Docker running, is the port free?" (#150).
+- The CLI reads a quoted value of `.env` followed by a comment, or with
+  escapes, as the application does (#150).
+
 ## [v0.9.0] — 2026-12-26
 
 ### Upgrading from v0.8.0
