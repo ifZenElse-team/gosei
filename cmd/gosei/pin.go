@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -127,6 +132,12 @@ func pinFramework(ctx context.Context, e env, u *ui, ref string) error {
 		return fmt.Sprintf("%d modules", len(modules)), nil
 	})
 	if err != nil {
+		var gone *moduleWithoutVersion
+		if errors.As(err, &gone) && resolved[corePath] != "" {
+			// gosei has the version and the module has not: it was dropped.
+			return fmt.Errorf("gosei %s has no module %s: delete its imports, and its require in go.mod, first%s\n%w\ngo.mod is unchanged",
+				ref, gone.module, listed(importsOf(e.dir, gone.module)), err)
+		}
 		return fmt.Errorf("%w\ngo.mod is unchanged", err)
 	}
 	for _, m := range modules {
@@ -177,8 +188,17 @@ func pinFramework(ctx context.Context, e env, u *ui, ref string) error {
 	})
 	if err != nil {
 		restore()
+		var where []string
+		for _, p := range packagesNotFound(output.String()) {
+			where = append(where, importsOf(e.dir, p)...)
+		}
+		if len(where) > 0 {
+			err = fmt.Errorf("the project imports packages gosei %s does not have; delete these imports, with the code that uses them, and pin again "+
+				"(the notes of the release, CHANGELOG.md, say what replaces a package):%s\n\n%w", ref, listed(where), err)
+		}
 		return fmt.Errorf("%w\n\n%s\ngo.mod and go.sum are as they were", err, strings.TrimSpace(output.String()))
 	}
+	noteEarlierLayout(u, e.dir)
 	u.outro("The project requires gosei at "+ref, []string{"go build ./...", "go test ./..."}, nil)
 	return nil
 }
@@ -240,7 +260,7 @@ func resolveModule(ctx context.Context, e env, dir, m, ref string) (string, erro
 			return "", fmt.Errorf("the Go module proxy cannot be reached to resolve %s (offline?): %s", ref, said)
 		case strings.Contains(said, "unknown revision"), strings.Contains(said, "no matching versions"),
 			strings.Contains(said, "404 Not Found"), strings.Contains(said, "410 Gone"):
-			return "", fmt.Errorf("%s has no version %s: neither a release, a commit nor a branch of the repository has that name (go: %s)", m, ref, said)
+			return "", &moduleWithoutVersion{m, fmt.Sprintf("%s has no version %s: neither a release, a commit nor a branch of the repository has that name (go: %s)", m, ref, said)}
 		}
 		return "", fmt.Errorf("%s at %s cannot be resolved: %w\n%s", m, ref, err, said)
 	}
@@ -249,6 +269,70 @@ func resolveModule(ctx context.Context, e env, dir, m, ref string) (string, erro
 		return "", fmt.Errorf("go list -m %s@%s said nothing of a version: %s", m, ref, strings.TrimSpace(out.String()))
 	}
 	return info.Version, nil
+}
+
+// moduleWithoutVersion is the error of a module that has no version of the
+// name asked for.
+type moduleWithoutVersion struct{ module, message string }
+
+func (e *moduleWithoutVersion) Error() string { return e.message }
+
+// notFound is a line of "go mod tidy" about a package of gosei no module
+// has: "<package>: module … found (v0.9.0), but does not contain package …".
+var notFound = regexp.MustCompile(`(?m)(` + regexp.QuoteMeta(corePath) + `/[\w./-]+): (?:module |cannot find |no required )`)
+
+// packagesNotFound lists the packages of gosei that go, in the output of
+// "go mod tidy", says it cannot find.
+func packagesNotFound(said string) []string {
+	var found []string
+	for _, m := range notFound.FindAllStringSubmatch(said, -1) {
+		if !slices.Contains(found, m[1]) {
+			found = append(found, m[1])
+		}
+	}
+	return found
+}
+
+// importsOf lists where the Go files of the project at dir import the
+// package or one below it: "main_test.go:12 imports …".
+func importsOf(dir, pkg string) []string {
+	var found []string
+	_ = filepath.WalkDir(dir, func(file string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if n := d.Name(); file != dir && (n == "node_modules" || n == "vendor" || n == "testdata" || strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(file, ".go") {
+			return nil
+		}
+		fset := token.NewFileSet()
+		parsed, err := parser.ParseFile(fset, file, nil, parser.ImportsOnly)
+		if err != nil {
+			return nil
+		}
+		for _, imp := range parsed.Imports {
+			p := strings.Trim(imp.Path.Value, "`\"")
+			if p == pkg || strings.HasPrefix(p, pkg+"/") {
+				rel, _ := filepath.Rel(dir, file)
+				found = append(found, fmt.Sprintf("%s:%d imports %s", filepath.ToSlash(rel), fset.Position(imp.Pos()).Line, p))
+			}
+		}
+		return nil
+	})
+	return found
+}
+
+// listed is lines under a sentence.
+func listed(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	return "\n  " + strings.Join(lines, "\n  ")
 }
 
 // unreachable reports whether the go command failed for want of the

@@ -397,6 +397,22 @@ release, one named migration of one sequence, as it always was.
 The warning `db.migration.changed` names the one to run: `redo` for the
 last migration, `db reset` for an earlier one.
 
+Rarely, an applied migration has to be edited for good: it refers to
+something that no longer exists, so it fails on an empty database, and a new
+migration cannot help. Edit it so that it runs, put what existing databases
+need into a new migration, and accept the change in each of them:
+
+```sh
+gosei migrate accept 2          # show how 00002_… differs from what was applied; record nothing
+gosei migrate accept 2 --yes    # record the file as it is now
+gosei migrate accept 2 billing  # of a module that ships its own migrations
+```
+
+(In a deployment it is a command of the binary, `./app migrate accept 2
+--yes`.) It writes the checksum and the text only — no schema, and not which
+versions are applied — so it runs in production too. The change is no longer
+reported, and a rollback of that version runs the `Down` of the new file.
+
 A database whose migrations were applied without recording their text gets
 it at the next start: the files as they are then count as the ones applied,
 and a file edited before that start is not detected.

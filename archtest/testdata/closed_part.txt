@@ -1,0 +1,52 @@
+A module whose logic is in the closed part gosei wrote up to v0.8.0, with an
+event named by an alias in api.go, and one with a package below internal/
+accepted by a directive; a package of a module elsewhere passes.
+
+-- go.mod --
+module example.com/shop
+-- internal/orders/module.go --
+package orders
+
+import "example.com/shop/internal/orders/internal/core"
+
+type Module struct{ service *core.Service }
+
+func (m *Module) Name() string { return "orders" }
+-- internal/orders/api.go --
+package orders
+
+import "example.com/shop/internal/orders/internal/core"
+
+type Created = core.Created
+-- internal/orders/internal/core/dto.go --
+// Package core is the closed part.
+package core
+
+type OrderResponse struct{}
+-- internal/orders/internal/core/service.go --
+package core
+
+type Service struct{}
+
+type Created struct{}
+
+func (Created) EventName() string { return "orders.created" }
+-- internal/orders/internal/core/service_test.go --
+package core_test
+-- internal/invoices/module.go --
+package invoices
+
+type Module struct{}
+
+func (m *Module) Name() string { return "invoices" }
+-- internal/invoices/api.go --
+package invoices
+-- internal/invoices/internal/pdf/pdf.go --
+// archtest:allow generated code, kept apart
+package pdf
+-- internal/invoices/layout/layout.go --
+package layout
+-- internal/invoices/internal/testdata/x.go --
+package x
+-- internal/kit/internal/core/core.go --
+package core

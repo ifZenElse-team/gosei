@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing/fstest"
 	"text/tabwriter"
@@ -217,7 +218,7 @@ func (db *DB) migrateUp(ctx context.Context) error {
 		last, _ := p.GetDBVersion(ctx)
 		for _, c := range changed {
 			db.log.WarnContext(ctx, "db.migration.changed", "migrations", ms.name(), "version", c.version, "file", c.path,
-				"detail", ms.changedAdvice(c.version == last))
+				"detail", ms.changedAdvice(c.version, c.version == last))
 		}
 		version, _ := p.GetDBVersion(ctx)
 		if ms.module == "" {
@@ -232,7 +233,7 @@ func (db *DB) migrateUp(ctx context.Context) error {
 // changedAdvice says what to do about an applied migration whose file
 // changed: in development, the commands that apply the new file; anywhere
 // else, a new migration. last tells that it is the last one applied.
-func (ms migrationSet) changedAdvice(last bool) string {
+func (ms migrationSet) changedAdvice(version int64, last bool) string {
 	fix := `"gosei db reset" (empty the database; every migration is applied again)`
 	if last {
 		redo := "gosei migrate redo"
@@ -241,8 +242,13 @@ func (ms migrationSet) changedAdvice(last bool) string {
 		}
 		fix = `"` + redo + `" (it rolls the migration back as it was applied and applies the file again)`
 	}
+	accept := fmt.Sprintf("gosei migrate accept %d", version)
+	if ms.module != "" {
+		accept += " " + ms.module
+	}
 	return "the file differs from the one applied; the database has the schema of the old file. " +
-		"In development run " + fix + ". Anywhere else, never edit an applied migration: put the change into a new one"
+		"In development run " + fix + ". Anywhere else, never edit an applied migration: put the change into a new one. " +
+		"A change the database needs nothing of — the file could not run on an empty database any more — is accepted with \"" + accept + "\""
 }
 
 // An empty migration — the skeleton "gosei gen migration" writes, before
@@ -498,7 +504,7 @@ func (r replacedFile) Open(name string) (fs.File, error) {
 func (db *DB) Commands() []gosei.Command {
 	return []gosei.Command{{
 		Name:    "migrate",
-		Summary: "apply or inspect database migrations (up, status, down [module])",
+		Summary: "apply or inspect database migrations (up, status, down [module], accept <version>)",
 		Run:     db.migrateCommand,
 	}}
 }
@@ -513,6 +519,10 @@ Actions:
   down <module>    roll back the last applied migration of a module that ships its own
   redo [module]    roll back the last applied migration and apply it again: after its file
                    was edited in development (the rollback runs the file as it was applied)
+  accept <version> [module] [--yes]
+                   accept a reviewed change of an applied migration: record the file as it is
+                   now, so that it is no longer reported as changed. It shows the difference and
+                   changes no schema; without --yes nothing is recorded
   reset [--yes]    empty the schemas the application uses (its search_path) and apply every
                    migration again. Without --yes it only lists what it would drop
 
@@ -522,7 +532,7 @@ APP__ENV=local. No flag overrides that.
 
 func (db *DB) migrateCommand(ctx context.Context, out io.Writer, args []string) error {
 	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
-	yes := fs.Bool("yes", false, "reset: drop without asking")
+	yes := fs.Bool("yes", false, "reset: drop; accept: record")
 	fs.SetOutput(out)
 	fs.Usage = func() { fmt.Fprint(out, migrateUsage) }
 	if err := fs.Parse(args); err != nil {
@@ -531,14 +541,30 @@ func (db *DB) migrateCommand(ctx context.Context, out io.Writer, args []string) 
 		}
 		return err
 	}
-	action := fs.Arg(0)
-	if action != "" {
-		// The flags may follow the action: "migrate reset --yes".
+	// The flags may follow the action and its arguments: "migrate reset
+	// --yes", "migrate accept 2 --yes".
+	var words []string
+	for fs.NArg() > 0 {
+		words = append(words, fs.Arg(0))
 		if err := fs.Parse(fs.Args()[1:]); err != nil {
 			return err
 		}
 	}
-	module := fs.Arg(0)
+	word := func(i int) string {
+		if i < len(words) {
+			return words[i]
+		}
+		return ""
+	}
+	action, module := word(0), word(1)
+	var version int64
+	if action == "accept" {
+		var err error
+		if version, err = strconv.ParseInt(word(1), 10, 64); err != nil || version < 1 {
+			return fmt.Errorf("migrate accept: say which migration, by its version: \"migrate accept 2\" for 00002_….sql, \"migrate accept 2 <module>\" for one of a module; got %q", word(1))
+		}
+		module = word(2)
+	}
 	if action == "" {
 		fmt.Fprint(out, migrateUsage)
 		return errors.New("migrate: an action is required")
@@ -574,6 +600,8 @@ func (db *DB) migrateCommand(ctx context.Context, out io.Writer, args []string) 
 		return db.migrateDown(ctx, out, module, false)
 	case "redo":
 		return db.migrateDown(ctx, out, module, true)
+	case "accept":
+		return db.migrateAccept(ctx, out, module, version, *yes)
 	case "reset":
 		return db.migrateReset(ctx, out, *yes)
 	default:
@@ -628,7 +656,8 @@ func (db *DB) migrateStatus(ctx context.Context, out io.Writer) error {
 	if changed > 0 {
 		fmt.Fprintf(out, "\n%d applied migration(s) changed after they were applied: the database has the schema of the old file.\n"+
 			"In development, \"gosei migrate redo\" applies the last one again (rolled back as it was applied), and\n"+
-			"\"gosei db reset\" empties the database. Anywhere else, never edit an applied migration: put the change into a new one.\n", changed)
+			"\"gosei db reset\" empties the database. Anywhere else, never edit an applied migration: put the change into a new one.\n"+
+			"\"gosei migrate accept <version>\" shows a change and records it as reviewed.\n", changed)
 	}
 	return nil
 }
@@ -725,6 +754,122 @@ func (db *DB) migrateDown(ctx context.Context, out io.Writer, module string, red
 		return errors.New("migrate: the application has no project migrations (data.WithMigrations)")
 	}
 	return fmt.Errorf("migrate: no module %q with migrations", module)
+}
+
+// migrateAccept records the file of an applied migration as it is now in
+// place of the text that was applied, after showing the difference: the
+// change was reviewed, and the database needs nothing of it. It writes the
+// checksum and the text only, no schema and not what is applied. Without yes
+// it shows the difference and fails. It is no command of development only:
+// the databases that hold the old text are the ones in production.
+func (db *DB) migrateAccept(ctx context.Context, out io.Writer, module string, version int64, yes bool) error {
+	i := slices.IndexFunc(db.migrations, func(ms migrationSet) bool { return ms.module == module })
+	if i < 0 {
+		if module == "" {
+			return errors.New("migrate accept: the application has no project migrations (data.WithMigrations); name the module: \"migrate accept <version> <module>\"")
+		}
+		return fmt.Errorf("migrate accept: no module %q with migrations", module)
+	}
+	ms := db.migrations[i]
+	sqlDB := stdlib.OpenDBFromPool(db.pool)
+	defer func() { _ = sqlDB.Close() }()
+	p, err := ms.provider(sqlDB, false)
+	if err != nil {
+		return ms.wrap(err)
+	}
+	path := sourceOf(p, version)
+	if path == "" {
+		return ms.wrap(fmt.Errorf("migrate accept: no file has the version %d", version))
+	}
+	recorded, err := readChecksums(ctx, db.pool, ms.table)
+	if err != nil {
+		return ms.wrap(err)
+	}
+	old, ok := recorded[version]
+	if !ok {
+		return ms.wrap(fmt.Errorf("migrate accept: %s is not recorded as applied in this database, so there is no change to accept", path))
+	}
+	text, sum := ms.read(path)
+	if sum == "" {
+		return ms.wrap(fmt.Errorf("migrate accept: %s cannot be read", path))
+	}
+	if sum == old {
+		fmt.Fprintf(out, "%s is the file that was applied: nothing to accept\n", path)
+		return nil
+	}
+	before, err := appliedText(ctx, db.pool, ms.table, version)
+	if err != nil {
+		return ms.wrap(err)
+	}
+	cfg := db.pool.Config().ConnConfig
+	fmt.Fprintf(out, "Database %s at %s:%d. %s, as it was applied (-) and as it is now (+):\n\n%s\n", cfg.Database, cfg.Host, cfg.Port, path, lineDiff(before, text))
+	fmt.Fprintln(out, "Accepting it records the file as it is now. The schema stays as the old file and the migrations after\n"+
+		"it made it: what the new file does otherwise must be in the database already, or in a new migration.\n"+
+		"A rollback of this version then runs the Down of the new file.")
+	if !yes {
+		return errors.New("migrate accept: nothing was recorded; pass --yes to accept the change")
+	}
+	// Only in place of the text shown.
+	tag, err := db.pool.Exec(ctx, `UPDATE `+checksumTable+` SET sha256 = $1, content = $2, recorded_at = now() WHERE migrations = $3 AND version = $4 AND sha256 = $5`,
+		sum, text, ms.table, version, old)
+	if err != nil {
+		return ms.wrap(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ms.wrap(fmt.Errorf("migrate accept: the record of version %d changed meanwhile; nothing was recorded, run the command again", version))
+	}
+	fmt.Fprintf(out, "\naccepted %s\n", path)
+	return nil
+}
+
+// lineDiff lists the lines of two texts: "-" those only the first has, "+"
+// those only the second has, and up to two lines around them for the place.
+func lineDiff(before, after string) string {
+	a, b := strings.Split(strings.TrimSuffix(before, "\n"), "\n"), strings.Split(strings.TrimSuffix(after, "\n"), "\n")
+	// common[i][j] is the length of the longest common run of a[i:] and b[j:].
+	common := make([][]int, len(a)+1)
+	for i := range common {
+		common[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				common[i][j] = common[i+1][j+1] + 1
+			} else {
+				common[i][j] = max(common[i+1][j], common[i][j+1])
+			}
+		}
+	}
+	var lines []string
+	for i, j := 0, 0; i < len(a) || j < len(b); {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			lines = append(lines, "  "+a[i])
+			i, j = i+1, j+1
+		case j == len(b) || i < len(a) && common[i+1][j] >= common[i][j+1]:
+			lines = append(lines, "- "+a[i])
+			i++
+		default:
+			lines = append(lines, "+ "+b[j])
+			j++
+		}
+	}
+	const around = 2
+	var out strings.Builder
+	skipped := false
+	for i, line := range lines {
+		near := slices.ContainsFunc(lines[max(0, i-around):min(len(lines), i+around+1)], func(l string) bool { return l[0] != ' ' })
+		if !near {
+			skipped = true
+			continue
+		}
+		if skipped {
+			out.WriteString("  …\n")
+			skipped = false
+		}
+		out.WriteString(strings.TrimRight(line, " ") + "\n")
+	}
+	return out.String()
 }
 
 // development refuses an action that destroys data — reset, redo — unless

@@ -164,6 +164,10 @@ func TestViolations(t *testing.T) {
 			"foreign-template internal/invoices/module.go:14",
 			"foreign-template internal/invoices/module.go:17",
 		}},
+		// The closed part of an earlier layout, once per package; one with a
+		// directive, a package elsewhere in the module and what is no module
+		// pass.
+		{"closed_part", []string{"closed-part internal/orders/internal/core/dto.go:2"}},
 		{"cannot_tell", []string{
 			"cannot-tell migrations/00001_init.sql:3",
 			"cannot-tell migrations/00001_init.sql:9",
@@ -301,7 +305,7 @@ func TestEvents(t *testing.T) {
 // The messages say where, which modules, which rule and what to do.
 func TestMessages(t *testing.T) {
 	messages := map[archtest.Rule]string{}
-	for _, name := range []string{"ownership", "module_names", "foreign_keys", "direction", "queries", "imports", "cannot_tell", "contracts", "templates"} {
+	for _, name := range []string{"ownership", "module_names", "foreign_keys", "direction", "queries", "imports", "cannot_tell", "contracts", "templates", "closed_part"} {
 		for _, v := range describe(t, name).Violations {
 			if _, ok := messages[v.Rule]; !ok {
 				messages[v.Rule] = v.String()
@@ -317,7 +321,9 @@ func TestMessages(t *testing.T) {
 		archtest.RuleImport:              {"orders imports example.com/shop/internal/users/events, which is not the root package of users", "api.go"},
 		archtest.RuleCannotTell:          {"cannot tell", "DO block", "-- archtest:allow <reason>"},
 		archtest.RuleDirective:           {"without a reason"},
-		archtest.RuleForeignTemplate:     {"internal/invoices/module.go:14:", `invoices renders "orders/index", a page of orders`, "templates/orders/ belongs to orders", "templates/partials/"},
+		archtest.RuleClosedPart: {"the module orders has the package internal/orders/internal/core", "a module is one package, internal/orders", "(Core…)",
+			"Move its files into internal/orders", "Upgrading from v0.8.0"},
+		archtest.RuleForeignTemplate: {"internal/invoices/module.go:14:", `invoices renders "orders/index", a page of orders`, "templates/orders/ belongs to orders", "templates/partials/"},
 		archtest.RuleContract: {"internal/orders/orders_test.go:10:", "orders uses users.UserResponse (internal/users/dto.go:3)",
 			"not in the contract of users", "only what internal/users/api.go declares", "Declare what is needed in internal/users/api.go", "or stop using it"},
 	} {
