@@ -7,8 +7,40 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Upgrading
+
+- **`web.Idempotent` with `data/idemstore`** no longer runs the handler in
+  a transaction (below). Remove the option `idemstore.WithTx(orm.Tx)`: the
+  store sees the transactions of GORM by itself. A handler that relied on
+  its writes being rolled back by an answer that is not a 2xx refuses
+  before it commits, or inside its `db.Tx`; its effect belongs into one
+  `db.Tx`. A client may get a new code, 409 `idempotency_answer_lost`; the
+  document of idempotent operations has it. The migration of the store
+  runs at the start; a repeat that reaches an instance of v0.9.0 while a
+  new one runs the first request is answered 500 during a rolling
+  deployment, never applied twice.
+- **`web.Bind` refuses an input with parameters an operation ignores**: an
+  embedded struct of an unexported type with `query` or `path` fields, a
+  pointer to an embedded struct, a named struct field, an unexported field.
+  The page answers 500 and the log names the field; export the type or
+  embed it.
+- **The messages of failed tags have other words** (`must be at least 10
+  characters long`, not `expected length >= 10`); tests and clients that
+  compare them change, or better compare the location.
+- **An upload part whose `contentType` list has `text/plain` or
+  `application/octet-stream`** refuses the files of types not in the list.
+- A nullable member made required so that it can be cleared by a `PATCH`
+  can become a `web.Optional`, which clients may leave out.
+
 ### Added
 
+- `web.Optional[T]`: a member of a partial update that tells absent from
+  `null`, in JSON and in a form
+  ([A partial update](docs/http.md#a-partial-update)) (#153).
+- `webtest.NewWithConfig`: a test application with settings of the server,
+  such as a larger body limit; a body over the limit says so instead of
+  "broken pipe" (#153).
+- `problem.Error`, the name `web.Error` has (#153).
 - `gosei dev` and `gosei db` tell a database that refuses the project from
   one that does not answer: a PostgreSQL of another project on the same
   port is named — its container, its project — with the two ways out,
@@ -22,9 +54,28 @@ minor version may change the API.
   other project of the machine has and nothing listens on. `--port` and
   `--db-port` win as before; existing projects keep their ports (#150).
 - The closing block of `gosei new` names the address of the database (#150).
+- The errors of failed tags are worded for the person who typed the value,
+  the same from the API and in a form (#153).
+- `/readyz` tells a pool without a free connection from a database that
+  does not answer (#153).
 
 ### Fixed
 
+- An operation declared `web.Idempotent` held a database connection while
+  its handler waited for another service, so that a service that hangs took
+  the whole application down, reads and readiness included. `idemstore`
+  claims the key, runs the handler without a connection, marks the claim in
+  the transaction of what the handler writes, and records the answer after
+  it ([Idempotency-Key](docs/http.md#idempotency-key)) (#153).
+- A request of htmx refused because the session ended gets `HX-Redirect`
+  to the sign-in page whatever its `Accept` says; after signing in, a
+  person comes back to a page: the one that held the form or ran htmx, not
+  the path of a `POST` (405) or of a fragment (#153).
+- The list of media types of an upload part is enforced when it contains
+  `text/plain` or `application/octet-stream`; every file passed (#153).
+- `web.Bind` reads `Body` and `RawBody` of an embedded struct, as an
+  operation does (#153).
+- The guide's list keeps its order when a filter changes (#153).
 - A `docker compose up` that fails ends with the cause Docker named and the
   next step — Docker not running, the port taken and by whom, the image not
   pulled, no address range left for a network, the container unhealthy or

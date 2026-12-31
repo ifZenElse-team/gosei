@@ -409,7 +409,12 @@ In a project with server-rendered pages, `internal/users/pages.go` serves
 `GET /sign-in`, the template `users/sign-in` of the site with `.Next` — the
 place of your form —, and `POST /sign-out`. `web.WithSignInPage("/sign-in")`
 makes a browser that opens a page for signed-in users go there instead of
-getting a 401 (`HX-Redirect` for htmx); a program gets the problem. The
+getting a 401; a program gets the problem. A request of htmx (`HX-Request`)
+is told so with `HX-Redirect`, whatever it accepts, so that a control of a
+page whose session ended does not go dead. `next` is a page a `GET` answers:
+the one asked for; for a form posted, the page that held it (its `Referer`);
+for htmx, the page it runs in (`HX-Current-URL`) — both only when they are
+of this host —; and `/` when there is none. The
 handler of the form starts the session and redirects to `next`, only ever a
 path of the site (`web.LocalPath`):
 
@@ -552,7 +557,9 @@ app.Use(servicekey.New(cfg.Services)) // Services servicekey.Config: SERVICES__K
 
 ```go
 // billing: the operation only orders calls
-web.Post(r, "/v1/charges", m.handler.charge, web.Role("service:orders"))
+huma.Post(api, "/charges", m.handler.charge, func(op *huma.Operation) {
+	op.OperationID, op.Summary = "billing-charge", "Charge an order"
+}, web.Role("service:orders"))
 ```
 
 ```sh

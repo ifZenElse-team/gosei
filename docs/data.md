@@ -183,7 +183,11 @@ server with the zone of the user.
   migrations. A database that is down, or a migration that fails, fails the
   startup of the application. Errors never include the password.
 - **Readiness**: the module implements `gosei.HealthChecker`; `/readyz`
-  reports it as `db`.
+  reports it as `db`. It says which of the two it is: "the database does
+  not answer", or "the pool is exhausted" — every connection is in use, and
+  the database was not asked. The second is this instance's own work:
+  transactions held open during something slow, such as a call to another
+  service.
 - **Stop**: close the pool — last, when the database module is registered
   first.
 

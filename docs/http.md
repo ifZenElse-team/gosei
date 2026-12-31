@@ -125,6 +125,16 @@ rather than silently answered with the first page. Plain
 routes (`r.Fiber()`), the probes, `/metrics` and the documentation take
 any query.
 
+Parameters several inputs share go into a struct they embed, as
+`web.PageQuery` is. **Its type must be exported**: Huma reads exported fields
+only, and silently ignores the parameters of an embedded `paging` — they
+are missing in the document, refused as unknown, and their defaults are not
+applied. The operation cannot be refused at the start for it, since Huma
+does not say what type it registers; `web.Bind` refuses such an input on a
+page, naming the field, and the parameters of an operation are worth a
+look in `/docs`. A named field of a struct type with parameters
+(`Paging Paging`) is ignored the same way: embed it.
+
 A member that is a pointer to a struct (``Context *ContextRequest
 `json:"context,omitempty"` ``) is optional, and `null` is taken as absent;
 the document says it is an object.
@@ -161,6 +171,40 @@ its own.
 an object: Huma cannot document it there, and the server does not start,
 naming the member, the type that declares it and the struct to put the
 blank field into.
+
+#### A partial update
+
+In the body of a `PATCH`, a member left out stays as it is. For most
+members that is a pointer with `omitempty`, where `null` is taken as absent.
+A member that may also be **cleared** — nobody, no date — is a
+`web.Optional`, tagged `omitzero`:
+
+```go
+type UpdateIssueRequest struct {
+	Status     *string                 `json:"status,omitempty" enum:"open,done"`
+	AssigneeID web.Optional[uuid.UUID] `json:"assigneeId,omitzero"`
+	Estimate   web.Optional[int]       `json:"estimate,omitzero" minimum:"1"`
+}
+```
+
+| Sent | `AssigneeID` | Means |
+|---|---|---|
+| `{"status": "done"}` | `Set` false, `Value` nil | leave it |
+| `{"assigneeId": null}` | `Set` true, `Value` nil | nobody |
+| `{"assigneeId": "7c1f…"}` | `Set` true, `Value` the ID | that user |
+
+```go
+if in.AssigneeID.Set {
+	issue.AssigneeID = in.AssigneeID.Value // *uuid.UUID, nil for nobody
+}
+```
+
+The document has the member as optional and of the type or `null`
+(`assigneeId?: string | null` in `schema.d.ts`), and the tags of the member
+are the rules of its value. A form binds the same way: a field sent empty is
+`null` ([Server-rendered pages](pages.md#what-a-form-binds-to)). It is for
+scalars, times, UUIDs and lists; whether an object may be `null` is said by
+its struct (above).
 
 ### Lists
 
@@ -303,7 +347,10 @@ There is one error model: package `github.com/ifzenelse-team/gosei/problem`
 of the core holds it — `problem.Details` (status, errorCode, detail, field
 errors), the interface `problem.Carrier` of every error that has them, the
 constructors and the table of the codes derived from a status. The web
-module builds on it:
+module builds on it, and its constructors have the same names there:
+`Error`, `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`,
+`Invalid`, `InvalidAll` and `FieldError` (`problem.New` is `problem.Error`).
+`problem.At` is for the errors of both:
 
 | Kind of application or code | Return | Why |
 |---|---|---|
@@ -334,8 +381,8 @@ failure in `errors[]`: what is wrong, where, and the value found there.
   "status": 422,
   "detail": "validation failed",
   "errors": [
-    {"message": "expected length <= 200", "location": "body.name", "value": "…"},
-    {"message": "expected required property email to be present", "location": "body.email"}
+    {"message": "must be at most 200 characters long", "location": "body.name", "value": "…"},
+    {"message": "is required", "location": "body.email"}
   ],
   "errorCode": "invalid_argument",
   "requestId": "7bee4de5-01f6-4caa-85eb-6fde82693bbb"
@@ -348,6 +395,14 @@ failure in `errors[]`: what is wrong, where, and the value found there.
 location (`body.email`), without `value`, like a wrong value of the same
 member — also one that `dependentRequired` asks for. Read the location,
 never the message.
+
+The message is for the person who typed the value, the same from the API
+and in a form: `is required`, `must not be empty`, `must be at least 10
+characters long`, `must be at most 99`, `must be one of open, done`, `must
+be an e-mail address`, `must be a whole number`. A `pattern` is shown as it
+is unless the member says what it stands for:
+``Code string `json:"code" pattern:"^[A-Z]{3}$" patternDescription:"a currency, like EUR"` ``
+answers `must be a currency, like EUR`.
 
 A rule the tags cannot express — a format with a business meaning, "at
 least one of these fields", a rule across fields — is checked in code and
@@ -1173,9 +1228,16 @@ func (h *handler) importAddresses(ctx context.Context, in *ImportInput) (*Import
 
 - **Parts.** A `huma.FormFile` is one file, `[]huma.FormFile` several in
   one part; `contentType` lists the media types accepted
-  (`"text/csv,text/plain"`), any by default. A value part is a string or a
-  number with a `form` tag; every part is required unless it says
-  `required:"false"`.
+  (`"text/csv,text/plain"`, `"image/*"`), any by default. A value part is a
+  string or a number with a `form` tag; every part is required unless it
+  says `required:"false"`.
+- **The media type is what the client says it is.** A file declared as a
+  type that is not in the list is refused; one *declared* `image/png` may
+  still hold anything. Where it matters, look at the content in the handler
+  — `http.DetectContentType` of the first 512 bytes, or better the decoder
+  of the format —, and never serve a file of a user under the origin of the
+  site other than with `web.Attachment`
+  ([Streaming responses](#streaming-responses)).
 - **Limits.** The whole body is read before the handler runs and must fit
   `WEB__BODY_LIMIT` (4 MiB by default): raise it for larger files.
   `op.MaxBodyBytes` lowers the limit for one operation, never raises it. A
