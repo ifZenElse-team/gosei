@@ -226,10 +226,14 @@ func (h *handler) render(c fiber.Ctx, form view.Form) error {
 | any other error | the error page | the error page |
 
 The redirect goes to a path of this site only (`web.LocalPath`); a value
-that is not one sends to `/`. The messages are those of the API: of a tag
-(`expected length >= 1`) and of the service (`must not be blank`). The
-browser's own checks (`required`, `maxlength`) come first and catch most;
-a page that wants other words writes them beside `{{if .Form.Error "name"}}`.
+that is not one sends to `/`. The messages are those of the API, written
+to be read under a field: of a tag (`must not be empty`, `must be at most
+200 characters long`, [HTTP](http.md#invalid-input)) and of the service
+(`must not be blank`). The browser's own checks (`required`, `maxlength`)
+come first and catch most; a page that wants other words writes them beside
+`{{if .Form.Error "name"}}`, and one in another language passes the message
+to its function `t` ("Your own values of the request", below):
+`{{t (.Form.Error "name")}}`.
 
 `view.Form` is the form as it is shown: `.Form.Value "name"` (what was
 typed, or what `FormOf` filled in), `.Form.Values "tags"` (a field sent more
@@ -275,7 +279,7 @@ sends is turned into what the schema of the member says:
 | `uuid.UUID`, a string with a `format` | a `<select>` | empty is absent |
 | a struct | fields named `member.inner` | its members, the same way |
 | `*T` (`omitempty`) | | absent is `nil`: an update leaves the member as it is |
-| `*uuid.UUID`, `*int`, `*time.Time`, `*bool` — a member that may be `null` (a pointer to a scalar, or `nullable:"true"`) | a `<select>` with an empty option, a field cleared | empty is `null`; but `*string`, whose empty field is `""` |
+| `web.Optional[uuid.UUID]`, `*uuid.UUID`, `*int`, `*time.Time`, `*bool` — a member that may be `null` (a `web.Optional`, a pointer to a scalar, or `nullable:"true"`) | a `<select>` with an empty option, a field cleared | empty is `null`; but `*string`, whose empty field is `""` |
 
 A member the form leaves out is absent — the form of an update changes the
 members it shows and leaves the others.
@@ -284,11 +288,13 @@ members it shows and leaves the others.
 of a member that may be `null` is `null` — "nobody" of a `<select>` of an
 assignee, a number or a date cleared. For a pointer, `null` and absent are
 both `nil`, in JSON as in a form; an update that must tell "set to none"
-from "leave as it is" makes the member required and nullable
-(``AssigneeID *uuid.UUID `json:"assigneeId" nullable:"true"` ``): its form
-always sends the field, empty is `null`, and a client of the API sends the
-member, `null` or a key. The API type stays a `*uuid.UUID`; no member
-becomes a string to suit a form. A box of an optional member
+from "leave as it is" declares the member a
+[`web.Optional`](http.md#a-partial-update)
+(``AssigneeID web.Optional[uuid.UUID] `json:"assigneeId,omitzero"` ``): a
+form that has the field sends it empty for `null`, a form that does not —
+and a client of the API that changes something else — leaves the member as
+it is. Do not make the member required for it: every client would have to
+send it with every update. A box of an optional member
 (`*bool`) is turned off with a hidden field before it:
 `<input type="hidden" name="done" value="false"><input type="checkbox" name="done" value="true">`
 — of a name sent twice, the last value counts. A field the schema does not
@@ -313,7 +319,9 @@ link. See [Authentication](auth.md#cross-site-requests-csrf).
 **Access.** A page declares who may open it, like an operation:
 `r.Fiber().Get("/orders", web.SignedIn(), m.handler.page)`. With
 `web.WithSignInPage`, a browser refused a page for signed-in users is sent
-to the sign-in page, and comes back after signing in; a project with own
+to the sign-in page, and comes back after signing in — to the page asked
+for, or to the page that held a form it posted; what was typed in that form
+is gone. A project with own
 users has that page, the template `users/sign-in`. See
 [Authentication](auth.md#pages).
 
@@ -362,9 +370,8 @@ func (h *handler) listPage(c fiber.Ctx) error {
 
 ```html
 {{define "content"}}
-<form method="get" action="/orders" hx-get="/orders" hx-target="#results" hx-swap="outerHTML"
+<form id="filter" method="get" action="/orders" hx-get="/orders" hx-target="#results" hx-swap="outerHTML"
       hx-push-url="true" hx-trigger="change, keyup changed delay:300ms from:input[name=q], submit">
-  <input type="hidden" name="sort" value="{{.In.Sort}}">
   <input type="search" name="q" value="{{.In.Q}}">
   <select name="status"><option value="">Any</option>
     {{range .Statuses}}<option {{if eq . $.In.Status}}selected{{end}}>{{.}}</option>{{end}}</select>
@@ -375,6 +382,7 @@ func (h *handler) listPage(c fiber.Ctx) error {
 
 {{define "results"}}
 <section id="results" hx-boost="true" hx-target="#results" hx-swap="outerHTML">
+  <input type="hidden" name="sort" value="{{.In.Sort}}" form="filter">
   <table>
     <tr><th><a href="{{link "sort" "name" "page" ""}}">Name</a></th><th>Status</th></tr>
     {{range .List.Items}}<tr><td>{{.Name}}</td><td>{{.Status}}</td></tr>{{end}}
@@ -398,6 +406,12 @@ after a `?` in the template is encoded twice, and `template.URL` would
 switch off the check that keeps `javascript:` out of a link. `.List` is the `web.Page` the API answers with, with
 `Pages`, `Prev` and `Next` (0 where there is none). The filters work with
 and without JavaScript: a GET form is a link.
+
+The order chosen is a field of the filter (`form="filter"`) that stands
+**inside the results**: a sort link swaps the results only, and a hidden
+field in the form itself would keep the order of the first page and bring
+it back with the next change of a filter. The same goes for anything a
+fragment changes and a form outside it sends.
 
 **The storage stays the application's.** gosei has no query builder: the
 repository turns the filter into SQL. An optional filter is a condition
@@ -611,6 +625,28 @@ form a browser posts: a form refused before its handler runs — over a rate
 limit (429 with `Retry-After`), cross-site (403), too large (413) — shows
 the error page, not JSON. For 5xx the cause stays in the log.
 
+**A request of htmx** accepts anything (`Accept: */*`), so it gets the
+problem as JSON, and the layout swaps no answer of an error status but 409
+and 422: a click refused with 403, 429 or 500 changes nothing on the page.
+Two things happen all the same. Without an identity — the session ended
+while the page was open — the browser goes to the sign-in page, whatever the
+request accepts (`HX-Redirect`), and back to the page after it. And htmx
+raises `htmx:responseError`, with which a layout tells the person what the
+problem says:
+
+```html
+<p id="refused" class="error" role="alert" hidden></p>
+<script>
+  document.addEventListener('htmx:responseError', (e) => {
+    if (e.detail.xhr.getResponseHeader('HX-Redirect')) return
+    const p = document.getElementById('refused')
+    try { p.textContent = JSON.parse(e.detail.xhr.responseText).detail } catch { p.textContent = 'That did not work.' }
+    p.hidden = false
+  })
+  document.addEventListener('htmx:afterSwap', () => { document.getElementById('refused').hidden = true })
+</script>
+```
+
 A form that should rather show itself again with a message declares how,
 among the handlers of its route, with `web.OnRefusal`: it gets the problem
 of a refusal of the route's guard — its rate limit, its access, its
@@ -649,9 +685,9 @@ Production needs nothing special: `gosei build`, or `go build`.
 A page test runs the module with the view engine and the shell, as `main.go`
 does, and reads HTML. It lives next to the page handlers, in
 `pages_test.go` (package `orders_test`), and builds the module with its
-`New` — which hands the templates to the engine, so the test needs no path
-to them. The generated one starts the
-module as `handler_test.go` does, with the engine first:
+`New` and the engine with `site.Views`, which has the templates of the whole
+site embedded, so the test needs no path to them. The generated one starts
+the module as `handler_test.go` does, with the engine first:
 
 ```go
 func pages(t *testing.T) *webtest.Client {

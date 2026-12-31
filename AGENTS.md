@@ -346,9 +346,13 @@ The repository holds several Go modules, tied together by `go.work`.
   runs the handler of the operation inside `Once` through the `around`
   hook of the Huma adapter (`huma_fiber.go`); `data/idemstore` is the
   store on PostgreSQL, which owns `gosei_idempotency` through its own
-  migrations and runs the handler in a transaction of `data.DB.Tx` (or
-  the `Tx` of `WithTx`, GORM's), writing through `TxExecutor` so that
-  both kinds of transaction work.
+  migrations. It holds no connection while the handler runs
+  (`TestAHandlerHoldsNoConnection`, `TestAHangingServiceLeavesTheDatabaseFree`):
+  it claims the key in a statement of its own, and marks the claim in every
+  transaction of the handler through `data.DB.WithBeforeCommit`
+  (`data/beforecommit.go`, `data/gormdb/beforecommit.go`), which `Tx`, `Conn`
+  outside a transaction and gormdb honour — a new way to write on the
+  caller's behalf goes through `db.Tx` or `db.Conn`, never `db.Pool()`.
 - `integration/` is a Go module of tests that run several modules of the
   repository together (web, data, the cache stores, services as
   binaries). It is in
@@ -420,10 +424,22 @@ The repository holds several Go modules, tied together by `go.work`.
     by the operation, the caller (user ID, or client address when
     anonymous) and the key, hashed, so that no caller gets the answer of
     another (`TestAKeyBelongsToItsCaller`); it is checked after the
-    access, never instead of it; only a 2xx answer is kept, and with
-    `idemstore` it commits with the effect or not at all
-    (`TestTheAnswerIsRecordedWithTheEffect`,
-    `TestAnIdempotentOperationOnPostgreSQL`); no cookie is kept;
+    access, never instead of it; a 2xx answer is kept, another one only
+    when the handler had committed something (`TestARefusalAfterACommitIsKept`);
+    with `idemstore` the mark of the key commits with the effect or not at
+    all, so that a repeat never applies it again — it gets the answer, or
+    `idempotency_answer_lost` after a crash between the two (`TestCrashes`,
+    `TestTheAnswerIsRecordedWithTheEffect`) —, and a run that lost its
+    lease cannot commit (`TestARunThatLostItsKeyCommitsNothing`); no
+    cookie is kept;
+  - a person refused for want of an identity is sent to the sign-in page
+    with a `next` that is a path of this site a `GET` answers; `Referer` and
+    `HX-Current-URL` count only when they name this host
+    (`TestSignInComesBackToAPageThatExists`);
+  - a file of an upload is accepted only when its declared media type is in
+    the list of its part, for operations and for `web.Bind` alike
+    (`web/uploads.go`: Huma accepts anything when the list has `text/plain`;
+    `TestTheListOfMediaTypesHolds`);
   - `auth/servicekey`: a service key is compared in constant time against
     every key, an unknown one is refused and never anonymous, no key
     reaches a log record, an error or a response, a malformed one is
@@ -481,7 +497,11 @@ The repository holds several Go modules, tied together by `go.work`.
   and cannot clone a template it has executed, so `page.parsed` is never
   executed. `web.Bind` (`web/bind.go`) reads inputs for pages with schemas
   of a registry of its own, so a type only pages read stays out of the
-  OpenAPI document.
+  OpenAPI document. It refuses an input whose parameters Huma would ignore
+  (`ignoredInput`); an operation cannot, since Huma hands its input type to
+  nobody. The words of the errors of failed tags are in `web/messages.go`,
+  applied in the `huma.NewError` hook: a new message of Huma gets a line
+  there.
 - `docs/` — the guide. `examples/` — runnable examples of the core.
 
 ## Commands

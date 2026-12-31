@@ -118,6 +118,12 @@ func New(status int, code, detail string, fields ...Field) error {
 	return &problemError{d: Details{Status: status, Code: code, Detail: detail, Fields: fields}}
 }
 
+// Error is New under the name web.Error has, so that the constructors of
+// the two packages are the same.
+func Error(status int, code, detail string, fields ...Field) error {
+	return New(status, code, detail, fields...)
+}
+
 // BadRequest is New with status 400.
 func BadRequest(code, detail string, fields ...Field) error {
 	return New(http.StatusBadRequest, code, detail, fields...)

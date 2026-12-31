@@ -174,6 +174,9 @@ func (g *DB) Conn(ctx context.Context) *gorm.DB {
 	if g.orm == nil {
 		panic(errNotStarted.Error())
 	}
+	if before, ok := g.data.BeforeCommit(ctx); ok {
+		return g.guarded(ctx, before)
+	}
 	return g.orm.WithContext(ctx)
 }
 
@@ -205,7 +208,13 @@ func (g *DB) TxWith(ctx context.Context, opts *sql.TxOptions, fn func(ctx contex
 		})
 		// And what it does after the commit, after this one.
 		ctx = g.data.WithAfterCommit(ctx, func(f func(context.Context)) { after = append(after, f) })
-		return fn(ctx)
+		if err := fn(ctx); err != nil {
+			return err
+		}
+		if before, ok := g.data.BeforeCommit(ctx); ok && (opts == nil || !opts.ReadOnly) {
+			return before(ctx)
+		}
+		return nil
 	}, opts)
 	if err != nil {
 		return err

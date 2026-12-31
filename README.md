@@ -201,7 +201,7 @@ It is a standard `*http.Client` that forwards `X-Request-Id` and the W3C
 logs every call, has a total timeout, retries only what is safe and
 follows no redirect. `httpclienttest` is a fake of the service for tests.
 An operation declared `web.Idempotent` applies a request with an
-`Idempotency-Key` once, its answer kept with its effect (`data/idemstore`),
+`Idempotency-Key` once, across crashes and instances (`data/idemstore`),
 and a service calls another as itself with a key (`auth/servicekey`). See
 [docs/services.md](docs/services.md), [docs/httpclient.md](docs/httpclient.md), [docs/http.md](docs/http.md#idempotency-key)
 and [docs/auth.md](docs/auth.md#calls-between-services).

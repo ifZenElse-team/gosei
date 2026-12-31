@@ -185,3 +185,20 @@ func TestAQueryThatIsNotEscapedFailsTheTest(t *testing.T) {
 	c := webtest.New(t, []gosei.Module{whoami{}})
 	c.Get("/v1/nothing here?"+url.Values{"q": {"first or second"}}.Encode()).RequireProblem(http.StatusNotFound, "not_found")
 }
+
+// TestNewWithConfig: a test of an upload over the default limit raises it.
+func TestNewWithConfig(t *testing.T) {
+	big := strings.Repeat("x", 5<<20)
+	c := webtest.NewWithConfig(t, web.Config{BodyLimit: 6 << 20, Host: "192.0.2.1", Port: 1}, []gosei.Module{sized{}})
+	if got := string(c.Do(http.MethodPost, "/size", big).RequireStatus(http.StatusOK).Body); got != "5242880" {
+		t.Fatalf("%s bytes", got)
+	}
+}
+
+type sized struct{}
+
+func (sized) Name() string { return "sized" }
+
+func (sized) Routes(r *web.Router) {
+	r.Fiber().Post("/size", func(c fiber.Ctx) error { return c.SendString(fmt.Sprint(len(c.Body()))) })
+}

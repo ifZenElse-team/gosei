@@ -8,10 +8,11 @@ package web
 // together: importing it for v3 makes every application depend on the
 // deprecated Fiber v2 as well.
 //
-// Two changes of behaviour: path parameters are percent-decoded
+// Three changes of behaviour: path parameters are percent-decoded
 // (decodedParams), as Huma's adapters for net/http do; upstream hands them
-// over encoded. And the access of an operation is checked (guard) before
-// Huma reads its input.
+// over encoded. The access of an operation is checked (guard) before
+// Huma reads its input. And the media types of uploaded files are checked
+// where Huma would accept any (uploads.go).
 //
 // Copyright 2020 Daniel G. Taylor
 //
@@ -266,6 +267,10 @@ func (a *fiberAdapter) Handle(op *huma.Operation, handler func(huma.Context)) {
 	if a.around != nil {
 		around = a.around(op)
 	}
+	var uploads map[string][]string
+	if op.RequestBody != nil {
+		uploads = uploadChecks(op.RequestBody.Content["multipart/form-data"])
+	}
 	a.router.Add([]string{op.Method}, path, func(c fiber.Ctx) error {
 		if check != nil {
 			if err := check(c); err != nil {
@@ -275,6 +280,14 @@ func (a *fiberAdapter) Handle(op *huma.Operation, handler func(huma.Context)) {
 		params, err := decodedParams(c)
 		if err != nil {
 			return err
+		}
+		if len(uploads) > 0 {
+			// A form that cannot be read is Huma's to refuse.
+			if form, err := (&fiberWrapper{op: op, orig: c}).GetMultipartForm(); err == nil {
+				if errs := checkUploads(form, uploads); len(errs) > 0 {
+					return huma.NewError(http.StatusUnprocessableEntity, validationFailed, errs...)
+				}
+			}
 		}
 		serve := func() {
 			var values []*contextWrapperValue

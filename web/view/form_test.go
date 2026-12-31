@@ -145,7 +145,7 @@ func TestARefusedFormIsShownAgainWithWhatWasTyped(t *testing.T) {
 		want   []string
 	}{
 		"a tag": {url.Values{"title": {""}, "year": {"1200"}, "genres": {"poetry"}}, http.StatusUnprocessableEntity,
-			[]string{`<p class="error" data-for="title">expected length &gt;= 1</p>`, `value="1200"`, `<p class="error" data-for="year">expected number &gt;= 1450</p>`, `value="poetry" checked`}},
+			[]string{`<p class="error" data-for="title">must not be empty</p>`, `value="1200"`, `<p class="error" data-for="year">must be at least 1450</p>`, `value="poetry" checked`}},
 		"not a number": {url.Values{"title": {"Ok"}, "year": {"soon"}}, http.StatusUnprocessableEntity,
 			[]string{`value="soon"`, `data-for="year"`}},
 		"a rule of the service": {url.Values{"title": {"dull"}, "year": {"2001"}}, http.StatusUnprocessableEntity,
@@ -172,7 +172,7 @@ func TestARefusedFormIsShownAgainWithWhatWasTyped(t *testing.T) {
 
 	// The API refuses the same input with the same field error.
 	p := c.Post("/v1/books", map[string]any{"title": "", "year": 1200}).RequireProblem(http.StatusUnprocessableEntity, web.CodeInvalidArgument)
-	if len(p.Errors) != 2 || p.Errors[0].Message != "expected length >= 1" {
+	if len(p.Errors) != 2 || p.Errors[0].Message != "must not be empty" {
 		t.Errorf("the API: %+v", p.Errors)
 	}
 

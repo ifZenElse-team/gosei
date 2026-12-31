@@ -34,7 +34,10 @@ import (
 //   - a field tagged path:"name" from the path parameter of the route,
 //     query:"name" from the query string; an absent or empty one takes the
 //     default of its tag. Embedded structs, such as PageQuery, are read
-//     through. Header and cookie parameters are not read.
+//     through; an input with parameters an operation would ignore — in an
+//     embedded struct of an unexported type, in an unexported field — is an
+//     error that names the field, on every request. Header and cookie
+//     parameters are not read.
 //   - the field Body from the body: a form (urlencoded or multipart) or
 //     JSON. The members of a form are the members of the body by their JSON
 //     names; what the form sends is converted to what its schema says —
@@ -102,7 +105,8 @@ type boundInput struct {
 type boundFiles struct {
 	index  []int
 	media  *huma.MediaType
-	values []boundParam // loc "form", index within T
+	checks map[string][]string // the files whose media types Huma does not check
+	values []boundParam        // loc "form", index within T
 }
 
 type boundParam struct {
@@ -137,13 +141,88 @@ func (b *binder) input(t reflect.Type) (*boundInput, error) {
 				err = fmt.Errorf("web.Bind: %v", v)
 			}
 		}()
+		if err = ignoredInput(t); err != nil {
+			err = fmt.Errorf("web.Bind: %w", err)
+			return
+		}
 		b.collect(t, nil, in)
+		// As Huma finds them: also in an embedded struct.
+		if f, ok := t.FieldByName("RawBody"); ok {
+			if form, ok := multipartFormFiles(f.Type); ok {
+				in.files = b.files(form, f.Index)
+			}
+		}
+		if f, ok := t.FieldByName("Body"); ok {
+			in.body = f.Index
+			in.schema = b.registry.Schema(f.Type, true, t.Name()+"Body")
+		}
 	}()
 	if err != nil {
 		return nil, err
 	}
 	b.inputs[t] = in
 	return in, nil
+}
+
+var inputTags = []string{"path", "query", "header", "cookie"}
+
+// hasParams reports whether a struct declares parameters of a request, in
+// its fields or in those of what it embeds, a few levels deep.
+func hasParams(t reflect.Type, depth int) bool {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct || depth == 0 {
+		return false
+	}
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if paramOf(f) != "" || f.Anonymous && hasParams(f.Type, depth-1) {
+			return true
+		}
+	}
+	return false
+}
+
+// paramOf is the tag that makes a field a parameter, as it is written, or "".
+func paramOf(f reflect.StructField) string {
+	for _, name := range inputTags {
+		if v, ok := f.Tag.Lookup(name); ok {
+			return name + ":" + strconv.Quote(v)
+		}
+	}
+	return ""
+}
+
+// ignoredInput is the error of an input with parameters that an operation
+// with the same input ignores without a word — Huma reads exported fields
+// and embedded structs only —, so that a page and an operation never read
+// one input differently.
+func ignoredInput(t reflect.Type) error {
+	for i := range t.NumField() {
+		f := t.Field(i)
+		typ := f.Type
+		if typ.Kind() == reflect.Pointer {
+			typ = typ.Elem()
+		}
+		switch param := paramOf(f); {
+		case param != "" && !f.IsExported():
+			return fmt.Errorf("the field %s of %s has the tag %s but is unexported: an operation ignores it; export it", f.Name, t, param)
+		case param != "" || f.Name == "Body" || f.Name == "RawBody" || !hasParams(typ, 8):
+		case !f.Anonymous:
+			return fmt.Errorf("the field %s of %s is a struct with parameters: neither an operation nor a page reads them there; embed %s", f.Name, t, typ)
+		case !f.IsExported():
+			return fmt.Errorf("%s embeds %s, an unexported type: an operation ignores the parameters it declares, and answers them \"unknown query parameter\"; "+
+				"export the type, or declare its fields in %s", t, typ, t)
+		case f.Type.Kind() == reflect.Pointer:
+			return fmt.Errorf("%s embeds *%s: embed %s, not a pointer to it", t, typ, typ)
+		default:
+			if err := ignoredInput(typ); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (b *binder) collect(t reflect.Type, index []int, in *boundInput) {
@@ -173,15 +252,6 @@ func (b *binder) collect(t reflect.Type, index []int, in *boundInput) {
 				schema:   huma.SchemaFromField(b.registry, f, ""),
 			})
 		}
-		if f.Name == "RawBody" && len(index) == 0 {
-			if t, ok := multipartFormFiles(f.Type); ok {
-				in.files = b.files(t, idx)
-			}
-		}
-		if f.Name == "Body" && len(index) == 0 {
-			in.body = idx
-			in.schema = b.registry.Schema(f.Type, true, t.Name()+"Body")
-		}
 	}
 }
 
@@ -207,7 +277,7 @@ func multipartFormFiles(t reflect.Type) (reflect.Type, bool) {
 // unless its tag says required:"false"; a file has the content types of its
 // contentType tag.
 func (b *binder) files(t reflect.Type, index []int) *boundFiles {
-	bf := &boundFiles{index: index, media: &huma.MediaType{
+	bf := &boundFiles{index: index, checks: map[string][]string{}, media: &huma.MediaType{
 		Schema:   &huma.Schema{Type: huma.TypeObject, Properties: map[string]*huma.Schema{}},
 		Encoding: map[string]*huma.Encoding{},
 	}}
@@ -224,7 +294,9 @@ func (b *binder) files(t reflect.Type, index []int) *boundFiles {
 		contentType := f.Tag.Get("contentType")
 		if f.Type == formFileType || f.Type == formFilesType {
 			if contentType == "" {
-				contentType = "application/octet-stream"
+				contentType = anyMedia
+			} else if list := acceptedMedia(&huma.Encoding{ContentType: contentType}); list != nil {
+				bf.checks[name] = list
 			}
 		} else {
 			if contentType == "" {
@@ -282,6 +354,7 @@ func (b *binder) bindFiles(c fiber.Ctx, bf *boundFiles, field reflect.Value, res
 			}
 		}
 	}
+	res.Errors = append(res.Errors, checkUploads(form, bf.checks)...)
 	field.FieldByName("Form").Set(reflect.ValueOf(form))
 	out := field.Addr().MethodByName("Decode").Call([]reflect.Value{reflect.ValueOf(bf.media), reflect.ValueOf(parse)})
 	for _, err := range out[0].Interface().([]error) {

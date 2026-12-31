@@ -76,9 +76,9 @@ func (m *till) Routes(r *web.Router) {
 	}, web.Public(), web.Idempotent(time.Hour))
 }
 
-// TestAnIdempotentOperationOnPostgreSQL: the answer, the row and the event
-// commit together; a refusal leaves none of them; a repeat gives the
-// answer and writes nothing.
+// TestAnIdempotentOperationOnPostgreSQL: a repeat gives the answer and
+// writes nothing — the answer of a refusal too, when what the handler wrote
+// is committed.
 func TestAnIdempotentOperationOnPostgreSQL(t *testing.T) {
 	db := datatest.DB(t, tillMigrations)
 	box := outbox.New(db, outbox.Config{})
@@ -91,9 +91,13 @@ func TestAnIdempotentOperationOnPostgreSQL(t *testing.T) {
 		return n
 	}
 
-	c.With(web.HeaderIdempotencyKey, "r1").Post("/v1/orders", map[string]any{"item": "refused"}).RequireProblem(http.StatusConflict, "refused")
-	if count(`SELECT count(*) FROM orders`)+count(`SELECT count(*) FROM gosei_outbox_unheard`)+count(`SELECT count(*) FROM gosei_idempotency`) != 0 {
-		t.Fatal("a refusal left its writes")
+	// The handler commits, then refuses: the repeat gets the refusal, not a
+	// second row.
+	refused := c.With(web.HeaderIdempotencyKey, "r1")
+	refused.Post("/v1/orders", map[string]any{"item": "refused"}).RequireProblem(http.StatusConflict, "refused")
+	refused.Post("/v1/orders", map[string]any{"item": "refused"}).RequireProblem(http.StatusConflict, "refused")
+	if o, e := count(`SELECT count(*) FROM orders`), count(`SELECT count(*) FROM gosei_outbox_unheard`); o != 1 || e != 1 {
+		t.Fatalf("a refusal: %d orders, %d events", o, e)
 	}
 
 	var first, again tillOutput
@@ -103,7 +107,7 @@ func TestAnIdempotentOperationOnPostgreSQL(t *testing.T) {
 	if again.Body.ID != first.Body.ID || res.Header.Get(web.HeaderIdempotencyReplayed) != "true" {
 		t.Fatalf("first %d, again %d", first.Body.ID, again.Body.ID)
 	}
-	if o, e, i := count(`SELECT count(*) FROM orders`), count(`SELECT count(*) FROM gosei_outbox_unheard`), count(`SELECT count(*) FROM gosei_idempotency`); o != 1 || e != 1 || i != 1 {
+	if o, e, i := count(`SELECT count(*) FROM orders WHERE item = 'lamp'`), count(`SELECT count(*) FROM gosei_outbox_unheard`), count(`SELECT count(*) FROM gosei_idempotency`); o != 1 || e != 2 || i != 2 { // with those of the refusal
 		t.Fatalf("%d orders, %d events, %d answers", o, e, i)
 	}
 

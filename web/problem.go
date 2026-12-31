@@ -321,7 +321,11 @@ func init() {
 		p := newProblem(status, "", msg, errs...)
 		if status == http.StatusUnprocessableEntity {
 			for i, d := range p.Errors {
-				p.Errors[i] = locateMissingMember(locateFormPart(d))
+				// The wording comes last: the place of a missing member is
+				// read from Huma's.
+				d = locateMissingMember(locateFormPart(d))
+				d.Message = humanMessage(d.Message)
+				p.Errors[i] = d
 			}
 		}
 		return p

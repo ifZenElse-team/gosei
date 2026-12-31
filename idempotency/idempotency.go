@@ -6,7 +6,7 @@
 // web.Idempotent; an application does not call it. It finds the store
 // among the modules of the application — a module implementing Store: the
 // one on PostgreSQL (github.com/ifzenelse-team/gosei/data/idemstore), which
-// records the answer in the transaction of the operation's own writes —
+// records with the operation's own writes that they were applied —
 // and, without one, uses a Memory of its own, which logs that it is per
 // instance.
 package idempotency
@@ -46,6 +46,10 @@ var (
 	ErrInProgress = errors.New("idempotency: a request with this key is in progress")
 	// ErrMismatch: the key was used for another request.
 	ErrMismatch = errors.New("idempotency: the key was used for another request")
+	// ErrAnswerLost: the request with the key was applied, but the instance
+	// that ran it stopped before it recorded the answer. It is not run
+	// again.
+	ErrAnswerLost = errors.New("idempotency: the request with this key was applied, its answer is lost")
 )
 
 // Store runs an operation once per key.
@@ -53,12 +57,13 @@ var (
 // Once runs fn unless an answer is kept for r.Key: then it returns that
 // answer and true, without running fn — or ErrMismatch when the kept
 // answer is of a request with another fingerprint. fn returns the answer
-// and whether to keep it; a kept answer is recorded so that it is there
-// exactly when the effects of fn are — the store on PostgreSQL runs fn in
-// a transaction its writes join, and records the answer in it. An answer
-// not kept leaves nothing behind: a repeat runs fn again. Two requests with
-// one key never run at once: the second gets ErrInProgress. An answer is
-// forgotten after r.TTL.
+// and whether to keep it; it writes with the context it is given. An answer
+// not kept leaves nothing behind, and a repeat runs fn again — but a store
+// that sees that something fn wrote is committed (the one on PostgreSQL)
+// keeps the answer whatever fn says, and refuses a repeat with
+// ErrAnswerLost when that answer was never recorded: what is committed is
+// not written twice. Two requests with one key never run at once: the
+// second gets ErrInProgress. An answer is forgotten after r.TTL.
 type Store interface {
 	Once(ctx context.Context, r Request, fn func(ctx context.Context) (Response, bool)) (Response, bool, error)
 }

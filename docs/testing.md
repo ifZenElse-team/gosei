@@ -62,7 +62,10 @@ parameter, a name of spaces only — a rule of the service, refused at
 PostgreSQL with pgx and with GORM. Keep them passing when you change the
 module; they are the description of its API.
 
-`webtest.New(t, modules, options...)` builds an application from the given
+`webtest.New(t, modules, options...)` — or `webtest.NewWithConfig(t,
+web.Config{BodyLimit: 20 << 20}, modules, options...)` for settings of the
+server that are not the defaults, such as the body limit of a test that
+uploads — builds an application from the given
 modules plus a server on a free local port, starts it, and stops it when the
 test ends. A failure to start or an error on shutdown fails the test.
 
