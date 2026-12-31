@@ -20,6 +20,8 @@ import (
 //	billing := goseitest.Start(t, goseitest.Build(t, "../billing"),
 //		"WEB__PORT=0", "DATABASE__URL="+datatest.Config(t).URL, "SERVICES__KEYS=orders:"+key)
 //	baseURL := "http://" + billing.Address(t, "web.listening", 60*time.Second)
+//
+// Services that call each other get their ports from FreePort.
 func Build(t testing.TB, dir string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), filepath.Base(filepath.Clean(dir)))

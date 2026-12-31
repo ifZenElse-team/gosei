@@ -9,15 +9,17 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/auth/servicekey"
 	"github.com/ifzenelse-team/gosei/config"
 	"github.com/ifzenelse-team/gosei/httpclient"
 	"github.com/ifzenelse-team/gosei/web"
 )
 
 type Config struct {
-	App     gosei.Config
-	Web     web.Config
-	Billing httpclient.Config `required:"BASE_URL"`
+	App      gosei.Config
+	Web      web.Config
+	Services servicekey.Config
+	Billing  httpclient.Config `required:"BASE_URL"`
 }
 
 type orders struct{ billing *httpclient.Client }
@@ -28,6 +30,12 @@ type placeOutput struct {
 	Body struct {
 		Total  int64  `json:"total"`
 		Caller string `json:"caller"`
+	}
+}
+
+type discountOutput struct {
+	Body struct {
+		Percent int64 `json:"percent"`
 	}
 }
 
@@ -43,6 +51,11 @@ func (m orders) Routes(r *web.Router) {
 		}
 		return out, nil
 	}, func(op *huma.Operation) { op.OperationID, op.DefaultStatus = "place", http.StatusCreated }, web.Public())
+	huma.Get(r.Group("/v1"), "/discount", func(context.Context, *struct{}) (*discountOutput, error) {
+		out := &discountOutput{}
+		out.Body.Percent = 10
+		return out, nil
+	}, func(op *huma.Operation) { op.OperationID = "discount" }, web.Role("service:billing"))
 }
 
 func main() {
@@ -50,6 +63,9 @@ func main() {
 	err := config.Load(&cfg)
 	app := gosei.New(cfg.App, gosei.WithConfig(&cfg, err))
 	billing := httpclient.New("billing", cfg.Billing)
+	if cfg.Services.Keys != nil { // nobody calls this service without a key
+		app.Use(servicekey.New(cfg.Services))
+	}
 	app.Use(billing, orders{billing: billing}, web.New(cfg.Web))
 	app.Main()
 }
