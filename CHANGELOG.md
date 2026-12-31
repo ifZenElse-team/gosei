@@ -23,7 +23,8 @@ minor version may change the API.
   (most of the 4xx). Where it may accept it later — it learns of the order
   from another job — return `gosei.Retryable(err)`.
 - Instances of v0.9.0 and of this version share the tables during a rolling
-  deployment; there is no migration.
+  deployment; there is no migration. `gosei env --write` takes over the new
+  descriptions of `JOBS__TIMEOUT` and `EVENTS__TIMEOUT`.
 
 ### Added
 
@@ -38,7 +39,6 @@ minor version may change the API.
   reported (`db.migration.changed`) at every start. It changes no schema
   (#152).
 - `gosei version` prints what `gosei --version` does (#152).
-
 - `httpclient`: a `StatusError` has the problem the other service answered
   (`Problem`, `Code()`), whatever its length, and the error of `DoJSON` is one
   a handler can return as it is: a refusal is passed on, a service that is
