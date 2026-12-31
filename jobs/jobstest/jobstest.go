@@ -4,7 +4,7 @@
 // was enqueued:
 //
 //	rec := &jobstest.Recorder{}
-//	service := core.NewService(repo, rec)
+//	module := campaigns.New(db, rec)
 //	…
 //	sends := jobstest.Enqueued[campaigns.Send](rec)
 //
@@ -27,9 +27,10 @@
 //	clock.Advance(time.Minute)
 //	runner.Wait(ctx)          // 20
 //
-// RunGroupTests and RunScheduleTests are the behaviour every
-// implementation of groups and dynamic schedules has; the tests of both
-// implementations run them.
+// RunFailureTests, RunCancelTests, RunGroupTests and RunScheduleTests are
+// the behaviour every implementation has — what a failure does, the
+// cancellation of a job by its key, groups, dynamic schedules; the tests of
+// both implementations run them.
 package jobstest
 
 import (
@@ -57,23 +58,49 @@ type Call struct {
 // application handles. The zero value is ready to use; it is safe for
 // concurrent use.
 //
-// It is a jobs.Tracker, a jobs.Groups and a jobs.Scheduler too: it
+// It records what it was told to cancel by key (Cancels). It is a
+// jobs.Tracker, a jobs.Groups and a jobs.Scheduler too: it
 // remembers the state of the groups it is told to steer (GroupState) and
 // the dynamic schedules (Schedules), and counts the jobs of a group as
 // pending — paused in a paused group, cancelled in a cancelled one.
 type Recorder struct {
 	mu        sync.Mutex
 	calls     []Call
+	cancels   []Cancel
 	groups    map[jobs.GroupID]GroupState
 	schedules map[string]RecordedSchedule
 }
 
 var (
 	_ jobs.Enqueuer  = (*Recorder)(nil)
+	_ jobs.Canceler  = (*Recorder)(nil)
 	_ jobs.Tracker   = (*Recorder)(nil)
 	_ jobs.Groups    = (*Recorder)(nil)
 	_ jobs.Scheduler = (*Recorder)(nil)
 )
+
+// Cancel is one cancellation by key a Recorder was told of.
+type Cancel struct{ Kind, Key string }
+
+// Cancel records the cancellation, unless the key is empty. The jobs
+// recorded stay in Calls: whether one of them still waited is not known
+// here.
+func (r *Recorder) Cancel(_ context.Context, kind, key string) error {
+	if err := jobs.CheckUnique(kind, key); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cancels = append(r.cancels, Cancel{Kind: kind, Key: key})
+	return nil
+}
+
+// Cancels returns the cancellations by key so far, in order.
+func (r *Recorder) Cancels() []Cancel {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]Cancel(nil), r.cancels...)
+}
 
 // GroupState is what a Recorder was told about a group.
 type GroupState struct {
@@ -244,11 +271,12 @@ func (r *Recorder) Calls() []Call {
 	return append([]Call(nil), r.calls...)
 }
 
-// Reset forgets the jobs enqueued so far, the groups and the schedules.
+// Reset forgets the jobs enqueued and cancelled so far, the groups and the
+// schedules.
 func (r *Recorder) Reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.calls, r.groups, r.schedules = nil, nil, nil
+	r.calls, r.cancels, r.groups, r.schedules = nil, nil, nil, nil
 }
 
 // Enqueued returns the jobs of type J enqueued so far, in order.

@@ -13,6 +13,7 @@ one configuration, and modules that keep their boundaries.
 | [HTTP](http.md) | routes, typed operations, OpenAPI, errors, rate limits, signed requests (webhooks), pagination, middleware, probes and metrics, the client address behind proxies |
 | [Authentication and access](auth.md) | who sends a request: the identity in the context, access declared at every operation and page (public, signed in, a role), the secure default; signing in through a trusted gateway's headers, or with the application's own users and server-side sessions; CSRF, tests as a user |
 | [Calling other services](httpclient.md) | the HTTP client for another service: forwarded request and trace IDs, logging, timeouts, safe retries, the fake service for tests |
+| [Two services](services.md) | two applications that call each other: asking and telling reliably, keys, errors, idempotency across them, the contract between them, development and a test with both; what is not provided |
 | [Signed tokens](sign.md) | tokens an application hands out and takes back without storing them — links in e-mail, confirmations, downloads: purposes, compact payloads of IDs, expiry, rotation of the secret, moving from tokens of your own |
 | [Cache](cache.md) | one cache store per application, in memory or on Redis; a typed view per module, `GetOrLoad`, time to live, invalidation after the commit and through events, failures, metrics, testing |
 | [Data](data.md) | PostgreSQL: connection, migrations, transactions, pgx/sqlc and GORM |

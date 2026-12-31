@@ -16,10 +16,13 @@
 //     change of the publisher, or not at all when the transaction rolls
 //     back; outside a transaction it is stored in a transaction of its own;
 //   - every subscriber gets every stored event at least once, including
-//     across a crash: a delivery not recorded as done is delivered again;
+//     across a crash: a delivery not recorded as done is delivered again,
+//     30 seconds after the instance that had it died (twice the timeout,
+//     if that is shorter);
 //   - delivery is tracked per subscriber: a failing handler is retried
-//     with exponential backoff and, after MaxAttempts, parked as failed
-//     with its last error, without holding back or re-running the other
+//     with exponential backoff and, after MaxAttempts — or at once, when
+//     the failure is permanent (gosei.Permanent) —, parked as failed with
+//     its last error, without holding back or re-running the other
 //     subscribers of the event;
 //   - several instances of the application share the work: a delivery is
 //     claimed by one relay at a time.
@@ -61,7 +64,7 @@ import (
 type Config struct {
 	Workers      int           `default:"4" doc:"deliveries handled at once by one instance"`
 	PollInterval time.Duration `default:"10s" doc:"how often the relay looks for work when no notification wakes it"`
-	Timeout      time.Duration `default:"30s" doc:"time given to one handler; a claimed delivery is retried after twice this time if the instance dies"`
+	Timeout      time.Duration `default:"30s" doc:"time given to one handler; its context is cancelled after it"`
 	MaxAttempts  int           `default:"10" doc:"attempts of one delivery before it is parked as failed"`
 	MinBackoff   time.Duration `default:"1s" doc:"wait before the first retry; it doubles with every attempt"`
 	MaxBackoff   time.Duration `default:"10m" doc:"the longest wait between two attempts"`
@@ -94,10 +97,6 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// lease is how long a claimed delivery belongs to the relay that claimed
-// it: after that, another relay takes it.
-func (c Config) lease() time.Duration { return 2 * c.Timeout }
-
 // backoff is the wait after the given failed attempt (1, 2, …).
 func (c Config) backoff(attempt int) time.Duration {
 	d := c.MinBackoff
@@ -129,12 +128,18 @@ type Outbox struct {
 	// beforeRecord, when a test sets it, runs before the outcome of a
 	// delivery is recorded: it holds the outcome unrecorded.
 	beforeRecord func()
+	// nextBeat receives when the leases are to be renewed; those of
+	// deliveries claimed less than beatAfter ago are left alone. A test
+	// gives beats of its own.
+	nextBeat  func() <-chan time.Time
+	beatAfter time.Duration
 
 	mu       sync.Mutex
 	stop     context.CancelFunc // ends the loops of the relay
 	cancel   context.CancelFunc // ends the handlers still running
 	handlers context.Context    // the work in hand: cancelled by cancel
 	running  sync.WaitGroup
+	beating  sync.WaitGroup // the renewal of the leases
 }
 
 var (
@@ -145,7 +150,8 @@ var (
 
 // New creates the outbox on the database module.
 func New(db *data.DB, cfg Config) *Outbox {
-	return &Outbox{db: db, cfg: cfg.withDefaults(), log: slog.New(slog.DiscardHandler), wake: relay.NewSignal()}
+	return &Outbox{db: db, cfg: cfg.withDefaults(), log: slog.New(slog.DiscardHandler), wake: relay.NewSignal(),
+		nextBeat: func() <-chan time.Time { return time.After(relay.Beat) }, beatAfter: relay.Beat / 2}
 }
 
 // Name implements gosei.Module.
@@ -307,6 +313,7 @@ func (o *Outbox) Start(context.Context) error {
 	if len(o.names) == 0 {
 		return nil // nothing to deliver
 	}
+	o.beating.Go(func() { o.beats(handlers) })
 	o.running.Go(func() { o.listen(loops) })
 	for range o.cfg.Workers {
 		o.running.Go(func() { o.work(loops, handlers) })
@@ -351,6 +358,7 @@ func (o *Outbox) Stop(ctx context.Context) error {
 		cut = cut || len(o.held.IDs()) > 0
 	}
 	cancel()
+	o.beating.Wait() // its query is cancelled: nothing uses the pool after the stop
 	released := o.releaseHeld("the instance stopped before the handler finished")
 	if cut {
 		return fmt.Errorf("outbox: handlers were still running at the shutdown deadline; they were cut and %d deliveries released for another instance", released)

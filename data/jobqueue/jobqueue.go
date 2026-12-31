@@ -17,9 +17,11 @@
 //     rolls back; outside a transaction it is stored at once;
 //   - every stored job runs at least once, including across a crash: a job
 //     whose attempt is not recorded as finished runs again when its lease
-//     (twice its timeout) runs out;
+//     runs out: 30 seconds after the instance that ran it died (twice the
+//     timeout of the job, if that is shorter);
 //   - a failing job is retried with exponential backoff and jitter and,
-//     after its last attempt, parked as failed with its last error until
+//     after its last attempt — or at once, when the failure is permanent
+//     (gosei.Permanent) —, parked as failed with its last error until
 //     "jobs retry";
 //   - several instances share the work: a job is claimed by one instance
 //     at a time; without failures, every job runs exactly once;
@@ -64,7 +66,7 @@ import (
 type Config struct {
 	Workers      int           `default:"10" doc:"jobs handled at once by one instance"`
 	PollInterval time.Duration `default:"10s" doc:"how often the queue looks for work when no notification wakes it"`
-	Timeout      time.Duration `default:"1m" doc:"time given to one attempt, unless the kind sets its own; a claimed job is retried after twice this time if the instance dies"`
+	Timeout      time.Duration `default:"1m" doc:"time given to one attempt, unless the kind sets its own; its context is cancelled after it"`
 	MaxAttempts  int           `default:"10" doc:"attempts of one job before it is parked as failed, unless the kind sets its own"`
 	MinBackoff   time.Duration `default:"1s" doc:"wait before the first retry; it doubles with every attempt, with jitter"`
 	MaxBackoff   time.Duration `default:"10m" doc:"the longest wait between two attempts"`
@@ -137,14 +139,19 @@ type Queue struct {
 	handlers sync.WaitGroup
 	outcomes chan *outcome // to the recorder
 	recorder sync.WaitGroup
+	beating  sync.WaitGroup // the renewal of the leases
 
 	// beforeWrite, when a test sets it, runs before the recorder writes a
 	// batch: it holds the outcomes unrecorded.
 	beforeWrite func()
+	// beforeBeat, when a test sets it, runs before the leases are renewed:
+	// it keeps them from being renewed.
+	beforeBeat func()
 }
 
 var (
 	_ jobs.Enqueuer         = (*Queue)(nil)
+	_ jobs.Canceler         = (*Queue)(nil)
 	_ jobs.Tracker          = (*Queue)(nil)
 	_ jobs.Groups           = (*Queue)(nil)
 	_ jobs.Scheduler        = (*Queue)(nil)
@@ -226,9 +233,9 @@ func (q *Queue) maxAttempts(k *jobs.Kind) int {
 	return q.cfg.MaxAttempts
 }
 
-// lease is how long a claimed job belongs to the instance that claimed
-// it: after that, another instance takes it.
-func (q *Queue) lease(k *jobs.Kind) time.Duration { return 2 * q.timeout(k) }
+// lease is how long a claimed job belongs to the instance that claimed it
+// without a beat: after that, another instance takes it.
+func (q *Queue) lease(k *jobs.Kind) time.Duration { return relay.LeaseFor(q.timeout(k)) }
 
 const (
 	notifyChannel = "gosei_jobs"
@@ -421,6 +428,8 @@ func (q *Queue) Start(context.Context) error {
 			q.log.WarnContext(loops, "jobs.queue.failed", "err", wrap("listen for notifications", err))
 		}, q.cfg.PollInterval)
 	})
+	started := q.clock.Now()
+	q.beating.Go(func() { q.beats(handlers, started) })
 	q.loops.Go(func() { q.fetch(loops, handlers) })
 	q.loops.Go(func() { q.sweeper(loops) })
 	q.loops.Go(func() { q.scheduler(loops) })
@@ -470,6 +479,7 @@ func (q *Queue) Stop(ctx context.Context) error {
 		cut = cut || len(q.held.IDs()) > 0
 	}
 	cancel()
+	q.beating.Wait() // its query is cancelled: nothing uses the pool after the stop
 	released := q.releaseHeld("the instance stopped before the job finished")
 	if cut {
 		return fmt.Errorf("jobqueue: jobs were still running at the shutdown deadline; they were cut and %d released for another instance", released)

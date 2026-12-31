@@ -13,11 +13,12 @@ import (
 	"github.com/ifzenelse-team/gosei/jobs"
 )
 
-// Implementation is what RunGroupTests and RunScheduleTests need of an
+// Implementation is what the suites of this package need of an
 // implementation of jobs: the in-memory runner, the queue of the data
 // module.
 type Implementation interface {
 	jobs.Enqueuer
+	jobs.Canceler
 	jobs.Tracker
 	jobs.Groups
 	jobs.Scheduler
@@ -41,6 +42,9 @@ type Message struct {
 	N int `json:"n"`
 	// Fail makes the attempts up to this one fail.
 	Fail int `json:"fail"`
+	// As says how they fail: "permanent" with gosei.Permanent, "retryable"
+	// with gosei.Retryable around it, "" with a plain error.
+	As string `json:"as"`
 	// Block makes the first attempt wait for the test.
 	Block bool `json:"block"`
 }
@@ -101,10 +105,17 @@ func (m *suiteModule) message(ctx context.Context, j Message) error {
 		m.running <- j.N
 		<-m.release
 	}
-	if info.Attempt <= j.Fail {
-		return fmt.Errorf("attempt %d of message %d fails", info.Attempt, j.N)
+	if info.Attempt > j.Fail {
+		return nil
 	}
-	return nil
+	err := fmt.Errorf("attempt %d of message %d fails", info.Attempt, j.N)
+	switch j.As {
+	case "permanent":
+		return fmt.Errorf("send: %w", gosei.Permanent(err))
+	case "retryable":
+		return gosei.Retryable(fmt.Errorf("send: %w", gosei.Permanent(err)))
+	}
+	return err
 }
 
 func (m *suiteModule) issue(ctx context.Context, j Issue) error {

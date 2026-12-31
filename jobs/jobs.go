@@ -93,6 +93,33 @@ type Enqueuer interface {
 	EnqueueMany(ctx context.Context, items []Item) error
 }
 
+// Canceler cancels a job by the key it was enqueued with (Unique): the
+// expiry of an order that has been paid. Both implementations satisfy it;
+// a module that enqueues what it may have to take back asks for it next to
+// Enqueuer.
+type Canceler interface {
+	// Cancel cancels, for good, the job of the kind (its JobName) that
+	// waits — for its time, for a worker, for a retry — and was enqueued
+	// with jobs.Unique(key). The key is free again: a job enqueued with it
+	// afterwards is a new one. With the durable queue it happens in the
+	// transaction ctx carries, like Enqueue.
+	//
+	// It leaves alone a job that is running — it finishes, and is retried
+	// if it fails, so its handler still checks whether the work is wanted —
+	// and one that is done or parked. That no such job waits is not an
+	// error; a kind no module handles is, and so is an empty key.
+	Cancel(ctx context.Context, kind, key string) error
+}
+
+// CheckUnique reports whether kind and key can name a job for
+// Canceler.Cancel. The implementations use it; a module never does.
+func CheckUnique(kind, key string) error {
+	if key == "" {
+		return fmt.Errorf("jobs: Cancel of %q was given an empty key; give the key the job was enqueued with (jobs.Unique)", kind)
+	}
+	return nil
+}
+
 // Item is one job of EnqueueMany, with the options of its own:
 //
 //	items := make([]jobs.Item, 0, len(batches))
@@ -133,8 +160,8 @@ type Counts struct {
 	Running int `json:"running"`
 	// Retrying jobs failed at least once and will be tried again.
 	Retrying int `json:"retrying"`
-	// Failed jobs failed on every attempt and are parked until they are
-	// retried by hand.
+	// Failed jobs failed on every attempt, or for good (gosei.Permanent),
+	// and are parked until they are retried by hand.
 	Failed int `json:"failed"`
 	// Done jobs succeeded.
 	Done int `json:"done"`
@@ -237,7 +264,8 @@ func After(d time.Duration) Option { return func(o *Options) { o.After = d } }
 // with the same key is kept — waiting, running, failed, or finished and not
 // yet deleted by the retention — another one is not enqueued. Use it for
 // the same logical piece of work: "campaign-42", the ID of the event that
-// asked for it.
+// asked for it. The key is also what a waiting job is cancelled by (see
+// Canceler).
 func Unique(key string) Option { return func(o *Options) { o.Unique = key } }
 
 // Group puts the job into the group key of the kind of groups kind: the
@@ -317,7 +345,8 @@ type Registry struct {
 type Setting func(*Kind)
 
 // MaxAttempts sets how many times a job of the kind is attempted before it
-// is parked as failed. Without it the implementation's default applies.
+// is parked as failed. Without it the implementation's default applies. A
+// permanent failure (gosei.Permanent) parks it before.
 func MaxAttempts(n int) Setting { return func(k *Kind) { k.MaxAttempts = n } }
 
 // Timeout sets the time one attempt is given; its context is cancelled
@@ -355,6 +384,12 @@ func Rate(n int, per time.Duration) Setting {
 // the job (see InfoFrom) and the deadline of the timeout. Its work is its
 // own transaction. It may run more than once for one job, so it must be
 // idempotent: InfoFrom(ctx).ID identifies the job.
+//
+// An error it returns, and a panic, is a failure: the job is tried again
+// after a backoff and parked after its last attempt — or at once, when the
+// error says that trying again cannot help (gosei.Permanent; an answer of
+// another service that refuses the call for good, see package httpclient).
+// A payload that does not decode into J is such a failure.
 func On[J Job](r *Registry, handle func(ctx context.Context, job J) error, settings ...Setting) {
 	if r.err != nil {
 		return
@@ -390,7 +425,7 @@ func On[J Job](r *Registry, handle func(ctx context.Context, job J) error, setti
 		handle: func(ctx context.Context, payload []byte) error {
 			var j J
 			if err := json.Unmarshal(payload, &j); err != nil {
-				return fmt.Errorf("jobs: the payload of %q does not decode into %v: %w", name, t, err)
+				return gosei.Permanent(fmt.Errorf("jobs: the payload of %q does not decode into %v: %w", name, t, err))
 			}
 			return handle(ctx, j)
 		},
@@ -599,7 +634,7 @@ func OnGroupDone(r *Registry, kind string, handle func(ctx context.Context, done
 		handle: func(ctx context.Context, payload []byte) error {
 			var d GroupDone
 			if err := json.Unmarshal(payload, &d); err != nil {
-				return fmt.Errorf("jobs: the payload of %q does not decode: %w", name, err)
+				return gosei.Permanent(fmt.Errorf("jobs: the payload of %q does not decode: %w", name, err))
 			}
 			return handle(ctx, d)
 		},

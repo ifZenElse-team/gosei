@@ -79,6 +79,15 @@ func JSON(status int, v any) Response {
 	return Response{Status: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: b}
 }
 
+// Problem is the refusal of a gosei service: status, the errorCode and the
+// detail as application/problem+json, which httpclient reads
+// (StatusError.Code).
+func Problem(status int, code, detail string) Response {
+	r := JSON(status, map[string]any{"title": http.StatusText(status), "status": status, "detail": detail, "errorCode": code})
+	r.Header.Set("Content-Type", "application/problem+json")
+	return r
+}
+
 // Status is an answer with status and no body.
 func Status(status int) Response {
 	return Response{Status: status}

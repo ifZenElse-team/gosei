@@ -5,12 +5,15 @@ package relay
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ifzenelse-team/gosei"
 )
 
 // Signal wakes every goroutine waiting on it.
@@ -108,6 +111,17 @@ func (h *Held[T]) IDs() []int64 {
 	return ids
 }
 
+// Values returns what is held.
+func (h *Held[T]) Values() []T {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]T, 0, len(h.rows))
+	for _, v := range h.rows {
+		out = append(out, v)
+	}
+	return out
+}
+
 // Take returns what is held and forgets it.
 func (h *Held[T]) Take() []T {
 	h.mu.Lock()
@@ -118,6 +132,62 @@ func (h *Held[T]) Take() []T {
 	}
 	h.rows = nil
 	return out
+}
+
+// The lease of a row an instance holds.
+//
+// A claim gives a row to an instance for Lease, and the instance renews
+// the lease of what it holds every Beat: a dead instance's rows are free
+// for another one at most Lease after it died, however long their handlers
+// may take. A row is not renewed past twice the timeout of its handler: a
+// handler that ignores its cancelled context forever does not keep it
+// forever. So a lease is never longer than it was before there were
+// beats — twice the timeout from the claim on — and an instance of a version
+// without them works on the same tables: it claims for the longer lease,
+// and sees the rows of the others free once nobody renews them.
+//
+// An instance that finds at a beat that a row is no longer the attempt it
+// claimed — it could not renew in time, and another one took it — cancels
+// the handler: its outcome would not be recorded any more.
+const (
+	// Lease is how long a row belongs to its instance without a beat.
+	Lease = 30 * time.Second
+	// Beat is how often an instance renews its leases: one beat may fail,
+	// or come late, without a lease running out.
+	Beat = 10 * time.Second
+)
+
+// LeaseFor is the lease of a claim whose handler has timeout.
+func LeaseFor(timeout time.Duration) time.Duration { return min(Lease, LongestLease(timeout)) }
+
+// LongestLease is how long after its claim a row whose handler has timeout
+// is renewed at most.
+func LongestLease(timeout time.Duration) time.Duration { return 2 * timeout }
+
+// ErrLeaseLost is the cause of the cancelled context of a handler whose
+// work another instance has taken back.
+var ErrLeaseLost = errors.New("the lease of this attempt ran out and another instance took the work back")
+
+// Renew runs sql, which renews leases and returns the IDs of the rows no
+// longer held, on a connection of its own: a pool whose connections are all
+// taken — by requests that hang, say — must not cost an instance its work.
+func Renew(ctx context.Context, pool *pgxpool.Pool, sql string, args ...any) (lost []int64, err error) {
+	ctx, cancel := context.WithTimeout(ctx, Beat)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		closing, cancel := context.WithTimeout(context.WithoutCancel(ctx), CutGrace)
+		defer cancel()
+		_ = conn.Close(closing)
+	}()
+	rows, err := conn.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
 // Run runs fn — a handler — and returns its error with finished true,
@@ -150,14 +220,20 @@ func Bound(ctx, work context.Context, timeout time.Duration) (context.Context, c
 	return ctx, func() { stop(); cancel() }
 }
 
-// FirstLine keeps an error short for a table: a panic carries its stack in
-// the following lines, which go to the log only.
-func FirstLine(s string) string {
-	s, _, _ = strings.Cut(s, "\n")
+// LastError is err as the tables keep it, short: a panic carries its stack
+// in the lines after the first, which go to the log only. A permanent
+// failure says so first, so that the status of the queue tells work parked
+// for good at its first attempt. What a text of PostgreSQL cannot hold is
+// left out: the error may quote the answer of another service.
+func LastError(err error) string {
+	s, _, _ := strings.Cut(err.Error(), "\n")
+	if gosei.IsPermanent(err) {
+		s = "permanent: " + s
+	}
 	if len(s) > 1000 {
 		s = s[:1000]
 	}
-	return s
+	return strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")
 }
 
 // Listen listens on channel with a connection of its own, outside the

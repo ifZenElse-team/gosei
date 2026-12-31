@@ -47,9 +47,14 @@ import (
 
 // lockGroups locks the rows of the groups of the jobs $1 that are final
 // FOR SHARE and takes the advisory lock of those it did not find unsealed.
-const lockGroups = `WITH touched AS (
+var lockGroups = lockGroupsOf(`SELECT unnest($1::bigint[])`)
+
+// lockGroupsOf is lockGroups for the jobs of source, a query of their IDs
+// with the parameter $1.
+func lockGroupsOf(source string) string {
+	return `WITH touched AS (
 	SELECT DISTINCT group_key FROM gosei_jobs
-	WHERE id = ANY($1) AND group_key IS NOT NULL AND state IN ('done', 'failed', 'cancelled')
+	WHERE id IN (` + source + `) AND group_key IS NOT NULL AND state IN ('done', 'failed', 'cancelled')
 ), open AS (
 	SELECT group_key FROM gosei_jobs_groups
 	WHERE group_key IN (SELECT group_key FROM touched) AND sealed_at IS NULL
@@ -57,6 +62,7 @@ const lockGroups = `WITH touched AS (
 )
 SELECT pg_advisory_xact_lock(hashtextextended('gosei_jobs_groups:' || k, 0))
 FROM (SELECT group_key AS k FROM touched WHERE group_key NOT IN (SELECT group_key FROM open) ORDER BY 1) AS g`
+}
 
 // lockGroup takes the lock of the group $1.
 const lockGroup = `SELECT pg_advisory_xact_lock(hashtextextended('gosei_jobs_groups:' || $1::text, 0))`

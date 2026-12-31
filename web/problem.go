@@ -307,7 +307,14 @@ func init() {
 		if status >= http.StatusInternalServerError {
 			for _, err := range errs {
 				if d, ok := problem.From(err); ok {
-					return problemOf(d)
+					p := problemOf(d)
+					if d.Status >= http.StatusInternalServerError {
+						// The cause — which call to which service failed —
+						// is for the log: finishProblem writes it there and
+						// takes it out of the answer.
+						p.Errors = append(p.Errors, &ErrorDetail{Message: err.Error()})
+					}
+					return p
 				}
 			}
 		}

@@ -68,7 +68,8 @@ func IsChild(t testing.TB) bool {
 	return os.Getenv(childVariable) == t.Name()
 }
 
-// Process is a child started by Child.
+// Process is a process a test started: a child running a test (Child), or a
+// service (Start).
 type Process struct {
 	cmd  *exec.Cmd
 	out  *childOutput

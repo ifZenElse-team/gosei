@@ -7,7 +7,24 @@ minor version may change the API.
 
 ## [Unreleased]
 
-### Upgrading
+### Upgrading from v0.9.0
+
+- **The types given to `httpclient`'s `DoJSON`**: tag `omitempty` (or make a
+  pointer) every field the other service may leave out. A call whose answer
+  lacks another one now fails — after the other service applied it. The
+  tests with `httpclienttest` show most of them; check the types against the
+  document of the service. A fake that answers less than the type needs is
+  completed.
+- **A handler that returned the error of a call** answered 500; it answers
+  the refusal of the other service, 502, 503 or 504. Where that refusal is
+  not for your client, return an error of your own.
+- **Jobs and event handlers that return the error of a call** are parked at
+  their first attempt when the other service refuses the request for good
+  (most of the 4xx). Where it may accept it later — it learns of the order
+  from another job — return `gosei.Retryable(err)`.
+- Instances of v0.9.0 and of this version share the tables during a rolling
+  deployment; there is no migration. `gosei env --write` takes over the new
+  descriptions of `JOBS__TIMEOUT` and `EVENTS__TIMEOUT`.
 
 - **`web.Idempotent` with `data/idemstore`** no longer runs the handler in
   a transaction (below). Remove the option `idemstore.WithTx(orm.Tx)`: the
@@ -52,9 +69,31 @@ minor version may change the API.
   reported (`db.migration.changed`) at every start. It changes no schema
   (#152).
 - `gosei version` prints what `gosei --version` does (#152).
+- `httpclient`: a `StatusError` has the problem the other service answered
+  (`Problem`, `Code()`), whatever its length, and the error of `DoJSON` is one
+  a handler can return as it is: a refusal is passed on, a service that is
+  down is 503, one too slow 504, the rest 502 (#153).
+- `gosei.Permanent(err)`: a job or a delivery of the outbox that fails with it
+  is parked at once. The errors of `httpclient` say it of an answer that
+  refuses the request for good; `gosei.Retryable(err)` takes it back (#153).
+- `Cancel(ctx, kind, key)` (`jobs.Canceler`) of the queue and the runner
+  cancels a waiting job by its `jobs.Unique` key, in the caller's
+  transaction, and frees the key (#153).
+- Metrics of the calls to other services: `http_client_requests_total`,
+  `http_client_request_duration_seconds`, `http_client_retries_total` (#153).
+- `goseitest.FreePort`, for services that call each other;
+  `httpclienttest.Problem`, the refusal of a gosei service (#153).
+- The guide "Two services", `docs/services.md` (#153).
 
 ### Changed
 
+- **`DoJSON` fails when the answer lacks a member the type needs** — a field
+  neither a pointer nor `omitempty` — instead of leaving it at zero:
+  `*httpclient.AnswerError` names the service, the operation and the member
+  (#153).
+- A job or a delivery whose instance died is taken back at most 30 seconds
+  later, not after twice its timeout (2 minutes for a job, 1 for a delivery,
+  by default): instances renew the leases of what they run (#153).
 - `gosei new` and `gosei add db` no longer give every project the ports
   8080 and 5432: a new project gets the first ports from there up that no
   other project of the machine has and nothing listens on. `--port` and
@@ -83,6 +122,14 @@ minor version may change the API.
   setting left behind by a rename (`AUTH__…`) passed (#152).
 
 ### Fixed
+
+- A failed job is retried when its backoff is over, not up to
+  `JOBS__POLL_INTERVAL` later (#153).
+- The cause of a 5xx is in the log when an operation returns an error that
+  carries a problem (#153).
+- A job or a delivery whose error holds bytes PostgreSQL refuses in a text is
+  recorded (#153).
+- `docs/events.md` no longer speaks of public events (#153).
 
 - An operation declared `web.Idempotent` held a database connection while
   its handler waited for another service, so that a service that hangs took

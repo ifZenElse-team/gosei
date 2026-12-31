@@ -456,6 +456,10 @@ func startSuiteRunner(t *testing.T, clock jobs.Clock, modules ...gosei.Module) j
 	return startRunner(t, jobs.RunnerConfig{}, clock, modules...)
 }
 
+func TestRunnerFailures(t *testing.T) { jobstest.RunFailureTests(t, startSuiteRunner) }
+
+func TestRunnerCancelByKey(t *testing.T) { jobstest.RunCancelTests(t, startSuiteRunner) }
+
 func TestRunnerGroups(t *testing.T) { jobstest.RunGroupTests(t, startSuiteRunner) }
 
 func TestRunnerDynamicSchedules(t *testing.T) { jobstest.RunScheduleTests(t, startSuiteRunner) }

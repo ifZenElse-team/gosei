@@ -55,6 +55,16 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		out.Header.Set(servicekey.Header, c.key)
 	}
 
+	started := time.Now()
+	res, attempts, err := t.send(req, out, env.log)
+	c.calls.add(res, err, attempts, time.Since(started))
+	return res, err
+}
+
+// send sends out — req as it goes over the wire — until an attempt is not
+// retried, and returns what that one ended with and how many there were.
+func (t *transport) send(req, out *http.Request, log *slog.Logger) (res *http.Response, attempts int, err error) {
+	c, ctx := t.c, req.Context()
 	replayable := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
 	for attempt := 1; ; attempt++ {
 		sent := out
@@ -64,7 +74,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			sent = out.Clone(ctx)
 			if req.GetBody != nil {
 				if sent.Body, err = req.GetBody(); err != nil {
-					return nil, err
+					return nil, attempt, err
 				}
 			}
 		}
@@ -76,7 +86,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if attempt < c.maxAttempts && replayable {
 			wait, retry = c.retry(sent, res, err, attempt)
 		}
-		c.log(env.log, sent, res, err, attempt, latency, wait, retry)
+		c.log(log, sent, res, err, attempt, latency, wait, retry)
 		if !retry {
 			if err != nil && req.URL.Host == "" {
 				// http.Client names the URL of the request, which has no
@@ -86,7 +96,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 				to.RawQuery = ""
 				err = &callError{to: to.Redacted(), err: err}
 			}
-			return res, err
+			return res, attempt, err
 		}
 		if res != nil {
 			// Read what is left, so that the connection can be reused.
@@ -98,7 +108,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		case <-timer.C:
 		case <-ctx.Done(): // the context of the caller, or the Timeout of the Client
 			timer.Stop()
-			return nil, ctx.Err()
+			return nil, attempt, ctx.Err()
 		}
 	}
 }

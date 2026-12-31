@@ -22,6 +22,10 @@ An `httpclient.Client` is a standard `*http.Client` whose every call:
 - **is retried when that is safe**, and only then;
 - **follows no redirect**.
 
+[Two services](services.md) is the guide for a system of two gosei
+applications: when to call, when to leave the call to a job, keys, contracts
+and tests across both.
+
 ## Wiring
 
 One client per remote service, constructed in `main.go` from a section of
@@ -197,16 +201,66 @@ func (s *service) send(ctx context.Context, to, message string) (string, error) 
 `httpclient.NewJSONRequest(ctx, method, path, body)` encodes the body to
 JSON (`nil` sends none); set more headers on the request before sending
 it. `client.DoJSON(req, &out)` sends it and decodes a `2xx` answer into
-`out` (`nil` discards the body). Any other status is a
-`*httpclient.StatusError` with the method, the URL (without its query), the
-status and the first 512 bytes of the body:
+`out` (`nil` discards the body).
+
+**The type says what the module needs.** A field that is neither a pointer
+nor tagged `omitempty` (or `omitzero`) must be in the answer, at any depth;
+one that is `null` is there. An answer that lacks one is an error that names
+the service, the operation and the member, never a zero — the other service
+renamed `total`, and no order is placed for 0.00:
+
+```
+httpclient: billing: POST http://billing:8080/v1/quotes answered 201 without "total", which *orders.quote needs: …
+```
+
+Declare the members the module reads, and tag `omitempty` those the other
+service may leave out. A type with an `UnmarshalJSON` of its own is not
+looked into.
+
+### Errors of a call
+
+| The call ended with | The error of `DoJSON` | Returned by a handler, the client gets | A job that returns it |
+|---|---|---|---|
+| a 4xx that is a problem with an `errorCode` | `*httpclient.StatusError` | that status, `errorCode`, detail and field errors (without the values) | is parked at once |
+| 429 | `*httpclient.StatusError` | the same; 503 without an `errorCode` | is retried |
+| 401, 403 — this service is refused, not its client; 404 `not_found`, 405 — no such route there (yet) | `*httpclient.StatusError` | 502 | is retried |
+| 406, 415; a 4xx without an `errorCode` | `*httpclient.StatusError` | 502 | is parked at once |
+| 503 | `*httpclient.StatusError` | 503, with the `errorCode` of the answer or `unavailable` | is retried |
+| 504, 408 | `*httpclient.StatusError` | 504 | is retried |
+| a 3xx, any other 5xx | `*httpclient.StatusError` | 502 | is retried |
+| a 2xx that lacks a member or does not decode | `*httpclient.AnswerError` | 502 | is parked at once |
+| no connection, or one that broke | the error of the network | 503 | is retried |
+| no answer in time | the error of the network | 504 | is retried |
+| the caller gave up | `context.Canceled` | 499 | is retried |
+
+So a handler that has nothing to add returns the error as it is. A refusal
+is a public answer of the other service, meant for its clients, and is
+passed on. The rest says no more than that a service failed; the error with
+its cause is in the log of this service (`http.request.failed`). Two codes
+are about the `Idempotency-Key` this service made, not its client's:
+`idempotency_key_in_use` is 503 and retried, `idempotency_key_reused` 502.
+
+A handler that has something to add asks for the code:
 
 ```go
-var se *httpclient.StatusError
-if errors.As(err, &se) && se.Status == http.StatusNotFound {
+var refused *httpclient.StatusError
+if errors.As(err, &refused) && refused.Code() == "recipient_unknown" {
 	return errNoSuchRecipient
 }
 ```
+
+`Problem` is the whole of it — detail, field errors named as the other
+service names them — when the answer is `application/problem+json`, whatever
+its length; `Body` the first 512 bytes of any answer, for a log.
+
+Whether a job or an event handler tries again is what `gosei.IsPermanent`
+says of the error ([Permanent failures](jobs.md#permanent-failures)). An
+answer with `Retry-After` is never permanent. Where the module knows better
+it says so: `gosei.Retryable(err)` for the 404 of what the other service
+will know in a moment.
+
+`Do`, `Get` and `Post` of the embedded `*http.Client` have none of this:
+they return the answer, or the error of `net/http`.
 
 For anything else use the client as the `*http.Client` it is — `Do`,
 `Get`, `Post` — and close the body of the answer as usual.
@@ -239,7 +293,8 @@ func (s *service) orderCreated(ctx context.Context, e orders.Created) error {
 ```
 
 A call that fails fails the handler, and the outbox delivers the event
-again later; the retries of the client are the short ones, inside one
+again later — or parks it at once when the service refused the call for good
+([Errors of a call](#errors-of-a-call)); the retries of the client are the short ones, inside one
 delivery.
 
 A service that takes its idempotency key in the body rather than in the
@@ -329,8 +384,21 @@ redirect to another host would send it the forwarded headers — and any
 credentials a caller set; a redirect is a misconfiguration to see, not to
 follow.
 
-**No metrics.** The client does not count calls in Prometheus: the core
-has no dependency, and the records above carry what a metric would.
+**Metrics.** With the web module, `/metrics` serves the calls of every
+registered client:
+
+| Metric | Type | |
+|---|---|---|
+| `http_client_requests_total{client,outcome}` | counter | calls by how they ended: `2xx`, `3xx`, `4xx`, `5xx`, `timeout`, `cancelled` (the caller gave up), `unreachable` (no connection, or one that broke) |
+| `http_client_request_duration_seconds{client}` | histogram | time until the answer began, retries and the waits between them included |
+| `http_client_retries_total{client}` | counter | attempts after the first |
+
+A call is one, however many attempts it took. The counters are of each
+instance: `sum` them.
+
+```
+sum by (client) (rate(http_client_requests_total{outcome=~"5xx|timeout|unreachable"}[5m])) > 0.1
+```
 
 ## Testing
 
@@ -392,7 +460,12 @@ func TestNewOrderSendsANotification(t *testing.T) {
   })
   ```
 - A `Response` has `Status`, `Header`, `Body` and `Delay` (to test a
-  timeout); `JSON(status, v)` and `Status(status)` build the usual ones.
+  timeout); `JSON(status, v)`, `Status(status)` and `Problem(status, code,
+  detail)` — the refusal of a gosei service — build the usual ones.
+- The fake answers what the test makes up. Give it an answer the service
+  really gave (`Response{Status: 201, Body: recorded}`) to test the types
+  too: `DoJSON` refuses one that lacks a member they need
+  ([The contract between them](services.md#the-contract-between-them)).
 - `Requests()` returns what was received — `Method`, `Path`, `Query`,
   `Header`, `Body` — and `Wait(t, n)` waits up to 10 seconds for `n`
   requests, for calls made by event handlers.

@@ -19,8 +19,14 @@
 //     (http.client.completed, http.client.failed): method, host, path
 //     without the query, status, latency, attempt — never headers or
 //     bodies;
+//   - counts the calls, their outcomes and durations (Client.CallStats),
+//     which the web module serves as metrics;
 //   - retries what is safe to retry (see Config.MaxAttempts);
 //   - follows no redirect: a 3xx is the answer.
+//
+// DoJSON is the call of an API: it decodes the answer, notices one that lacks
+// what the caller reads, and turns any other answer into an error the caller
+// can branch on, return from its handler or leave to the retries of a job.
 //
 // Every call has a total timeout (Config.Timeout), retries and reading the
 // body included, on top of the deadline of its context.
@@ -132,6 +138,7 @@ type Client struct {
 	key         string
 	conns       *http.Transport
 	env         atomic.Pointer[environment]
+	calls       calls
 }
 
 // environment is what a Client learns from the application in Init.

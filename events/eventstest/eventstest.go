@@ -4,7 +4,7 @@
 // A test of a publisher gives it a Recorder and asserts what was published:
 //
 //	rec := &eventstest.Recorder{}
-//	service := core.NewService(repo, rec)
+//	module := orders.New(db, rec)
 //	…
 //	created := eventstest.Published[orders.Created](rec)
 //
