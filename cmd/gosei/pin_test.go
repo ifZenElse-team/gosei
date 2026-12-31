@@ -202,6 +202,42 @@ func TestPinThatCannotBeTidiedIsUndone(t *testing.T) {
 	}
 }
 
+// A version that dropped a package or a module the project imports: the
+// failure says where the imports are.
+func TestPinNamesTheImportsOfWhatIsGone(t *testing.T) {
+	const pkg = sessionPath + "/sessiontest"
+	root, r, e := pinProject(t, localGoMod)
+	write(t, filepath.Join(root, "main_test.go"), "package main\n\nimport (\n\t\"testing\"\n\n\t\""+pkg+"\"\n)\n")
+	write(t, filepath.Join(root, "main.go"), "package main\n\nimport \""+webPath+"\"\n")
+	pinGo(r, "", "go: finding module for package "+pkg+"\ngo: example.com/shop tested by\n\texample.com/shop.test imports\n\t"+pkg+
+		": module "+sessionPath+"@latest found (v0.9.0), but does not contain package "+pkg)
+	err := run(context.Background(), []string{"pin", "3ab08bc"}, e)
+	for _, want := range []string{"the project imports packages gosei 3ab08bc does not have", "\n  main_test.go:6 imports " + pkg + "\n", "but does not contain package", "go.mod and go.sum are as they were"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("the error lacks %q: %v", want, err)
+		}
+	}
+	if err != nil && strings.Contains(err.Error(), "main.go:") {
+		t.Errorf("an import that is there is named: %v", err)
+	}
+
+	// A module of gosei the version does not have at all.
+	real := r.onRun
+	r.onRun = func(c command) error {
+		if strings.HasPrefix(c.String(), "go list -m -json "+webPath+"@") {
+			fmt.Fprintln(c.stderr, "go: "+webPath+"@3ab08bc: invalid version: unknown revision web/3ab08bc")
+			return errors.New("exit status 1")
+		}
+		return real(c)
+	}
+	err = run(context.Background(), []string{"pin", "3ab08bc"}, e)
+	for _, want := range []string{"gosei 3ab08bc has no module " + webPath, "\n  main.go:3 imports " + webPath + "\n", "go.mod is unchanged"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("the error lacks %q: %v", want, err)
+		}
+	}
+}
+
 // TestPinToTheRepository runs the pin for real: a project created with
 // --local, on the checkout, is pinned to the current commit of main of the
 // public repository; its go.mod then resolves without the checkout — the

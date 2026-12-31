@@ -251,3 +251,83 @@ func TestResetAndRedoRefuseOutsideDevelopment(t *testing.T) {
 		t.Errorf("down in production: %v\n%s", err, out)
 	}
 }
+
+// A reviewed change of an applied migration is accepted: the difference is
+// shown, and only with --yes the file is recorded as it is now — in any
+// environment, for it touches the bookkeeping only. Without --yes nothing
+// changes.
+func TestAcceptAChangedMigration(t *testing.T) {
+	cfg := datatest.Config(t)
+	ctx := context.Background()
+	start := func(fsys fs.FS) (*gosei.App, *data.DB) {
+		t.Helper()
+		db := data.New(cfg, data.WithMigrations(fsys))
+		app := goseitest.New()
+		app.Use(db)
+		goseitest.Run(t, app)
+		return app, db
+	}
+	run := func(fsys fs.FS, args ...string) (string, error) {
+		t.Helper()
+		return migrateIn(t, "production", cfg, fsys, args...)
+	}
+	const before = "-- +goose Up\nCREATE TABLE notes (\n    id int,\n    author uuid REFERENCES accounts (id),\n    body text\n);\n\n-- +goose Down\nDROP TABLE notes;\n"
+	old := with(with(project, "00004_create_accounts.sql", "-- +goose Up\nCREATE TABLE accounts (id uuid PRIMARY KEY);\n"), "00005_create_notes.sql", before)
+	edited := with(old, "00005_create_notes.sql", strings.Replace(before, " REFERENCES accounts (id)", "", 1))
+	start(old)
+	if out, err := run(old, "accept", "5", "--yes"); err != nil || !strings.Contains(out, "00005_create_notes.sql is the file that was applied: nothing to accept") {
+		t.Errorf("an unchanged file: %v\n%s", err, out)
+	}
+
+	app, db := start(edited)
+	if logs := logsOf(app, "db.migration.changed"); len(logs) != 1 || !strings.Contains(logs[0], "gosei migrate accept 5") {
+		t.Errorf("the start logged %q", logs)
+	}
+	record := func() string {
+		t.Helper()
+		return scalar[string](t, db.Conn(ctx), "SELECT string_agg(version || sha256 || content || recorded_at, '|' ORDER BY version) FROM gosei_migration_checksums")
+	}
+	schema := func() string {
+		t.Helper()
+		return scalar[string](t, db.Conn(ctx), "SELECT string_agg(conname, ',' ORDER BY conname) FROM pg_constraint WHERE contype = 'f'")
+	}
+	recorded, keys := record(), schema()
+	out, err := run(edited, "accept", "5")
+	if err == nil || !strings.Contains(err.Error(), "nothing was recorded; pass --yes") {
+		t.Errorf("without --yes: %v", err)
+	}
+	if want := "  …\n  CREATE TABLE notes (\n      id int,\n-     author uuid REFERENCES accounts (id),\n+     author uuid,\n      body text\n  );\n"; !strings.Contains(out, want) {
+		t.Errorf("the difference:\n%s\nlacks:\n%s", out, want)
+	}
+	if record() != recorded {
+		t.Error("without --yes the record changed")
+	}
+	for _, tc := range [][2]string{
+		{"accept", "say which migration"}, {"accept notes", "say which migration"}, {"accept 9 --yes", "no file has the version 9"},
+		{"accept 5 billing --yes", `no module "billing"`},
+	} {
+		if _, err := run(edited, strings.Fields(tc[0])...); err == nil || !strings.Contains(err.Error(), tc[1]) {
+			t.Errorf("%s: %v", tc[0], err)
+		}
+	}
+	pending := with(edited, "00006_more.sql", "-- +goose Up\nCREATE TABLE more (id int);\n")
+	if _, err := run(pending, "accept", "6", "--yes"); err == nil || !strings.Contains(err.Error(), "not recorded as applied") {
+		t.Errorf("a pending migration: %v", err)
+	}
+	if record() != recorded {
+		t.Error("a refused accept changed the record")
+	}
+
+	if out, err := run(edited, "accept", "00005", "--yes"); err != nil || !strings.Contains(out, "accepted 00005_create_notes.sql") {
+		t.Fatalf("with --yes: %v\n%s", err, out)
+	}
+	if schema() != keys {
+		t.Error("accept changed the schema")
+	}
+	if out, err := run(edited, "status"); err != nil || strings.Contains(out, "changed") {
+		t.Errorf("status: %v\n%s", err, out)
+	}
+	if app, _ := start(edited); len(logsOf(app, "db.migration.changed")) != 0 {
+		t.Error("the change is still reported at the start")
+	}
+}

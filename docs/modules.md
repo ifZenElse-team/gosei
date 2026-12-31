@@ -998,6 +998,7 @@ and let orders handle it in its own code.
 | Rule | Violation |
 |------|-----------|
 | `contract` | code outside a module uses a name of its package that its `api.go` (or, to assemble it, its `module.go`) does not declare |
+| `closed-part` | a Go package below a module's own `internal/` (`internal/orders/internal/core`): a module is one package |
 | `module-name` | a module whose name is not lower-case letters and digits |
 | `table-owner` | a table that belongs to no module |
 | `foreign-key-direction` | a foreign key from module A to module B where A does not depend on B |
@@ -1017,6 +1018,15 @@ Move its `New` above the modules that use it, and — while the migrations
 are applied nowhere but on your machine — renumber its migration before
 theirs and run `gosei db reset`; once they are applied elsewhere, add the
 key in a new migration instead.
+
+A module may have a helper package of its own in a directory below it,
+`internal/orders/pdf`: the rule `import` keeps other modules out of it.
+Below `internal/orders/internal/` it is a violation (`closed-part`) — that is
+where the logic of a module was up to gosei v0.8.0. Such a module is not one
+package: the schemas of its API are named after the inner package, and an
+event its `api.go` names by an alias is not seen. Move the files into
+`internal/orders`; the steps are in the
+[upgrade notes of v0.9.0](../CHANGELOG.md).
 
 A package of `internal/` without a `Name` method is not a module: the check
 does not count it and does not look into it, and any module may import it.

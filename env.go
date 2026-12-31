@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -39,8 +40,8 @@ import (
 // written twice.
 //
 // --check FILE checks a local configuration — .env, as a person edited it
-// — against the struct: a variable of a section of the configuration that
-// no field reads (a misspelt name), a required one that is not set, a value
+// — against the struct: a variable named SECTION__KEY that no field reads (a
+// misspelt name, a setting that was renamed or removed), a required one that is not set, a value
 // that is refused, and a variable .env.example sets that the file does not
 // (.env starts as a copy of it: a value left out there is usually one
 // forgotten). The process environment is not consulted.
@@ -208,16 +209,17 @@ func (a *App) checkLocal(file string, vars []config.Var) error {
 			sections[s] = true
 		}
 	}
-	var unknown []string
-	for name := range values {
+	// A variable named like one of a section is meant for the application;
+	// others (POSTGRES_PASSWORD) are of other tools.
+	for _, name := range slices.Sorted(maps.Keys(values)) {
 		s, _, ok := strings.Cut(name, config.Separator)
-		if ok && sections[s] && !known[name] {
-			unknown = append(unknown, name)
+		switch {
+		case !ok || s == "" || known[name]:
+		case sections[s]:
+			problems = append(problems, name+" is read by no field of the configuration; a misspelt name? `gosei env` lists them")
+		default:
+			problems = append(problems, name+" is read by no field of the configuration, which has no section "+s+"; a setting that was renamed or removed? `gosei env` lists them")
 		}
-	}
-	slices.Sort(unknown)
-	for _, name := range unknown {
-		problems = append(problems, name+" is read by no field of the configuration; a misspelt name? `gosei env` lists them")
 	}
 
 	if example, err := os.ReadFile(envExampleFile); err == nil {

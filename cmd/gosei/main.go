@@ -158,7 +158,7 @@ func newRoot(e env) *cobra.Command {
 		passThrough(e, "openapi", "Print the OpenAPI document of the project (-o file, -json)"),
 		passThrough(e, "routes", "List the API operations and the plain routes (pages, downloads) of the project"),
 		passThrough(e, "env", "List the configuration variables of the project; --write updates .env.example from them, --check fails when it is out of date, --check .env checks the local configuration"),
-		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module], redo [module], reset)"),
+		passThrough(e, "migrate", "Apply or inspect database migrations (up, status, down [module], redo [module], accept <version>, reset)"),
 		passThrough(e, "events", "Inspect the deliveries of events and retry the failed ones (status, retry [subscriber], discard <event ID|subscriber>)"),
 		passThrough(e, "jobs", "Inspect the queue of jobs, retry failed jobs, cancel waiting ones, steer groups (status, retry [kind|id], cancel <id>|--group <group>, pause|resume --group <group>)"),
 	)

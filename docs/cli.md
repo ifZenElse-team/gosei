@@ -473,6 +473,14 @@ resolved; then `go mod tidy` runs.
   imports — `go.mod` and `go.sum` are put back as they were, and the output
   of Go is shown.
 
+When the version dropped a package or a module the project imports, the pin
+is taken back and the message names the files and the lines of the imports:
+delete them first. In a project laid out as gosei v0.8.0 and before did it —
+a module with `internal/core`, templates in `internal/site/templates` or
+returned by a module — the command says after the pin what has to be moved.
+`gosei gen module`, `gosei add` and `gosei docs` refuse such a project and
+write nothing.
+
 ## gosei gen module
 
 ```sh
@@ -866,7 +874,8 @@ No violations of the module boundaries.
 
 The shape is "one package, its contract in api.go" for a module gosei
 generates; "flat: everything it exports is reachable" for one without
-`api.go`. A module depends on
+`api.go`; "not one package: …" for one with a package below its own
+`internal/`, which `--check` reports (`closed-part`). A module depends on
 another when it imports its package; it owns the
 tables named after it. The lines of events and jobs appear for a module
 that has any: an event declared in its `api.go` is one it publishes, with
@@ -1156,6 +1165,8 @@ gosei migrate status
 gosei migrate down            # the last migration of the project
 gosei migrate down billing    # the last migration of a module that ships its own
 gosei migrate redo            # the last migration rolled back as it was applied, and applied again
+gosei migrate accept 2        # show how an applied migration was changed since; with --yes, record
+                              # the change as reviewed (it is no longer reported; no schema changes)
 gosei migrate reset           # list the schemas the application uses; with --yes, empty them and
                               # apply every migration again (gosei db reset runs it)
                               # redo and reset: only with DATABASE__DEVELOPMENT=true and APP__ENV=local
