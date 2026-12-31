@@ -108,6 +108,12 @@ func requireCompose(e env) error {
 // composeStep runs "docker compose <args>" as a reported step. The output
 // of Docker is shown only if it fails.
 func composeStep(ctx context.Context, e env, u *ui, doing, done string, args ...string) error {
+	_, err := composeOutput(ctx, e, u, doing, done, args...)
+	return err
+}
+
+// composeOutput is composeStep that also returns what Docker printed.
+func composeOutput(ctx context.Context, e env, u *ui, doing, done string, args ...string) (string, error) {
 	var output bytes.Buffer
 	err := u.step(doing, done, func() (string, error) {
 		return "", e.exec(ctx, command{
@@ -115,12 +121,38 @@ func composeStep(ctx context.Context, e env, u *ui, doing, done string, args ...
 			stdout: &output, stderr: &output,
 		})
 	})
-	if err != nil {
-		if out := strings.TrimSpace(output.String()); out != "" {
-			return fmt.Errorf("%w\n\n%s", err, out)
-		}
+	out := strings.TrimSpace(output.String())
+	if err != nil && out != "" {
+		err = fmt.Errorf("%w\n\n%s", err, out)
 	}
-	return err
+	return out, err
+}
+
+// startDatabase starts the services of compose.yaml and waits until they
+// are healthy. When they do not start, the error ends with the cause Docker
+// named and the next step, below its output; when they do, the database is
+// checked to let the project in.
+func startDatabase(ctx context.Context, e env, u *ui, doing, done string) error {
+	output, err := composeOutput(ctx, e, u, doing, done, "up", "--detach", "--wait")
+	addr := databaseAddr(e.dir)
+	if err == nil {
+		if addr == "" {
+			return nil
+		}
+		return requireAccess(ctx, e, addr)
+	}
+	if ctx.Err() != nil {
+		return err
+	}
+	cause := composeFailure(ctx, e, output)
+	switch {
+	case cause != "":
+	case output == "":
+		cause = "The database could not be started, and Docker did not say why."
+	default:
+		cause = "The database could not be started; the output of Docker above is all that is known."
+	}
+	return fmt.Errorf("%w\n\n%s", err, cause)
 }
 
 // foreignDatabase returns the address of the database the project is
@@ -154,6 +186,9 @@ func requireOwnDatabase(ctx context.Context, e env, what string) error {
 	if addr == "" {
 		return nil
 	}
+	if err := requireAccess(ctx, e, addr); err != nil {
+		return err
+	}
 	return fmt.Errorf("the database at %s answers, and it is not the one of %s (Docker has no container of this project): "+
 		"gosei did not start it, so it does not %s it.\n\n%s", addr, composeFile, what, foreignHint(e, addr))
 }
@@ -181,10 +216,13 @@ func dbUp(ctx context.Context, e env, u *ui) error {
 		return err
 	}
 	if addr := foreignDatabase(ctx, e); addr != "" {
+		if err := requireAccess(ctx, e, addr); err != nil {
+			return err
+		}
 		u.note("The database at " + addr + " answers already, and it is not the one of " + composeFile + ": nothing to start.")
 		return nil
 	}
-	return composeStep(ctx, e, u, "Starting the database", "Started the database", "up", "--detach", "--wait")
+	return startDatabase(ctx, e, u, "Starting the database", "Started the database")
 }
 
 func dbReset(ctx context.Context, e env, u *ui, yes bool) error {
@@ -215,7 +253,7 @@ func dbReset(ctx context.Context, e env, u *ui, yes bool) error {
 	if err := composeStep(ctx, e, u, "Deleting the database", "Deleted the database and its data", "down", "--volumes"); err != nil {
 		return err
 	}
-	return composeStep(ctx, e, u, "Starting an empty database", "Started an empty database", "up", "--detach", "--wait")
+	return startDatabase(ctx, e, u, "Starting an empty database", "Started an empty database")
 }
 
 func dbPsql(ctx context.Context, e env, args []string) error {
@@ -239,24 +277,25 @@ func dbPsql(ctx context.Context, e env, args []string) error {
 // ensureDatabase makes sure the database the project is configured to use
 // answers before the application is started, starting the services of
 // compose.yaml when it does not. A database that already answers — started
-// earlier, or not run by compose at all — is left alone.
+// earlier, or not run by compose at all — is left alone, as long as it lets
+// the project in: one that refuses it is another's, and is named.
 func ensureDatabase(ctx context.Context, e env, u *ui) error {
 	if !exists(filepath.Join(e.dir, composeFile)) {
 		return nil
 	}
 	addr := databaseAddr(e.dir)
-	if addr == "" || answers(addr) {
+	if addr == "" {
 		return nil
+	}
+	if answers(addr) {
+		return requireAccess(ctx, e, addr)
 	}
 	if !e.has("docker") {
 		u.note("The database at " + addr + " does not answer, and Docker is not installed to start it.")
 		u.note("Start PostgreSQL yourself, or install Docker and run \"gosei db up\".")
 		return nil
 	}
-	if err := composeStep(ctx, e, u, "Starting the database", "Started the database · "+addr, "up", "--detach", "--wait"); err != nil {
-		return fmt.Errorf("%w\n\nthe database at %s does not answer and could not be started; is Docker running, is the port free?", err, addr)
-	}
-	return nil
+	return startDatabase(ctx, e, u, "Starting the database", "Started the database · "+addr)
 }
 
 // resetsForeign returns the address of the database "gosei db reset"
@@ -280,6 +319,9 @@ func resetsForeign(ctx context.Context, e env) string {
 // nothing is dropped without a yes.
 func resetForeign(ctx context.Context, e env, u *ui, yes bool, addr string) error {
 	if _, err := projectModulePath(e.dir); err != nil {
+		return err
+	}
+	if err := requireAccess(ctx, e, addr); err != nil {
 		return err
 	}
 	var listing bytes.Buffer

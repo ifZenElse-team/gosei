@@ -74,8 +74,23 @@ func (o *newOptions) kind() string {
 // not depend on the kind of project.
 func defaultNewOptions() newOptions {
 	return newOptions{
-		Port: 8080, DB: dbNone, DBPort: 5432, Frontend: feNone,
+		Port: usualHTTPPort, DB: dbNone, DBPort: usualDatabasePort, Frontend: feNone,
 		Git: true,
+	}
+}
+
+// suggestPorts gives the ports not given as flags their defaults on this
+// machine: the usual ones, or the next that no other project has.
+func suggestPorts(o *newOptions, e env) {
+	if !o.isGiven("port") {
+		others := []int{}
+		if o.isGiven("db-port") {
+			others = append(others, o.DBPort)
+		}
+		o.Port = freePort(e, usualHTTPPort, "", others...)
+	}
+	if !o.isGiven("db-port") {
+		o.DBPort = freePort(e, usualDatabasePort, "", o.Port)
 	}
 }
 
@@ -124,6 +139,7 @@ then run gosei new with --explicit and a flag for every choice.`,
 				o.give("dir")
 			}
 			u := newUI(e)
+			suggestPorts(&o, e)
 			if e.interactive && !o.Yes {
 				if err := wizard(&o, e, u); err != nil {
 					return err
@@ -137,6 +153,12 @@ then run gosei new with --explicit and a flag for every choice.`,
 					}
 					u.note("Defaulted, not given as flags: " + strings.Join(defaulted, ", ") + ".")
 					u.note("Every choice: gosei new --choices. Give each as a flag, or --explicit to refuse defaults.")
+				}
+				ports := portNotes(o)
+				for _, note := range ports {
+					u.note(note)
+				}
+				if len(defaulted)+len(ports) > 0 {
 					fmt.Fprintln(u.out)
 				}
 			}
@@ -553,6 +575,9 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 	}
 	if o.Frontend == feTemplates {
 		facts = append(facts, [2]string{"Site", fmt.Sprintf("http://127.0.0.1:%d  (Go templates + htmx, in internal/*/templates)", o.Port)})
+	}
+	if o.DB != dbNone {
+		facts = append(facts, [2]string{"Database", fmt.Sprintf("127.0.0.1:%d  (%s, in Docker by %s)", o.DBPort, databaseShort(o.DB), composeFile)})
 	}
 	facts = append(facts, authFacts(o.Auth)...)
 	facts = append(facts, [][2]string{

@@ -45,7 +45,8 @@ cd shop
 gosei dev      # starts PostgreSQL, the API and the frontend dev server
 ```
 
-The API is at http://127.0.0.1:8080, its documentation at `/docs`. Then:
+The API is at http://127.0.0.1:8080 (or the next free port, which
+`gosei new` prints), its documentation at `/docs`. Then:
 
 ```sh
 gosei gen module invoices --resource # internal/invoices, one package: its contract (api.go), routes, handlers, service, repository, tests; its migration in migrations/

@@ -9,6 +9,11 @@ minor version may change the API.
 
 ### Added
 
+- `gosei dev` and `gosei db` tell a database that refuses the project from
+  one that does not answer: a PostgreSQL of another project on the same
+  port is named — its container, its project — with the two ways out,
+  before anything is built; the project's own database created with other
+  settings is recognised too (#150).
 - **`gosei migrate accept <version> [module]`** shows how the file of an
   applied migration differs from the text that was applied and, with
   `--yes`, records it as it is now, so that a reviewed change is no longer
@@ -18,6 +23,11 @@ minor version may change the API.
 
 ### Changed
 
+- `gosei new` and `gosei add db` no longer give every project the ports
+  8080 and 5432: a new project gets the first ports from there up that no
+  other project of the machine has and nothing listens on. `--port` and
+  `--db-port` win as before; existing projects keep their ports (#150).
+- The closing block of `gosei new` names the address of the database (#150).
 - **A project of an earlier layout is reported** (#152). The architecture
   check has the rule `closed-part`: a Go package below
   `internal/<name>/internal/` is a violation, and `gosei modules` no longer
@@ -38,6 +48,12 @@ minor version may change the API.
 
 ### Fixed
 
+- A `docker compose up` that fails ends with the cause Docker named and the
+  next step — Docker not running, the port taken and by whom, the image not
+  pulled, no address range left for a network, the container unhealthy or
+  stopped — instead of "is Docker running, is the port free?" (#150).
+- The CLI reads a quoted value of `.env` followed by a comment, or with
+  escapes, as the application does (#150).
 - `gosei pin` that fails because the version dropped a package or a module
   the project imports names the files and lines of the imports (#152).
 - The `package-lock.json` of a new frontend with Feature-Sliced Design held

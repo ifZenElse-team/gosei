@@ -35,6 +35,7 @@ type addOptions struct {
 	fsdSet bool
 
 	DBPort    int
+	dbPortSet bool // --db-port was given
 	Local     string
 	NoTidy    bool
 	NoInstall bool
@@ -76,11 +77,12 @@ recognised, the command leaves it alone and prints what to add by hand.`,
 				o.Variant = args[1]
 			}
 			o.fsdSet = cmd.Flags().Changed("fsd")
+			o.dbPortSet = cmd.Flags().Changed("db-port")
 			return add(cmd.Context(), e, newUI(e), o)
 		},
 	}
 	f := cmd.Flags()
-	f.IntVar(&o.DBPort, "db-port", 5432, "PostgreSQL port for local development")
+	f.IntVar(&o.DBPort, "db-port", 0, "PostgreSQL port for local development (default: 5432, or the next port free on this machine)")
 	f.StringVar(&o.Local, "local", os.Getenv("GOSEI_LOCAL"), "use the gosei checkout in `dir` instead of the published module (default: $GOSEI_LOCAL)")
 	f.BoolVar(&o.NoTidy, "no-tidy", false, `do not run "go mod tidy"`)
 	f.BoolVar(&o.NoInstall, "no-install", false, "do not install the dependencies of the frontend")
@@ -130,8 +132,8 @@ func inspectProject(dir string) (projectState, error) {
 		frontend: projectFrontend(dir),
 		fsd:      projectFSD(dir),
 		auth:     projectAuth(dir),
-		port:     number("WEB__PORT", 8080),
-		dbPort:   number("DATABASE__PORT", 5432),
+		port:     number("WEB__PORT", usualHTTPPort),
+		dbPort:   number("DATABASE__PORT", usualDatabasePort),
 		kind:     projectKind(dir),
 		docker:   exists(filepath.Join(dir, dockerfile)),
 	}, nil
@@ -329,10 +331,21 @@ func add(ctx context.Context, e env, u *ui, o addOptions) error {
 		[]string{dbPgx, dbGorm}, databaseLabel, "gosei add db pgx|gorm"); err != nil {
 		return err
 	}
+	note := ""
+	if !o.dbPortSet {
+		self, _ := filepath.Abs(e.dir)
+		o.DBPort = freePort(e, usualDatabasePort, self, state.port)
+		if o.DBPort != usualDatabasePort {
+			note = portNote("Database port", usualDatabasePort, o.DBPort, "db-port")
+		}
+	}
 	if err := validatePort(strconv.Itoa(o.DBPort)); err != nil {
 		return fmt.Errorf("--db-port: %w", err)
 	}
 	u.answered("Database", databaseShort(o.Variant))
+	if note != "" {
+		u.note(note)
+	}
 	fmt.Fprintln(u.out)
 	return addDatabaseTo(ctx, e, u, state, o)
 }

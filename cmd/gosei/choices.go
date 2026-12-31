@@ -216,11 +216,12 @@ func newChoices() []*choice {
 			Name: "db-port", Flag: "db-port", Title: "PostgreSQL port", Label: "Database port",
 			Help: "the local port of the development database (DATABASE__PORT in .env)",
 			Description: func(*newOptions) string {
-				return "The local port of the database started by compose.yaml (DATABASE__PORT in .env).\nPick another one if 5432 is taken on this machine."
+				return "The local port of the database started by compose.yaml (DATABASE__PORT in .env).\nBy default one that no other project of this machine has and nothing listens on."
 			},
 			Type: answerNumber, Kinds: bothKinds(), When: "only with a database", when: hasDB,
-			def: func(*newOptions) string { return "5432" },
-			get: func(o *newOptions) string { return strconv.Itoa(o.DBPort) },
+			DefaultText: "5432, or the next port free on this machine",
+			def:         func(*newOptions) string { return strconv.Itoa(usualDatabasePort) },
+			get:         func(o *newOptions) string { return strconv.Itoa(o.DBPort) },
 			set: func(o *newOptions, v string) (err error) {
 				o.DBPort, err = parsePort("db-port", v)
 				return err
@@ -341,11 +342,12 @@ func newChoices() []*choice {
 			Name: "port", Flag: "port", Title: "HTTP port", Label: "HTTP port",
 			Help: "the port the API listens on in local development (WEB__PORT in .env)",
 			Description: func(*newOptions) string {
-				return "The port the API listens on in local development (WEB__PORT in .env)."
+				return "The port the API listens on in local development (WEB__PORT in .env).\nBy default one that no other project of this machine has and nothing listens on."
 			},
 			Type: answerNumber, Kinds: bothKinds(),
-			def: func(*newOptions) string { return "8080" },
-			get: func(o *newOptions) string { return strconv.Itoa(o.Port) },
+			DefaultText: "8080, or the next port free on this machine",
+			def:         func(*newOptions) string { return strconv.Itoa(usualHTTPPort) },
+			get:         func(o *newOptions) string { return strconv.Itoa(o.Port) },
 			set: func(o *newOptions, v string) (err error) {
 				o.Port, err = parsePort("port", v)
 				return err
@@ -424,7 +426,7 @@ func registerChoiceFlags(f *pflag.FlagSet, o *newOptions, choices []*choice) {
 		if value.Type() == "bool" {
 			flag.NoOptDefVal = "true"
 		}
-		if c.byKind || c.get(o) == "" {
+		if c.byKind || c.DefaultText != "" || c.get(o) == "" {
 			// The default is in the usage; "" keeps pflag from printing
 			// one that is not the default of every kind.
 			flag.DefValue = ""
