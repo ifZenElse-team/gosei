@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -111,6 +112,7 @@ type Runner struct {
 
 var (
 	_ Enqueuer  = (*Runner)(nil)
+	_ Canceler  = (*Runner)(nil)
 	_ Tracker   = (*Runner)(nil)
 	_ Groups    = (*Runner)(nil)
 	_ Scheduler = (*Runner)(nil)
@@ -550,9 +552,9 @@ func (r *Runner) execute(k *runnerKind, e *entry) {
 	case err == nil:
 		r.finish(e, stateDone, now)
 		r.log.InfoContext(ctx, "jobs.done", append(attrs, "duration", time.Since(started))...)
-	case e.attempts >= maxAttempts:
+	case e.attempts >= maxAttempts || gosei.IsPermanent(err):
 		r.finish(e, stateFailed, now)
-		r.log.ErrorContext(ctx, "jobs.parked", append(attrs, "err", err)...)
+		r.log.ErrorContext(ctx, "jobs.parked", append(attrs, "permanent", gosei.IsPermanent(err), "err", err)...)
 	case g != nil && g.state == groupCancelled:
 		r.finish(e, stateCancelled, now)
 		r.log.WarnContext(ctx, "jobs.cancelled", append(attrs, "err", err)...)
@@ -724,6 +726,44 @@ func (r *Runner) SealGroup(_ context.Context, kind, key string) error {
 		g.sealed = true
 		r.ended(g)
 	})
+}
+
+// Cancel cancels the waiting job of the kind enqueued with the key, at
+// once. See Canceler.
+func (r *Runner) Cancel(ctx context.Context, kind, key string) error {
+	if err := CheckUnique(kind, key); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.ready(); err != nil {
+		return err
+	}
+	if r.kinds[kind] == nil {
+		return fmt.Errorf("jobs: no module handles %q; Cancel takes the JobName of a job", kind)
+	}
+	e := r.jobs[r.unique[kind+"\x00"+key]]
+	if e == nil || e.state != statePending && e.state != stateCancelled {
+		return nil
+	}
+	delete(r.unique, kind+"\x00"+key)
+	e.unique = "" // the key is no longer this job's
+	if e.state == stateCancelled {
+		return nil // with its group, before
+	}
+	g := r.groups[e.group]
+	if e.index >= 0 {
+		heap.Remove(&r.kinds[kind].queue, e.index)
+		e.index = -1
+	} else if g != nil {
+		g.held = slices.DeleteFunc(g.held, func(o *entry) bool { return o == e })
+	}
+	r.finish(e, stateCancelled, r.clock.Now())
+	r.log.DebugContext(ctx, "jobs.cancelled", "kind", kind, "job_id", e.uid, "unique", key)
+	if g != nil {
+		r.ended(g)
+	}
+	return nil
 }
 
 // Schedule creates or changes a dynamic schedule of the process. See

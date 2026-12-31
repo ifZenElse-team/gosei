@@ -32,6 +32,10 @@ func startSuite(t *testing.T, clock jobs.Clock, modules ...gosei.Module) jobstes
 	return q
 }
 
+func TestFailures(t *testing.T) { jobstest.RunFailureTests(t, startSuite) }
+
+func TestCancelByKey(t *testing.T) { jobstest.RunCancelTests(t, startSuite) }
+
 func TestGroups(t *testing.T) { jobstest.RunGroupTests(t, startSuite) }
 
 func TestDynamicSchedules(t *testing.T) { jobstest.RunScheduleTests(t, startSuite) }

@@ -478,6 +478,10 @@ func TestJobsEnqueuedInATxAreWrittenInIt(t *testing.T) {
 			if err := orm.Conn(ctx).Model(&Account{}).Where("id = 2").Update("balance", gorm.Expr("balance + ?", amount)).Error; err != nil {
 				return err
 			}
+			// Its statements run through GORM's transaction too.
+			if err := queue.Cancel(ctx, Credit{}.JobName(), fmt.Sprint("credit-", amount)); err != nil {
+				return err
+			}
 			if err := queue.Enqueue(ctx, Credit{AccountID: 2, Amount: amount}, jobs.Unique(fmt.Sprint("credit-", amount))); err != nil {
 				return err
 			}

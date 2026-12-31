@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/data/internal/relay"
 	"github.com/ifzenelse-team/gosei/events"
 	"github.com/ifzenelse-team/gosei/logger"
@@ -18,10 +19,12 @@ import (
 // A worker claims one due delivery at a time with a short statement: it
 // locks the first pending row it can (FOR UPDATE SKIP LOCKED, so relays of
 // several instances never wait for each other or take the same row),
-// counts the attempt and moves the next attempt a lease into the future.
-// Then, outside any transaction, it runs the handler, and records the
-// outcome only if the delivery is still the one it claimed. A relay that
-// dies leaves the row pending; when the lease runs out another relay
+// counts the attempt and moves the next attempt a lease into the future
+// (relay.Lease, or twice the timeout if that is shorter). Then, outside any
+// transaction, it runs the handler, and records the outcome only if the
+// delivery is still the one it claimed. The instance renews the leases of
+// what it holds (beats). A relay that dies leaves the row pending; when the
+// lease runs out another relay
 // claims it again — at least once. Since the attempt is counted at the
 // claim, an event that kills the process every time is parked like any
 // other failure.
@@ -43,7 +46,8 @@ WHERE e.id = d.event_id AND d.id = (
 	LIMIT 1
 	FOR UPDATE SKIP LOCKED
 )
-RETURNING d.id, d.subscriber, d.attempts, e.id::text, e.name, e.payload, e.request_id, e.trace_id, e.user_id, e.published_at`
+RETURNING d.id, d.subscriber, d.attempts, e.id::text, e.name, e.payload, e.request_id, e.trace_id, e.user_id, e.published_at,
+	now() + $4 * interval '1 millisecond'`
 
 type claimed struct {
 	id          int64
@@ -56,6 +60,74 @@ type claimed struct {
 	traceID     string
 	userID      string
 	publishedAt time.Time
+	// claimedAt is when it was claimed; its lease is not renewed past
+	// until, a time of the database.
+	claimedAt, until time.Time
+	// ctx is the context of its handler and of its records; lose cancels
+	// it, when another instance took the delivery back.
+	ctx  context.Context
+	lose context.CancelCauseFunc
+}
+
+// renewLeases renews the leases of the attempts it is given — the rows $1,
+// their attempts $2, how far each is renewed at most $3 — to $4 from now,
+// and returns those that are no longer attempts of this instance. It waits
+// for no lock: a row somebody writes at this moment is left to the next
+// beat.
+const renewLeases = `WITH h AS (
+	SELECT * FROM unnest($1::bigint[], $2::integer[], $3::timestamptz[]) AS h(id, attempt, until)
+), mine AS (
+	SELECT d.id, h.until FROM gosei_outbox_deliveries d JOIN h ON h.id = d.id AND h.attempt = d.attempts
+	WHERE d.state = 'pending'
+	FOR UPDATE OF d SKIP LOCKED
+), renewed AS (
+	UPDATE gosei_outbox_deliveries d
+	SET next_attempt_at = GREATEST(d.next_attempt_at, LEAST(mine.until, now() + $4 * interval '1 millisecond'))
+	FROM mine WHERE d.id = mine.id
+)
+SELECT h.id FROM h LEFT JOIN gosei_outbox_deliveries d ON d.id = h.id
+WHERE d.id IS NULL OR d.attempts <> h.attempt OR d.state <> 'pending'`
+
+// beats renews the leases of what the instance holds at every beat, until
+// work ends: also while the instance stops and its last handlers finish.
+func (o *Outbox) beats(work context.Context) {
+	for {
+		select {
+		case <-o.nextBeat():
+		case <-work.Done():
+			return
+		}
+		o.beat(work)
+	}
+}
+
+func (o *Outbox) beat(ctx context.Context) {
+	held := map[int64]*claimed{}
+	var ids []int64
+	var attempts []int32
+	var untils []time.Time
+	for _, d := range o.held.Values() {
+		if time.Since(d.claimedAt) < o.beatAfter {
+			continue // claimed a moment ago: most handlers are done before they need a beat
+		}
+		held[d.id] = d
+		ids, attempts, untils = append(ids, d.id), append(attempts, int32(d.attempt)), append(untils, d.until)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	lost, err := relay.Renew(ctx, o.db.Pool(), renewLeases, ids, attempts, untils, relay.Lease.Milliseconds())
+	if err != nil {
+		if ctx.Err() == nil {
+			o.log.WarnContext(ctx, "events.relay.failed", "held", len(ids), "err", wrap("renew the leases of the running deliveries", err))
+		}
+		return
+	}
+	for _, id := range lost {
+		// Taken back by another instance — or its outcome was written
+		// meanwhile, and nothing runs any more.
+		held[id].lose(relay.ErrLeaseLost)
+	}
 }
 
 // work claims and delivers until loops ends. Handlers run with a context
@@ -84,6 +156,7 @@ func (o *Outbox) work(loops, handlers context.Context) {
 			timer.Stop()
 			continue
 		}
+		d.ctx, d.lose = context.WithCancelCause(handlers)
 		o.held.Hold(d.id, d)
 		if loops.Err() != nil {
 			return // held: Stop releases it
@@ -138,9 +211,10 @@ func (o *Outbox) releaseHeld(reason string) int {
 }
 
 func (o *Outbox) claim(ctx context.Context) (*claimed, error) {
-	var d claimed
-	err := o.db.Pool().QueryRow(ctx, claim, o.names, o.cfg.lease().Milliseconds(), o.held.IDs()).Scan(
-		&d.id, &d.subscriber, &d.attempt, &d.eventID, &d.event, &d.payload, &d.requestID, &d.traceID, &d.userID, &d.publishedAt)
+	d := claimed{claimedAt: time.Now()}
+	err := o.db.Pool().QueryRow(ctx, claim, o.names, relay.LeaseFor(o.cfg.Timeout).Milliseconds(), o.held.IDs(),
+		relay.LongestLease(o.cfg.Timeout).Milliseconds()).Scan(
+		&d.id, &d.subscriber, &d.attempt, &d.eventID, &d.event, &d.payload, &d.requestID, &d.traceID, &d.userID, &d.publishedAt, &d.until)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -165,7 +239,8 @@ func (o *Outbox) untilDue(ctx context.Context) time.Duration {
 }
 
 func (o *Outbox) deliver(handlers context.Context, d *claimed) {
-	ctx := handlers
+	defer d.lose(nil)
+	ctx := d.ctx
 	if d.requestID != "" {
 		ctx = logger.WithRequestID(ctx, d.requestID)
 	}
@@ -179,18 +254,19 @@ func (o *Outbox) deliver(handlers context.Context, d *claimed) {
 
 	sub := o.subs[d.subscriber]
 	var err error
+	attempt := d.attempt
 	started := time.Now()
 	switch {
-	case d.attempt > o.cfg.MaxAttempts:
+	case attempt > o.cfg.MaxAttempts:
 		// The last attempt was claimed and never recorded.
-		err = errors.New("the last attempt did not finish: the instance stopped or the handler outlived its lease (twice the timeout)")
-		d.attempt = o.cfg.MaxAttempts
+		err = errors.New("the last attempt did not finish: its instance died, or its handler ran on for twice its timeout")
+		attempt = o.cfg.MaxAttempts
 	default:
 		hctx, cancel := context.WithTimeout(ctx, o.cfg.Timeout)
 		var finished bool
 		finished, err = relay.Run(handlers, func() error {
 			return sub.Deliver(hctx, events.Delivery{
-				ID: d.eventID, Event: d.event, Subscriber: d.subscriber, Attempt: d.attempt, PublishedAt: d.publishedAt,
+				ID: d.eventID, Event: d.event, Subscriber: d.subscriber, Attempt: attempt, PublishedAt: d.publishedAt,
 			}, d.payload)
 		})
 		cancel()
@@ -210,22 +286,20 @@ func (o *Outbox) deliver(handlers context.Context, d *claimed) {
 	if err == nil {
 		o.record(ctx, rctx, attrs, "events.delivered", slog.LevelInfo, []any{"duration", time.Since(started)},
 			`UPDATE gosei_outbox_deliveries SET state = 'delivered', delivered_at = now(), last_error = NULL
-			WHERE id = $1 AND attempts = $2 AND state = 'pending'`, d.id, d.attempt)
+			WHERE id = $1 AND attempts = $2 AND state = 'pending'`, d.id, attempt)
 		return
 	}
-	msg := relay.FirstLine(err.Error())
-	if d.attempt >= o.cfg.MaxAttempts || errors.Is(err, events.ErrUndecodable) {
-		// The last attempt, or a payload that will not decode however
-		// often it is tried.
-		o.record(ctx, rctx, attrs, "events.parked", slog.LevelError, []any{"err", err},
+	msg := relay.LastError(err)
+	if attempt >= o.cfg.MaxAttempts || gosei.IsPermanent(err) {
+		o.record(ctx, rctx, attrs, "events.parked", slog.LevelError, []any{"permanent", gosei.IsPermanent(err), "err", err},
 			`UPDATE gosei_outbox_deliveries SET state = 'failed', attempts = $2, last_error = $3
-			WHERE id = $1 AND attempts >= $2 AND state = 'pending'`, d.id, d.attempt, msg)
+			WHERE id = $1 AND attempts >= $2 AND state = 'pending'`, d.id, attempt, msg)
 		return
 	}
-	wait := o.cfg.backoff(d.attempt)
+	wait := o.cfg.backoff(attempt)
 	o.record(ctx, rctx, attrs, "events.retry", slog.LevelWarn, []any{"retry_in", wait, "err", err},
 		`UPDATE gosei_outbox_deliveries SET next_attempt_at = now() + $3 * interval '1 millisecond', last_error = $4
-		WHERE id = $1 AND attempts = $2 AND state = 'pending'`, d.id, d.attempt, wait.Milliseconds(), msg)
+		WHERE id = $1 AND attempts = $2 AND state = 'pending'`, d.id, attempt, wait.Milliseconds(), msg)
 }
 
 // record stores the outcome of a delivery with sql, and then logs it as

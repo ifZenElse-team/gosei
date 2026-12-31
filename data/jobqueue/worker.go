@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ifzenelse-team/gosei"
 	"github.com/ifzenelse-team/gosei/data/internal/relay"
 	"github.com/ifzenelse-team/gosei/jobs"
 	"github.com/ifzenelse-team/gosei/logger"
@@ -20,10 +21,12 @@ import (
 // one statement: it locks the oldest due rows it can (FOR UPDATE SKIP
 // LOCKED, so instances never wait for each other or take the same row),
 // marks them running, counts the attempt and sets a lease — run_at moves
-// twice the timeout into the future. Each job then runs in a goroutine of
-// its own, outside any transaction, and its outcome is recorded only if
-// the row is still the attempt that was claimed. An instance that dies
-// leaves its rows running; when the lease runs out another instance claims
+// relay.Lease into the future, twice the timeout if that is shorter. Each
+// job then runs in a goroutine of its own, outside any transaction, and its
+// outcome is recorded only if the row is still the attempt that was
+// claimed. The instance renews the leases of what it holds (beats). One
+// that dies leaves its rows running; when the lease runs out another
+// instance claims
 // them again — at least once — and logs jobs.reclaimed (kind, job ID, the
 // new attempt, when the lease ended). Since the attempt is counted at the claim, a
 // job that kills the process every time is parked like any other failure.
@@ -84,6 +87,13 @@ type claimed struct {
 	userID      string
 	scheduledAt time.Time
 	enqueuedAt  time.Time
+	// claimedAt is when it was claimed on the clock of the queue; its lease
+	// is not renewed past until.
+	claimedAt, until time.Time
+	// ctx is the context of its handler and of its records; lose cancels
+	// it, when another instance took the job back.
+	ctx  context.Context
+	lose context.CancelCauseFunc
 	// leaseEnded is, for a job taken back — claimed while running, its
 	// lease run out —, when the lease of the attempt before ended; nil for
 	// a job that was pending.
@@ -123,6 +133,7 @@ func (q *Queue) fetch(loops, handlers context.Context) {
 			continue
 		}
 		for _, c := range res.jobs {
+			c.ctx, c.lose = context.WithCancelCause(handlers)
 			q.held.Hold(c.id, c)
 		}
 		if loops.Err() != nil {
@@ -176,8 +187,9 @@ func (q *Queue) claim(ctx context.Context, free int) (claimResult, error) {
 	}
 	if free > 0 && len(q.free) > 0 {
 		var got []*claimed
-		err := q.unflushed(ctx, claimDue, []any{q.clock.Now(), q.free, free, q.freeLeases, q.held.IDs()}, func(rows pgx.Rows) (err error) {
-			got, err = q.scan(rows)
+		now := q.clock.Now()
+		err := q.unflushed(ctx, claimDue, []any{now, q.free, free, q.freeLeases, q.held.IDs()}, func(rows pgx.Rows) (err error) {
+			got, err = q.scan(rows, now)
 			return err
 		})
 		if err != nil {
@@ -234,7 +246,7 @@ func (q *Queue) claimLimited(ctx context.Context, k *jobs.Kind, free int) (got [
 		if err != nil {
 			return err
 		}
-		if got, err = q.scan(rows); err != nil {
+		if got, err = q.scan(rows, now); err != nil {
 			return err
 		}
 		if k.Rate > 0 && len(got) > 0 {
@@ -253,7 +265,8 @@ func (q *Queue) claimLimited(ctx context.Context, k *jobs.Kind, free int) (got [
 	return got, blocked, next, nil
 }
 
-func (q *Queue) scan(rows pgx.Rows) ([]*claimed, error) {
+// scan reads the jobs a claim took at now.
+func (q *Queue) scan(rows pgx.Rows, now time.Time) ([]*claimed, error) {
 	defer rows.Close()
 	var out []*claimed
 	for rows.Next() {
@@ -271,6 +284,7 @@ func (q *Queue) scan(rows pgx.Rows) ([]*claimed, error) {
 			}
 		}
 		c.kind = q.kinds[kind]
+		c.claimedAt, c.until = now, now.Add(relay.LongestLease(q.timeout(c.kind)))
 		out = append(out, &c)
 	}
 	return out, rows.Err()
@@ -309,8 +323,75 @@ func (q *Queue) nextDue(ctx context.Context, res claimResult) time.Time {
 	return next
 }
 
+// renewLeases renews the leases of the attempts it is given — the rows $1,
+// their attempts $2, how far each is renewed at most $3 — to $5 from the
+// time $4, and returns those that are no longer attempts of this instance.
+// It waits for no lock: a row somebody writes at this moment — its outcome,
+// a claim — is left to the next beat, so that it cannot deadlock with the
+// recorder.
+const renewLeases = `WITH h AS (
+	SELECT * FROM unnest($1::bigint[], $2::integer[], $3::timestamptz[]) AS h(id, attempt, until)
+), mine AS (
+	SELECT j.id, h.until FROM gosei_jobs j JOIN h ON h.id = j.id AND h.attempt = j.attempts
+	WHERE j.state = 'running'
+	FOR UPDATE OF j SKIP LOCKED
+), renewed AS (
+	UPDATE gosei_jobs j SET run_at = GREATEST(j.run_at, LEAST(mine.until, $4::timestamptz + $5 * interval '1 millisecond'))
+	FROM mine WHERE j.id = mine.id
+)
+SELECT h.id FROM h LEFT JOIN gosei_jobs j ON j.id = h.id
+WHERE j.id IS NULL OR j.attempts <> h.attempt OR j.state <> 'running'`
+
+// beats renews the leases of what the instance holds every relay.Beat,
+// until work ends: also while the instance stops and its last handlers
+// finish.
+func (q *Queue) beats(work context.Context) {
+	for {
+		select {
+		case <-q.clock.WakeAt(q.clock.Now().Add(relay.Beat)):
+		case <-work.Done():
+			return
+		}
+		if q.beforeBeat != nil {
+			q.beforeBeat()
+		}
+		q.beat(work)
+	}
+}
+
+func (q *Queue) beat(ctx context.Context) {
+	now := q.clock.Now()
+	held := map[int64]*claimed{}
+	var ids []int64
+	var attempts []int32
+	var untils []time.Time
+	for _, c := range q.held.Values() {
+		if now.Sub(c.claimedAt) < relay.Beat/2 {
+			continue // claimed a moment ago: most jobs are done before they need a beat
+		}
+		held[c.id] = c
+		ids, attempts, untils = append(ids, c.id), append(attempts, int32(c.attempt)), append(untils, c.until)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	lost, err := relay.Renew(ctx, q.db.Pool(), renewLeases, ids, attempts, untils, now, relay.Lease.Milliseconds())
+	if err != nil {
+		if ctx.Err() == nil {
+			q.log.WarnContext(ctx, "jobs.queue.failed", "held", len(ids), "err", wrap("renew the leases of the running jobs", err))
+		}
+		return
+	}
+	for _, id := range lost {
+		// Taken back by another instance — or its outcome was written
+		// meanwhile, and nothing runs any more.
+		held[id].lose(relay.ErrLeaseLost)
+	}
+}
+
 func (q *Queue) execute(handlers context.Context, c *claimed) {
-	ctx := handlers
+	defer c.lose(nil)
+	ctx := c.ctx
 	if c.requestID != "" {
 		ctx = logger.WithRequestID(ctx, c.requestID)
 	}
@@ -331,22 +412,23 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 		// that ran it is gone, or its handler outlived the lease. Without
 		// this record an operator would see only the next attempt.
 		q.log.WarnContext(ctx, "jobs.reclaimed", append(attrs, "lease_ended", *c.leaseEnded,
-			"detail", "taken back after its lease ran out: the instance that ran the attempt before stopped without recording it, or its handler outlived the lease (twice the timeout)")...)
+			"detail", "taken back after its lease ran out: the instance that ran the attempt before died or could not reach the database, or its handler ran on for twice its timeout")...)
 	}
 
 	var err error
+	attempt := c.attempt
 	started := time.Now()
 	switch {
-	case c.attempt > maxAttempts:
+	case attempt > maxAttempts:
 		// The last attempt was claimed and never recorded.
-		err = errors.New("the last attempt did not finish: the instance stopped or the handler outlived its lease (twice the timeout)")
-		c.attempt = maxAttempts
+		err = errors.New("the last attempt did not finish: its instance died, or its handler ran on for twice its timeout")
+		attempt = maxAttempts
 	default:
 		hctx, cancel := context.WithTimeout(ctx, q.timeout(k))
 		var finished bool
 		finished, err = relay.Run(handlers, func() error {
 			return k.Run(hctx, jobs.Info{
-				ID: c.uid, Kind: k.Name, Attempt: c.attempt, Group: c.group, RunAt: c.scheduledAt, EnqueuedAt: c.enqueuedAt,
+				ID: c.uid, Kind: k.Name, Attempt: attempt, Group: c.group, RunAt: c.scheduledAt, EnqueuedAt: c.enqueuedAt,
 			}, c.payload)
 		})
 		cancel()
@@ -358,7 +440,7 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 		}
 	}
 
-	o := &outcome{id: c.id, kind: k.Name, attempt: c.attempt, at: q.clock.Now(), ctx: ctx, attrs: attrs, grouped: c.group != (jobs.GroupID{}),
+	o := &outcome{id: c.id, kind: k.Name, attempt: attempt, at: q.clock.Now(), ctx: ctx, attrs: attrs, grouped: c.group != (jobs.GroupID{}),
 		// A finished job of a kind with a concurrency limit frees a place:
 		// the other instances are told.
 		notify: k.Concurrency > 0}
@@ -367,13 +449,13 @@ func (q *Queue) execute(handlers context.Context, c *claimed) {
 	case err == nil:
 		o.state = "done"
 		o.level, o.msg, o.extra = slog.LevelInfo, "jobs.done", []any{"duration", time.Since(started)}
-	case c.attempt >= maxAttempts:
-		msg := relay.FirstLine(err.Error())
+	case attempt >= maxAttempts || gosei.IsPermanent(err):
+		msg := relay.LastError(err)
 		o.state, o.err = "failed", &msg
-		o.level, o.msg, o.extra = slog.LevelError, "jobs.parked", []any{"err", err}
+		o.level, o.msg, o.extra = slog.LevelError, "jobs.parked", []any{"permanent", gosei.IsPermanent(err), "err", err}
 	default:
-		msg := relay.FirstLine(err.Error())
-		wait := jobs.Backoff(q.cfg.MinBackoff, q.cfg.MaxBackoff, c.attempt, rand.Float64)
+		msg := relay.LastError(err)
+		wait := jobs.Backoff(q.cfg.MinBackoff, q.cfg.MaxBackoff, attempt, rand.Float64)
 		o.state, o.err, o.at = "pending", &msg, o.at.Add(wait)
 		o.level, o.msg, o.extra = slog.LevelWarn, "jobs.retry", []any{"retry_in", wait, "err", err}
 	}

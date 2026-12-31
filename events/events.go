@@ -26,8 +26,10 @@
 // transaction of the publisher and delivers it at least once. A module
 // cannot tell which one it has; its handlers must be idempotent either way.
 //
-// Events stay inside the application. Another service is told by calling it,
-// from a job (package jobs) when the call must not be lost.
+// Events stay inside the application. Another service is told by calling its
+// HTTP API (package httpclient) from the background: from a job (package
+// jobs), or from the handler of an event the outbox delivers. Either is
+// retried until the other service has answered (docs/services.md).
 package events
 
 import (
@@ -91,6 +93,12 @@ type Subscriptions struct {
 // trace and user IDs for logs and the Delivery (see DeliveryFrom). Its work
 // is its own transaction. It may be called more than once for one event, so
 // it must be idempotent: DeliveryFrom(ctx).ID identifies the event.
+//
+// An error it returns, and a panic, is a failure. The bus logs it. The
+// outbox delivers the event again after a backoff and parks the delivery
+// after the last attempt — or at once, when the error says that trying again
+// cannot help (gosei.Permanent; an answer of another service that refuses
+// the call for good, see package httpclient).
 func On[E Event](s *Subscriptions, handle func(ctx context.Context, e E) error) {
 	if s.err != nil {
 		return
@@ -136,8 +144,9 @@ func On[E Event](s *Subscriptions, handle func(ctx context.Context, e E) error) 
 
 // ErrUndecodable is the error of a delivery whose payload does not decode
 // into the type of its handler: a field of another type. Retrying cannot
-// help: the payload stays what it is. The outbox parks such a delivery at
-// once; retry it (events retry) once the handler reads what is stored.
+// help: the payload stays what it is, so the failure is permanent
+// (gosei.Permanent): the outbox parks such a delivery at once; retry it
+// (events retry) once the handler reads what is stored.
 var ErrUndecodable = errors.New("events: the payload does not decode into the type of the handler")
 
 // undecodable is an ErrUndecodable with what is wrong first: the first line
@@ -147,6 +156,9 @@ type undecodable struct{ msg string }
 func (e *undecodable) Error() string { return e.msg }
 
 func (e *undecodable) Is(target error) bool { return target == ErrUndecodable }
+
+// Permanent makes it a permanent failure (gosei.IsPermanent).
+func (e *undecodable) Permanent() bool { return true }
 
 // Subscription is one handler of one module for one event. The publishers
 // of this package and of the outbox use it; a module never does.
