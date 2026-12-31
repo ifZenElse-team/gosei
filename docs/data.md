@@ -703,6 +703,8 @@ database starts (it implements `data.Migrator`, recorded in
 |-------|------|
 | `gosei_outbox_events` | one per published event that has subscribers: ID, name, JSON payload, the request, trace and user IDs of the publisher, when it was published |
 | `gosei_outbox_deliveries` | one per event and subscriber, a module: state (`pending`, `delivered`, `failed`), attempts, next attempt, last error |
+| `gosei_outbox_unheard` | one per event published while no module subscribed to it: name, when |
+| `gosei_outbox_rejected` | none: it is there, like the column `source` of `gosei_outbox_events`, for instances of gosei v0.8.0 on the same database |
 
 They belong to the framework: the architecture test of a project does not
 see them (they are in no migration of the project), and no module queries

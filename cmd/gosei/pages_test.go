@@ -83,7 +83,7 @@ func TestNewWithServerRenderedPages(t *testing.T) {
 		t.Errorf(".gitignore:\n%s", ignore)
 	}
 	r.ran(t, "[shop] go mod tidy")
-	for _, want := range []string{"Site           http://127.0.0.1:9400  (Go templates + htmx", "start PostgreSQL, run the site; restart on changes"} {
+	for _, want := range []string{"Site           http://127.0.0.1:9400  (Go templates + htmx, in templates/)", "start PostgreSQL, run the site; restart on changes"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
@@ -265,9 +265,44 @@ func TestServerRenderedProjectPassesItsTests(t *testing.T) {
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/ifzenelse-team/gosei"
+	"github.com/ifzenelse-team/gosei/web"
+	"github.com/ifzenelse-team/gosei/web/view"
+	"github.com/ifzenelse-team/gosei/web/webtest"
+
+	"example.com/acme/shop/internal/site"
 )
+
+// refusing refuses every form: one posted to the path of its page, one to a
+// path only a POST answers.
+type refusing struct{}
+
+func (refusing) Name() string { return "refusing" }
+func (refusing) Routes(r *web.Router) {
+	refuse := func(fiber.Ctx) error { return web.Conflict("taken", "The name is taken.") }
+	r.Fiber().Get("/names", web.Public(), func(c fiber.Ctx) error { return c.SendString("names") })
+	r.Fiber().Post("/names", web.Public(), refuse)
+	r.Fiber().Post("/names/7/rename", web.Public(), refuse)
+}
+
+func TestTheErrorPageLinksOnlyToPages(t *testing.T) {
+	engine := site.Views(view.Config{})
+	c := webtest.New(t, []gosei.Module{engine, refusing{}}, web.WithViews(engine)).With("Accept", "text/html")
+	page := string(c.PostForm("/names", url.Values{}).RequireStatus(http.StatusConflict).Body)
+	if !strings.Contains(page, "<a href=\"/names\">Back to the page</a>") {
+		t.Errorf("a form posted to the path of its page:\n%s", page)
+	}
+	page = string(c.PostForm("/names/7/rename", url.Values{}).RequireStatus(http.StatusConflict).Body)
+	if strings.Contains(page, "/names/7/rename") || !strings.Contains(page, "Back to the start page") {
+		t.Errorf("a form posted to a path without a page:\n%s", page)
+	}
+}
 
 func TestTheErrorPage(t *testing.T) {
 	c := run(t).With("Accept", "text/html")
@@ -284,7 +319,7 @@ func TestTheErrorPage(t *testing.T) {
 			}
 			// The tests of the pages of both modules must have run.
 			result := tool("test", "-count=1", "-v", "./...")
-			if strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS: TestPage") < 4 || !strings.Contains(result, "--- PASS: TestArchitecture") || !strings.Contains(result, "--- PASS: TestTheErrorPage") {
+			if strings.Contains(result, "SKIP") || strings.Count(result, "--- PASS: TestPage") < 4 || !strings.Contains(result, "--- PASS: TestArchitecture") || !strings.Contains(result, "--- PASS: TestTheErrorPage ") || !strings.Contains(result, "--- PASS: TestTheErrorPageLinksOnlyToPages") {
 				t.Errorf("the page tests of the generated project did not all run:\n%s", result)
 			}
 		})

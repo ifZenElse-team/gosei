@@ -574,7 +574,7 @@ func createProject(ctx context.Context, e env, o newOptions, u *ui) error {
 		facts = append(facts, [2]string{"Frontend", devServerURL(o.Frontend) + "  (" + frontendSummary(o.Frontend, o.FSD) + ", in " + frontendDir + "/)"})
 	}
 	if o.Frontend == feTemplates {
-		facts = append(facts, [2]string{"Site", fmt.Sprintf("http://127.0.0.1:%d  (Go templates + htmx, in internal/*/templates)", o.Port)})
+		facts = append(facts, [2]string{"Site", fmt.Sprintf("http://127.0.0.1:%d  (Go templates + htmx, in templates/)", o.Port)})
 	}
 	if o.DB != dbNone {
 		facts = append(facts, [2]string{"Database", fmt.Sprintf("127.0.0.1:%d  (%s, in Docker by %s)", o.DBPort, databaseShort(o.DB), composeFile)})

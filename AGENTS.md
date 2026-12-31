@@ -251,7 +251,11 @@ The repository holds several Go modules, tied together by `go.work`.
   IF EXISTS`), and says so under "Upgrading". The same holds for a rename
   and for a constraint the old code violates. Check it by running the last
   release and the new one on one database, not by reading the diff
-  (`00004_drop_broker` broke the relay of v0.8.0).
+  (`00004_drop_broker` broke the relay of v0.8.0). **To drop in the
+  release after the one that ships `00005_source_back`**, by a new
+  migration: the column `gosei_outbox_events.source` and the table
+  `gosei_outbox_rejected`, which that one gave back for v0.8.0 and no code
+  reads; then this sentence goes, and the row in `docs/data.md`.
   gormdb hands its transaction to the outbox with `data.DB.WithTxExecutor`.
   A failure that is permanent (`gosei.IsPermanent`, `permanent.go`: marked
   with `gosei.Permanent`, or an error with a method `Permanent() bool`, as

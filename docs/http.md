@@ -1068,7 +1068,8 @@ In this order:
 3. **Metrics.** `http_requests_total{method,path,status}`,
    `http_request_duration_seconds{method,path}`, `http_requests_in_flight`.
    `path` is the route pattern (`/v1/orders/:id`), or `unknown` for requests
-   that matched no route.
+   that matched no route. The calls to other services have metrics of their
+   own ([below](#probes-and-metrics)).
 4. **Recovery.** A panic becomes a logged 500 — counted in the metrics and
    recorded in the access log as one.
 5. **Your middleware** from `web.WithMiddleware`.
@@ -1079,7 +1080,7 @@ In this order:
 |------|---------|
 | `/healthz` | liveness: 200 while the process serves |
 | `/readyz` | readiness: 200 when every module implementing `gosei.HealthChecker` is healthy; 503 with per-module details otherwise, and 503 `{"status":"down","reason":"shutting down"}` from the moment the application is asked to stop |
-| `/metrics` | Prometheus metrics, including Go runtime and process collectors; the caches ([Cache](cache.md)), the outbox ([Events](events.md#metrics)) and the queue of jobs ([Jobs](jobs.md#metrics)) of the application |
+| `/metrics` | Prometheus metrics, including Go runtime and process collectors; the calls to other services ([HTTP client](httpclient.md#what-every-call-gets)): `http_client_requests_total{client,outcome}`, `http_client_request_duration_seconds{client}`, `http_client_retries_total{client}`; the caches ([Cache](cache.md)), the outbox ([Events](events.md#metrics)) and the queue of jobs ([Jobs](jobs.md#metrics)) of the application |
 
 They are registered ahead of application middleware — the orchestrator and
 the scraper come without credentials, so none of the three asks for any:
