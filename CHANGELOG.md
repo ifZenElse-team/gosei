@@ -141,6 +141,10 @@ minor version may change the API.
   to it: the outbox has the column `gosei_outbox_events.source` and the
   table `gosei_outbox_rejected` again, which v0.9.0 dropped while v0.8.0
   still read them. Nothing of this version uses either.
+- The error page of a new site links "Back to the page" only to a path a
+  `GET` answers; after a form posted to a path of its own it led to a 405.
+  A project of an earlier version replaces, in `templates/error.html`,
+  `(ne path "/")` by `(ne path "/") (can path)`.
 - A failed job is retried when its backoff is over, not up to
   `JOBS__POLL_INTERVAL` later (#153).
 - The cause of a 5xx is in the log when an operation returns an error that

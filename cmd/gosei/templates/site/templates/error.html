@@ -13,7 +13,8 @@
     {{range .}}<li>{{.Message}}</li>{{end}}
   </ul>
   {{end}}
-  {{if and (ne path "/") (or (eq .Status 409) (eq .Status 413) (eq .Status 422) (eq .Status 429))}}
+  {{/* The path of a refused form may answer a POST only: no way back there. */}}
+  {{if and (ne path "/") (can path) (or (eq .Status 409) (eq .Status 413) (eq .Status 422) (eq .Status 429))}}
   <p class="hint"><a href="{{path}}">Back to the page</a> · <a href="/">the start page</a></p>
   {{else}}
   <p class="hint"><a href="/">Back to the start page</a></p>
