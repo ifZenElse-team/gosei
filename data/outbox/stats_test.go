@@ -40,7 +40,7 @@ func TestTheDeliveriesAreCountedForMetrics(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	wait(t, box) // billing parked, mail delivered
+	waitParked(t, box) // billing parked, mail delivered
 
 	// A delivery of a subscriber this application does not have waits:
 	// pending, published an hour ago.

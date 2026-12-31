@@ -6,6 +6,7 @@ package relay
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -234,6 +235,39 @@ func LastError(err error) string {
 		s = s[:1000]
 	}
 	return strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")
+}
+
+// MostParked is how many parked rows Parked names.
+const MostParked = 5
+
+// Parked runs sql, which selects what is parked — what it is, its attempts,
+// its last error and how many there are in all, at most MostParked rows —,
+// and returns parked naming them, or nil when there is none.
+func Parked(ctx context.Context, pool *pgxpool.Pool, parked error, sql string, args ...any) error {
+	rows, err := pool.Query(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	var (
+		list                   strings.Builder
+		what, lastError        string
+		attempts, named, total int
+	)
+	_, err = pgx.ForEachRow(rows, []any{&what, &attempts, &lastError, &total}, func() error {
+		named++
+		fmt.Fprintf(&list, "\n  %s, attempt %d: %s", what, attempts, lastError)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if named == 0 {
+		return nil
+	}
+	if total > named {
+		fmt.Fprintf(&list, "\n  and %d more", total-named)
+	}
+	return fmt.Errorf("%w:%s", parked, list.String())
 }
 
 // Listen listens on channel with a connection of its own, outside the

@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -129,8 +130,8 @@ func TestAJobParksWhatTheOtherServiceRefuses(t *testing.T) {
 		if err := queue.Enqueue(ctx, capture{Order: 1}); err != nil {
 			t.Fatal(err)
 		}
-		if err := queue.Wait(ctx); err != nil {
-			t.Fatal(err)
+		if err := queue.Wait(ctx); !errors.Is(err, jobs.ErrParked) {
+			t.Fatalf("Wait: %v, want the parked job", err)
 		}
 		if err := db.Pool().QueryRow(ctx, "SELECT attempts, last_error FROM gosei_jobs WHERE state = 'failed' ORDER BY id DESC LIMIT 1").Scan(&attempts, &lastError); err != nil {
 			t.Fatal(err)

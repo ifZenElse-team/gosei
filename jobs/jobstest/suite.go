@@ -22,7 +22,8 @@ type Implementation interface {
 	jobs.Tracker
 	jobs.Groups
 	jobs.Scheduler
-	// Wait returns when nothing is running, due or waiting for a retry.
+	// Wait returns when nothing is running, due or waiting for a retry:
+	// jobs.ErrParked when a job is parked, nil otherwise.
 	Wait(ctx context.Context) error
 }
 
@@ -185,6 +186,18 @@ func settle(t *testing.T, impl Implementation) {
 	}
 }
 
+// settleParked is settle where a job is parked: Wait says so.
+func settleParked(t *testing.T, impl Implementation) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := impl.Wait(ctx)
+	if !errors.Is(err, jobs.ErrParked) {
+		t.Fatalf("Wait with a parked job: %v, want jobs.ErrParked", err)
+	}
+	return err.Error()
+}
+
 // The clock of a suite moves only when no attempt is under way: none
 // running, none whose handler returned and whose outcome is not yet
 // recorded. A move past the lease of such an attempt would let the
@@ -199,7 +212,11 @@ func drain(t *testing.T, impl Implementation, clock *Clock, m *suiteModule, key 
 	for range 10 {
 		c := quiet(t, impl, m, key, started)
 		if c.Retrying == 0 {
-			settle(t, impl)
+			if c.Failed > 0 {
+				settleParked(t, impl)
+			} else {
+				settle(t, impl)
+			}
 			return
 		}
 		// Every retry falls due: each starts an attempt.
@@ -385,7 +402,7 @@ func RunGroupTests(t *testing.T, start Start) {
 		must(t, impl.PauseGroup(ctx, mailing, "g"))
 		must(t, impl.CancelGroup(ctx, mailing, "g"))
 		clock.Advance(2 * time.Hour)
-		settle(t, impl)
+		settleParked(t, impl)
 		for n := 2; n <= 6; n++ {
 			if m.ran(n) != 0 {
 				t.Errorf("message %d of a cancelled group ran", n)
@@ -412,9 +429,9 @@ func RunGroupTests(t *testing.T, start Start) {
 			t.Fatal("a group that is not sealed ended")
 		}
 		must(t, impl.SealGroup(ctx, mailing, "g"))
-		settle(t, impl)
+		settleParked(t, impl)
 		must(t, impl.SealGroup(ctx, mailing, "g")) // idempotent
-		settle(t, impl)
+		settleParked(t, impl)
 		if n := m.ended("g"); n != 1 {
 			t.Fatalf("the group ended %d times, want 1", n)
 		}
@@ -433,13 +450,13 @@ func RunGroupTests(t *testing.T, start Start) {
 			t.Fatal("ended while a job was running")
 		}
 		close(m.release)
-		settle(t, impl)
+		settleParked(t, impl)
 		if n := m.ended("h"); n != 1 {
 			t.Fatalf("ended %d times, want 1", n)
 		}
 		// A job enqueued into an ended group opens it again.
 		must(t, impl.Enqueue(ctx, Message{N: 12}, h))
-		settle(t, impl)
+		settleParked(t, impl)
 		if n := m.ended("h"); n != 2 {
 			t.Errorf("after a late job: ended %d times, want 2", n)
 		}
@@ -449,14 +466,14 @@ func RunGroupTests(t *testing.T, start Start) {
 
 		// An empty group ends when it is sealed.
 		must(t, impl.SealGroup(ctx, mailing, "empty"))
-		settle(t, impl)
+		settleParked(t, impl)
 		if m.ended("empty") != 1 || m.lastEnd(t, "empty") != (jobs.Counts{}) {
 			t.Errorf("an empty group: %d ends", m.ended("empty"))
 		}
 		// A group of a kind nobody handles the end of ends silently.
 		must(t, impl.Enqueue(ctx, Message{N: 13}, jobs.Group(audit, "a")))
 		must(t, impl.SealGroup(ctx, audit, "a"))
-		settle(t, impl)
+		settleParked(t, impl)
 	})
 
 	t.Run("EndsAfterAPauseAndAfterACancellation", func(t *testing.T) {

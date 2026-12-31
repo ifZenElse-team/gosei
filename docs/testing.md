@@ -420,8 +420,9 @@ stub of it — see [Modules and their boundaries](modules.md#using-another-modul
   message again, to show the handler is idempotent.
 - **Both through the outbox**: register `outbox.New(db, outbox.Config{})`
   with the modules, act, then `bus.Wait(ctx)` returns once every delivery
-  is done — no sleeping. A test of failures sets `MaxAttempts` and
-  `MinBackoff` low.
+  is done — no sleeping. It returns `events.ErrParked`, with the deliveries
+  and their errors, when one is parked, so that a handler that failed fails
+  the test ([below](#work-that-failed)).
 - **Nothing on a rollback**: `datatest.FailNextCommit(t, db, "orders")`
   makes the transaction of the next request fail at its commit, after the
   event was published in it; after `bus.Wait(ctx)` nothing of it was
@@ -516,9 +517,40 @@ clock.Advance(11 * time.Minute) // past the time to live
   [Jobs](jobs.md#handling-jobs)).
 - **Through the queue**: register `jobqueue.New(db, jobqueue.Config{})`
   with the modules, act, then `queue.Wait(ctx)` returns once every job
-  that is due is done or parked.
+  that is due is done — with `jobs.ErrParked`, naming the jobs and their
+  errors, when one is parked. The runner's `Wait` does the same.
 
 [Jobs](jobs.md#testing) has the examples.
+
+## Work that failed
+
+A handler that fails in the background answers nobody, so a test that only
+looks at a fake service — it was called — passes although the delivery or
+the job is parked. `Wait` of the outbox, of the queue and of the runner
+tells: once there is nothing left to do it returns an error when something
+is parked, and nil otherwise. `if err := bus.Wait(ctx); err != nil {
+t.Fatal(err) }` prints
+
+```
+events: deliveries are parked as failed:
+  orders.created to notifications:orders.created, attempt 1: permanent: httpclient: POST http://127.0.0.1:52114/notifications: 422 Unprocessable Entity
+```
+
+A failure takes ten attempts by default before it is parked, longer than
+most tests wait: `Wait` then ends with the context, and says how many are
+still pending. A test of a failure sets the attempts and the backoff low and
+expects the error:
+
+```go
+bus := outbox.New(db, outbox.Config{MaxAttempts: 2, MinBackoff: time.Millisecond})
+…
+if err := bus.Wait(ctx); !errors.Is(err, events.ErrParked) {
+	t.Fatalf("Wait: %v, want the refused notification parked", err)
+}
+```
+
+What is parked stays parked, so every later `Wait` of that test says it
+again, until `events retry` or `jobs retry` has it done.
 
 ## The architecture test
 

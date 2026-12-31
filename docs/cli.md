@@ -431,6 +431,9 @@ A project whose directory is gone is marked, or forgotten, by what it left:
   the database: `gosei remove <name>`, or `gosei remove <path>` when
   another project has the name. The record is the one way left to find
   that database;
+- its database in Docker, and a copy of the project that is still there has
+  the same one ([below](#copies-of-a-project)) — it stays, marked with the
+  path of the copy; `gosei remove` then only forgets it;
 - Docker installed but not answering — it stays, marked as undecided,
   until Docker answers.
 
@@ -461,6 +464,34 @@ gosei: several projects are named "shop"; name the one to remove by its path:
   ~/work/shop
 ```
 
+### Copies of a project
+
+A git worktree or a second clone has the `compose.yaml` of the original, the
+name of its Compose project included, and so the same database: the same
+containers, the same volume. While another recorded project with that name
+is there, `gosei remove` never deletes the database, whichever of them it
+is given — the copy or the original, its directory there or gone. It deletes
+the directory, if it is asked to and there is one, forgets the project, and
+says whose database it left alone:
+
+```
+  gosei · remove shop
+
+  · Directory      ~/work/shop-fix  — already gone
+  · Database       in Docker (shop-a1b2c3)  — kept: it is also the database of ~/work/shop
+
+  ✔ Forgot the project; the database is left alone
+```
+
+The last of them takes the database with it. A project that holds a copy in
+its own directory is not removed before that copy is. A copy counts once
+`gosei dev`, or another command that records a project, has run in it.
+
+`gosei dev` says when the project shares its database, and with which one:
+the migrations of a branch change it for both. For a database of its own,
+give the copy another `name:` in `compose.yaml` and another `DATABASE__PORT`
+in `.env`.
+
 ## gosei pin
 
 ```sh
@@ -481,6 +512,16 @@ gosei pin main       # the commit main is at now
   · Replaces       5, of the checkout /home/me/gosei (--local) — dropped
 
   ✔ Pinned go.mod
+
+  ✔ The project requires gosei at 3ab08bc
+
+  Next steps
+    go build ./...                   what does not compile is in the notes of the release, CHANGELOG.md
+    gosei docs                       the documents and the framework's files, as this version writes them
+    gosei env --write                .env.example: the settings of this version and their descriptions
+    cd frontend && npm install       gosei gen api needs what it installs
+    gosei gen api                    the types of the API; look at what changed
+    go test ./...
 ```
 
 Requires every gosei module the project requires — the core, `web`,
@@ -490,6 +531,11 @@ moves meanwhile cannot split the modules between two commits. All gosei
 modules are released together, so they are moved together. The replaces
 `--local` wrote are dropped, with the placeholder versions only they
 resolved; then `go mod tidy` runs.
+
+It changes `go.mod` and `go.sum` only; the steps it prints are the rest of a
+move to another version, in their order, those of the frontend only when the
+project has one. `gosei docs --check`, `gosei env --check` and
+`gosei gen api --check` fail until they are done.
 
 - Nothing is changed until every module is resolved. A reference that does
   not exist, or a module proxy that cannot be reached, is reported, and

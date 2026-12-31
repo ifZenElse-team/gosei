@@ -259,7 +259,8 @@ The repository holds several Go modules, tied together by `go.work`.
   gormdb hands its transaction to the outbox with `data.DB.WithTxExecutor`.
   A failure that is permanent (`gosei.IsPermanent`, `permanent.go`: marked
   with `gosei.Permanent`, or an error with a method `Permanent() bool`, as
-  `events.ErrUndecodable` and the errors of `httpclient` have) is parked at
+  `events.ErrUndecodable` and the errors of `httpclient` have; joined errors
+  only when every one of them is) is parked at
   once by the relay, the queue and the runner; none of them knows the
   packages whose errors say so.
 - **The documents of a project** (`README.md`, `AGENTS.md`) start with its
@@ -881,7 +882,10 @@ deletes.
 **Anything that deletes** — `gosei remove`, `gosei db reset`, the cleanup
 of a leftover database — states what it is about to delete, asks, requires
 `--yes` without a terminal, and has a test showing that a "no" changes
-nothing and that somebody else's files at the same path survive. On a
+nothing and that somebody else's files at the same path survive. A
+Compose name is not one project's: a worktree or a clone has it too, so
+nothing deletes by that name without asking `registry.sharing` who else is
+there (`TestTheDatabaseOfALiveCopyIsLeftAlone`). On a
 database gosei did not start, `gosei db reset` has the application state
 it (`migrate reset` lists the schemas and their tables and drops nothing
 without `--yes`) and asks itself. **A command of the application binary

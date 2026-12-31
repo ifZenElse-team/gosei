@@ -41,7 +41,11 @@ Nothing is changed until every module is resolved. A go.mod the command
 did not write — a replace of a gosei module by another module or a
 version, or by directories of different checkouts — is refused, not
 guessed at; so is a reference that does not exist, and a module proxy
-that cannot be reached.`,
+that cannot be reached.
+
+It changes go.mod and go.sum only. At its end it prints the steps that are
+left: build, "gosei docs", "gosei env --write", with a frontend its
+dependencies and "gosei gen api", and the tests.`,
 		Example: `  gosei pin v0.6.0     # a release
   gosei pin 3ab08bc    # a commit of main not released yet
   gosei pin main       # the current commit of main`,
@@ -198,9 +202,29 @@ func pinFramework(ctx context.Context, e env, u *ui, ref string) error {
 		}
 		return fmt.Errorf("%w\n\n%s\ngo.mod and go.sum are as they were", err, strings.TrimSpace(output.String()))
 	}
-	noteEarlierLayout(u, e.dir)
-	u.outro("The project requires gosei at "+ref, []string{"go build ./...", "go test ./..."}, nil)
+	earlier := noteEarlierLayout(u, e.dir)
+	u.outro("The project requires gosei at "+ref, afterPin(e.dir, earlier), nil)
 	return nil
+}
+
+// afterPin is what is left to do in the project at dir once go.mod is
+// pinned: the code first, because the commands after it run the
+// application, then the files gosei writes. gosei docs refuses a project of
+// an earlier layout.
+func afterPin(dir string, earlier bool) []string {
+	next := []string{"go build ./...  # what does not compile is in the notes of the release, CHANGELOG.md"}
+	if !earlier {
+		next = append(next, "gosei docs  # the documents and the framework's files, as this version writes them")
+	}
+	if exists(filepath.Join(dir, ".env.example")) {
+		next = append(next, "gosei env --write  # .env.example: the settings of this version and their descriptions")
+	}
+	if front := filepath.Join(dir, frontendDir); usesAPITypes(dir) && !earlier {
+		next = append(next,
+			"cd "+frontendDir+" && "+packageManager(front)+" install  # gosei gen api needs what it installs",
+			"gosei gen api  # the types of the API; look at what changed")
+	}
+	return append(next, "go test ./...")
 }
 
 // localReplaces returns the modules of gosei that go.mod replaces with the

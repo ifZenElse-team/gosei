@@ -145,6 +145,13 @@ wanted is done: return `nil`.
   ([Errors of a call](httpclient.md#errors-of-a-call)), a payload that does
   not decode into the type of the job.
 - `gosei.Retryable(err)` takes it back: the outermost word counts.
+- Several failures returned as one — `errors.Join`, `fmt.Errorf` with more
+  than one `%w` — are permanent only when **every** one of them is, in
+  whatever order: a refused call next to one that may succeed is tried
+  again. An error that says nothing counts as one that may succeed, a
+  sentinel joined for its name too
+  (`fmt.Errorf("%w: %w", errNotSent, err)`). `gosei.Permanent` or
+  `gosei.Retryable` around the whole decides for all of it.
 - `jobs status` shows such a job as failed, after whatever attempt, its
   error starting with `permanent:`; `jobs.parked` in the log has
   `permanent=true`. `jobs retry` runs it again.
@@ -1106,8 +1113,10 @@ if err := queue.Wait(ctx); err != nil {
 
 `Wait` (of both implementations) returns when no job is running, due or
 waiting for a retry, and no schedule is due; a job enqueued for later
-that is not yet due, or a parked one, is not waited for. A test of
-failures sets `jobqueue.Config{MaxAttempts: 2, MinBackoff: time.Millisecond}`
+that is not yet due is not waited for. When a job is parked it returns
+`jobs.ErrParked`, naming the job and its error, so that a job that failed
+fails the test; a test of a failure expects it with `errors.Is`
+([Work that failed](testing.md#work-that-failed)). It also sets `jobqueue.Config{MaxAttempts: 2, MinBackoff: time.Millisecond}`
 so that it does not wait for the real backoff.
 
 ## Throughput

@@ -91,7 +91,10 @@ func TestAPermanentFailureIsParkedAtOnce(t *testing.T) {
 	if err := box.Publish(context.Background(), Created{ID: 1}, Created{ID: 2}); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, box)
+	if said := waitParked(t, box); !strings.Contains(said, "\n  orders.created to mail:orders.created, attempt 1: permanent: send: no such recipient") ||
+		!strings.Contains(said, "\n  orders.created to mail:orders.created, attempt 3: no such recipient") {
+		t.Errorf("Wait says %q", said)
+	}
 	for attempts, lastError := range map[int]string{1: "permanent: send: no such recipient ", 3: "no such recipient "} {
 		if n := count(t, db, "SELECT count(*) FROM gosei_outbox_deliveries WHERE state = 'failed' AND attempts = $1 AND last_error = $2", attempts, lastError); n != 1 {
 			t.Errorf("%d deliveries parked after %d attempts with %q, want 1", n, attempts, lastError)

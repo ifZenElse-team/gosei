@@ -536,6 +536,11 @@ type Scheduler interface {
 	Scheduled(ctx context.Context, name string) (ScheduleInfo, error)
 }
 
+// ErrParked is the error of Wait — of the runner and of the durable queue —
+// when a job is parked: it failed for good (gosei.Permanent) or on its last
+// attempt.
+var ErrParked = errors.New("jobs: jobs are parked as failed")
+
 // ErrNoSchedule is returned by Scheduler.Scheduled for a schedule that
 // does not exist.
 var ErrNoSchedule = errors.New("jobs: no such schedule")

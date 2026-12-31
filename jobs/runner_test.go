@@ -84,6 +84,16 @@ func waitRunner(t *testing.T, r *jobs.Runner) {
 	}
 }
 
+// waitRunnerParked is waitRunner where a job is parked.
+func waitRunnerParked(t *testing.T, r *jobs.Runner) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := r.Wait(ctx); !errors.Is(err, jobs.ErrParked) {
+		t.Fatalf("Wait with a parked job: %v", err)
+	}
+}
+
 func TestRunnerRunsTypedJobs(t *testing.T) {
 	got := newRuns()
 	r := startRunner(t, jobs.RunnerConfig{}, nil, &worker{"campaigns", func(reg *jobs.Registry) { jobs.On(reg, got.handle) }})
@@ -252,9 +262,9 @@ func TestRunnerRetriesAndParks(t *testing.T) {
 			clock.Advance(time.Minute) // past any backoff
 		}
 	}
-	waitRunner(t, r)
+	waitRunnerParked(t, r)
 	clock.Advance(time.Hour)
-	waitRunner(t, r)
+	waitRunnerParked(t, r)
 	if n := attempts.Load(); n != 3 {
 		t.Errorf("%d attempts, want 3", n)
 	}
@@ -449,7 +459,7 @@ func TestRunnerTimeout(t *testing.T) {
 	if err := <-errs; !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("the handler's context: %v", err)
 	}
-	waitRunner(t, r)
+	waitRunnerParked(t, r)
 }
 
 func startSuiteRunner(t *testing.T, clock jobs.Clock, modules ...gosei.Module) jobstest.Implementation {

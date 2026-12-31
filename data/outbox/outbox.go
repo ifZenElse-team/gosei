@@ -367,9 +367,12 @@ func (o *Outbox) Stop(ctx context.Context) error {
 }
 
 // Wait returns when no delivery to a subscriber of the application is
-// pending — every one is delivered or parked as failed — and this instance holds none whose outcome it
-// has not finished recording, or with an error when ctx ends first. It is
-// meant for tests: publish, Wait, then assert what the subscribers did.
+// pending and this instance holds none whose outcome it has not finished
+// recording, or with an error when ctx ends first. When it returns and a
+// delivery to one of these subscribers is parked, the error is
+// events.ErrParked, naming the deliveries and why they failed; a test of a
+// failure expects it (errors.Is). It is meant for tests: publish, Wait,
+// then assert what the subscribers did.
 func (o *Outbox) Wait(ctx context.Context) error {
 	for {
 		var pending int
@@ -379,7 +382,13 @@ func (o *Outbox) Wait(ctx context.Context) error {
 			return wrap("count the pending deliveries", err)
 		}
 		if pending == 0 && len(o.held.IDs()) == 0 {
-			return nil
+			err := relay.Parked(ctx, o.db.Pool(), events.ErrParked, `SELECT e.name || ' to ' || d.subscriber, d.attempts, coalesce(d.last_error, ''), count(*) OVER ()
+				FROM gosei_outbox_deliveries d JOIN gosei_outbox_events e ON e.id = d.event_id
+				WHERE d.state = 'failed' AND d.subscriber = ANY($1) ORDER BY d.id LIMIT $2`, o.names, relay.MostParked)
+			if err != nil && !errors.Is(err, events.ErrParked) {
+				return wrap("read the parked deliveries", err)
+			}
+			return err
 		}
 		select {
 		case <-ctx.Done():

@@ -257,7 +257,8 @@ Whether a job or an event handler tries again is what `gosei.IsPermanent`
 says of the error ([Permanent failures](jobs.md#permanent-failures)). An
 answer with `Retry-After` is never permanent. Where the module knows better
 it says so: `gosei.Retryable(err)` for the 404 of what the other service
-will know in a moment.
+will know in a moment. Errors of several calls joined into one are
+permanent only when every one of them is ([below](#from-an-event-handler)).
 
 `Do`, `Get` and `Post` of the embedded `*http.Client` have none of this:
 they return the answer, or the error of `net/http`.
@@ -296,6 +297,12 @@ A call that fails fails the handler, and the outbox delivers the event
 again later — or parks it at once when the service refused the call for good
 ([Errors of a call](#errors-of-a-call)); the retries of the client are the short ones, inside one
 delivery.
+
+A handler with a call per recipient makes all of them and returns
+`errors.Join(errs...)`. While one of the calls may still succeed — a 500
+next to a 422 — the delivery is tried again, and the keys keep the calls
+that were applied from being applied twice; it is parked at once only when
+every failed call was refused for good.
 
 A service that takes its idempotency key in the body rather than in the
 header is just as safe to call again; say so with the context:

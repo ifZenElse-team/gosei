@@ -33,14 +33,32 @@ func RunFailureTests(t *testing.T, start Start) {
 		if c := quiet(t, impl, m, "g", 1); c != (jobs.Counts{Failed: 1}) {
 			t.Fatalf("after the first attempt: %+v, want it parked", c)
 		}
-		settle(t, impl)
+		settleParked(t, impl)
 		if m.ended("g") != 1 || m.lastEnd(t, "g") != (jobs.Counts{Failed: 1}) {
 			t.Errorf("the group ended %d times", m.ended("g"))
 		}
 		clock.Advance(time.Hour)
-		settle(t, impl)
+		settleParked(t, impl)
 		if n := m.ran(1); n != 1 {
 			t.Errorf("%d attempts, want 1", n)
+		}
+	})
+
+	t.Run("WaitSaysWhatIsParked", func(t *testing.T) {
+		clock := NewClock(suiteStart)
+		m := newSuiteModule()
+		impl := start(t, clock, m)
+		must(t, impl.Enqueue(ctx, Message{N: 100}))
+		settle(t, impl)
+		must(t, impl.Enqueue(ctx, Message{N: 1, Fail: 3, As: "permanent"}))
+		if got, want := settleParked(t, impl), ", attempt 1: permanent: send: attempt 1 of message 1 fails"; !strings.Contains(got, "\n  campaigns.message ") || !strings.HasSuffix(got, want) {
+			t.Errorf("Wait says %q, want the job and %q", got, want)
+		}
+		for n := 2; n <= 7; n++ {
+			must(t, impl.Enqueue(ctx, Message{N: n, Fail: 3, As: "permanent"}))
+		}
+		if got := settleParked(t, impl); strings.Count(got, "campaigns.message ") != 5 || !strings.HasSuffix(got, "\n  and 2 more") {
+			t.Errorf("Wait with 7 parked jobs says %q", got)
 		}
 	})
 
@@ -160,7 +178,7 @@ func RunCancelTests(t *testing.T, start Start) {
 		must(t, impl.Cancel(ctx, kind, "a"))
 		must(t, impl.Cancel(ctx, kind, "b"))
 		clock.Advance(time.Hour)
-		settle(t, impl)
+		settleParked(t, impl)
 		if c := progress(t, impl, "g"); c != (jobs.Counts{Failed: 1, Cancelled: 1}) || m.ran(1) != 1 {
 			t.Errorf("at the end: %+v, %d attempts", c, m.ran(1))
 		}

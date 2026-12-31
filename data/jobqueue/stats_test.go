@@ -25,7 +25,7 @@ func TestTheJobsAreCountedForMetrics(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	wait(t, q) // batch 1 parked after 3 attempts, 2 and 3 done
+	waitParked(t, q) // batch 1 parked after 3 attempts, 2 and 3 done
 
 	// A job of a kind this application does not handle waits, an hour
 	// past its time.

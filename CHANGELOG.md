@@ -7,9 +7,69 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Upgrading from v0.10.0
+
+- **Joined errors** (`errors.Join`, `fmt.Errorf` with several `%w`) are
+  permanent only when every one of them is; before, the first that said
+  anything decided. A job or a delivery that returns a refusal joined with a
+  failure that may pass is now tried again, instead of parked. An error that
+  says nothing counts as one that may pass: where a sentinel is joined for
+  its name (`fmt.Errorf("%w: %w", errNotSent, err)`) and the work is to be
+  parked at once, mark the whole with `gosei.Permanent`.
+- **`Wait` of the outbox, the queue and the in-memory runner returns an
+  error when something is parked**: `events.ErrParked`, `jobs.ErrParked`,
+  naming the deliveries or the jobs with their errors. It returned nil. A
+  test that starts to fail with it has a handler that fails: read the error.
+  A test that parks work on purpose expects it at every `Wait` after that:
+  `if err := queue.Wait(ctx); !errors.Is(err, jobs.ErrParked) { … }`.
+
+### Changed
+
+- `Wait` of the outbox, the queue and the runner says what is parked
+  (above): a delivery or a job that failed left a test green ([Work that
+  failed](docs/testing.md#work-that-failed)) (#159).
+- `gosei pin` prints the steps that follow it: beside the build and the
+  tests, `gosei docs`, `gosei env --write` and, with a frontend, its
+  dependencies and `gosei gen api` (#159).
+
+### Fixed
+
+- `gosei.IsPermanent` of joined errors: a handler with one call per recipient
+  was parked at its first attempt when a 422 came before a 500, and the 500
+  was never tried again ([Permanent
+  failures](docs/jobs.md#permanent-failures)) (#159).
+- **`gosei remove` deleted the database of another checkout.** A git worktree
+  or a second clone has the Compose name of the original, and so its
+  database; `gosei list` offered `gosei remove` for a deleted one, which ran
+  `docker compose down --volumes` on the volume the original uses. While
+  another recorded project with that name is there, the database is now
+  kept, whichever of them is removed, and both commands say whose it is.
+  `gosei dev` and `gosei db reset` say when a project shares its database
+  ([Copies of a project](docs/cli.md#copies-of-a-project)) (#159).
+
 ## [v0.10.0] — 2027-01-01
 
 ### Upgrading from v0.9.0
+
+After `gosei pin v0.10.0`, in every project, in this order:
+
+1. Make it compile, and go through the items below that name a part the
+   project uses.
+2. `gosei docs`: `AGENTS.md` and `README.md` have new text, and
+   `gosei docs --check` fails until they do.
+3. `gosei env --write`: `.env.example` takes over the new descriptions, and
+   `gosei env --check` fails until it does. A description the application
+   gives itself, in a tag `doc.KEY` of the section, stays as it is: a
+   `doc.TIMEOUT` of the jobs or the events that repeats the old text
+   (`retried after twice this time if the instance dies`) is wrong now;
+   correct or delete the tag first.
+4. With a JavaScript frontend: `npm install` in `frontend/` — `gosei gen api`
+   runs what it installs, also with `--check` —, then
+   `gosei gen api --check`. It differs where an operation is idempotent (a
+   new code, below) or you changed the API; `gosei gen api` writes the types.
+5. `gosei modules --check` and `go test ./...`.
+
+**Only with the outbox** (`data/outbox`):
 
 - **Every application with the outbox: a rolling update is possible again**,
   from v0.9.0 and from v0.8.0. The migration `00005_source_back` of the
@@ -25,6 +85,31 @@ minor version may change the API.
   notes of v0.9.0 say: with this version it takes the column away again.
   A later release drops the column and the table for good, and says so
   here: move every instance of v0.8.0 before it.
+
+**Only with jobs or event handlers** (`data/jobqueue`, `data/outbox`; the
+second item also with the in-memory runner of `jobs`):
+
+- **A job or a delivery whose instance died runs again after at most 30
+  seconds**, not after twice its timeout. A handler that leaves a mark of
+  work under way (`sending`, with the time) and does not go on while the mark
+  is fresh now meets the mark of its own attempt that died. If it then
+  returns nil or `gosei.Permanent`, the work is never done. Tell your own
+  mark by the ID of the job or the delivery, which is the same on every
+  attempt, or return an ordinary error, which is tried again, until the mark
+  is older than the timeout.
+- **Any error type with a method `Permanent() bool`** — of yours, of a
+  library — now decides: a job or a delivery that returns such an error, or
+  one that wraps it, is parked at its first attempt when the method returns
+  true. Look for the method in your errors; where it means something else,
+  return `gosei.Retryable(err)`. In this version the first of several joined
+  errors that says anything decides for all of them; the release after it
+  asks that every one is permanent.
+- Instances of v0.9.0 and of this version share the tables of the jobs and
+  the events during a rolling deployment. `gosei env --write` takes over the new
+  descriptions of `JOBS__TIMEOUT` and `EVENTS__TIMEOUT`.
+
+**Only with calls to other services** (`httpclient`):
+
 - **The types given to `httpclient`'s `DoJSON`**: tag `omitempty` (or make a
   pointer) every field the other service may leave out. A call whose answer
   lacks another one now fails — after the other service applied it. The
@@ -38,9 +123,8 @@ minor version may change the API.
   their first attempt when the other service refuses the request for good
   (most of the 4xx). Where it may accept it later — it learns of the order
   from another job — return `gosei.Retryable(err)`.
-- Instances of v0.9.0 and of this version share the tables of the jobs and
-  the events during a rolling deployment. `gosei env --write` takes over the new
-  descriptions of `JOBS__TIMEOUT` and `EVENTS__TIMEOUT`.
+
+**Only with `web.Idempotent`** and `data/idemstore`:
 
 - **`web.Idempotent` with `data/idemstore`** no longer runs the handler in
   a transaction (below). Remove the option `idemstore.WithTx(orm.Tx)`: the
@@ -52,6 +136,26 @@ minor version may change the API.
   runs at the start; a repeat that reaches an instance of v0.9.0 while a
   new one runs the first request is answered 500 during a rolling
   deployment, never applied twice.
+
+**Only with migrations edited after they were applied:**
+
+- **Applied migrations that were edited** — the references to
+  `gosei_auth_users`, as the notes of v0.9.0 say — are logged as
+  `db.migration.changed` at every start. `gosei migrate accept <version>`
+  shows the difference, and with `--yes` records the file as it is; run it
+  against each database that had applied the old text (`<app> migrate accept
+  <version> --yes` in a deployment).
+
+**Only with a frontend of the Feature-Sliced Design layout** (`--fsd`) and npm:
+
+- **`frontend/package-lock.json` may hold packages nothing depends on**
+  (`"extraneous": true`), which `gosei new` left there; the next
+  `npm install` removes them. To have that change by itself, run
+  `npm install --package-lock-only` in `frontend/` and commit the file.
+
+**Only with server-rendered pages, uploads, `PATCH`, or tests that compare
+messages:**
+
 - **`web.Bind` refuses an input with parameters an operation ignores**: an
   embedded struct of an unexported type with `query` or `path` fields, a
   pointer to an embedded struct, a named struct field, an unexported field.

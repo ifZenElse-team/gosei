@@ -301,8 +301,10 @@ A handler that knows that trying again cannot help returns
 `gosei.Permanent(err)`: the outbox parks the delivery at once, after
 whatever attempt, with the error. A payload that does not decode is such a
 failure, and so is an answer of another service that refuses the call for
-good. [Jobs](jobs.md#permanent-failures) has the whole of it; it is the same
-for both.
+good. A handler that joins several failures (`errors.Join`) fails
+permanently only when every one of them is permanent.
+[Jobs](jobs.md#permanent-failures) has the whole of it; it is the same for
+both.
 
 ### What a handler needs of the request
 
@@ -654,7 +656,10 @@ if err := bus.Wait(ctx); err != nil {
 ```
 
 `Wait` returns when no delivery to a subscriber of the application is
-pending: each is delivered or parked. A test of failures sets
+pending. When one is parked it returns `events.ErrParked`, naming the
+delivery and its error, so that a handler that failed fails the test; a
+test of a failure expects it with `errors.Is`
+([Work that failed](testing.md#work-that-failed)). It also sets
 `outbox.Config{MaxAttempts: 2, MinBackoff: time.Millisecond}` so that it
 does not wait for the real backoff.
 
