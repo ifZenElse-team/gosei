@@ -431,6 +431,9 @@ A project whose directory is gone is marked, or forgotten, by what it left:
   the database: `gosei remove <name>`, or `gosei remove <path>` when
   another project has the name. The record is the one way left to find
   that database;
+- its database in Docker, and a copy of the project that is still there has
+  the same one ([below](#copies-of-a-project)) — it stays, marked with the
+  path of the copy; `gosei remove` then only forgets it;
 - Docker installed but not answering — it stays, marked as undecided,
   until Docker answers.
 
@@ -460,6 +463,34 @@ gosei: several projects are named "shop"; name the one to remove by its path:
   ~/old/shop  (the directory is gone, its database is in Docker)
   ~/work/shop
 ```
+
+### Copies of a project
+
+A git worktree or a second clone has the `compose.yaml` of the original, the
+name of its Compose project included, and so the same database: the same
+containers, the same volume. While another recorded project with that name
+is there, `gosei remove` never deletes the database, whichever of them it
+is given — the copy or the original, its directory there or gone. It deletes
+the directory, if it is asked to and there is one, forgets the project, and
+says whose database it left alone:
+
+```
+  gosei · remove shop
+
+  · Directory      ~/work/shop-fix  — already gone
+  · Database       in Docker (shop-a1b2c3)  — kept: it is also the database of ~/work/shop
+
+  ✔ Forgot the project; the database is left alone
+```
+
+The last of them takes the database with it. A project that holds a copy in
+its own directory is not removed before that copy is. A copy counts once
+`gosei dev`, or another command that records a project, has run in it.
+
+`gosei dev` says when the project shares its database, and with which one:
+the migrations of a branch change it for both. For a database of its own,
+give the copy another `name:` in `compose.yaml` and another `DATABASE__PORT`
+in `.env`.
 
 ## gosei pin
 

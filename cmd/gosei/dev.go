@@ -81,6 +81,7 @@ func dev(ctx context.Context, args []string, e env, noServices bool) error {
 	}
 
 	if !noServices {
+		noteSharedDatabase(e, u)
 		if err := ensureDatabase(ctx, e, u); err != nil {
 			return err
 		}

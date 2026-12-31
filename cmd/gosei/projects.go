@@ -93,14 +93,12 @@ func leftoverDatabases(ctx context.Context, e env, r *registry, app, target stri
 	candidates := map[string]bool{}
 	live := map[string]bool{}
 	for _, p := range r.Projects {
-		if p.Compose == "" {
-			continue
-		}
 		if p.Path != target && exists(p.Path) {
-			live[p.Compose] = true // somebody's project, alive elsewhere
+			// Somebody's project, alive elsewhere.
+			live[p.Compose], live[composeProject(p.Path)] = true, true
 			continue
 		}
-		if p.Name == app {
+		if p.Name == app && p.Compose != "" {
 			candidates[p.Compose] = true
 		}
 	}
@@ -162,8 +160,10 @@ func newListCommand(e env) *cobra.Command {
 		Short:   "List the projects created on this machine",
 		Long: `List the projects created on this machine: where each one is and what it
 has. A project whose directory is gone but whose development database is
-still in Docker is shown as such; "gosei remove" cleans it up. One of which
-nothing is left is forgotten.
+still in Docker is shown as such; "gosei remove" cleans it up — or only
+forgets the project, when a copy of it that is still there (a git worktree,
+a second clone) has the same database. One of which nothing is left is
+forgotten.
 
 Projects made by earlier versions appear after "gosei dev" or "gosei add"
 has run in them once.`,
@@ -201,6 +201,8 @@ func listProjects(ctx context.Context, e env, u *ui) error {
 		switch states[p.Path] {
 		case leftInDocker:
 			detail = "the directory is gone, its database is still in Docker — gosei remove " + r.nameFor(p)
+		case leftShared:
+			detail = "the directory is gone; its database is also the one of " + pathsOf(r.sharing(p)) + " — gosei remove " + r.nameFor(p) + " only forgets the project"
 		case leftUnknown:
 			detail = "the directory is gone; Docker does not answer, so whether its database is left cannot be told"
 		}
@@ -220,6 +222,7 @@ const (
 	leftAll      = iota // its directory is there
 	leftInDocker        // its directory is gone, its database is in Docker
 	leftUnknown         // its directory is gone, and Docker does not answer
+	leftShared          // its directory is gone, its database is one a live project has too
 )
 
 // forgetVanished drops from the registry, and saves, the projects of which
@@ -238,6 +241,8 @@ func forgetVanished(ctx context.Context, e env, r *registry) map[string]int {
 		}
 		held, known := databaseInDocker(ctx, e, p.Compose)
 		switch {
+		case (held || !known) && len(r.sharing(p)) > 0:
+			states[p.Path] = leftShared
 		case held:
 			states[p.Path] = leftInDocker
 		case !known:
@@ -251,6 +256,65 @@ func forgetVanished(ctx context.Context, e env, r *registry) map[string]int {
 		_ = r.save()
 	}
 	return states
+}
+
+// sharing returns the other recorded projects whose directory is there and
+// whose development database is the one of p. A git worktree or a second
+// clone has the compose.yaml of the original, its name included, and so
+// its containers and its volume: nothing may delete them on behalf of p
+// while one of these is there. The name such a project was recorded with
+// counts and the one its compose.yaml has now: rather too many than one too
+// few.
+func (r *registry) sharing(p projectRecord) []projectRecord {
+	if p.Compose == "" {
+		return nil
+	}
+	own, _ := os.Stat(p.Path)
+	var found []projectRecord
+	for _, other := range r.Projects {
+		if other.Path == p.Path || other.Compose != p.Compose && composeProject(other.Path) != p.Compose {
+			continue
+		}
+		info, err := os.Stat(other.Path)
+		if err != nil || own != nil && os.SameFile(own, info) { // gone, or p by another path
+			continue
+		}
+		found = append(found, other)
+	}
+	return found
+}
+
+func pathsOf(projects []projectRecord) string {
+	paths := make([]string, len(projects))
+	for i, p := range projects {
+		paths[i] = shortPath(p.Path)
+	}
+	return joinAnd(paths)
+}
+
+// sharingWith returns the projects that have the database of the project
+// at e.dir too.
+func sharingWith(e env) []projectRecord {
+	dir, err := filepath.Abs(e.dir)
+	if err != nil {
+		return nil
+	}
+	r, err := loadRegistry(e)
+	if err != nil {
+		return nil
+	}
+	return r.sharing(projectRecord{Path: dir, Compose: composeProject(dir)})
+}
+
+// noteSharedDatabase says that the project at e.dir has its database
+// together with another one: migrations of one change it for both.
+func noteSharedDatabase(e env, u *ui) {
+	others := sharingWith(e)
+	if len(others) == 0 {
+		return
+	}
+	u.note("This project shares its database with " + pathsOf(others) + ": their " + composeFile + " has the same name (" + composeProject(e.dir) + ").")
+	u.note("For a database of its own, change name: in " + composeFile + " and DATABASE__PORT in .env.")
 }
 
 // nameFor is how a command names a recorded project: by its name, or by its
@@ -291,6 +355,10 @@ terminal it requires --yes. With --keep-files only the database is deleted.
 It deletes a directory only if it still is the project that was recorded:
 a Go module with a main.go. Anything else is left alone.
 
+A copy of the project — a git worktree, a second clone — has the same
+database. While one that gosei knows is there, the database is kept, and
+the command says whose it is.
+
 A name shared by several projects deletes nothing: the command lists them
 by path, and one is named by its path.`,
 		Example: `  gosei remove shop
@@ -329,6 +397,8 @@ func removeProject(ctx context.Context, e env, u *ui, nameOrPath string, yes, ke
 			switch states[p.Path] {
 			case leftInDocker:
 				candidates[i] += "  (the directory is gone, its database is in Docker)"
+			case leftShared:
+				candidates[i] += "  (the directory is gone, its database is also the one of " + pathsOf(r.sharing(p)) + ")"
 			case leftUnknown:
 				candidates[i] += "  (the directory is gone)"
 			}
@@ -338,12 +408,29 @@ func removeProject(ctx context.Context, e env, u *ui, nameOrPath string, yes, ke
 	p := found[0]
 
 	here := exists(p.Path)
+	if here && looksLikeProject(p) == nil {
+		// What compose.yaml says now, not when the project was recorded.
+		if now := composeProject(p.Path); now != "" {
+			p.Compose = now
+		}
+	}
+	others := r.sharing(p)
 	database, known := databaseInDocker(ctx, e, p.Compose)
 	deleteFiles := here && !keepFiles
 	if deleteFiles {
 		if err := looksLikeProject(p); err != nil {
 			return err
 		}
+		for _, other := range others {
+			if within(p.Path, other.Path) {
+				return fmt.Errorf("nothing was deleted: %s holds another project, %s, a copy with the same database; remove that one first: gosei remove %s",
+					shortPath(p.Path), shortPath(other.Path), shortPath(other.Path))
+			}
+		}
+	}
+	shared := len(others) > 0 && (database || !known)
+	if shared {
+		database = false // not this project's alone: never deleted with it
 	}
 
 	u.intro("remove " + p.Name)
@@ -355,6 +442,8 @@ func removeProject(ctx context.Context, e env, u *ui, nameOrPath string, yes, ke
 		u.fact("Directory", shortPath(p.Path)+"  — already gone")
 	}
 	switch {
+	case shared:
+		u.fact("Database", "in Docker ("+p.Compose+")  — kept: it is also the database of "+pathsOf(others))
 	case database:
 		u.fact("Database", "in Docker ("+p.Compose+")  — deleted with all its data")
 	case p.Compose != "" && !e.has("docker"):
@@ -369,13 +458,21 @@ func removeProject(ctx context.Context, e env, u *ui, nameOrPath string, yes, ke
 	if !deleteFiles && !database {
 		// Nothing to delete: only the record is dropped, when there is
 		// nothing left for it to point at.
-		if !here && !known {
+		if !here && !known && !shared {
 			return errors.New("the directory is gone, and Docker does not answer, so whether the database of the project is left cannot be told; start Docker and run the command again")
 		}
 		if !here {
 			r.drop(p.Path)
 			_ = r.save()
-			u.done("Forgot the project: nothing of it is left")
+			if shared {
+				u.done("Forgot the project; the database is left alone")
+			} else {
+				u.done("Forgot the project: nothing of it is left")
+			}
+			return nil
+		}
+		if shared {
+			u.note("Nothing was deleted. \"gosei db reset\" in one of the projects empties the database for all of them.")
 			return nil
 		}
 		u.note("There is nothing to delete.")
@@ -417,6 +514,18 @@ func removeProject(ctx context.Context, e env, u *ui, nameOrPath string, yes, ke
 	}
 	fmt.Fprintln(u.out)
 	return nil
+}
+
+// within reports whether path is below dir.
+func within(dir, path string) bool {
+	if d, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = d
+	}
+	if p, err := filepath.EvalSymlinks(path); err == nil {
+		path = p
+	}
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // looksLikeProject guards the deletion of a directory: the record says a

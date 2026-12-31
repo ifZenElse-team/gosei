@@ -232,6 +232,9 @@ func dbReset(ctx context.Context, e env, u *ui, yes bool) error {
 	if err := requireCompose(e); err != nil {
 		return err
 	}
+	if others := sharingWith(e); len(others) > 0 {
+		u.note("It is also the database of " + pathsOf(others) + ": their data goes with it.")
+	}
 	if !yes {
 		if !e.interactive {
 			return errors.New("\"gosei db reset\" deletes all data of the database; pass --yes to confirm")

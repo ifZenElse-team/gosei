@@ -7,6 +7,17 @@ minor version may change the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`gosei remove` deleted the database of another checkout.** A git worktree
+  or a second clone has the Compose name of the original, and so its
+  database; `gosei list` offered `gosei remove` for a deleted one, which ran
+  `docker compose down --volumes` on the volume the original uses. While
+  another recorded project with that name is there, the database is now
+  kept, whichever of them is removed, and both commands say whose it is.
+  `gosei dev` and `gosei db reset` say when a project shares its database
+  ([Copies of a project](docs/cli.md#copies-of-a-project)) (#159).
+
 ## [v0.10.0] — 2027-01-01
 
 ### Upgrading from v0.9.0

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -510,4 +511,223 @@ func TestAProjectIsNotForgottenWhileDockerDoesNotAnswer(t *testing.T) {
 	if !strings.Contains(out.String(), "No projects yet") {
 		t.Errorf("got:\n%s", out)
 	}
+}
+
+// A git worktree or a second clone of a project has its compose.yaml, and
+// so its database. While one of them is there, removing another deletes
+// that one's files and record at most, never the database, and says whose
+// it is; the last one takes the database with it.
+func TestTheDatabaseOfALiveCopyIsLeftAlone(t *testing.T) {
+	ctx := context.Background()
+	type copies struct {
+		e              env
+		r              *recorder
+		out            *bytes.Buffer
+		original, copy string
+		db             string
+	}
+	setup := func(t *testing.T) copies {
+		t.Helper()
+		dir := t.TempDir()
+		r := &recorder{}
+		docker(r)
+		e, out := r.env(dir)
+		e = withHome(t, e)
+		if err := run(ctx, []string{"new", "shop", "--db", "pgx", "--no-tidy", "--git=false"}, e); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		c := copies{e: e, r: r, out: out, original: filepath.Join(dir, "shop"), copy: filepath.Join(dir, "worktrees", "fix", "shop")}
+		if err := os.CopyFS(c.copy, os.DirFS(c.original)); err != nil {
+			t.Fatal(err)
+		}
+		remember(e, c.copy) // as "gosei dev" does
+		c.db = composeProject(c.original)
+		docker(r, c.db)
+		// The commands run where "shop" is not a path.
+		c.e, c.out = r.env(t.TempDir())
+		c.e.home = e.home
+		r.calls = nil
+		return c
+	}
+	gosei := func(t *testing.T, c copies, args ...string) string {
+		t.Helper()
+		c.out.Reset()
+		if err := run(ctx, args, c.e); err != nil {
+			t.Fatalf("gosei %s: %v\n%s", strings.Join(args, " "), err, c.out)
+		}
+		return c.out.String()
+	}
+	says := func(t *testing.T, got string, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				t.Errorf("the output lacks %q:\n%s", w, got)
+			}
+		}
+	}
+	recorded := func(t *testing.T, c copies, want ...string) {
+		t.Helper()
+		reg, err := loadRegistry(c.e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, p := range reg.Projects {
+			got = append(got, p.Path)
+		}
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("recorded: %q, want %q", got, want)
+		}
+	}
+	down := func(c copies) string {
+		return "docker compose --project-name " + c.db + " down --volumes --remove-orphans"
+	}
+
+	for _, vanished := range []string{"the copy", "the original"} {
+		t.Run(vanished+" is gone", func(t *testing.T) {
+			c := setup(t)
+			gone, kept := c.copy, c.original
+			if vanished == "the original" {
+				gone, kept = c.original, c.copy
+			}
+			if err := os.RemoveAll(gone); err != nil {
+				t.Fatal(err)
+			}
+			got := gosei(t, c, "list")
+			says(t, got, "the directory is gone; its database is also the one of "+shortPath(kept)+" — gosei remove "+shortPath(gone)+" only forgets the project")
+			if strings.Contains(got, "still in Docker") {
+				t.Errorf("the list offers the database of a live project:\n%s", got)
+			}
+			// Nothing is deleted, so nothing is asked.
+			got = gosei(t, c, "remove", gone)
+			says(t, got, "in Docker ("+c.db+")  — kept: it is also the database of "+shortPath(kept), "Forgot the project")
+			c.r.ran(t)
+			recorded(t, c, kept)
+		})
+	}
+
+	t.Run("both are there", func(t *testing.T) {
+		c := setup(t)
+		got := gosei(t, c, "remove", c.original, "--keep-files", "--yes")
+		says(t, got, "kept: it is also the database of "+shortPath(c.copy), "Nothing was deleted")
+		c.r.ran(t)
+
+		got = gosei(t, c, "remove", c.original, "--yes")
+		says(t, got, "deleted with everything in it", "kept: it is also the database of "+shortPath(c.copy))
+		c.r.ran(t)
+		if exists(c.original) || !exists(filepath.Join(c.copy, "main.go")) {
+			t.Error("the project named, and only it, must be deleted")
+		}
+		recorded(t, c, c.copy)
+
+		// The last one: the database has no other project now.
+		says(t, gosei(t, c, "remove", "shop", "--yes"), "deleted with all its data")
+		c.r.ran(t, down(c))
+		recorded(t, c)
+	})
+
+	t.Run("both are gone", func(t *testing.T) {
+		c := setup(t)
+		for _, dir := range []string{c.original, c.copy} {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		says(t, gosei(t, c, "list"), "its database is still in Docker — gosei remove "+shortPath(c.copy))
+		gosei(t, c, "remove", c.copy, "--yes")
+		c.r.ran(t, down(c))
+		says(t, gosei(t, c, "list"), "No projects yet")
+	})
+
+	t.Run("Docker does not answer", func(t *testing.T) {
+		c := setup(t)
+		if err := os.RemoveAll(c.copy); err != nil {
+			t.Fatal(err)
+		}
+		c.r.fail = map[string]string{"docker volume ls": "Cannot connect to the Docker daemon", "docker ps": "Cannot connect to the Docker daemon"}
+		says(t, gosei(t, c, "list"), "only forgets the project")
+		says(t, gosei(t, c, "remove", c.copy), "Forgot the project")
+		c.r.ran(t)
+		recorded(t, c, c.original)
+	})
+
+	// The record says what compose.yaml said when a command last ran in the
+	// project; what it says now counts too.
+	t.Run("the name was changed since", func(t *testing.T) {
+		c := setup(t)
+		file := filepath.Join(c.copy, composeFile)
+		write(t, file, strings.Replace(read(t, file), "name: "+c.db, "name: shop-fix", 1))
+		docker(c.r, c.db, "shop-fix")
+		says(t, gosei(t, c, "remove", c.copy, "--yes"), "in Docker (shop-fix)  — deleted with all its data")
+		c.r.ran(t, "docker compose --project-name shop-fix down --volumes --remove-orphans")
+		recorded(t, c, c.original)
+	})
+	t.Run("a live project recorded without the name", func(t *testing.T) {
+		c := setup(t)
+		reg, err := loadRegistry(c.e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg.put(projectRecord{Name: "shop", Path: c.original})
+		if err := reg.save(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(c.copy); err != nil {
+			t.Fatal(err)
+		}
+		gosei(t, c, "remove", c.copy, "--yes")
+		c.r.ran(t)
+	})
+
+	// One directory recorded by two paths is one project.
+	t.Run("a link to the project is no copy", func(t *testing.T) {
+		c := setup(t)
+		if err := os.RemoveAll(c.copy); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(c.original, c.copy); err != nil {
+			t.Skip(err)
+		}
+		says(t, gosei(t, c, "remove", c.original, "--yes"), "deleted with all its data")
+		c.r.ran(t, down(c))
+	})
+
+	// A worktree inside the project would go with its directory.
+	t.Run("a copy inside the project", func(t *testing.T) {
+		c := setup(t)
+		inside := filepath.Join(c.original, ".worktrees", "fix")
+		if err := os.CopyFS(inside, os.DirFS(c.copy)); err != nil {
+			t.Fatal(err)
+		}
+		remember(c.e, inside)
+		err := run(ctx, []string{"remove", c.original, "--yes"}, c.e)
+		if err == nil || !strings.Contains(err.Error(), "gosei remove "+shortPath(inside)) {
+			t.Fatalf("got %v", err)
+		}
+		c.r.ran(t)
+		if !exists(filepath.Join(inside, "main.go")) {
+			t.Error("the copy inside was deleted")
+		}
+	})
+
+	t.Run("the commands that use the database say so", func(t *testing.T) {
+		c := setup(t)
+		c.e.dir = c.copy
+		noteSharedDatabase(c.e, newUI(c.e))
+		says(t, c.out.String(), "This project shares its database with "+shortPath(c.original), "name:", "DATABASE__PORT")
+		c.out.Reset()
+		if err := run(ctx, []string{"db", "reset"}, c.e); err == nil || !strings.Contains(err.Error(), "--yes") {
+			t.Fatalf("got %v", err)
+		}
+		says(t, c.out.String(), "It is also the database of "+shortPath(c.original))
+		// Alone it says nothing.
+		if err := os.RemoveAll(c.original); err != nil {
+			t.Fatal(err)
+		}
+		c.out.Reset()
+		noteSharedDatabase(c.e, newUI(c.e))
+		if c.out.Len() != 0 {
+			t.Errorf("got:\n%s", c.out)
+		}
+	})
 }
