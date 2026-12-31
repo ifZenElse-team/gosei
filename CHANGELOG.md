@@ -7,6 +7,8 @@ minor version may change the API.
 
 ## [Unreleased]
 
+## [v0.10.0] — 2027-01-01
+
 ### Upgrading from v0.9.0
 
 - **Every application with the outbox: a rolling update is possible again**,
@@ -225,8 +227,8 @@ may also stay at v0.8.0.) The steps, in this order:
   exist`) and `events_deliveries_oldest_seconds` tell. Nothing is lost:
   v0.9.0 delivers what waits. **To roll back**, stop v0.9.0 and give the
   column back with its binary, `<app> migrate down outbox` (`gosei migrate
-  down outbox` in the project), before v0.8.0 starts. (The release after
-  v0.9.0 gives the column back: neither is needed with it.)
+  down outbox` in the project), before v0.8.0 starts. (v0.10.0
+  gives the column back: neither is needed with it.)
 - **A module with a closed part** (`internal/<name>/internal/core`) becomes
   one package. While it builds, rename (`gopls rename`) the names both
   packages declare; `git mv internal/<name>/internal/core/*.go
@@ -2701,7 +2703,8 @@ The first release.
 - The guide in `docs/` and `AGENTS.md` for AI agents, in the repository and
   in every generated project.
 
-[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/ifZenElse-team/gosei/compare/v0.10.0...HEAD
+[v0.10.0]: https://github.com/ifZenElse-team/gosei/compare/v0.9.0...v0.10.0
 [v0.9.0]: https://github.com/ifZenElse-team/gosei/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/ifZenElse-team/gosei/compare/v0.7.0...v0.8.0
 [v0.7.0]: https://github.com/ifZenElse-team/gosei/compare/v0.6.0...v0.7.0
