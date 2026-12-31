@@ -285,7 +285,7 @@ func (q *Queue) insert(ctx context.Context, r *jobRows, now time.Time) error {
 	if exec, ok := q.db.TxExecutor(ctx); ok {
 		return exec(ctx, insertJobs, r.args(ctx, now)...)
 	}
-	_, err := q.db.Pool().Exec(ctx, insertJobs, r.args(ctx, now)...)
+	_, err := q.db.Conn(ctx).Exec(ctx, insertJobs, r.args(ctx, now)...)
 	return err
 }
 

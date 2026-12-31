@@ -30,6 +30,10 @@ const (
 	CodeIdempotencyKeyInUse = "idempotency_key_in_use"
 	// CodeIdempotencyKeyReused (422): the key was used for another request.
 	CodeIdempotencyKeyReused = "idempotency_key_reused"
+	// CodeIdempotencyAnswerLost (409): the request with the key was applied,
+	// but its answer was not kept (a crash between the two). Repeating it
+	// does not help; read what it made.
+	CodeIdempotencyAnswerLost = "idempotency_answer_lost"
 )
 
 // idempotentKey is the key of Operation.Metadata under which Idempotent
@@ -57,14 +61,19 @@ const maxIdempotencyKey = 255
 //	  - A repeat with the same key and another request — method, path,
 //	    query or body — is refused, 422 idempotency_key_reused; a repeat while
 //	    the first has not ended, 409 idempotency_key_in_use.
-//	  - Only a 2xx answer is kept. Any other ends as if the request had not
-//	    come: a repeat runs it again.
+//	  - A 2xx answer is kept. Another one is not, and a repeat runs the
+//	    handler again — unless the handler had committed something in the
+//	    database of the store: then that answer is kept too, so that the
+//	    repeat does not write it twice.
 //	  - The answer is kept by the idempotency store of the application (a
 //	    module implementing idempotency.Store: data/idemstore on
-//	    PostgreSQL), which runs the handler in a transaction its writes join
-//	    and records the answer in it — the answer is there exactly when the
-//	    effect is. Without a store each instance keeps answers in its memory,
-//	    after the effect, which the server logs at start
+//	    PostgreSQL). It holds no transaction while the handler runs: what
+//	    the handler commits is recorded as applied in the handler's own
+//	    transaction, the answer right after the handler. A crash between the
+//	    two leaves an effect without an answer: a repeat is refused, 409
+//	    idempotency_answer_lost, and never applied again. Write the effect
+//	    in one transaction. Without a store each instance keeps answers in
+//	    its memory, after the effect, which the server logs at start
 //	    (web.idempotency.local).
 //	  - A request without the header runs as any other.
 //
@@ -135,8 +144,8 @@ func (s *Server) idempotent(op *huma.Operation) func(c fiber.Ctx, run func()) er
 			Fingerprint: hash(c.Method(), c.OriginalURL(), string(c.Body())),
 			TTL:         ttl,
 		}
-		res, replayed, err := s.idempotency.Once(ctx, req, func(txCtx context.Context) (idempotency.Response, bool) {
-			c.SetContext(context.WithValue(txCtx, idempotencyKeyOf{}, key))
+		res, replayed, err := s.idempotency.Once(ctx, req, func(runCtx context.Context) (idempotency.Response, bool) {
+			c.SetContext(context.WithValue(runCtx, idempotencyKeyOf{}, key))
 			defer c.SetContext(ctx)
 			run()
 			r := c.Response()
@@ -154,8 +163,10 @@ func (s *Server) idempotent(op *huma.Operation) func(c fiber.Ctx, run func()) er
 			return Error(http.StatusConflict, CodeIdempotencyKeyInUse, "a request with this "+HeaderIdempotencyKey+" has not ended; repeat it later")
 		case errors.Is(err, idempotency.ErrMismatch):
 			return Error(http.StatusUnprocessableEntity, CodeIdempotencyKeyReused, "this "+HeaderIdempotencyKey+" was used for another request; use a new key for a new request")
+		case errors.Is(err, idempotency.ErrAnswerLost):
+			return Error(http.StatusConflict, CodeIdempotencyAnswerLost, "the request with this "+HeaderIdempotencyKey+" was applied, but its answer was lost; read the result instead of repeating it")
 		case err != nil:
-			// The answer of the handler did not commit: it is not the answer.
+			// The store failed: nothing the handler answered counts.
 			c.Response().ResetBody()
 			return err
 		case replayed:
@@ -212,7 +223,7 @@ func documentIdempotency(op *huma.Operation, codes map[int][]string) {
 	if idempotentTTL(op) == 0 {
 		return
 	}
-	codes[http.StatusConflict] = append(codes[http.StatusConflict], CodeIdempotencyKeyInUse)
+	codes[http.StatusConflict] = append(codes[http.StatusConflict], CodeIdempotencyKeyInUse, CodeIdempotencyAnswerLost)
 	codes[http.StatusUnprocessableEntity] = append(codes[http.StatusUnprocessableEntity], CodeIdempotencyKeyReused)
 	codes[http.StatusBadRequest] = append(codes[http.StatusBadRequest], codeForStatus(http.StatusBadRequest))
 }
