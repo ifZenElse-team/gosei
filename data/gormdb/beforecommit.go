@@ -16,7 +16,7 @@ func (g *DB) guarded(ctx context.Context, before func(ctx context.Context) error
 	tx := g.orm.WithContext(ctx)
 	// WithContext gives the session a Config of its own.
 	tx.SkipDefaultTransaction = false
-	tx.Config.ConnPool, tx.Statement.ConnPool = pool, pool
+	tx.ConnPool, tx.Statement.ConnPool = pool, pool
 	return tx
 }
 
