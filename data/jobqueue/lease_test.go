@@ -2,6 +2,7 @@ package jobqueue_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -170,4 +171,37 @@ func waitUntil(t *testing.T, what string, done func() bool) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// TestARetryRunsWhenItIsDue: a failed job runs again when its backoff is
+// over, not when the instance next looks for work of its own accord.
+func TestARetryRunsWhenItIsDue(t *testing.T) {
+	clock := jobstest.NewClock(time.Date(2026, 12, 14, 5, 0, 0, 0, time.UTC))
+	attempts, release := make(chan int, 10), make(chan struct{})
+	db, q := start(t, datatest.Config(t), jobqueue.Config{PollInterval: 24 * time.Hour}, []jobqueue.Option{jobqueue.WithClock(clock)},
+		handles(func(ctx context.Context, _ Send) error {
+			info, _ := jobs.InfoFrom(ctx)
+			attempts <- info.Attempt
+			if info.Attempt == 1 {
+				<-release
+				return errors.New("the mail server is down")
+			}
+			return nil
+		}))
+	if err := q.Enqueue(context.Background(), Send{}); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, attempts, "the first attempt")
+	// Time for the loop to find nothing else to do and wait: the test holds
+	// without it too, but would miss a retry that wakes nobody.
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	waitUntil(t, "the failure is recorded", func() bool {
+		return count(t, db, "SELECT count(*) FROM gosei_jobs WHERE state = 'pending' AND attempts = 1") == 1
+	})
+	clock.Advance(time.Second)
+	if n := receive(t, attempts, "the retry"); n != 2 {
+		t.Errorf("attempt %d", n)
+	}
+	wait(t, q)
 }

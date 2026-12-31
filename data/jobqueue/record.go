@@ -152,7 +152,9 @@ func (q *Queue) write(batch []*outcome) {
 	for _, id := range wrote {
 		recorded[id] = true
 	}
+	retries := false
 	for _, o := range batch {
+		retries = retries || o.state == "pending"
 		if recorded[o.id] {
 			q.counted.Add(o.kind, o.msg)
 		}
@@ -163,5 +165,9 @@ func (q *Queue) write(batch []*outcome) {
 		}
 		q.log.WarnContext(o.ctx, "jobs.superseded", append(o.attrs, "outcome", o.msg,
 			"detail", "the outcome came after the lease ran out and another instance took the job back, or after the job was changed by hand: it was not recorded")...)
+	}
+	if retries {
+		// The loop may be waiting for a later moment than the retry's.
+		q.wake.Broadcast()
 	}
 }

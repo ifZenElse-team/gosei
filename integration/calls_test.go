@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/ifzenelse-team/gosei/data/datatest"
 	"github.com/ifzenelse-team/gosei/data/jobqueue"
 	"github.com/ifzenelse-team/gosei/events"
+	"github.com/ifzenelse-team/gosei/goseitest"
 	"github.com/ifzenelse-team/gosei/httpclient"
 	"github.com/ifzenelse-team/gosei/httpclient/httpclienttest"
 	"github.com/ifzenelse-team/gosei/jobs"
@@ -61,12 +63,6 @@ func (m *checkout) Jobs(r *jobs.Registry) {
 	jobs.On(r, func(ctx context.Context, _ capture) error { _, err := m.quote(ctx); return err }, jobs.MaxAttempts(3))
 }
 
-func problemAnswer(status int, code string) httpclienttest.Response {
-	res := httpclienttest.JSON(status, map[string]any{"status": status, "errorCode": code, "detail": "of billing"})
-	res.Header.Set("Content-Type", web.ProblemContentType)
-	return res
-}
-
 // TestAHandlerReturnsTheErrorOfACall: no line of code between the answer of
 // the other service and a sensible problem for the client of this one, and
 // the calls are in the metrics.
@@ -75,14 +71,17 @@ func TestAHandlerReturnsTheErrorOfACall(t *testing.T) {
 	cfg := billing.Config()
 	cfg.MaxAttempts = 1
 	client := httpclient.New("billing", cfg)
-	c := webtest.New(t, []gosei.Module{client, &checkout{billing: client}})
+	app := goseitest.New()
+	server := web.New(web.Config{Host: "127.0.0.1"})
+	app.Use(client, &checkout{billing: client}, server)
+	c := webtest.Run(t, app, server)
 	place := func() *webtest.Response { return c.Post("/v1/orders", nil) }
 
-	billing.On("POST /v1/quotes", problemAnswer(http.StatusConflict, "sku_unknown"))
+	billing.On("POST /v1/quotes", httpclienttest.Problem(http.StatusConflict, "sku_unknown", "of billing"))
 	if p := place().RequireProblem(http.StatusConflict, "sku_unknown"); p.Detail != "of billing" {
 		t.Errorf("the refusal passed on: %+v", p)
 	}
-	billing.On("POST /v1/quotes", problemAnswer(http.StatusInternalServerError, "ledger_corrupt"))
+	billing.On("POST /v1/quotes", httpclienttest.Problem(http.StatusInternalServerError, "ledger_corrupt", "of billing"))
 	if p := place().RequireProblem(http.StatusBadGateway, "internal_error"); strings.Contains(p.Detail, "billing") {
 		t.Errorf("an internal of billing: %+v", p)
 	}
@@ -90,6 +89,12 @@ func TestAHandlerReturnsTheErrorOfACall(t *testing.T) {
 	place().RequireProblem(http.StatusServiceUnavailable, "unavailable")
 	billing.On("POST /v1/quotes", httpclienttest.JSON(http.StatusCreated, map[string]any{"totalAmount": 2500}))
 	place().RequireProblem(http.StatusBadGateway, "internal_error")
+	// The client is told nothing of the cause; the log is.
+	if !slices.ContainsFunc(goseitest.Logs(app, ""), func(l string) bool {
+		return strings.Contains(l, "msg=http.request.failed") && strings.Contains(l, "status=502") && strings.Contains(l, "without")
+	}) {
+		t.Error("the member the answer lacks is not in the log")
+	}
 
 	body := string(c.Get(web.PathMetrics).RequireStatus(http.StatusOK).Body)
 	for _, want := range []string{
@@ -132,7 +137,7 @@ func TestAJobParksWhatTheOtherServiceRefuses(t *testing.T) {
 		}
 		return attempts, lastError
 	}
-	if n, msg := run(problemAnswer(http.StatusConflict, "quote_expired")); n != 1 || !strings.HasPrefix(msg, "permanent: httpclient: POST ") || !strings.Contains(msg, "quote_expired") {
+	if n, msg := run(httpclienttest.Problem(http.StatusConflict, "quote_expired", "of billing")); n != 1 || !strings.HasPrefix(msg, "permanent: httpclient: POST ") || !strings.Contains(msg, "quote_expired") {
 		t.Errorf("a refusal: parked after %d attempts: %s", n, msg)
 	}
 	if n, msg := run(httpclienttest.Status(http.StatusServiceUnavailable)); n != 3 || strings.HasPrefix(msg, "permanent") {
