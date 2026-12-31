@@ -13,7 +13,8 @@ and an in-process bus; package `github.com/ifzenelse-team/gosei/data/outbox`
 holds the transactional outbox on PostgreSQL. [Modules and their
 boundaries](modules.md#reacting-to-another-module-events) builds a complete
 example with three modules. Events stay inside the application: another
-service is called over HTTP ([Calling other services](httpclient.md)).
+service is told by a call to its API, from a job or from the handler of an
+event ([Two services](services.md#telling-another-service)).
 
 ## Contract, event or job?
 
@@ -211,8 +212,8 @@ deadline what still runs is cut — a handler that ignores its cancelled
 context is abandoned, not waited for — and the deliveries the instance
 holds are released: due again at once, the attempt not counted
 (`events.released` in the log), and the relays of the other instances are
-woken to take them — not after the lease, twice `EVENTS__TIMEOUT`, which is
-what a process that dies leaves. The release runs after the deadline, on
+woken to take them — not after the lease, up to 30 seconds, which is what a
+process that dies leaves. The release runs after the deadline, on
 its own clock (at most 3 s), and before the database closes
 ([Shutdown](deployment.md#shutdown)). Then the modules stop. The outbox is registered
 after the database too: its tables are created by its own migrations
@@ -225,7 +226,7 @@ after the database too: its tables are created by its own migrations
 |---|---|---|
 | **Outbox** | | |
 | `EVENTS__WORKERS` | `4` | deliveries handled at once by one instance |
-| `EVENTS__TIMEOUT` | `30s` | time given to one handler; its context is cancelled after it |
+| `EVENTS__TIMEOUT` | `30s` | time given to one handler; its context is cancelled after it. An instance that dies loses its deliveries after 30 s, or twice this time if that is shorter |
 | `EVENTS__MAX_ATTEMPTS` | `10` | attempts before a delivery is parked as failed |
 | `EVENTS__MIN_BACKOFF` | `1s` | wait before the first retry; doubles with every attempt |
 | `EVENTS__MAX_BACKOFF` | `10m` | the longest wait between two attempts |
@@ -295,6 +296,13 @@ the context of a request that has ended. It carries:
 
 A handler that returns an error, or panics, has failed. The bus logs it;
 the outbox retries it.
+
+A handler that knows that trying again cannot help returns
+`gosei.Permanent(err)`: the outbox parks the delivery at once, after
+whatever attempt, with the error. A payload that does not decode is such a
+failure, and so is an answer of another service that refuses the call for
+good. [Jobs](jobs.md#permanent-failures) has the whole of it; it is the same
+for both.
 
 ### What a handler needs of the request
 
@@ -387,7 +395,9 @@ an idempotency key when it accepts one.
 ### Calling another service
 
 A handler calls another service through [the framework's
-client](httpclient.md), like a request does. The context of the handler
+client](httpclient.md), like a request does; [Two
+services](services.md#telling-another-service) says when to do it here and
+when in a job. The context of the handler
 carries the request and trace IDs of the publisher, and the call forwards
 them, so the logs of the other service join the request that published the
 event. Send an idempotency key: the other service applies a delivery that
@@ -408,7 +418,7 @@ func (s *service) orderCreated(ctx context.Context, e orders.Created) error {
 		return err
 	}
 	req.Header.Set(httpclient.HeaderIdempotencyKey, d.ID)
-	return s.notifier.DoJSON(req, nil) // an error fails the delivery: the outbox retries it
+	return s.notifier.DoJSON(req, nil) // an error fails the delivery: retried, or parked when refused for good
 }
 ```
 
@@ -429,10 +439,14 @@ looks for work every `EVENTS__POLL_INTERVAL` besides, or earlier when a
 retry falls due. Its workers claim one due delivery at a time with
 `FOR UPDATE SKIP LOCKED`: relays of several instances never take the same
 delivery and never wait for each other. The claim counts the attempt and
-leases the delivery for twice `EVENTS__TIMEOUT`; the handler runs outside
-any transaction of the relay; the outcome is recorded afterwards. If the
-instance dies in between, nothing is recorded, the lease runs out, and
-another relay delivers the event again. An instance never takes back a
+leases the delivery for 30 seconds — twice `EVENTS__TIMEOUT` if that is
+shorter —; the handler runs outside any transaction of the relay; the
+outcome is recorded afterwards. While a handler runs its instance renews the
+lease every 10 seconds, up to twice `EVENTS__TIMEOUT` after the claim. **If
+the instance dies in between**, nothing is recorded, the lease runs out, and
+another relay delivers the event again, at most 30 seconds after the death.
+An instance that could not renew a lease in time — the database was out of
+reach — and finds the delivery taken cancels its handler. An instance never takes back a
 delivery it holds — its handler running, or its outcome on the way to a
 slow database —, only another one does, after the lease; the late
 outcome of the first then changes nothing and is logged as
@@ -441,7 +455,8 @@ outcome of the first then changes nothing and is logged as
 Delivery is tracked **per subscriber**: each has its own row, state,
 attempts and error. A failing subscriber does not hold back or re-run the
 others. A failed attempt is retried after `EVENTS__MIN_BACKOFF`, doubling
-up to `EVENTS__MAX_BACKOFF`; after `EVENTS__MAX_ATTEMPTS` the delivery is
+up to `EVENTS__MAX_BACKOFF`; after `EVENTS__MAX_ATTEMPTS`, or at once when
+the failure is permanent, the delivery is
 **parked** as failed with its last error, and stays so until
 `events retry`. An attempt that never finished — the instance died — counts
 too, so an event that crashes the process every time is parked like any
@@ -461,7 +476,7 @@ subscriber is not in the application — removed, or only in another
 version — is left alone: no relay of this application claims it, and
 `events status` lists it.
 
-An event no subscriber of the instance takes, and not public, is not
+An event no subscriber of the instance takes is not
 stored: only its name and time go into `gosei_outbox_unheard`, in the
 transaction of the publisher, for `events status`.
 
@@ -494,7 +509,7 @@ subscriber and the attempt, never the payload:
 | `events.unheard` | warn | an event was published that no module subscribes to; once per event name and instance, when its transaction commits |
 | `events.delivered` | info | a handler succeeded, with its duration |
 | `events.retry` | warn | a handler failed and will be retried, with the error and the wait |
-| `events.parked` | error | a handler failed for the last time; the delivery waits for `events retry` |
+| `events.parked` | error | a handler failed for the last time, or for good (`permanent=true`); the delivery waits for `events retry` |
 | `events.superseded` | warn | the outcome of a delivery came after another instance took it back (or after it was changed by hand) and was not recorded; with the `outcome` it would have been |
 | `events.released` | info | the instance stopped before a claimed delivery's handler finished: the delivery is due again at once, the attempt not counted, with the `reason` |
 | `events.relay.failed` | warn | the relay could not reach the database; it tries again |
@@ -532,16 +547,16 @@ re-queued 1 failed delivery of notifications
   parked, `DELIVERED` is delivered and not yet deleted by the retention.
   `LAST ERROR` is the first line of the error, cut at 80 characters;
   `gosei events status --wide` shows it whole, and the log
-  (`events.retry`, `events.parked`) has all of it.
+  (`events.retry`, `events.parked`) has all of it. One that starts with
+  `permanent:` was parked without another attempt.
 - `gosei events retry` puts every failed delivery back in the queue, from
   attempt 1, and wakes the relays. `gosei events retry notifications`
   limits it to the subscriptions of one module,
   `gosei events retry notifications:orders.created` to one subscription.
   Fix the cause first.
-- An event published while no module subscribed to it, and not public, is
-  counted by name, with the time of the last one — rolled-back
-  publications are not counted. Subscribe to it, make it public, or stop
-  publishing it.
+- An event published while no module subscribed to it is counted by name,
+  with the time of the last one — rolled-back publications are not counted.
+  Subscribe to it, or stop publishing it.
 - `gosei events discard <event ID>` deletes the failed deliveries of one
   event for good — a delivery that can never succeed, such as an event
   whose payload the handler refuses —, `gosei events discard notifications`

@@ -160,7 +160,9 @@ the headers of such a client:
 req, _ := http.NewRequest(http.MethodGet, c.URL("/v1/orders/stream"), nil)
 req.Header = c.As(userID, access.Admin).Header()
 res, err := http.DefaultClient.Do(req)
-``` The client keeps cookies like a browser —
+```
+
+The client keeps cookies like a browser —
 `NewBrowser` is another browser, `WithoutRedirects` shows a redirect as it
 is — for the tests that sign in for real. `webtest.Run` runs an application
 the test assembled itself (with a logger of its own, say). See
@@ -317,9 +319,10 @@ fails), and `Address` reads where a server on a port the system picked
 func TestAnOrderIsPaid(t *testing.T) {
 	key := "…" // the key of orders at billing, 32 characters or more
 
-	billing := goseitest.Start(t, goseitest.Build(t, "../billing"),
+	const gateway = "GATEWAY__TRUSTED_NETWORKS=127.0.0.1/32" // with --auth gateway, the default of a service
+	billing := goseitest.Start(t, goseitest.Build(t, "../billing"), gateway,
 		"APP__NAME=billing", "WEB__PORT=0", "DATABASE__URL="+datatest.Config(t).URL, "SERVICES__KEYS=orders:"+key)
-	orders := goseitest.Start(t, goseitest.Build(t, "../orders"),
+	orders := goseitest.Start(t, goseitest.Build(t, "../orders"), gateway,
 		"APP__NAME=orders", "WEB__PORT=0", "DATABASE__URL="+datatest.Config(t).URL,
 		"BILLING__BASE_URL=http://"+billing.Address(t, "web.listening", time.Minute), "BILLING__KEY="+key)
 	api := "http://" + orders.Address(t, "web.listening", time.Minute)
@@ -327,19 +330,20 @@ func TestAnOrderIsPaid(t *testing.T) {
 }
 ```
 
+**Services that call each other** must each know the address of the other
+before either runs. `goseitest.FreePort(t)` returns a port nothing listens
+on, another one at every call: give each service its own as `WEB__PORT` and
+the other's in its base URL. [Two services](services.md#a-test-with-both) has
+the example.
+
 `Kill` stops a service with SIGKILL, and `Start` of the same binary on the
-same ports brings it back: what a crash does to the other services is a
-test. The binaries read the `.env` files of the directory the test runs
+same port — one of `FreePort` — brings it back: what a crash does to the
+other services is a test. The binaries read the `.env` files of the directory the test runs
 in, not of their own. `integration/binaries_test.go` in the repository
 of gosei is a working example.
 
-Running the services of a system together for development is not the
-framework's: each service runs with `gosei dev` in a terminal of its own,
-on a port of its own (`WEB__PORT` in its `.env`, and a
-`--db-port` of its own at `gosei new`, or one PostgreSQL with a database
-per service); the base URL of a client has the port of the other
-(`BILLING__BASE_URL=http://127.0.0.1:8081`). A port taken by the other service
-fails the start with the variable to change.
+For development each service runs with `gosei dev` in a terminal of its own
+([Two services](services.md#development)).
 
 ## Pages
 
@@ -448,6 +452,9 @@ if sent.Header.Get("X-Request-Id") != "test-request-1" { … }
   tests a retry; a `Response` with a `Delay` tests a timeout.
 - A call made in the background — by an event handler — is awaited with
   `notifier.Wait(t, n)`, not by sleeping.
+- `httpclienttest.Problem(409, "sku_unknown", "…")` is the refusal of a gosei
+  service; the errors of the calls and what they become are in [Errors of a
+  call](httpclient.md#errors-of-a-call).
 - A request no pattern matches is answered `404` and recorded, so a test
   sees a call to the wrong path.
 
@@ -485,7 +492,8 @@ clock.Advance(11 * time.Minute) // past the time to live
 - **A module that enqueues**: pass a `jobstest.Recorder` as its
   `jobs.Enqueuer` and assert with `jobstest.Enqueued[campaigns.Send](rec)`,
   or `rec.Calls()` for the options (`Unique`, `Group`, `At`, `After`);
-  `EnqueueMany` records every item as a call of its own.
+  `EnqueueMany` records every item as a call of its own, and
+  `rec.Cancels()` lists the cancellations by key.
 - **A handler**: `jobstest.Run(ctx, module, job)` runs the handler the
   module registered, synchronously, through JSON, with a `jobs.Info` in
   the context; `jobstest.RunWith` runs one job again with the same

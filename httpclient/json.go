@@ -239,16 +239,22 @@ const (
 // Permanent reports whether trying again cannot help (gosei.IsPermanent): a
 // 4xx refuses the request for good. Not so 408, 425 and 429, an answer with
 // Retry-After and an Idempotency-Key still in use, which ask to try later;
-// 401 and 403, which refuse this service — its key is put right without a
-// change of the request; and a 3xx or a 5xx.
+// 401, 403, 405 and the 404 not_found of a gosei service without such a
+// route, which are about the two services — a key, a deployment — and are
+// put right without a change of the request; and a 3xx or a 5xx.
 //
 // A handler that knows better says so: gosei.Retryable for the 404 of what
 // the other service will know in a moment, gosei.Permanent for the 500 it
 // will not try again.
 func (e *StatusError) Permanent() bool {
 	switch e.Status {
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusMethodNotAllowed,
+		http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
 		return false
+	case http.StatusNotFound:
+		if e.Code() == problem.CodeNotFound {
+			return false
+		}
 	}
 	return e.Status >= 400 && e.Status < 500 && !e.retryAfter && e.Code() != codeKeyInUse
 }

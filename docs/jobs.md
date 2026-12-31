@@ -120,6 +120,37 @@ after a backoff that doubles from `JOBS__MIN_BACKOFF` up to
 `JOBS__MAX_BACKOFF`, with jitter (a random wait between half of it and all
 of it), and parked after its last attempt.
 
+### Permanent failures
+
+Some failures stay what they are however often the work is tried. A handler
+says so with `gosei.Permanent`, and the job is **parked at once**, with the
+error as its reason, instead of after ten attempts and several minutes:
+
+```go
+func (s *service) remind(ctx context.Context, j Remind) error {
+	order, err := s.repo.get(ctx, j.Order)
+	if errors.Is(err, errNotFound) {
+		return gosei.Permanent(fmt.Errorf("remind of order %s: %w", j.Order, err))
+	}
+	…
+}
+```
+
+It is for work a person should look at. Work that is simply no longer
+wanted is done: return `nil`.
+
+- The error keeps its text and its chain; wrapping it keeps the mark.
+- Errors that say so themselves, with a method `Permanent() bool`, need no
+  mark: an answer of another service that refuses the call for good
+  ([Errors of a call](httpclient.md#errors-of-a-call)), a payload that does
+  not decode into the type of the job.
+- `gosei.Retryable(err)` takes it back: the outermost word counts.
+- `jobs status` shows such a job as failed, after whatever attempt, its
+  error starting with `permanent:`; `jobs.parked` in the log has
+  `permanent=true`. `jobs retry` runs it again.
+
+The outbox does the same with the handler of an event.
+
 ### Idempotency
 
 A job runs **at least once**. After a crash, a lost connection or a
@@ -169,7 +200,7 @@ err := queue.Enqueue(ctx, campaigns.Send{Campaign: 42, Batch: 7},
 |---|---|
 | `jobs.After(d)` | the job is due d after it is enqueued |
 | `jobs.At(t)` | the job is due at t ("send at 09:00 on Monday"); a time in the past means now |
-| `jobs.Unique(key)` | a job of the same kind with the same key is not enqueued again while the first one is kept |
+| `jobs.Unique(key)` | a job of the same kind with the same key is not enqueued again while the first one is kept; [cancels it](#cancelling-a-job-by-its-key) while it waits |
 | `jobs.Group(kind, key)` | the job belongs to the group `key` of the kind of groups `kind` — the messages of one campaign — which can be steered, report its progress and tell when it is done ([Groups](#groups)) |
 
 `Enqueue` returns once the job is stored (or queued), not when it has
@@ -201,6 +232,42 @@ the retention (`JOBS__RETENTION`). A second `Enqueue` with the key does
 nothing and is not an error. Use it for "the same logical work": the
 campaign that is started, the event that asked for the work
 (`jobs.Unique(events.DeliveryFrom(ctx).ID)`), the tick of a schedule.
+
+### Cancelling a job by its key
+
+A job enqueued for later is often pointless by then: the order that was to
+expire is paid. Give it a key, and cancel it in the transaction that makes
+it pointless, with `Cancel` of `jobs.Canceler` — which the durable queue and
+the runner both have:
+
+```go
+// queue is what the module needs of the queue of jobs.
+type queue interface {
+	jobs.Enqueuer
+	jobs.Canceler
+}
+
+// The order expires in an hour …
+err := s.queue.Enqueue(ctx, Expire{Order: id}, jobs.After(time.Hour), jobs.Unique(id.String()))
+
+// … unless it is paid.
+err := s.tx.Tx(ctx, func(ctx context.Context) error {
+	if err := s.repo.markPaid(ctx, id); err != nil {
+		return err
+	}
+	return s.queue.Cancel(ctx, Expire{}.JobName(), id.String())
+})
+```
+
+- It cancels the job that **waits** — for its time, a worker, a retry, in a
+  paused group — for good. One that is running finishes its attempt, so the
+  handler still checks that the work is wanted; one that is done or parked
+  stays.
+- The key is **free again**: a job enqueued with it afterwards is a new one,
+  in the same transaction too. That is how a job is moved to another time.
+- No job waiting under the key is not an error. A kind no module handles is.
+- `Progress` counts it as `Cancelled`, and a sealed group ends when it was
+  the last.
 
 ### Splitting large work
 
@@ -644,7 +711,8 @@ other instances, which run it without waiting for its lease. The release
 runs after the deadline, on its own clock (at most 3 s), and before the
 database closes ([Shutdown](deployment.md#shutdown)). The runner loses
 the job (and logs `jobs.lost` with the number of queued jobs). Only a
-process that dies leaves its jobs to their lease.
+process that dies leaves its jobs to their lease: another instance takes
+them at most 30 seconds later.
 
 ### Configuration
 
@@ -652,7 +720,7 @@ process that dies leaves its jobs to their lease.
 |---|---|---|
 | **Durable queue** | | |
 | `JOBS__WORKERS` | `10` | jobs handled at once by one instance |
-| `JOBS__TIMEOUT` | `1m` | time given to one attempt, unless the kind sets its own; a claimed job is retried after twice this time if the instance dies |
+| `JOBS__TIMEOUT` | `1m` | time given to one attempt, unless the kind sets its own; its context is cancelled after it. An instance that dies loses its jobs after 30 s, or twice this time if that is shorter |
 | `JOBS__MAX_ATTEMPTS` | `10` | attempts before a job is parked as failed, unless the kind sets its own |
 | `JOBS__MIN_BACKOFF` | `1s` | wait before the first retry; doubles with every attempt, with jitter |
 | `JOBS__MAX_BACKOFF` | `10m` | the longest wait between two attempts |
@@ -678,21 +746,29 @@ every `JOBS__POLL_INTERVAL` besides, or earlier when a job falls due. It
 **claims in batches**: one statement takes as many due jobs as it has
 free workers, oldest due first, with `FOR UPDATE SKIP LOCKED` — instances
 never take the same job and never wait for each other — marks them
-running, counts the attempt and sets a **lease** of twice the timeout of
-the kind. Each job runs in its own goroutine, outside any transaction of
+running, counts the attempt and sets a **lease** of 30 seconds (twice the
+timeout of the kind, if that is shorter). Each job runs in its own goroutine, outside any transaction of
 the queue. Its outcome is recorded afterwards, only if the row is still
 the attempt that was claimed — **in batches**: the outcomes that finish
-while one batch is written go together into the next statement. If the
-instance dies in between, nothing is recorded, the lease runs out and
+while one batch is written go together into the next statement.
+
+While a job runs its instance renews the lease every 10 seconds, on a
+connection of its own, up to twice the timeout of the kind after the claim.
+**If the instance dies**, nothing is recorded and nothing renewed: the lease
+runs out at most 30 seconds later, however long the job may take, and
 another instance claims the job again, logging `jobs.reclaimed` with the
-kind, the job ID, the new attempt and when the lease ended. An attempt that never finished
-counts, so a job that crashes the process every time is parked like any
+kind, the job ID, the new attempt and when the lease ended. An instance that
+lives but could not reach the database for that long finds, at its next
+renewal, that the job was taken, and cancels the context of its handler. An
+attempt that never finished counts, so a job that crashes the process every time is parked like any
 other failure.
 
 A job is its instance's from the claim until its outcome is written —
 its handler running, or returned with the outcome waiting for a slow
 database — and that instance **never takes it back**, however long that
-takes. Only another instance does, once the lease has run out. The
+takes. Only another instance does, once the lease has run out — for a
+handler that ignores its cancelled context, twice its timeout after the
+claim. The
 outcome of the first, written late, then changes nothing: not the job,
 not the end of its group, which still runs once; it is logged as
 `jobs.superseded`. `jobs.done`, `jobs.retry` and `jobs.parked` are logged
@@ -723,7 +799,8 @@ another, and it holds across all of them.
   claims.
 
 Each instance uses its own clock for due times, leases and rate windows:
-keep the clocks of the servers in step (NTP), as for anything else.
+keep the clocks of the servers in step (NTP). One that is 20 seconds ahead
+takes the running jobs of the others for abandoned.
 
 **Groups.** A group has a row in `gosei_jobs_groups` from its first job
 (or its first steering) on: its state — active, paused, cancelled —,
@@ -770,8 +847,8 @@ With the durable queue:
 - a job enqueued in a transaction is stored if and only if the
   transaction commits;
 - every stored job of a kind the application handles runs until it
-  succeeds, is parked after its last attempt, or is cancelled — across
-  crashes and restarts;
+  succeeds, is parked — after its last attempt or a permanent failure —, or
+  is cancelled, across crashes and restarts;
 - without failures, every job runs exactly once, whatever the number of
   instances;
 - the concurrency and rate limits of a kind hold across all instances of
@@ -799,8 +876,8 @@ With the durable queue:
 - **Limits during a rolling deployment**, when two versions declare a kind
   with different limits: each version claims by its own. Likewise a
   worker of a version before groups could be steered ignores a pause.
-- **Cancelling a running job.** `jobs cancel` refuses it; `CancelGroup`
-  lets it finish its attempt.
+- **Cancelling a running job.** `jobs cancel` refuses it; `Cancel` and
+  `CancelGroup` let it finish its attempt.
 - **The end of a group exactly once.** A crash between its enqueue and its
   outcome runs it again; it may run again for one completion.
 - **The end of a group that is never sealed.**
@@ -820,12 +897,12 @@ the payload:
 | `jobs.enqueued` | debug | a job was stored (or queued), with when it is due |
 | `jobs.done` | info | a job succeeded, with its duration; with the durable queue, once the outcome is recorded |
 | `jobs.retry` | warn | a job failed and will be retried, with the error and the wait; with the durable queue, also a failed job of a cancelled group, which is cancelled instead |
-| `jobs.cancelled` | warn | the runner: a failed job of a cancelled group was cancelled instead of retried |
+| `jobs.cancelled` | warn, debug | the runner: a failed job of a cancelled group was cancelled instead of retried; at debug, `Cancel` with the kind and the key (`unique`) |
 | `jobs.group.paused`, `jobs.group.resumed`, `jobs.group.cancelled` | info | the durable queue steered a group |
 | `jobs.schedule.stored` | info | the durable queue stored a dynamic schedule |
-| `jobs.parked` | error | a job failed for the last time; it waits for `jobs retry` |
+| `jobs.parked` | error | a job failed for the last time, or for good (`permanent=true`); it waits for `jobs retry` |
 | `jobs.released` | info | the durable queue stopped before a claimed job finished: the job is due again at once, the attempt not counted, with the `reason` |
-| `jobs.reclaimed` | warn | the durable queue took back a job whose lease ran out — the instance that ran it died, or its handler outlived the lease — with `lease_ended`; the attempt it logs is the new one |
+| `jobs.reclaimed` | warn | the durable queue took back a job whose lease ran out — the instance that ran it died or could not reach the database, or its handler ran on for twice its timeout — with `lease_ended`; the attempt it logs is the new one |
 | `jobs.superseded` | warn | the durable queue: the outcome of an attempt came after another instance took the job back (or after the job was changed by hand) and was not recorded; with the `outcome` it would have been |
 | `jobs.scheduled` | info | a schedule enqueued a tick |
 | `jobs.schedule.missed` | warn | a schedule skipped ticks missed while no instance ran |
@@ -954,6 +1031,8 @@ if len(prepared) != 1 || rec.Calls()[0].Options.Unique != "campaign-42" { … }
 
 The recorder checks every job as a real implementation does — a valid
 name, an encoding to JSON — and runs nothing.
+
+`rec.Cancels()` lists what was cancelled by key.
 
 **A handler**: run it synchronously with `jobstest.Run`; to show it is
 idempotent, run one job twice with `jobstest.RunWith` and one `jobs.Info`:

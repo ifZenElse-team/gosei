@@ -235,8 +235,11 @@ The repository holds several Go modules, tied together by `go.work`.
   project's `migrations/`. A change to its tables is a new migration
   there, compatible with the relays of the previous version still running.
   gormdb hands its transaction to the outbox with `data.DB.WithTxExecutor`.
-  An undecodable payload is `events.ErrUndecodable`, which the relay parks
-  at once.
+  A failure that is permanent (`gosei.IsPermanent`, `permanent.go`: marked
+  with `gosei.Permanent`, or an error with a method `Permanent() bool`, as
+  `events.ErrUndecodable` and the errors of `httpclient` have) is parked at
+  once by the relay, the queue and the runner; none of them knows the
+  packages whose errors say so.
 - **The documents of a project** (`README.md`, `AGENTS.md`) start with its
   stack and end with a marker (`cmd/gosei/stamp.go`): an HTML comment
   `<!-- gosei:generated format=2 kind=… sha256=… -->` whose hash covers the
@@ -273,8 +276,9 @@ The repository holds several Go modules, tied together by `go.work`.
   queue; `docs/jobs.md` quotes its numbers — measure again when the
   queue's statements change, and `BenchmarkSteerAGroupOf100000Jobs` when
   those of groups change (it prints the plan of the claim).
-  What groups and dynamic schedules do is written once, in
-  `jobstest.RunGroupTests` and `RunScheduleTests`, which the tests of the
+  What a failure does, the cancellation of a job by its key, groups and
+  dynamic schedules is written once, in `jobstest.RunFailureTests`,
+  `RunCancelTests`, `RunGroupTests` and `RunScheduleTests`, which the tests of the
   runner and of the queue both run — a change of behaviour goes there.
   In the queue, steering a group changes its row in `gosei_jobs_groups`
   only, never the rows of its jobs: the claim honours the state of the
@@ -289,7 +293,13 @@ The repository holds several Go modules, tied together by `go.work`.
   service for tests. The headers that carry the IDs between services
   (`logger.HeaderRequestID`, `logger.HeaderTraceparent`) are declared in
   `logger`, which both the server of `web` (reading them) and the client
-  (writing them) use: never spell them anew in either.
+  (writing them) use: never spell them anew in either. The error of
+  `DoJSON` is a `problem.Carrier` and says whether it is permanent; the
+  table of both is in `docs/httpclient.md` ("Errors of a call") and in
+  `TestWhatTheCallerAnswersAndWhatIsTriedAgain`: nothing internal of the
+  other service reaches the client (`ProblemDetails`), only the log. The
+  client counts its calls (`httpclient.Monitored`); `web/clients.go` serves
+  them as metrics.
 - `problem/` (core) is the one error model: `problem.Details` (status,
   errorCode, detail, field errors) behind the interface `problem.Carrier`,
   the constructors, and the table of the codes derived from a status
@@ -868,7 +878,14 @@ database has. `db.migration.changed` names the command to run.
   The claims of an instance (and its wait for the next due row) leave
   alone what it holds (`relay.Held.IDs`): it never takes back a row whose
   handler runs or whose outcome is still on its way, however long past
-  the lease. A late outcome must change nothing: it is written only if the
+  the lease. A lease is short (`relay.Lease`) and renewed (`beats`) until
+  twice the timeout after the claim, also during the stop; the renewal
+  waits for no lock (it would deadlock with the recorder) and uses no
+  connection of the pool, and a handler whose row another instance took is
+  cancelled (`relay.ErrLeaseLost`). Its tests are in `lease_test.go`:
+  `jobqueue.HoldBeats` keeps an instance from renewing, `outbox.Beats`
+  gives the outbox, which reads the time of the database, the beats of the
+  test. A late outcome must change nothing: it is written only if the
   row is still the attempt claimed, the end of a group is asked only for
   rows the recorder's transaction wrote, and the outcome is logged
   (`jobs.done`, `events.delivered`, …) only once written —
